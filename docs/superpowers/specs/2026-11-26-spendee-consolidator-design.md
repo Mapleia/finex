@@ -222,7 +222,7 @@ A wallet with a red (unaccepted) statement is not exported. After the user confi
 
 Changing the category of an already-exported transaction: v1 warns that Spendee already has it and must be edited there.
 
-**Transfers in Spendee:** the import has no transfer type, so app-paired transfers arrive as an Expense on one wallet and an Income on the other, both in a transfer category. Spendee categories are per type, so this may need two categories ("Transfer out" for Expense, "Transfer in" for Income) or one name Spendee creates under both types; the test settles it. Balances match either way.
+**Transfers in Spendee:** the import has no transfer type, so app-paired transfers arrive as an Expense on one wallet and an Income on the other, both in category "Transfer" (the import test confirmed one name works for both types). Balances match.
 
 **Import test results** (run 2026-11-27 in a throwaway "Test" wallet, CAD):
 
