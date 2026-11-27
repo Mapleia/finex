@@ -1,0 +1,134 @@
+// Package reconcile checks that parsed statements add up: that a statement's
+// rows explain its balances, and that one statement's closing balance is the
+// next one's opening balance. It reports problems as plain sentences and
+// never changes a statement.
+package reconcile
+
+import (
+	"fmt"
+	"time"
+
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// Check tests a statement against the proof its format supports. It returns
+// one plain sentence per problem found, or nil when everything adds up.
+// Formats with ProofFinal or ProofNone give nothing to test here.
+func Check(st statement.Statement, proof statement.Proof) []string {
+	decimals := 2 // unknown or empty currency
+	if d, ok := money.Decimals(st.Currency); ok {
+		decimals = d
+	}
+	switch proof {
+	case statement.ProofStatement:
+		return checkStatement(st, decimals)
+	case statement.ProofRunning:
+		return checkRunning(st, decimals)
+	case statement.ProofTotals:
+		return checkTotals(st, decimals)
+	}
+	return nil
+}
+
+// checkStatement proves opening + rows = closing.
+func checkStatement(st statement.Statement, decimals int) []string {
+	if st.Opening == nil || st.Closing == nil {
+		return []string{"The statement is missing its opening or closing balance, so it can't be checked."}
+	}
+	var rows money.Minor
+	for _, t := range st.Txns {
+		rows += t.Amount
+	}
+	got := *st.Opening + rows
+	if got == *st.Closing {
+		return nil
+	}
+	return []string{fmt.Sprintf("opening %s + rows %s = %s, statement says %s",
+		money.Format(*st.Opening, decimals), money.Format(rows, decimals),
+		money.Format(got, decimals), money.Format(*st.Closing, decimals))}
+}
+
+// checkRunning proves every row's printed balance follows from the one before.
+// With no opening balance the first row's printed balance seeds the running
+// balance. After a mismatch the printed balance is trusted again, so one bad
+// row is reported once.
+func checkRunning(st statement.Statement, decimals int) []string {
+	var problems []string
+	var bal money.Minor
+	seeded := st.Opening != nil
+	if seeded {
+		bal = *st.Opening
+	}
+	for _, t := range st.Txns {
+		if !seeded {
+			if t.Balance != nil {
+				bal, seeded = *t.Balance, true
+			}
+			continue
+		}
+		bal += t.Amount
+		if t.Balance == nil || bal == *t.Balance {
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("On %s, \"%s\": the balance after this row should be %s, but the statement says %s.",
+			t.Date.Format("2006-01-02"), t.Description, money.Format(bal, decimals), money.Format(*t.Balance, decimals)))
+		bal = *t.Balance
+	}
+	return problems
+}
+
+// checkTotals proves the rows' credits and debits match the printed totals.
+// A total the statement doesn't print is not checked.
+func checkTotals(st statement.Statement, decimals int) []string {
+	var in, out money.Minor
+	for _, t := range st.Txns {
+		if t.Amount > 0 {
+			in += t.Amount
+		} else {
+			out -= t.Amount
+		}
+	}
+	var problems []string
+	if st.TotalIn != nil && in != *st.TotalIn {
+		problems = append(problems, fmt.Sprintf("The rows add up to %s in, but the statement says %s in.",
+			money.Format(in, decimals), money.Format(*st.TotalIn, decimals)))
+	}
+	if st.TotalOut != nil && out != *st.TotalOut {
+		problems = append(problems, fmt.Sprintf("The rows add up to %s out, but the statement says %s out.",
+			money.Format(out, decimals), money.Format(*st.TotalOut, decimals)))
+	}
+	return problems
+}
+
+// Link is one statement's period and balances, for chaining statements of
+// the same account. A nil balance means the statement doesn't print it.
+type Link struct {
+	From, To         time.Time
+	Opening, Closing *money.Minor
+}
+
+// Break is a place where a statement's opening balance is not the previous
+// statement's closing balance: Links[Index].Opening is Got, and Want was
+// Links[Index-1].Closing.
+type Break struct {
+	Index     int
+	Want, Got money.Minor
+}
+
+// Chain checks that each link opens where the one before it closed. Links
+// must be sorted by From. A link is skipped when its period overlaps the
+// previous one (range exports such as Wise) or when either balance is missing.
+func Chain(links []Link) []Break {
+	var breaks []Break
+	for i := 1; i < len(links); i++ {
+		prev, cur := links[i-1], links[i]
+		if !cur.From.After(prev.To) || prev.Closing == nil || cur.Opening == nil {
+			continue
+		}
+		if *cur.Opening != *prev.Closing {
+			breaks = append(breaks, Break{Index: i, Want: *prev.Closing, Got: *cur.Opening})
+		}
+	}
+	return breaks
+}
