@@ -51,6 +51,7 @@ Ask the user in chat before adding anything else. Put this list in every impleme
 ## Code
 
 - Write code a human can read and maintain: a doc comment on every exported identifier, Effective Go naming, `gofmt` and `go vet` clean.
+- Keep comments concise: say what the code does or why, in plain words, in as few lines as it takes. Leave out filler, restating the code, and wordy or flowery language. The same goes for changelog entries and reports.
 - Name packages for what they hold. Create no `util` or `common` package.
 - Work test-first. The agent captures the RED output before writing the implementation and shows it in its report.
 
