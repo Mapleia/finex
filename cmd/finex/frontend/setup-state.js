@@ -47,3 +47,17 @@ export function onboardingStep(accounts, categories) {
   if (!accounts?.length) return "accounts";
   return categories?.length ? "done" : "categories";
 }
+
+const FIELDS = ["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start"];
+
+// fieldFor names the account-form field a save error is about: the one it
+// mentions first, or Wallet when it names none.
+export function fieldFor(message) {
+  const text = message.toLowerCase();
+  let best = "Wallet", at = Infinity;
+  for (const f of FIELDS) {
+    const i = text.indexOf(f.toLowerCase());
+    if (i >= 0 && i < at) [best, at] = [f, i];
+  }
+  return best;
+}

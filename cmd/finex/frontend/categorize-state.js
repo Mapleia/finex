@@ -29,16 +29,6 @@ export function selectedVisible(selection, visibleMatches) {
   return visibleMatches.filter((m) => selection.has(m.ID));
 }
 
-/** Splits comma-separated text into trimmed labels, without blanks or repeats. */
-export function parseLabels(text) {
-  const out = [];
-  for (const part of text.split(",")) {
-    const label = part.trim();
-    if (label && !out.includes(label)) out.push(label);
-  }
-  return out;
-}
-
 /** The Apply button's text, e.g. Apply "Groceries" to 16 selected. */
 export function applyButtonText(category, labels, n) {
   const parts = [];
@@ -54,7 +44,52 @@ export function canApply(category, labels, n) {
 
 /** The line an empty matches table shows. total counts matches before the filter. */
 export function emptyMatchesText(similar, total) {
-  if (!similar.trim()) return "Pick a row from the queue, or type in Similar.";
+  if (!similar.trim()) return "Pick a row from the queue, or type in Description.";
   if (total === 0) return "No rows match.";
   return "Every match already has a category. Untick only uncategorized to see them.";
+}
+
+const lower = (s) => s.trim().toLocaleLowerCase();
+
+// oneEdit says whether a and b differ by exactly one insert, delete or substitution.
+function oneEdit(a, b) {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  let i = 0;
+  while (i < s.length && s[i] === l[i]) i++;
+  return s.length === l.length ? s.slice(i + 1) === l.slice(i + 1) : s.slice(i) === l.slice(i + 1);
+}
+
+/** Whether two labels look like one: a plural "s" apart, or one typo apart at 4+ letters. Equal is not near. */
+export function isNear(a, b) {
+  const x = lower(a), y = lower(b);
+  if (!x || !y || x === y) return false;
+  if (x + "s" === y || y + "s" === x) return true;
+  return Math.min(x.length, y.length) >= 4 && oneEdit(x, y);
+}
+
+/** Known labels for typed text, minus chosen ones: prefix matches, then contains, then near-duplicates. */
+export function rankSuggestions(text, known, chosen) {
+  const t = lower(text);
+  if (!t) return [];
+  const pool = known.filter((k) => !chosen.some((c) => lower(c) === lower(k)));
+  const prefix = pool.filter((k) => lower(k).startsWith(t));
+  const contains = pool.filter((k) => !lower(k).startsWith(t) && lower(k).includes(t));
+  const near = pool.filter((k) => !lower(k).includes(t) && isNear(t, k));
+  return [...prefix, ...contains, ...near];
+}
+
+/**
+ * What committing typed text as a label does: skip (blank or already a chip),
+ * add (with an existing label's spelling when equal ignoring case), or ask
+ * when it is a near-duplicate of a known label.
+ */
+export function resolveLabel(text, known, chips) {
+  const t = text.trim();
+  if (!t || chips.some((c) => lower(c) === lower(t))) return { kind: "skip" };
+  const same = known.find((k) => lower(k) === lower(t));
+  if (same) return { kind: "add", label: same };
+  const near = known.find((k) => isNear(t, k));
+  if (near) return { kind: "ask", label: t, suggest: near };
+  return { kind: "add", label: t };
 }
