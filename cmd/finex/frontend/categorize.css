@@ -8,21 +8,24 @@
   display: block; width: 100%; padding: 4px 6px; border: 0; background: none;
   text-align: left; white-space: pre-wrap;
 }
-.cz-pick:hover, .cz-pick:focus-visible { background: var(--accent-soft); }
+.cz-pick { font-weight: 400; min-height: 0; }
+.cz-pick:hover, .cz-pick:focus-visible { background: var(--hover); }
+.cz-left h3 { padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); }
 
 .cz-field { margin: 6px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .cz-field input[type="text"] { width: 16em; }
 .cz-counts { display: flex; gap: 16px; align-items: center; color: var(--muted); margin-top: 8px; }
 
-.cz-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; background: var(--surface); }
+.cz-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; background: var(--sheet); }
 .cz-matches, .cz-rules table { width: 100%; }
 .cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding: 3px 6px; }
-.cz-matches thead th { position: sticky; top: 0; background: var(--surface); }
+.cz-matches thead th { position: sticky; top: 0; background: var(--sheet); }
 .cz-matches td:nth-child(2) { white-space: nowrap; }
 .cz-done { color: var(--muted); }
-.cz-exported { color: var(--warn-fg); font-size: var(--text-sm); }
+.cz-exported { color: var(--warn); font-size: var(--text-sm); }
 
 .cz-right > button { margin-top: 6px; }
 .cz-status { min-height: 1.45em; color: var(--muted); }
-.cz-status.error { color: var(--bad-fg); }
-.cz-rules { margin-top: 16px; }
+.cz-status.error { color: var(--error); }
+.cz-rules { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.cz-rules summary { font: 600 15px var(--head); cursor: pointer; }

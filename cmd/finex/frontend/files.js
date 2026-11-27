@@ -1,6 +1,7 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, statusText, needsInput, editsFromForm } from "./files-state.js";
+import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
+import { sumLines, sumsTable } from "./sums.js";
 
 let App;
 let list = [];
@@ -49,7 +50,7 @@ function card(view) {
 
   form.append(
     el("header", {},
-      el("strong", { textContent: view.Name }),
+      el("strong", { className: "name", textContent: view.Name }),
       el("span", { className: "parser", textContent: view.Parser }),
       el("span", { className: "pill", textContent: statusText(view.Status) })),
   );
@@ -69,7 +70,7 @@ function card(view) {
     });
   }
 
-  const commit = el("button", { type: "button", textContent: "Commit", disabled: !canCommit(view) });
+  const commit = el("button", { type: "button", className: "primary", textContent: commitLabel(view), disabled: !canCommit(view) });
   commit.addEventListener("click", async () => {
     commit.disabled = true;
     try {
@@ -115,10 +116,13 @@ function statement(s, editable) {
     box.append(el("p", { textContent: `Period: ${s.From || "?"} to ${s.To || "?"}` }));
   }
 
-  box.append(el("p", { className: "numbers", textContent:
-    `Rows: ${s.Rows} · Opening: ${s.Opening || "not printed"} · Closing: ${s.Closing || "not printed"}` }));
+  box.append(el("p", { className: "hint", textContent:
+    `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}` }));
+  const lines = sumLines(s);
+  if (lines.length) box.append(sumsTable(lines));
   const problems = s.Problems ?? [];
   if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { textContent: p }))));
   if (s.Refused) box.append(el("p", { className: "refused", textContent: s.Refused }));
   return box;
 }
+

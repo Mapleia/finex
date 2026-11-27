@@ -1,6 +1,7 @@
 // The wallets screen: one row per wallet, a statement detail with Accept, and
 // the export panel. Text from Go goes in via textContent only.
 import { blockersByStatement, walletState, canExport, canAccept, exportSteps } from "./wallets-state.js";
+import { sumLines, sumsTable } from "./sums.js";
 
 let App, root, list, panel, error;
 
@@ -88,17 +89,15 @@ async function openDetail(w, id) {
       el("td", { textContent: r.Date }), el("td", { textContent: r.Description }),
       el("td", { className: "num", textContent: r.Amount }), el("td", { textContent: r.Category })))));
   const note = el("textarea", { rows: 2, placeholder: "Why this statement is right as it is" });
-  const accept = el("button", { type: "button", textContent: "Accept", disabled: true });
+  const accept = el("button", { type: "button", className: "primary", textContent: "Accept", disabled: true });
   note.addEventListener("input", () => { accept.disabled = !canAccept(note.value); });
   accept.addEventListener("click", async () => {
     if (canAccept(note.value)) done(() => App.AcceptStatement(w.AccountID, id, note.value));
   });
   panel.replaceChildren(
     el("h2", { textContent: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
-    el("dl", { className: "wallets-figures" },
-      el("dt", { textContent: "Printed opening" }), el("dd", { textContent: d.Opening || "none" }),
-      el("dt", { textContent: "Printed closing" }), el("dd", { textContent: d.Closing || "none" }),
-      el("dt", { textContent: "Opening + rows" }), el("dd", { textContent: d.RowsSum || "no opening to add to" })),
+    sumsTable(sumLines(d)),
+    d.RowsSum ? "" : el("p", { className: "wallets-hint", textContent: "No printed opening to add the rows to." }),
     el("ul", { className: "wallets-problems" }, ...(d.Problems ?? []).map((p) => el("li", { textContent: p }))),
     el("p", { className: "wallets-hint", textContent: "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above." }),
     rows,
@@ -109,8 +108,8 @@ async function openDetail(w, id) {
 async function openExport(w) {
   const v = await call(() => App.BuildExport(w.AccountID));
   if (!v) return;
-  const save = el("button", { type: "button", textContent: "Save file…" });
-  const confirm = el("button", { type: "button", textContent: "I imported it into Spendee", hidden: true });
+  const save = el("button", { type: "button", className: "primary", textContent: "Save file…" });
+  const confirm = el("button", { type: "button", className: "primary", textContent: "I imported it into Spendee", hidden: true });
   const kids = [
     el("h2", { textContent: `Export ${v.Wallet}` }),
     el("p", { textContent: `${v.Name}: ${v.Rows} rows${v.Opening ? `, including an opening balance of ${v.Opening}` : ""}.` }),

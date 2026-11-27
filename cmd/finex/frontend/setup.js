@@ -162,7 +162,7 @@ function accountForm() {
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
     el("div", { className: "buttons" },
-      el("button", { type: "submit", text: form.ID ? "Save changes" : "Add account" }),
+      el("button", { type: "submit", className: "primary", text: form.ID ? "Save changes" : "Add account" }),
       form.ID ? el("button", { type: "button", text: "Cancel", onclick: () => { form = blankForm(); formError = ""; render(); } }) : ""),
   );
 }
@@ -211,7 +211,7 @@ function categoriesStep() {
       },
     }),
     el("div", { className: "buttons" }, el("button", {
-      type: "button", text: "Save",
+      type: "button", className: "primary", text: "Save",
       onclick: async () => {
         try {
           const names = [...rows.querySelectorAll("input")].map((i) => i.value);

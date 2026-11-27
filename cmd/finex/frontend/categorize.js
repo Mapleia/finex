@@ -39,7 +39,7 @@ export function mount(sec, App) {
   ui.all = el("input", { type: "checkbox" });
   ui.rows = el("tbody");
   ui.remember = el("input", { type: "checkbox" });
-  ui.apply = el("button", { type: "button", disabled: true });
+  ui.apply = el("button", { type: "button", className: "primary", disabled: true });
   ui.status = el("p", { className: "cz-status", role: "status" });
   ui.rules = el("tbody");
   ui.rulesCount = el("summary");

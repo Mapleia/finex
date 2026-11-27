@@ -6,7 +6,7 @@ import * as files from "./files.js";
 import * as wallets from "./wallets.js";
 import * as categorize from "./categorize.js";
 
-const screens = { setup, files, wallets, categorize };
+const screens = { setup, files, categorize, wallets };
 const PDF_FIX = "PDF statements can't be read: pdftotext wasn't found. Put pdftotext.exe in the bin folder next to finex.exe, or set FINEX_PDFTOTEXT to its path, then restart finex.";
 const $ = (id) => document.getElementById(id);
 

@@ -13,20 +13,23 @@
 </head>
 <body>
 
-<nav class="tabs" aria-label="Screens">
-  <button type="button" data-screen="setup">Setup</button>
-  <button type="button" data-screen="files">Files</button>
-  <button type="button" data-screen="wallets">Wallets</button>
-  <button type="button" data-screen="categorize">Categorize</button>
-</nav>
+<header class="titlebar">
+  <span class="mark">finex</span>
+  <nav class="tabs" aria-label="Screens">
+    <button type="button" data-screen="setup">Setup</button>
+    <button type="button" data-screen="files">Files</button>
+    <button type="button" data-screen="categorize">Categorize</button>
+    <button type="button" data-screen="wallets">Wallets</button>
+  </nav>
+</header>
 
 <div id="banners" role="status"></div>
 
 <main>
   <section id="setup" hidden></section>
   <section id="files" hidden></section>
-  <section id="wallets" hidden></section>
   <section id="categorize" hidden></section>
+  <section id="wallets" hidden></section>
 </main>
 
 <footer>
