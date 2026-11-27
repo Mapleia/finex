@@ -86,7 +86,7 @@ flowchart TD
 
     cmd --> appcore & pdftext & debuglog
     cmd -->|"builds the Registry"| parsers
-    appcore --> ingest & export & categorize & ledger & debuglog
+    appcore --> ingest & export & spendee & categorize & ledger & debuglog
     appcore -.-> pairing & backfill
     pairing -.-> ledger
     categorize --> ledger
@@ -101,7 +101,7 @@ flowchart TD
     pdftext --> proc
 ```
 
-Solid arrows are imports that exist once plan 2 lands, checked with `go list`. Dashed arrows and boxes are planned, and their arrows follow the rule above. Nearly everything also imports `money` and `statement`; those arrows are left out. `ingest` doesn't import `parsers`: `cmd/finex` builds the `statement.Registry` and `appcore` passes it on. `cmd/finex` finds `pdftotext` with `pdftext` and hands `appcore` the extract function, so `appcore` reads PDFs without importing `pdftext`.
+Solid arrows are imports that exist today, checked with `go list`. Dashed arrows and boxes are planned, and their arrows follow the rule above. Nearly everything also imports `money` and `statement`; those arrows are left out. `ingest` doesn't import `parsers`: `cmd/finex` builds the `statement.Registry` and `appcore` passes it on. `cmd/finex` finds `pdftotext` with `pdftext` and hands `appcore` the extract function, so `appcore` reads PDFs without importing `pdftext`.
 
 ## Data flow
 

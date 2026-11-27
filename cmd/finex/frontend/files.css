@@ -1,6 +1,6 @@
 /* The files screen. */
 .dropzone {
-  --wails-drop-target: drop; /* Wails sends drops on this element to OnFileDrop */
+  --wails-drop-target: drop; /* only highlights the zone; a drop anywhere in the window reaches OnFileDrop */
   padding: 32px;
   border: 2px dashed var(--line);
   border-radius: 6px;
