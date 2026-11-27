@@ -4,7 +4,9 @@ Date: 2026-11-26
 
 ## Intent
 
-One person's money is spread over 16 wallets at six institutions. They want all of it in Spendee, with every wallet balance in Spendee matching the institution **to the cent**. Their current Spendee wallets carry manual balance overrides because hand entry drifted by a dollar or two and the typo was never found. This app replaces hand entry: drop in statement files, it parses them, proves each statement balances, pairs transfers, helps categorize, and writes one Spendee import CSV per wallet.
+People's money is spread over many accounts at many institutions. They want all of it in Spendee, with every wallet balance in Spendee matching the institution **to the cent**. The first user's Spendee wallets carry manual balance overrides because hand entry drifted by a dollar or two and the typo was never found. This app replaces hand entry: drop in statement files, it parses them, proves each statement balances, pairs transfers, helps categorize, and writes one Spendee import CSV per wallet.
+
+**It is a general tool, not built for one person.** Each supported institution has one parser per export format it offers (CSV, Excel, PDF, QBO). A new user picks their banks from the supported list, picks which formats they will upload for each account, and goes. A bank that isn't supported simply isn't available until a parser for it is added. The first user's setup (16 wallets, six institutions; see "The first user's setup" below) is the first real test case, not the design.
 
 Two modes of use:
 
@@ -20,10 +22,13 @@ Two modes of use:
 - Pair transfers between the user's own wallets so both sides carry the Transfer category and balances still match.
 - Fast bulk categorization (see the categorize screen below).
 - Produce per-wallet CSVs in Spendee's import format.
+- A setup screen: any user can add their accounts from the supported banks and formats, with no hand-editing.
+- Adding a bank or format = writing one parser and registering it; nothing else in the app names a bank.
 
 ## Non-goals (v1)
 
-- Onboarding UI to set up institutions and accounts (wanted later; v1 uses a hand-edited config file the onboarding UI can later write).
+- Importing from unsupported banks. No generic "map your CSV columns" importer: a user whose bank isn't supported waits until a parser is added.
+- Multiple people in one install. One install serves one person.
 - Spendee labels. The user uses labels for merchants in Spendee, but the import template has no labels column.
 - Using the banks' own categories (Simplii, Amex, Wise supply some) as suggestions.
 - Market value, gains, dividends or trades inside investment accounts.
@@ -55,9 +60,24 @@ Two modes of use:
 | C++ + Qt | GUI as strong as WPF; heaviest setup, slowest iteration | Dropped |
 | **Go + Wails (chosen)** | Native window over WebView2, no browser, no internet; HTML table makes the match panel trivial; no C compiler; reuses vid-to-gif | **Picked by the user** |
 
-## Accounts (v1 config file)
+## Parser registry
 
-A hand-edited config file (format: builder's call; JSON matches vid-to-gif's `deps.json` habit) lists each wallet: display name, institution, kind, currency, Spendee wallet name, how files are matched to it (e.g. card last four, account number suffix, Wise balance id), and for mirrored wallets the matching rule. Account numbers live only in this file, which lives in the app's data folder, not the repo.
+Each parser is registered under (institution, account kind, format), e.g. *RBC · credit card · PDF*, *Amex · credit card · Excel*, *Wise · multi-currency · CSV*. It declares:
+
+- **Detect**: given a file (bytes + name), does it recognize it, and with what confidence? Content signature first, filename pattern second.
+- **Identify**: the account identifier it can read (card last four, account number, Wise balance id + currency) and the period covered. Either may be missing; the user fills gaps.
+- **Parse**: normalized transactions (date(s), signed amount in minor units with the app's sign convention, description, optional source id, optional foreign amount/rate) plus whatever balance facts the file has.
+- **Proof level**: what the file can prove, which drives reconciliation generically: *running balance per row*, *opening + closing per statement*, *final balance only*, *totals only* (rows must sum to printed totals), or *none*.
+- **Dedupe key**: source id if the format has one, else a declared fallback (e.g. statement + position, or a field tuple).
+- **Multi-wallet files**: a parser may yield rows for several wallets (Wealthsimple's one export covering TFSA and RRSP; Wise if a combined export were ever supported), routed by an identifier column.
+
+Sign conventions, date formats, year inference, section-based signs etc. are each parser's private business. Nothing outside the parsers names an institution. Kinds: chequing/savings, credit card, prepaid card, multi-currency, investment (net contributed), and **no-statement (mirrored)**, which has no parser and is fed by mirror rules from other accounts.
+
+## Setup screen (v1)
+
+Add an account: pick institution (supported list only) → account kind (only kinds that institution has a parser for) → one or more accepted formats (only registered ones; e.g. Amex: Excel *and* PDF) → currency → Spendee wallet name → matching hint (e.g. last four digits) → start date. Mirrored accounts instead get a mirror rule. Accounts can be edited, marked inactive (with a last-activity month), or removed while nothing is exported. The screen writes the app's config (JSON, in the data folder, never the repo); it is no longer hand-edited. Spendee's default category list ships as an editable list.
+
+## The first user's setup (verified test case)
 
 | Wallet | Source file | Balance check |
 |---|---|---|
@@ -75,9 +95,9 @@ A hand-edited config file (format: builder's call; JSON matches vid-to-gif's `de
 
 Wise also has an empty IDR balance; skip balances with no transactions (or list it in config as ignored).
 
-## Source formats (verified against real samples)
+## Source formats: the v1 parser set (verified against real samples)
 
-All findings below come from the user's actual files, checked with throwaway scripts during design.
+v1 ships these parsers, one per (institution, format) below. All findings come from the first user's actual files, checked with throwaway scripts during design. Rules specific to one user's history (start dates, which transfers came from where) belong in that user's setup, not in a parser.
 
 **RBC Chequing, QBO.** One file can span years (sample: 2020-01-06 to 2026-11-20, 1,187 transactions). Each `<STMTTRN>` has `DTPOSTED`, `TRNAMT` (signed), a unique `FITID`, `NAME`, optional `MEMO`. Only one balance: `<LEDGERBAL>` as of the download date. So: the opening balance at the backfill start is derived (ledger balance minus all later transactions), and the only check is "final balance = what RBC shows today". Later QBO downloads overlap earlier ones; `FITID` makes that dedupe exact. The note should combine NAME and MEMO (e.g. "Interac purchase - 0005 / CAMPUS BOOKSTORE").
 
@@ -112,7 +132,9 @@ For each dropped file: try content-based detection per format (above); if that f
 
 ## Reconciliation
 
-- **Per statement**: opening + transactions = closing, to the minor unit. Simplii chequing and Wise additionally check every row's running balance.
+Driven by each parser's declared proof level, never by institution:
+
+- **Per statement**: opening + transactions = closing, to the minor unit. Formats with a running balance additionally check every row; *totals only* formats check rows against printed totals.
 - **Chain**: each statement's closing equals the next statement's opening for that wallet. A break means a missing or duplicated statement.
 - **Coverage / gaps view**: per wallet, which months are covered and which are missing (e.g. "RBC Visa: missing Mar 2022").
 - **RBC chequing**: final balance vs. the QBO ledger balance.
@@ -122,7 +144,7 @@ For each dropped file: try content-based detection per format (above); if that f
 
 ## Backfill start and opening balances
 
-A configurable start date (around 2021-01-01; Wise starts 2023, RBC Visa opened Jan 2022). Each wallet's first export includes one "Opening balance" transaction equal to the balance just before its first included transaction, so the Spendee wallet starts right without any manual override. (Card wallets opened in the window start at 0 and need none.)
+A start date **per account**, set in setup (the first user: around 2021-01-01; their Wise starts 2023, RBC Visa Jan 2022, Amex Apr 2023). Each wallet's first export includes one "Opening balance" transaction equal to the balance just before its first included transaction, so the Spendee wallet starts right without any manual override. (Card wallets opened in the window start at 0 and need none.)
 
 ## Transfers
 
@@ -130,10 +152,10 @@ Category **Transfer** on both sides; both sides are kept, so balances match.
 
 - **Wise conversions**: paired by shared `BALANCE-…` id; their fee rows are categorized as fees, not transfers.
 - **Between banks / cards** (card payments, Wise top-ups): pair candidates by equal amount, opposite sign, within a few days (window is the builder's call; ~5 days). Unambiguous pairs are auto-applied; ambiguous ones go to the user to confirm.
-- **Wealthsimple TFSA / RRSP** are read from Wealthsimple's activities export (`activities-export-YYYY-MM-DD.csv`, all accounts in one file; columns `effective_date, account_type, activity_type, activity_sub_type, description, currency, net_cash_amount, …`). Keep only `activity_type = MoneyMovement` (EFT deposits, institution TRANSFERs, withdrawals); ignore Trade, Dividend, Interest. Wallet chosen by `account_type`. History starts Jan 2025. EFT deposits pair with the bank-side debit as Transfer. The two institution transfers in on 2026-05-14 (TFSA $11,842.60, RRSP $3,956.10) came from a **Maple Life group plan** the app doesn't track: categorize as an incoming "Investment transfer in" category, no pair. (The user confirmed the TFSA one; the RRSP one is assumed to be the same plan.) The export is cumulative, so re-dropping a newer one dedupes by (account, date, time, amount, description); there are no ids.
-- **Mirrored investment wallets** (RBC TFSA, RBC Direct Investing): no statements are read. A per-wallet rule (e.g. a description pattern on RBC chequing) matches transactions on tracked accounts and generates the counterpart (+500 in RBC TFSA for −500 from chequing), both tagged Transfer. Withdrawals mirror the other way. The user confirms each rule once. RBC TFSA was opened recently (a GIC, for a rebate), RBC Direct Investing has only two contributions (Jun 2024, $40 + $5), so both start at $0 and need no pre-backfill opening amount. If a contribution came from an untracked source, it goes in via manual entry.
+- *First user:* **Wealthsimple TFSA / RRSP** are read from Wealthsimple's activities export (`activities-export-YYYY-MM-DD.csv`, all accounts in one file; columns `effective_date, account_type, activity_type, activity_sub_type, description, currency, net_cash_amount, …`). Keep only `activity_type = MoneyMovement` (EFT deposits, institution TRANSFERs, withdrawals); ignore Trade, Dividend, Interest. Wallet chosen by `account_type`. History starts Jan 2025. EFT deposits pair with the bank-side debit as Transfer. The two institution transfers in on 2026-05-14 (TFSA $11,842.60, RRSP $3,956.10) came from a **Maple Life group plan** the app doesn't track: categorize as an incoming "Investment transfer in" category, no pair. (The user confirmed the TFSA one; the RRSP one is assumed to be the same plan.) The export is cumulative, so re-dropping a newer one dedupes by (account, date, time, amount, description); there are no ids.
+- **Mirrored (no-statement) wallets**, generic; *first user:* RBC TFSA, RBC Direct Investing: no statements are read. A per-wallet rule (e.g. a description pattern on RBC chequing) matches transactions on tracked accounts and generates the counterpart (+500 in RBC TFSA for −500 from chequing), both tagged Transfer. Withdrawals mirror the other way. The user confirms each rule once. RBC TFSA was opened recently (a GIC, for a rebate), RBC Direct Investing has only two contributions (Jun 2024, $40 + $5), so both start at $0 and need no pre-backfill opening amount. If a contribution came from an untracked source, it goes in via manual entry.
 - A GIC that matures and pays out more than was contributed leaves the wallet negative by the interest. v1 does nothing special; the user adds a matching "Investment income" entry with the manual form if they want it at $0.
-- ESOP sale proceeds landed in Wise; they are ordinary Wise income, not mirrored.
+- *First user:* ESOP sale proceeds landed in Wise; they are ordinary Wise income, not mirrored.
 
 ## Categorization
 
@@ -175,7 +197,7 @@ Changing the category of an already-exported transaction: v1 warns that Spendee 
 
 ## Left to the builder
 
-Config file format and location; data folder (follow vid-to-gif's `paths.go`); Amex xlsx reading (stdlib `archive/zip` + `encoding/xml` vs. a library); transfer pairing window; page layout beyond the categorize screen; visual style; packaging (`release.ps1` / MSI like vid-to-gif); test strategy, with synthetic or redacted fixtures only in the repo.
+Config JSON shape; parser interface details in Go; data folder (follow vid-to-gif's `paths.go`); Amex xlsx reading (stdlib `archive/zip` + `encoding/xml` vs. a library); transfer pairing window; page layout beyond the categorize screen; visual style; packaging (`release.ps1` / MSI like vid-to-gif); test strategy, with synthetic or redacted fixtures only in the repo.
 
 **Real statements during development** (user approved): the builder may parse and test against the user's real statement files, kept **outside the repo** (design call: a folder named by an environment variable, e.g. `FINEX_PRIVATE_SAMPLES`; tests that need it skip when it's unset). Each parser is checked against the real files as it is written. Nothing from them is committed.
 
