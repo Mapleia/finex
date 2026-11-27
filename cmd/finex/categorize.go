@@ -23,3 +23,6 @@ func (a *App) RemoveRule(id int64) error { return a.core.RemoveRule(id) }
 
 // AddCategory appends a name to the category list.
 func (a *App) AddCategory(name string) error { return a.core.AddCategory(name) }
+
+// Labels lists every label used so far, sorted ignoring case.
+func (a *App) Labels() ([]string, error) { return a.core.Labels() }

@@ -82,3 +82,26 @@ func (l *Ledger) RemoveRule(id int64) error {
 	}
 	return mustAffect(res, fmt.Sprintf("rule %d does not exist", id))
 }
+
+// Labels returns every label spelling used on a transaction or a rule, with
+// the number of uses. It is never nil.
+func (l *Ledger) Labels() (map[string]int, error) {
+	rows, err := l.db.Query(`SELECT value, COUNT(*) FROM (
+		SELECT j.value FROM txns, json_each(txns.labels) j
+		UNION ALL
+		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var name string
+		var n int
+		if err := rows.Scan(&name, &n); err != nil {
+			return nil, err
+		}
+		out[name] = n
+	}
+	return out, rows.Err()
+}
