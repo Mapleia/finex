@@ -51,3 +51,10 @@ export function applyButtonText(category, labels, n) {
 export function canApply(category, labels, n) {
   return n > 0 && (category !== "" || labels.length > 0);
 }
+
+/** The line an empty matches table shows. total counts matches before the filter. */
+export function emptyMatchesText(similar, total) {
+  if (!similar.trim()) return "Pick a row from the queue, or type in Similar.";
+  if (total === 0) return "No rows match.";
+  return "Every match already has a category. Untick only uncategorized to see them.";
+}

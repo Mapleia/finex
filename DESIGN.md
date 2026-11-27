@@ -137,6 +137,8 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add account or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
   - On hover, a default button takes the hover fill and the primary turns `#333333`. Disabled buttons drop to 45% opacity.
 - **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
+- **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Similar. A checkbox puts its box before its words.
+- **Empty lists:** an empty queue, table or rule list shows one muted line that says what the emptiness means or what to do next, never a bare header.
 - **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Setup's form error has a 1.5px error border. The banner has a 1.5px warn border on white.

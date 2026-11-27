@@ -57,6 +57,12 @@ The page looks like an audited financial statement. Every screen is a white shee
 - **Buttons:** each panel has one solid ink primary button. Other buttons are outlined in ink.
 - **Focus:** keyboard focus shows a 2px ink outline.
 - **Tabs:** they follow the workflow: Setup, Files, Categorize, Wallets.
+- **Categorize:**
+  - Category, Labels and Similar sit on a form grid: labels in one column, fields at one width, with "Add to list" and the match mode in a third column.
+  - "only uncategorized" sits on the counts line over the matches table, which it filters, and select-all sits in that table's header.
+  - Queue rows put the date, description and right-aligned amount on a grid, and the picked row is marked with `aria-current`.
+  - The queue, the matches table and the rules each show a one-line empty state.
+  - An error shows in the status line with an error border.
 - **Theme:** the page is light only.
 
 **Why:** finex checks money to the cent, so the look borrows the convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline, with no font files to license.

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  initialSelection, visible, counts, toggleAll, selectedVisible, parseLabels, applyButtonText, canApply,
+  initialSelection, visible, counts, toggleAll, selectedVisible, parseLabels, applyButtonText, canApply, emptyMatchesText,
 } from "./categorize-state.js";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
@@ -66,4 +66,11 @@ test("toggleAll ticks and unticks the visible rows only", () => {
 test("parseLabels splits, trims, drops blanks and repeats", () => {
   assert.deepEqual(parseLabels(" Acme, ,Maple Life,Acme"), ["Acme", "Maple Life"]);
   assert.deepEqual(parseLabels(""), []);
+});
+
+test("emptyMatchesText says what to do for each empty table", () => {
+  assert.equal(emptyMatchesText("", 0), "Pick a row from the queue, or type in Similar.");
+  assert.equal(emptyMatchesText("  ", 3), "Pick a row from the queue, or type in Similar.");
+  assert.equal(emptyMatchesText("ACME", 0), "No rows match.");
+  assert.equal(emptyMatchesText("ACME", 3), "Every match already has a category. Untick only uncategorized to see them.");
 });

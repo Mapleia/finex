@@ -2,6 +2,7 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, parseLabels, applyButtonText, canApply,
+  emptyMatchesText,
 } from "./categorize-state.js";
 
 const SEARCH_DELAY_MS = 200;
@@ -12,41 +13,53 @@ function el(tag, props = {}, ...children) {
   return node;
 }
 
-function labeled(text, input) {
-  return el("label", {}, text + " ", input);
+// check is a checkbox with its label text after it.
+function check(text, input) {
+  return el("label", { className: "cz-check" }, input, " " + text);
+}
+
+// formRow is one row of the form grid: label, field, then an optional extra.
+function formRow(text, input, extra = el("span")) {
+  return [el("label", { htmlFor: input.id, textContent: text }), input, extra];
+}
+
+// emptyRow is a muted one-line row spanning the table.
+function emptyRow(cols, text) {
+  return el("tr", {}, el("td", { className: "cz-empty", colSpan: cols, textContent: text }));
 }
 
 let app, section;
 let queue = [], matches = [], categories = [], selection = new Set();
-let searchSeq = 0, searchTimer = 0;
+let searchSeq = 0, searchTimer = 0, picked = null;
 const ui = {};
 
 export function mount(sec, App) {
   app = App;
   section = sec;
-  ui.queueCount = el("h3");
+  ui.queueCount = el("h2");
   ui.queueList = el("ul", { className: "cz-queue" });
-  ui.category = el("input", { type: "text", autocomplete: "off" });
+  ui.category = el("input", { type: "text", id: "cz-category", autocomplete: "off" });
   ui.category.setAttribute("list", "cz-categories");
   ui.datalist = el("datalist", { id: "cz-categories" });
   ui.addCategory = el("button", { type: "button", hidden: true, textContent: "Add to list" });
-  ui.labels = el("input", { type: "text", placeholder: "e.g. Acme, Maple Life" });
-  ui.similar = el("input", { type: "text" });
+  ui.labels = el("input", { type: "text", id: "cz-labels", placeholder: "e.g. Acme, Maple Life" });
+  ui.similar = el("input", { type: "text", id: "cz-similar" });
   ui.mode = el("select", {}, el("option", { value: "contains", textContent: "contains" }), el("option", { value: "exact", textContent: "exact" }));
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
   ui.all = el("input", { type: "checkbox" });
+  ui.all.setAttribute("aria-label", "Select all shown");
   ui.rows = el("tbody");
   ui.remember = el("input", { type: "checkbox" });
   ui.apply = el("button", { type: "button", className: "primary", disabled: true });
   ui.status = el("p", { className: "cz-status", role: "status" });
   ui.rules = el("tbody");
-  ui.rulesCount = el("summary");
+  ui.rulesCount = el("summary", { textContent: "Rules" });
 
   const table = el("table", { className: "cz-matches" },
     el("thead", {}, el("tr", {},
-      el("th", { textContent: "" }), el("th", { textContent: "Date" }), el("th", { textContent: "Account" }),
+      el("th", {}, ui.all), el("th", { textContent: "Date" }), el("th", { textContent: "Account" }),
       el("th", { textContent: "Description" }), el("th", { className: "num", textContent: "Amount" }), el("th", { textContent: "Current" }))),
     ui.rows);
 
@@ -54,13 +67,14 @@ export function mount(sec, App) {
     el("div", { className: "cz-layout" },
       el("div", { className: "cz-left" }, ui.queueCount, ui.queueList),
       el("div", { className: "cz-right" },
-        el("div", { className: "cz-field" }, labeled("Category", ui.category), ui.datalist, ui.addCategory),
-        el("div", { className: "cz-field" }, labeled("Labels", ui.labels)),
-        el("div", { className: "cz-field" }, labeled("Similar", ui.similar), ui.mode, labeled("only uncategorized", ui.only)),
-        el("div", { className: "cz-counts" }, ui.summary, labeled("select all", ui.all)),
+        el("div", { className: "cz-form" },
+          ...formRow("Category", ui.category, el("span", {}, ui.datalist, ui.addCategory)),
+          ...formRow("Labels", ui.labels),
+          ...formRow("Similar", ui.similar, ui.mode)),
+        el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),
-        el("div", { className: "cz-field" }, labeled("Remember as rule for future imports", ui.remember)),
-        ui.apply, ui.status)),
+        el("div", { className: "cz-apply" }, check("Remember as rule for future imports", ui.remember), ui.apply),
+        ui.status)),
     el("details", { className: "cz-rules" }, ui.rulesCount,
       el("table", {}, el("thead", {}, el("tr", {},
         el("th", { textContent: "Match" }), el("th", { textContent: "Text" }), el("th", { textContent: "Category" }),
@@ -111,9 +125,18 @@ async function loadCategories() {
 async function loadQueue() {
   queue = (await app.Queue()) ?? [];
   ui.queueCount.textContent = `Review queue · ${queue.length} left`;
+  if (queue.length === 0) {
+    ui.queueList.replaceChildren(el("li", { className: "cz-empty", textContent: "Nothing to review: every row has a category." }));
+    return;
+  }
   ui.queueList.replaceChildren(...queue.map((m) => {
-    const pick = el("button", { type: "button", className: "cz-pick", textContent: `${m.Date}  ${m.Description}  ${m.Amount}` });
+    const pick = el("button", { type: "button", className: "cz-pick" },
+      el("span", { textContent: m.Date }), " ", el("span", { className: "cz-desc", textContent: m.Description }), " ",
+      el("span", { className: "num", textContent: m.Amount }));
+    pick.setAttribute("aria-current", String(m.ID === picked));
     pick.addEventListener("click", () => {
+      picked = m.ID;
+      for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
       ui.similar.value = m.Description;
       run(search);
     });
@@ -124,6 +147,10 @@ async function loadQueue() {
 async function loadRules() {
   const rules = (await app.Rules()) ?? [];
   ui.rulesCount.textContent = `Rules · ${rules.length}`;
+  if (rules.length === 0) {
+    ui.rules.replaceChildren(emptyRow(5, "No rules yet. Tick Remember as rule when you apply."));
+    return;
+  }
   ui.rules.replaceChildren(...rules.map((r) => {
     const remove = el("button", { type: "button", textContent: "Remove" });
     remove.addEventListener("click", () => run(async () => {
@@ -188,6 +215,12 @@ function renderMatches() {
   const shown = visible(matches, ui.only.checked);
   ui.summary.textContent = `${c.total} matches · ${c.uncategorized} uncategorized · ${c.categorized} already categorized`;
   ui.all.checked = shown.length > 0 && shown.every((m) => selection.has(m.ID));
+  ui.all.disabled = shown.length === 0;
+  if (shown.length === 0) {
+    ui.rows.replaceChildren(emptyRow(6, emptyMatchesText(ui.similar.value, matches.length)));
+    renderControls();
+    return;
+  }
   ui.rows.replaceChildren(...shown.map((m) => {
     const tick = el("input", { type: "checkbox", checked: selection.has(m.ID) });
     tick.setAttribute("aria-label", `Select ${m.Description}`);
@@ -201,7 +234,7 @@ function renderMatches() {
       el("td", {}, tick), el("td", { textContent: m.Date }), el("td", { textContent: m.Wallet }),
       el("td", { textContent: m.Description }), el("td", { className: "num", textContent: m.Amount }),
       el("td", { textContent: current || "—" }));
-    if (m.Exported) row.lastChild.append(el("span", { className: "cz-exported", textContent: " in Spendee" }));
+    if (m.Exported) row.lastChild.append(el("span", { className: "cz-exported", textContent: "In Spendee" }));
     return row;
   }));
   renderControls();
