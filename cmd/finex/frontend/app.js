@@ -57,6 +57,9 @@ if (state.Error) {
   debug.disabled = true;
 } else {
   for (const [n, mod] of Object.entries(screens)) mod.mount($(n), App, window.runtime.EventsOn);
+  // Installs Wails' window drop listeners; without this no drop reaches Go's OnFileDrop.
+  // The paths go to Go's handler, so the page callback is empty.
+  window.runtime.OnFileDrop(() => {}, true);
   for (const b of document.querySelectorAll("[data-screen]")) b.addEventListener("click", () => pick(b.dataset.screen));
   pick("setup");
 }
