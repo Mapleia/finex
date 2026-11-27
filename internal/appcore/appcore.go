@@ -1,0 +1,201 @@
+// Package appcore is everything the page calls, with no Wails import. The
+// page sends IDs and edits only; Go re-checks before it writes. View structs
+// have no json tags, so the page reads fields by Go name.
+package appcore
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"finex/internal/debuglog"
+	"finex/internal/ledger"
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// Emit sends one event to the page. It must not block.
+type Emit func(name string, data any)
+
+// Config is what the desktop shell passes to New.
+type Config struct {
+	DataDir string                                         // holds finex.db, backups\, logs\
+	PDF     func(data []byte, mode string) (string, error) // nil: no pdftotext was found
+	Header  []string                                       // first debug-log lines (version, Windows)
+	Now     func() time.Time                               // nil: time.Now
+}
+
+// Core runs every page operation, one at a time.
+type Core struct {
+	Log *debuglog.Log
+
+	mu   sync.Mutex
+	emit Emit
+	cfg  Config
+	reg  *statement.Registry
+	led  *ledger.Ledger
+	boot *BootState // nil until Boot runs
+}
+
+// BootState is what the page needs before it shows any screen.
+type BootState struct {
+	Error     string // the ledger couldn't open; every screen is disabled
+	PDFReader bool   // false: PDFs will fail; the page says how to fix it
+	DebugLog  bool
+	LogDir    string
+}
+
+const debugLogKey = "debug_log"
+
+// New returns a Core; call Boot before anything else.
+func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Core {
+	if cfg.Now == nil {
+		cfg.Now = time.Now
+	}
+	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg}
+}
+
+// Boot opens DataDir\finex.db on its first call and reads the debug-log
+// setting. Later calls return the same state.
+func (c *Core) Boot() BootState {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.boot != nil {
+		s := *c.boot
+		s.DebugLog = c.Log.Enabled()
+		return s
+	}
+	s := BootState{PDFReader: c.cfg.PDF != nil, LogDir: c.Log.Dir()}
+	c.boot = &s
+	if err := c.open(); err != nil {
+		s.Error = c.fail("boot", err).Error()
+		return s
+	}
+	v, err := c.led.Setting(debugLogKey)
+	if err != nil {
+		s.Error = c.fail("boot setting", err).Error()
+		return s
+	}
+	s.DebugLog = v == "on"
+	c.Log.SetEnabled(s.DebugLog)
+	if s.DebugLog {
+		c.header()
+	}
+	return s
+}
+
+func (c *Core) open() error {
+	if err := os.MkdirAll(c.cfg.DataDir, 0o755); err != nil {
+		return err
+	}
+	led, err := ledger.Open(filepath.Join(c.cfg.DataDir, "finex.db"))
+	if err != nil {
+		return err
+	}
+	c.led = led
+	return nil
+}
+
+// ready returns the Boot error, if any. The caller holds c.mu.
+func (c *Core) ready() error {
+	switch {
+	case c.boot == nil:
+		return errors.New("The app hasn't started yet.")
+	case c.boot.Error != "":
+		return errors.New(c.boot.Error)
+	case c.led == nil:
+		return errors.New("The app is closing.")
+	}
+	return nil
+}
+
+// SetDebugLog stores and applies the setting; turning it on writes Header.
+func (c *Core) SetDebugLog(on bool) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	v := ""
+	if on {
+		v = "on"
+	}
+	if err := c.led.SetSetting(debugLogKey, v); err != nil {
+		return c.fail("set debug log", err)
+	}
+	c.Log.SetEnabled(on)
+	if on {
+		c.header()
+	}
+	return nil
+}
+
+func (c *Core) header() {
+	for _, line := range c.cfg.Header {
+		c.Log.Printf("%s", debuglog.Safe(line))
+	}
+}
+
+// Close closes the ledger.
+func (c *Core) Close() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.led == nil {
+		return nil
+	}
+	err := c.led.Close()
+	c.led = nil
+	return err
+}
+
+// fail logs err's type under step and returns the page's sentence for it.
+func (c *Core) fail(step string, err error) error {
+	c.Log.Printf("%s: %v", debuglog.Safe(step), err)
+	return sentence(err)
+}
+
+// sentence is err as the page shows it: first letter capitalised, ending
+// with a full stop. Callers log through fail.
+func sentence(err error) error {
+	s := strings.TrimSpace(err.Error())
+	if s == "" {
+		return errors.New("Something went wrong.")
+	}
+	r, n := utf8.DecodeRuneInString(s)
+	s = string(unicode.ToUpper(r)) + s[n:]
+	if !strings.HasSuffix(s, ".") {
+		s += "."
+	}
+	return errors.New(s)
+}
+
+// amountText formats m with currency's decimal places.
+func amountText(m money.Minor, currency string) (string, error) {
+	d, ok := money.Decimals(currency)
+	if !ok {
+		return "", fmt.Errorf("unknown currency %q", currency)
+	}
+	return money.Format(m, d), nil
+}
+
+// appendCategories adds the trimmed, non-blank names not already in the
+// category list, in order. The caller holds c.mu.
+func (c *Core) appendCategories(names ...string) error {
+	list, err := c.led.Categories()
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if n = strings.TrimSpace(n); n != "" && !slices.Contains(list, n) {
+			list = append(list, n)
+		}
+	}
+	return c.led.SetCategories(list)
+}

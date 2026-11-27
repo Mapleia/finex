@@ -30,3 +30,11 @@ PDFs are turned into text by xpdf's `pdftotext` 4.06. It is run as `pdftotext -e
 `.gitattributes` sets `* text=auto eol=lf`, so files are stored and checked out with LF on Windows, whatever `core.autocrlf` says. Files under any `testdata/` folder are marked `-text` and are never converted.
 
 **Why:** Without it, Windows autocrlf rewrites line endings and makes diffs noisy. Fixtures must stay byte-exact because parsers are tested against the exact text of a statement, and a changed line ending could change what a test proves.
+
+## Wails v2.17.0, built without the CLI
+
+*Where:* `go.mod`, `cmd/finex` · *Updated:* 2026-11-27
+
+The window is `github.com/wailsapp/wails/v2` v2.17.0, the version vid-to-gif ships. The app is built with plain `go build -tags desktop,production -ldflags "-H windowsgui"` (full command in `docs/building.md`); the `wails` CLI isn't installed or used.
+
+**Why:** the page is plain HTML, CSS and JS with no build step, so the CLI would add a tool and nothing else. One version across both apps means one set of Wails behaviour to know.
