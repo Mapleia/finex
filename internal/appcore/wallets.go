@@ -317,8 +317,10 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 	return true, nil
 }
 
-// ConfirmExport records the saved build as imported, if a fresh build still
-// matches it, and adds its new categories to the list.
+// ConfirmExport records the saved build as imported and adds its new
+// categories to the list. The user has already imported that file, so it is
+// recorded as saved, not rebuilt; ConfirmBatch refuses ids that are gone or
+// already exported.
 func (c *Core) ConfirmExport(accountID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -330,13 +332,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 	if !ok || !kept.saved {
 		return errors.New("Save the file first, then import it into Spendee.")
 	}
-	_, f, err := c.walletsBuild(accountID)
-	if err != nil {
-		return err
-	}
-	if !sameBuild(f, kept.file) {
-		return errExportChanged
-	}
+	f := kept.file
 	if err := export.Confirm(c.led, filepath.Join(c.cfg.DataDir, "backups"), f, c.cfg.Now()); err != nil {
 		return c.fail("confirm export", err)
 	}

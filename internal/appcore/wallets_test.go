@@ -180,25 +180,40 @@ func TestExportRoundTrip(t *testing.T) {
 	}
 }
 
-func TestConfirmExportRefusesChangedLedger(t *testing.T) {
+// TestConfirmExportRecordsSavedBuild: Confirm comes after the import, so it
+// records the file that was saved, even if the ledger changed since.
+func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
+	saved := slices.Clone(c.walletsBuilds()["a"].file.TxnIDs)
 	path := filepath.Join(t.TempDir(), "out.csv")
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
 		t.Fatal(err)
 	}
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
+	if err := c.led.SetCategory([]int64{txns[0].ID}, "Groceries", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.ConfirmExport("a"); err == nil {
-		t.Error("ConfirmExport after a recategorization: no error")
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatalf("ConfirmExport after a recategorization: %v", err)
 	}
-	if has, _ := c.led.HasBatch("a"); has {
-		t.Error("a batch was recorded")
+	after, _ := c.led.Txns("a")
+	var exported []int64
+	for _, x := range after {
+		if x.BatchID != 0 {
+			exported = append(exported, x.ID)
+		}
+	}
+	slices.Sort(exported)
+	slices.Sort(saved)
+	if !slices.Equal(exported, saved) {
+		t.Errorf("exported ids %v, want the saved build's %v", exported, saved)
+	}
+	if got, _ := c.led.Categories(); slices.Contains(got, "Groceries") {
+		t.Errorf("Categories() = %q; Groceries wasn't in the saved file", got)
 	}
 }
 
