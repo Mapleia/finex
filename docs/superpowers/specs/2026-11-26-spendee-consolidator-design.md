@@ -1,0 +1,186 @@
+# Spendee consolidator: design
+
+Date: 2026-11-26
+
+## Intent
+
+One person's money is spread over 16 wallets at six institutions. They want all of it in Spendee, with every wallet balance in Spendee matching the institution **to the cent**. Their current Spendee wallets carry manual balance overrides because hand entry drifted by a dollar or two and the typo was never found. This app replaces hand entry: drop in statement files, it parses them, proves each statement balances, pairs transfers, helps categorize, and writes one Spendee import CSV per wallet.
+
+Two modes of use:
+
+1. **Backfill**: statements from roughly 2021 to now, imported into freshly created (empty) Spendee wallets. The user deletes and recreates the wallets in Spendee by hand; the app never talks to Spendee.
+2. **Monthly**: once a month, drop in the new statements, categorize, export only what is new.
+
+## Goals
+
+- Read every source listed below, identifying account and period from file **contents first, filename second, manual entry last**.
+- Remember every file ingested (content fingerprint, so renamed copies are caught) and every transaction exported, across sessions.
+- Prove every statement balances; pinpoint the failing statement, not just the failing account.
+- Never export a transaction twice; never silently drop or merge one.
+- Pair transfers between the user's own wallets so both sides carry the Transfer category and balances still match.
+- Fast bulk categorization (see the categorize screen below).
+- Produce per-wallet CSVs in Spendee's import format.
+
+## Non-goals (v1)
+
+- Onboarding UI to set up institutions and accounts (wanted later; v1 uses a hand-edited config file the onboarding UI can later write).
+- Spendee labels. The user uses labels for merchants in Spendee, but the import template has no labels column.
+- Using the banks' own categories (Simplii, Amex, Wise supply some) as suggestions.
+- Market value, gains, dividends or trades inside investment accounts.
+- Month-by-month reconciliation of RBC chequing (its QBO only carries today's balance; see below).
+- Reading anything from Spendee, or downloading from banks.
+- macOS / Linux. Windows only, like vid-to-gif's desktop app.
+
+## Anti-goals (failure even if it "works")
+
+- A wallet in Spendee that is off by any amount from the institution.
+- A transaction silently dropped, merged as a duplicate, or exported twice.
+- Any network access at runtime. "No web apps" meant: no browser, no internet dependency. The only internet involved is the user downloading statements themselves.
+- Statement data, account numbers or the ledger ending up in the git repo. Test fixtures must be synthetic or redacted.
+
+## Constraints
+
+- Go (1.26), Wails v2 desktop app on Windows, modelled on the user's existing project `%USERPROFILE%\Documents\Code\vid-to-gif` (Wails v2, vanilla JS frontend, `modernc.org/sqlite`, `internal/appcore` boundary between Go and page, `internal/proc` to hide console windows of child tools, `release.ps1` + WiX MSI). Reuse its patterns and, where they fit, copy its packages.
+- Fully offline. Poppler's `pdftotext` is **bundled** with the app (pinned version, sha256 checked at build time, as vid-to-gif pins ffmpeg), not downloaded at first launch.
+- Money is stored as integer minor units per currency (JPY has 0 decimals; CAD/USD/MYR 2). No floats anywhere on the money path.
+
+## Approaches considered
+
+| Option | Trade-off | Outcome |
+|---|---|---|
+| Go + Fyne | Best stock widgets in Go, but needs a C compiler on Windows (none installed) and table + checkbox UI is hand-assembled | Dropped |
+| Go + Gio | Pure Go, but very low-level; roughly double the UI code | Dropped |
+| C# + WPF | Best built-in data grid, pure-.NET PDF parsing | Strong, but user wants Go |
+| Python + Qt | Best PDF table library; clunky packaging, loose typing on money | Dropped |
+| C++ + Qt | GUI as strong as WPF; heaviest setup, slowest iteration | Dropped |
+| **Go + Wails (chosen)** | Native window over WebView2, no browser, no internet; HTML table makes the match panel trivial; no C compiler; reuses vid-to-gif | **Picked by the user** |
+
+## Accounts (v1 config file)
+
+A hand-edited config file (format: builder's call; JSON matches vid-to-gif's `deps.json` habit) lists each wallet: display name, institution, kind, currency, Spendee wallet name, how files are matched to it (e.g. card last four, account number suffix, Wise balance id), and for mirrored wallets the matching rule. Account numbers live only in this file, which lives in the app's data folder, not the repo.
+
+| Wallet | Source file | Balance check |
+|---|---|---|
+| RBC Chequing (CAD) | `.qbo` (OFX SGML) | final balance only |
+| RBC Visa (CAD) | monthly PDF | per statement + chain |
+| Simplii Chequing (CAD) | monthly PDF | per row (running balance) + chain |
+| Simplii Visa (CAD) | monthly PDF | per statement + chain |
+| Amex Cobalt (CAD) | `activity.xlsx` per billing period (Nov 2023+); monthly PDF (Apr–Nov 2023) | per statement + chain |
+| Wise CAD, USD, MYR, JPY | Wise balance statement CSV, one per currency | per row (running balance) |
+| EQ Bank Savings `…0001` (CAD) | monthly PDF (Apr 2023 – ~Jan 2024) | per row (running balance) + chain |
+| EQ Bank "fixed expenses" `…0002` (CAD) | monthly PDF (Jun 2023 – inactive) | per row (running balance) + chain |
+| EQ Bank Card `…0003` (CAD) | monthly PDF | row totals + final balance $0.00 |
+| Wealthsimple TFSA, Wealthsimple RRSP | Wealthsimple activities CSV (MoneyMovement rows only) | none (net contributed) |
+| RBC TFSA (GIC), RBC Direct Investing | none: **mirrored** | none (net contributed) |
+
+Wise also has an empty IDR balance; skip balances with no transactions (or list it in config as ignored).
+
+## Source formats (verified against real samples)
+
+All findings below come from the user's actual files, checked with throwaway scripts during design.
+
+**RBC Chequing, QBO.** One file can span years (sample: 2020-01-06 to 2026-11-20, 1,187 transactions). Each `<STMTTRN>` has `DTPOSTED`, `TRNAMT` (signed), a unique `FITID`, `NAME`, optional `MEMO`. Only one balance: `<LEDGERBAL>` as of the download date. So: the opening balance at the backfill start is derived (ledger balance minus all later transactions), and the only check is "final balance = what RBC shows today". Later QBO downloads overlap earlier ones; `FITID` makes that dedupe exact. The note should combine NAME and MEMO (e.g. "Interac purchase - 0005 / CAMPUS BOOKSTORE").
+
+**RBC Visa, PDF.** Use `pdftotext -raw` (the `-layout` mode scrambles columns on this PDF). Transactions appear as: a line `MMM DD MMM DD <description>`, a 23-digit reference line (unique per transaction), an optional `Foreign Currency-XXX n Exchange rate-r` line, then an amount line like `$3.42` or `-$41.27` (negative = payment/credit). The header holds `STATEMENT FROM MMM DD[, YYYY] TO MMM DD, YYYY`, `PREVIOUS ACCOUNT BALANCE`, `NEW BALANCE`. A throwaway parser of exactly this shape reconciled **all 11 sample statements to the cent**, and each NEW BALANCE equalled the next PREVIOUS BALANCE. Transaction lines carry no year; take it from the statement period, handling a Dec→Jan period (none in the sample). Filenames look like `Visa Statement-4321 2022-03-05.pdf` (account suffix + statement end date). Card balances are amounts owed: a purchase raises the owed balance and is an expense (negative) in Spendee.
+
+**Simplii Chequing, PDF** (`onlineStatement-N.pdf`, meaningless name). Text holds `statement period: <Month D, YYYY> - <Month D, YYYY>` and `account number: <n>`. Rows: trans date, eff. date, description, funds out / funds in, running balance; starts with `BALANCE FORWARD`, ends with totals and `closing balance`. In `-raw` mode the amount and balance order can come out swapped; derive direction from the running-balance delta, which also checks every row. No transaction ids. The sample had one transaction on one page; a multi-page month has not been seen yet.
+
+**Simplii Visa, PDF** (also `onlineStatement-N.pdf`). Use `-raw`. Card number `4500 XXXX XXXX <last4>`, period `<Month> D to <Month> D, YYYY`, `Previous balance`, payments section ("Your payments") and charges section ("Your new charges and credits"); both print **positive** amounts, so the section decides the sign. Charges may carry a leading marker glyph (cash-back multiplier) and a spend-category column (ignore in v1). Sample reconciled: 362.18 − 362.18 + 187.56 = 187.56. No transaction ids. Credits/refunds inside the charges section have not been seen; expect a negative or a "CR" form and verify.
+
+**Amex Cobalt, xlsx** (`activity.xlsx`, meaningless name). Sheet 1 cell B1: `American Express Cobalt® Card / 14 Oct 2026 to 13 Nov 2026` (account + period). Header row 7: Date (`13 Nov 2026`), Date Processed, Description, Amount, Foreign Spend Amount (`42.10 USD`), Commission, Exchange Rate, …, Reference (unique). Amex signs are reversed: charges positive, payments negative; flip them. Sheet 2 summary: last billed statement, payments & credits, charges & adjustments, balance; reconciles. Amex Cobalt history starts with the Apr 14 – May 13, 2023 statement (previous balance $0.00; the user confirmed it is the oldest). A custom date-range xlsx export (e.g. a calendar year) has a totals-only summary with **no previous balance**, so it proves internal consistency but not the balance; per-billing-period exports are preferred, and both must be accepted. Amex PDF statements (sample `2023-05-13.pdf`, named by closing date) print descriptions and amounts as separate blocks in `-raw` mode, so a PDF parser would need positional pairing (`pdftotext -bbox-layout`) and is the fiddliest of all formats. Amex's xlsx download reaches back only to about Nov 14, 2023 (a rolling ~3-year window), so the Apr–Nov 2023 statements (about 7) exist only as PDF. **Decision: the Amex PDF parser is in v1**, for full Amex history; ongoing months use xlsx. The user should download per-period xlsx back to Nov 2023 now, before the window rolls further.
+
+**EQ Bank Savings, PDF.** Filename `<account> YYYY-MM Statement.pdf` (e.g. `…0001 2023-04 Statement.pdf`) gives account and month; the text repeats them (`Account # …-001`, `April 1, 2023 to April 30, 2023`). `-raw` gives clean rows: `Mon D <description> [- ]$amount $balance`, withdrawals prefixed `- `, a running balance on every row. Summary: opening balance, total deposits, total withdrawals, closing balance. First statement Apr 2023 opens at $0.00; by early 2024 it was emptied. All three EQ accounts are **inactive but open, each at $0.00** today. Rows seen: Interac e-Transfers to/from the user (pair with the other bank as Transfer), "International Transfer <n>", "Interest received", "Interest earned on EQ Card", "Card Load" (money to the EQ Card) and "Transfer from …0002 to …0001". **`…0002` is a second EQ savings account** (nicknamed "fixed expenses", opened Jun 2023, same statement format, sample `…0002 2023-06 Statement.pdf`; paid campus housing from it). EQ-to-EQ transfers name both account numbers in the description, so they pair exactly as Transfer.
+
+**EQ Bank Card, PDF** (prepaid card linked to EQ savings). Filename `<id> YYYY-MM Statement.pdf` (sample `…0004 2023-12 Statement.pdf`, "EQ Bank Card - Ending in 0003", linked to savings `****0001`). `-raw` rows: `Mon D <description> -$amount` or `$amount`, newest first. Summary has **only total deposits, total withdrawals, cash back: no opening or closing balance**. Rows seen: purchases, "Unloading funds to Linked account ****0001", "Cashback". Purchases seem to pull funds from savings automatically ("Card Load" rows on the savings side, possibly in a later month than the purchase). Checks available: rows sum to the printed totals; loads/unloads pair with the savings side as Transfer; and the card's computed final balance must be $0.00 (the user confirmed it is at $0.00).
+
+**Wise, balance statement CSV.** Filename `statement_<balanceId>_<CUR>_<from>_<to>.csv` fully identifies wallet and range (the one source where the filename is as good as content). Columns include `TransferWise ID`, `Date` (DD-MM-YYYY), `Date Time`, `Amount` (signed, after fees), `Currency`, `Description`, `Running Balance`, `Exchange From/To`, `Exchange Rate`, `Total fees`, `Exchange To Amount`, `Transaction Type`, `Transaction Details Type`. Rows are newest first. Fees are their own rows (`FEE-BALANCE-…`) and are already in the running balance. In the samples, every running balance chained with zero breaks across 312 rows, and all 21 currency conversions share one id (`BALANCE-…`) between the two currency files. Wise history starts in 2023. A different Wise export ("transaction history", one file for all currencies, no balances) must be rejected with a hint to use balance statements.
+
+## Ledger
+
+SQLite (pure-Go `modernc.org/sqlite`, as in vid-to-gif) in the app's data folder. It holds:
+
+- **Files**: sha256 of content, original name, detected wallet, period, how it was identified (content / filename / manual), when ingested, reconciliation result.
+- **Transactions**: wallet, date, amount (minor units), description/note, source id if the institution provides one, source file, category, transfer pair id, exported-in-batch id.
+- **Rules**: match (contains / exact on description) → category; mirror rules (below).
+- **Export batches**: when, which wallet, which transactions.
+
+Dedupe: by source id where one exists (QBO FITID, RBC Visa reference, Amex Reference, Wise ID). Simplii statements do not overlap each other, so within Simplii the key is (statement file, position); a Simplii transaction that looks identical to one in a *different* file goes to the user. Re-dropping a file already ingested (same sha256) is refused with a note naming the earlier ingest.
+
+## Identification
+
+For each dropped file: try content-based detection per format (above); if that fails, try the filename; if both fail, ask the user for wallet and period in a small form. Detected values are shown and editable before the file is committed.
+
+## Reconciliation
+
+- **Per statement**: opening + transactions = closing, to the minor unit. Simplii chequing and Wise additionally check every row's running balance.
+- **Chain**: each statement's closing equals the next statement's opening for that wallet. A break means a missing or duplicated statement.
+- **Coverage / gaps view**: per wallet, which months are covered and which are missing (e.g. "RBC Visa: missing Mar 2022").
+- **RBC chequing**: final balance vs. the QBO ledger balance.
+- **Inactive wallets** (all three EQ accounts): config marks them inactive with a last-activity month; the gaps view stops expecting statements after it, and the wallet's final balance must be $0.00. Empty statements EQ may keep issuing can be dropped in or ignored.
+- **Investment wallets** (Wealthsimple and mirrored): no check; their balance in Spendee means "net contributed", not market value.
+- A failing statement is shown red with its parsed rows next to its printed totals, and **blocks export of that wallet** until fixed or explicitly accepted (accept requires a note, stored in the ledger).
+
+## Backfill start and opening balances
+
+A configurable start date (around 2021-01-01; Wise starts 2023, RBC Visa opened Jan 2022). Each wallet's first export includes one "Opening balance" transaction equal to the balance just before its first included transaction, so the Spendee wallet starts right without any manual override. (Card wallets opened in the window start at 0 and need none.)
+
+## Transfers
+
+Category **Transfer** on both sides; both sides are kept, so balances match.
+
+- **Wise conversions**: paired by shared `BALANCE-…` id; their fee rows are categorized as fees, not transfers.
+- **Between banks / cards** (card payments, Wise top-ups): pair candidates by equal amount, opposite sign, within a few days (window is the builder's call; ~5 days). Unambiguous pairs are auto-applied; ambiguous ones go to the user to confirm.
+- **Wealthsimple TFSA / RRSP** are read from Wealthsimple's activities export (`activities-export-YYYY-MM-DD.csv`, all accounts in one file; columns `effective_date, account_type, activity_type, activity_sub_type, description, currency, net_cash_amount, …`). Keep only `activity_type = MoneyMovement` (EFT deposits, institution TRANSFERs, withdrawals); ignore Trade, Dividend, Interest. Wallet chosen by `account_type`. History starts Jan 2025. EFT deposits pair with the bank-side debit as Transfer. The two institution transfers in on 2026-05-14 (TFSA $11,842.60, RRSP $3,956.10) came from a **Maple Life group plan** the app doesn't track: categorize as an incoming "Investment transfer in" category, no pair. (The user confirmed the TFSA one; the RRSP one is assumed to be the same plan.) The export is cumulative, so re-dropping a newer one dedupes by (account, date, time, amount, description); there are no ids.
+- **Mirrored investment wallets** (RBC TFSA, RBC Direct Investing): no statements are read. A per-wallet rule (e.g. a description pattern on RBC chequing) matches transactions on tracked accounts and generates the counterpart (+500 in RBC TFSA for −500 from chequing), both tagged Transfer. Withdrawals mirror the other way. The user confirms each rule once. RBC TFSA was opened recently (a GIC, for a rebate), RBC Direct Investing has only two contributions (Jun 2024, $40 + $5), so both start at $0 and need no pre-backfill opening amount. If a contribution came from an untracked source, it goes in via manual entry.
+- A GIC that matures and pays out more than was contributed leaves the wallet negative by the interest. v1 does nothing special; the user adds a matching "Investment income" entry with the manual form if they want it at $0.
+- ESOP sale proceeds landed in Wise; they are ordinary Wise income, not mirrored.
+
+## Categorization
+
+Rules are applied first. Everything left lands in a review queue. The categorize screen is the layout the user approved (mockup "side panel, v2"):
+
+```
+Review queue (N left) │ Category: [Groceries      ]
+▶ LOBLAWS #0042 −84.12│ Similar:  [LOBLAWS] contains▾  ☐ only uncategorized
+  TAKEOUT CO   −27.40 │ 23 matches · 20 uncategorized · 3 categorized · ☑ all
+  TRANSIT PAY   −3.35 │ ┌ ☑ date │ account │ description │ amount │ current ┐
+  …                   │ │ … every match listed, scrollable, none hidden … │
+                      │ └ already-categorized rows dimmed + unticked     ┘
+                      │ ☑ Remember as rule for future imports
+                      │ [Apply "Groceries" to 16 selected]
+```
+
+- Picking a queue item fills "Similar" with its description; the user edits the search and the match mode (contains / exact).
+- **All** matches are listed, including already-categorized ones (dimmed, unticked, overridable). "Only uncategorized" hides them.
+- Select all / per-row checkboxes; the button shows the selected count.
+- "Remember as rule" saves the search as a rule for future imports.
+- Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in config.
+
+## Export (Spendee import format)
+
+Spendee's import template is four columns: `Category, Date, Amount, Note`. Wallet and currency are chosen in Spendee at upload, so the app writes **one CSV per wallet**, containing only transactions not yet exported. Amount: negative for money out, positive for money in (Spendee's own export shows expenses negative). Date `YYYY-MM-DD`. Note: the bank description, plus foreign-currency amount and rate when present. A wallet with a red (unaccepted) statement is not exported. After the user confirms the import, the batch is marked exported.
+
+Changing the category of an already-exported transaction: v1 warns that Spendee already has it and must be edited there.
+
+**Verify before the backfill** (Spendee's import rules are not documented, and this test has **not** been run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the sign decides expense vs income, (b) a single "Transfer" category accepts both directions, or else it must be two categories (e.g. "Transfer out" / "Transfer in"), (c) CSV is accepted, or else write `.xls`, (d) what happens to category names Spendee doesn't have, (e) a second import into the same wallet appends rather than replaces (monthly mode depends on it). *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.* Regardless of (d), the app checks every category against the config list before export and refuses unknown names.
+
+**Dates** (design call): Spendee gets the **transaction date** (what the user remembers), not the posted/effective date. Transfer pairing compares against both dates of a transaction, so a card payment posted days after the chequing debit still pairs.
+
+## Other screens
+
+- **Drop zone / files list**: drop files or pick them; shows each file's detected wallet, period, identification method, status (balanced / red / duplicate / needs info).
+- **Wallets overview**: per wallet, coverage, gaps, reconciliation state, unexported count, export button.
+- **Transfers to confirm**: ambiguous pairs.
+- **Manual transaction entry**: a small form to add a transaction no statement shows (safety valve). Design call: allowed **only in investment wallets**, since statement wallets are fully proven by their statements and a manual entry there could only break the match.
+
+## Left to the builder
+
+Config file format and location; data folder (follow vid-to-gif's `paths.go`); Amex xlsx reading (stdlib `archive/zip` + `encoding/xml` vs. a library); transfer pairing window; page layout beyond the categorize screen; visual style; packaging (`release.ps1` / MSI like vid-to-gif); test strategy, with synthetic or redacted fixtures only in the repo.
+
+**Real statements during development** (user approved): the builder may parse and test against the user's real statement files, kept **outside the repo** (design call: a folder named by an environment variable, e.g. `FINEX_PRIVATE_SAMPLES`; tests that need it skip when it's unset). Each parser is checked against the real files as it is written. Nothing from them is committed.
+
+## Known unknowns
+
+- RBC Visa Dec→Jan statement year handling (no sample).
+- Simplii statements spanning pages; Simplii Visa credits/refunds (no sample).
+- Spendee import behaviour listed under Export.
