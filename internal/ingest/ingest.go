@@ -157,8 +157,10 @@ func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (stri
 
 // Commit stores the whole previewed file, or nothing. It refuses a duplicate,
 // a file that couldn't be read, and any statement without an account, without
-// a period, or refused.
-func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, error) {
+// a period, or refused for the account chosen now. The registry gives the
+// parser's proof, so each statement's problems are found again rather than
+// taken from the Preview.
+func Commit(reg *statement.Registry, led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, error) {
 	switch {
 	case p.Duplicate != nil:
 		return ledger.IngestResult{}, fmt.Errorf("file %q is already ingested, as %q", p.Name, p.Duplicate.Name)
@@ -167,7 +169,7 @@ func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, 
 	case p.Err != "":
 		return ledger.IngestResult{}, fmt.Errorf("file %q: %s", p.Name, p.Err)
 	}
-	recs, err := records(led, p)
+	recs, err := records(reg, led, p)
 	if err != nil {
 		return ledger.IngestResult{}, fmt.Errorf("file %q: %w", p.Name, err)
 	}
@@ -175,9 +177,14 @@ func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, 
 }
 
 // records checks each planned statement and turns it into a ledger record.
-// The candidates and the refusal are worked out again from the ledger now,
-// since the Preview may have been edited or gone stale since Prepare.
-func records(led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
+// The candidates, the refusal and the problems are worked out again now,
+// since the Preview may have been edited or gone stale since Prepare. The
+// Preview's own Refused and Problems are ignored.
+func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
+	parser, ok := reg.ByID(p.ParserID)
+	if !ok {
+		return nil, fmt.Errorf("unknown parser %q", p.ParserID)
+	}
 	accounts, err := led.Accounts()
 	if err != nil {
 		return nil, err
@@ -192,8 +199,6 @@ func records(led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
 			return nil, fmt.Errorf("statement %d doesn't fit account %q", i+1, pl.AccountID)
 		case pl.St.From.IsZero() || pl.St.To.IsZero():
 			return nil, fmt.Errorf("statement %d has no period; set its dates", i+1)
-		case pl.Refused != "":
-			return nil, fmt.Errorf("statement %d: %s", i+1, pl.Refused)
 		}
 		refused, err := refusal(led, pl.AccountID, pl.St)
 		if err != nil {
@@ -206,7 +211,8 @@ func records(led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
 		if method == "" || pl.NeedsPeriod || pl.AccountID != auto {
 			method = "manual"
 		}
-		recs = append(recs, ledger.StatementRecord{AccountID: pl.AccountID, IDMethod: method, St: pl.St, Problems: pl.Problems})
+		recs = append(recs, ledger.StatementRecord{AccountID: pl.AccountID, IDMethod: method, St: pl.St,
+			Problems: reconcile.Check(pl.St, parser.Proof)})
 	}
 	return recs, nil
 }

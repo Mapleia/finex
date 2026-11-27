@@ -82,20 +82,22 @@ func TestPeriodlessStatementSurvivesRoundTrip(t *testing.T) {
 		t.Fatalf("preview = %+v, want wise-cad with NeedsPeriod", p)
 	}
 	p = roundTrip(t, p)
-	if _, err := Commit(led, p, now); err == nil {
+	if _, err := Commit(&reg, led, p, now); err == nil {
 		t.Fatal("Commit without a period succeeded after a round trip")
 	}
 	p.Statements[0].St.From = time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)
 	p.Statements[0].St.To = time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)
 	p = roundTrip(t, p)
-	recs, err := records(led, p)
+	recs, err := records(&reg, led, p)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if recs[0].IDMethod != "manual" {
 		t.Errorf("IDMethod = %q after a round trip, want manual", recs[0].IDMethod)
 	}
-	mustCommit(t, led, p)
+	if _, err := Commit(&reg, led, p, now); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestEmptyMatchIsNeverAutomatic(t *testing.T) {
@@ -116,7 +118,7 @@ func TestEmptyMatchIsNeverAutomatic(t *testing.T) {
 	if s.AccountID != "wise-cad" || !reflect.DeepEqual(s.Candidates, []string{"wise-any", "wise-cad"}) {
 		t.Fatalf("AccountID %q, Candidates %v; want wise-cad matched among both", s.AccountID, s.Candidates)
 	}
-	recs, err := records(led, p)
+	recs, err := records(parsers.Registry(), led, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,7 +139,7 @@ func cadFixture(t *testing.T, name string) statement.File {
 
 func mustCommit(t *testing.T, led *ledger.Ledger, p Preview) ledger.IngestResult {
 	t.Helper()
-	res, err := Commit(led, p, now)
+	res, err := Commit(parsers.Registry(), led, p, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -154,7 +156,7 @@ func TestPrepareMatchesAccount(t *testing.T) {
 	if s.AccountID != "wise-cad" || s.Problems != nil || s.Refused != "" {
 		t.Errorf("AccountID %q, Problems %v, Refused %q", s.AccountID, s.Problems, s.Refused)
 	}
-	recs, err := records(led, p)
+	recs, err := records(parsers.Registry(), led, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +174,7 @@ func TestPrepareDuplicateBySHA(t *testing.T) {
 	if p.Duplicate == nil || p.Duplicate.Name != cadName {
 		t.Fatalf("Duplicate = %+v, want the first name %q", p.Duplicate, cadName)
 	}
-	if _, err := Commit(led, p, now); err == nil {
+	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Error("Commit of a duplicate succeeded")
 	}
 }
@@ -187,17 +189,17 @@ func TestPrepareAmbiguousAccount(t *testing.T) {
 	if s.AccountID != "" || !reflect.DeepEqual(s.Candidates, []string{"wise-cad"}) {
 		t.Fatalf("AccountID %q, Candidates %v", s.AccountID, s.Candidates)
 	}
-	if _, err := Commit(led, p, now); err == nil {
+	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Fatal("Commit without an account succeeded")
 	}
 	s.AccountID = "wise-cad"
 	s.St.From, s.St.To = time.Time{}, time.Time{}
-	if _, err := Commit(led, p, now); err == nil {
+	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Fatal("Commit without a period succeeded")
 	}
 	s.St.From = time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)
 	s.St.To = time.Date(2024, 1, 31, 0, 0, 0, 0, time.UTC)
-	recs, err := records(led, p)
+	recs, err := records(parsers.Registry(), led, p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -253,7 +255,7 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 	if !strings.Contains(refused, "2 new rows") || !strings.Contains(refused, "2024-01-01") {
 		t.Errorf("Refused = %q, want the count 2 and the date 2024-01-01", refused)
 	}
-	if _, err := Commit(led, p, now); err == nil {
+	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Error("Commit of a refused statement succeeded")
 	}
 
@@ -297,5 +299,52 @@ func TestCommitEmptyFileRecordsFileOnly(t *testing.T) {
 	mustCommit(t, led, p)
 	if p := Prepare(reg, led, empty); p.Duplicate == nil {
 		t.Error("re-dropped empty file is not a duplicate")
+	}
+}
+
+func TestCommitRechecksProblems(t *testing.T) {
+	led := testLedger(t)
+	// The second row's balance should be 90.00.
+	broken := statement.NewFile("statement_11111111_CAD_2024-03-01_2024-03-31.csv", []byte(wiseHeader+
+		"CARD-3,05-03-2024,-10.00,CAD,Card transaction of 10.00 CAD issued by Sample Cafe,95.00\n"+
+		"TRANSFER-2,01-03-2024,100.00,CAD,Received money from Sample Payer,100.00\n"), nil)
+	p := Prepare(parsers.Registry(), led, broken)
+	if len(p.Statements) != 1 || p.Statements[0].Problems == nil {
+		t.Fatalf("want one statement with problems, preview = %+v", p)
+	}
+	// The page dropped the problems on the way back.
+	p.Statements[0].Problems = nil
+	mustCommit(t, led, p)
+	sts, err := led.Statements("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sts) != 1 || sts[0].Problems == nil {
+		t.Errorf("stored statements = %+v, want the problems found again", sts)
+	}
+}
+
+func TestCommitIgnoresStaleRefusal(t *testing.T) {
+	// wise-any fits every CAD statement and has never been exported.
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-any", "CAD", ""))
+	reg := parsers.Registry()
+	mustCommit(t, led, Prepare(reg, led, cadFixture(t, cadName)))
+	txns, err := led.Txns("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+
+	older := statement.NewFile("statement_11111111_CAD_2023-12-01_2023-12-31.csv", []byte(wiseHeader+
+		"TRANSFER-0,15-12-2023,5.00,CAD,Received money from Sample Payer,5.00\n"), nil)
+	p := Prepare(reg, led, older)
+	if len(p.Statements) != 1 || p.Statements[0].Refused == "" {
+		t.Fatalf("want wise-cad to refuse the older rows, preview = %+v", p)
+	}
+	p.Statements[0].AccountID = "wise-any"
+	if _, err := Commit(parsers.Registry(), led, p, now); err != nil {
+		t.Errorf("Commit to an unexported account: %v", err)
 	}
 }
