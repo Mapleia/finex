@@ -14,7 +14,7 @@ Every amount in finex is a `money.Minor`, an `int64` count of the currency's sma
 
 *Where:* `internal/money` · *Updated:* 2026-11-26
 
-`Parse` ignores spaces, `$` and `,`, accepts one leading `-`, and requires digits with at most one `.`. So `$1,234.56`, `-$41.27` and `- $5.00` are all valid. Fewer decimals than the currency has are padded (`1.5` is 150 for two decimals). More decimals are accepted only when every extra digit is a zero, so `1000.00` parses as 1000 yen but `12.345` is rejected for a two-decimal currency. The value is built digit by digit in `int64`, and an amount too large for `int64` is an error.
+`Parse` ignores spaces, `$` and `,`, accepts one leading `-`, and requires digits with at most one `.`. So `$1,234.56`, `-$27.94` and `- $5.00` are all valid. Fewer decimals than the currency has are padded (`1.5` is 150 for two decimals). More decimals are accepted only when every extra digit is a zero, so `1000.00` parses as 1000 yen but `12.345` is rejected for a two-decimal currency. The value is built digit by digit in `int64`, and an amount too large for `int64` is an error.
 
 **Why:** Statements print amounts in several styles, and some print yen with `.00`. Rounding `12.345` would silently change an amount, so non-zero extra digits are an error and the statement parser has to decide what that means. Building the value from digits keeps floats off the money path entirely.
 
@@ -22,9 +22,9 @@ Every amount in finex is a `money.Minor`, an `int64` count of the currency's sma
 
 *Where:* `internal/money` · *Updated:* 2026-11-26
 
-`money.Decimals` is a fixed table: `CAD`, `USD`, `MYR` and `IDR` have 2 decimals, `JPY` has 0. Any other code returns `ok=false`.
+`money.Decimals` is a fixed table: `CAD`, `USD`, `MYR`, `SGD`, `EUR`, `GBP`, `AUD`, `NZD`, `HKD`, `CHF`, `CNY`, `THB`, `IDR` and `PHP` have 2 decimals; `JPY`, `KRW` and `VND` have 0. Any other code returns `ok=false`.
 
-**Why:** These are the currencies of the wallets finex handles. An unknown currency is refused instead of defaulting to 2 decimals, because a wrong guess would put every amount off by a factor of 100.
+**Why:** These are the currencies of the wallets finex handles plus the ones card statements show as foreign amounts. An unknown currency is refused instead of defaulting to 2 decimals, because a wrong guess would put every amount off by a factor of 100.
 
 ## pdftotext is located in a fixed order and run with fixed arguments
 
