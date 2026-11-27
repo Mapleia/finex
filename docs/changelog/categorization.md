@@ -20,7 +20,7 @@ A search or rule compares its text with a transaction's description, ignoring ca
 
 *Where:* `internal/categorize/categorize.go` · *Updated:* 2026-11-27
 
-`Apply` and the rules add labels to a row's existing labels, keeping the existing ones and their order. Added labels are trimmed, blanks are dropped, each appears once, and a label containing `,` is refused (the ledger stores labels as a list and Spendee's CSV separates them with commas). Nothing replaces or removes a label, and v1 has no way to.
+`Apply` and the rules add labels to a row's existing labels, keeping the existing ones and their order. Added labels are trimmed, blanks are dropped, each appears once, and a label containing `,` is refused (the same rule as `ledger.AddRule`). Nothing replaces or removes a label, and v1 has no way to.
 
 `ledger.SetCategoryEach` writes category and labels exactly as given. `Apply` and `ApplyRules` therefore pass each row's current category when the change or rule sets none, so a labels-only change never blanks a category.
 

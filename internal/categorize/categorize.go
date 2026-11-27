@@ -1,8 +1,5 @@
-// Package categorize finds transactions by description and applies categories
-// and labels to them, one-off or through saved rules.
-//
-// Labels are only ever added, never replaced or removed. Every row is listed
-// whatever its date: an account's Start is a backfill hint, not a cutoff.
+// Package categorize searches transactions by description and applies
+// categories and labels, directly or through saved rules. Labels are only added.
 package categorize
 
 import (
@@ -139,9 +136,8 @@ func (c Change) clean(categories []string) (Change, error) {
 	return c, nil
 }
 
-// Apply adds c to the rows ids, which must all be in Search(led, q) now and
-// listed once; one stale id refuses the whole call and writes nothing. With
-// remember it also saves q and c as a rule, after the rows are written.
+// Apply adds c to the rows ids. Each id must be in Search(led, q) now and
+// listed once, or nothing is written. With remember it then saves q and c as a rule.
 func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (Result, error) {
 	var res Result
 	if err := q.check(); err != nil {
