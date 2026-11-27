@@ -21,13 +21,14 @@ Two modes of use:
 - Never export a transaction twice; never silently drop or merge one.
 - Pair transfers between the user's own wallets so both sides carry the Transfer category and balances still match.
 - Fast bulk categorization (see the categorize screen below).
-- Produce per-wallet CSVs in Spendee's import format.
+- Produce per-wallet import CSVs for an online budgeting app. Spendee is the v1 target; the export side is a registered target like the parsers, so other apps (with their own CSV layouts) can be added the same way.
 - A setup screen: any user can add their accounts from the supported banks and formats, with no hand-editing.
 - Adding a bank or format = writing one parser and registering it; nothing else in the app names a bank.
 
 ## Non-goals (v1)
 
-- Importing from unsupported banks. No generic "map your CSV columns" importer: a user whose bank isn't supported waits until a parser is added.
+- Importing from unsupported banks. No generic "map your CSV columns" importer: a user whose bank isn't supported waits until a parser is added. (Rationale, from the user: someone whose bank already gives them a usable CSV can edit that file into the budgeting app's format themselves; the app's value is in the banks that don't, like PDF-only cards, and in reconciliation across many accounts.)
+- Export targets other than Spendee in v1 (the structure allows them; none are built).
 - Multiple people in one install. One install serves one person.
 - Spendee labels. The user uses labels for merchants in Spendee, but the import template has no labels column.
 - Using the banks' own categories (Simplii, Amex, Wise supply some) as suggestions.
@@ -178,7 +179,9 @@ Review queue (N left) │ Category: [Groceries      ]
 - "Remember as rule" saves the search as a rule for future imports.
 - Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in config.
 
-## Export (Spendee import format)
+## Export (v1 target: Spendee import format)
+
+The exporter is chosen per install (v1: Spendee only). Everything before export (ledger, reconciliation, transfers, categories) is app-neutral; a target declares its file layout, sign convention, date format and whether it wants one file per wallet.
 
 Spendee's import template is four columns: `Category, Date, Amount, Note`. Wallet and currency are chosen in Spendee at upload, so the app writes **one CSV per wallet**, containing only transactions not yet exported. Amount: negative for money out, positive for money in (Spendee's own export shows expenses negative). Date `YYYY-MM-DD`. Note: the bank description, plus foreign-currency amount and rate when present. A wallet with a red (unaccepted) statement is not exported. After the user confirms the import, the batch is marked exported.
 
