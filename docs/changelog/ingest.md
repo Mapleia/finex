@@ -14,11 +14,11 @@
 
 *Where:* `internal/ingest` · *Updated:* 2026-11-27
 
-An account fits a statement when its `Formats` include the parser, its `Currency` equals the statement's, and the identifier read from the file (card last four, Wise balance id) ends with the account's `Match`. A statement with no identifier, such as a Wise export renamed to `export.csv`, fits every account with that format and currency. `AccountID` is filled in only when the statement has an identifier and exactly one account fits; otherwise the user picks from `Candidates`.
+An account fits a statement when its `Formats` include the parser, its `Currency` equals the statement's, and the identifier read from the file (card last four, Wise balance id) ends with the account's `Match`. A statement with no identifier, such as a Wise export renamed to `export.csv`, fits every account with that format and currency, and so does an account whose `Match` is empty. `AccountID` is filled in only when the statement has an identifier and exactly one account's non-empty `Match` is a suffix of it. Otherwise the user picks from `Candidates`. `Commit` works the candidates out again from the ledger and refuses an account outside them.
 
-The stored `IDMethod` is the parser's (`content` or `filename`) when the account was that single automatic match and the parser gave the period. Anything the user supplied, the account or the period, makes it `manual`.
+The stored `IDMethod` is the parser's (`content` or `filename`) when the account is that automatic match and the parser gave the period. A user-picked account, or a period the parser left empty (`NeedsPeriod`), makes it `manual`. `NeedsPeriod` is an exported field so a Preview keeps it through a JSON round trip to the page.
 
-**Why:** a renamed file or two accounts with the same suffix must never be guessed into the wrong wallet. Restricting the pick to candidates stops a CAD statement landing in a USD account. `manual` records that a person, not the file, made the link.
+**Why:** a renamed file, two accounts with the same suffix, or an account set up with no `Match` must never be guessed into the wrong wallet. A second card's statement would otherwise slip into the one card account that has no `Match`. Restricting the pick to candidates stops a CAD statement landing in a USD account. `manual` records that a person, not the file, made the link.
 
 ## Rows older than the first export are refused
 

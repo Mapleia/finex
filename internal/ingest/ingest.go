@@ -25,8 +25,9 @@ type Planned struct {
 	Candidates []string // account IDs that fit; the user picks when len != 1
 	Problems   []string // from reconcile.Check
 	Refused    string   // non-empty: this statement can't be committed
-
-	periodMissing bool // the parser gave no period, so the user supplied it
+	// NeedsPeriod means the parser gave no period, so the user must set
+	// St.From and St.To, and the stored IDMethod is "manual".
+	NeedsPeriod bool `json:"needsPeriod"`
 }
 
 // Preview is what Prepare found in one file.
@@ -75,15 +76,16 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 		return p
 	}
 	for _, st := range sts {
+		cands, auto := match(accounts, parser.ID, st)
 		pl := Planned{
-			St:            st,
-			Candidates:    candidates(accounts, parser.ID, st),
-			Problems:      reconcile.Check(st, parser.Proof),
-			periodMissing: st.From.IsZero() || st.To.IsZero(),
+			St:          st,
+			AccountID:   auto,
+			Candidates:  cands,
+			Problems:    reconcile.Check(st, parser.Proof),
+			NeedsPeriod: st.From.IsZero() || st.To.IsZero(),
 		}
-		if st.Account != "" && len(pl.Candidates) == 1 {
-			pl.AccountID = pl.Candidates[0]
-			if pl.Refused, err = refusal(led, pl.AccountID, st); err != nil {
+		if auto != "" {
+			if pl.Refused, err = refusal(led, auto, st); err != nil {
 				p.Err = err.Error()
 				return p
 			}
@@ -93,24 +95,31 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 	return p
 }
 
-// candidates returns the IDs of the accounts st fits: the account takes the
-// parser's format and st's currency, and st's account identifier ends with
-// the account's Match. An empty identifier fits every such account.
-func candidates(accounts []ledger.Account, parserID string, st statement.Statement) []string {
-	var ids []string
+// match returns the IDs of the accounts st fits, and the one it identifies by
+// itself ("" when the user must pick). An account fits when it takes the
+// parser's format and st's currency, and st's identifier ends with the
+// account's Match; an empty identifier or an empty Match fits every such
+// account. The automatic match is the single account whose non-empty Match
+// the identifier ends with, so an account with no Match is never guessed.
+func match(accounts []ledger.Account, parserID string, st statement.Statement) (ids []string, auto string) {
+	matched := 0
 	for _, a := range accounts {
-		if slices.Contains(a.Formats, parserID) && a.Currency == st.Currency &&
-			(st.Account == "" || strings.HasSuffix(st.Account, a.Match)) {
+		if !slices.Contains(a.Formats, parserID) || a.Currency != st.Currency {
+			continue
+		}
+		suffix := st.Account != "" && a.Match != "" && strings.HasSuffix(st.Account, a.Match)
+		if st.Account == "" || a.Match == "" || suffix {
 			ids = append(ids, a.ID)
 		}
+		if suffix {
+			matched++
+			auto = a.ID
+		}
 	}
-	return ids
-}
-
-// autoMatched reports whether the statement identifies its account by itself:
-// it names an identifier, exactly one account fits, and that account is id.
-func autoMatched(pl Planned, id string) bool {
-	return pl.St.Account != "" && len(pl.Candidates) == 1 && pl.Candidates[0] == id
+	if matched != 1 {
+		auto = ""
+	}
+	return ids, auto
 }
 
 // refusal says why st can't go into the account: once the account has been
@@ -166,15 +175,20 @@ func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, 
 }
 
 // records checks each planned statement and turns it into a ledger record.
-// The refusal is worked out again for the account chosen now, since the user
-// may have picked it after Prepare.
+// The candidates and the refusal are worked out again from the ledger now,
+// since the Preview may have been edited or gone stale since Prepare.
 func records(led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
+	accounts, err := led.Accounts()
+	if err != nil {
+		return nil, err
+	}
 	var recs []ledger.StatementRecord
 	for i, pl := range p.Statements {
+		cands, auto := match(accounts, p.ParserID, pl.St)
 		switch {
 		case pl.AccountID == "":
 			return nil, fmt.Errorf("statement %d has no account; pick one", i+1)
-		case !slices.Contains(pl.Candidates, pl.AccountID):
+		case !slices.Contains(cands, pl.AccountID):
 			return nil, fmt.Errorf("statement %d doesn't fit account %q", i+1, pl.AccountID)
 		case pl.St.From.IsZero() || pl.St.To.IsZero():
 			return nil, fmt.Errorf("statement %d has no period; set its dates", i+1)
@@ -189,7 +203,7 @@ func records(led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
 			return nil, fmt.Errorf("statement %d: %s", i+1, refused)
 		}
 		method := pl.St.IDMethod
-		if method == "" || pl.periodMissing || !autoMatched(pl, pl.AccountID) {
+		if method == "" || pl.NeedsPeriod || pl.AccountID != auto {
 			method = "manual"
 		}
 		recs = append(recs, ledger.StatementRecord{AccountID: pl.AccountID, IDMethod: method, St: pl.St, Problems: pl.Problems})

@@ -1,6 +1,7 @@
 package ingest
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,17 @@ const wiseHeader = `"TransferWise ID",Date,Amount,Currency,Description,"Running 
 // testLedger opens a temp ledger with a Wise CAD account (Match "11111111")
 // and a Wise USD account.
 func testLedger(t *testing.T) *ledger.Ledger {
+	return openLedger(t, wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-usd", "USD", "44444444"))
+}
+
+// wiseAccount is a Wise balance account set up with the given Match.
+func wiseAccount(id, currency, match string) ledger.Account {
+	return ledger.Account{ID: id, Institution: "Wise", Kind: statement.Multicurrency, Formats: []string{"wise-balance-csv"},
+		Currency: currency, Wallet: id, Match: match}
+}
+
+// openLedger opens a temp ledger holding the given accounts.
+func openLedger(t *testing.T, accounts ...ledger.Account) *ledger.Ledger {
 	t.Helper()
 	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
 	if err != nil {
@@ -30,17 +42,87 @@ func testLedger(t *testing.T) *ledger.Ledger {
 	}
 	t.Cleanup(func() { led.Close() })
 	reg := parsers.Registry()
-	for _, a := range []ledger.Account{
-		{ID: "wise-cad", Institution: "Wise", Kind: statement.Multicurrency, Formats: []string{"wise-balance-csv"},
-			Currency: "CAD", Wallet: "Wise CAD", Match: "11111111"},
-		{ID: "wise-usd", Institution: "Wise", Kind: statement.Multicurrency, Formats: []string{"wise-balance-csv"},
-			Currency: "USD", Wallet: "Wise USD", Match: "44444444"},
-	} {
+	for _, a := range accounts {
 		if err := led.AddAccount(reg, a); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return led
+}
+
+// roundTrip sends p through encoding/json, as the page does.
+func roundTrip(t *testing.T, p Preview) Preview {
+	t.Helper()
+	b, err := json.Marshal(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out Preview
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+func TestPeriodlessStatementSurvivesRoundTrip(t *testing.T) {
+	led := testLedger(t)
+	// A parser that names the account but prints no period.
+	var reg statement.Registry
+	reg.Add(statement.Parser{
+		ID:     "wise-balance-csv",
+		Proof:  statement.ProofNone,
+		Detect: func(statement.File) statement.Confidence { return statement.Content },
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency, IDMethod: "content",
+				Txns: []statement.Txn{{Date: time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC), Amount: 100, Description: "Sample", SourceID: "X-1/in"}}}}, nil
+		},
+	})
+	p := Prepare(&reg, led, statement.NewFile("periodless.csv", []byte("x"), nil))
+	if len(p.Statements) != 1 || !p.Statements[0].NeedsPeriod || p.Statements[0].AccountID != "wise-cad" {
+		t.Fatalf("preview = %+v, want wise-cad with NeedsPeriod", p)
+	}
+	p = roundTrip(t, p)
+	if _, err := Commit(led, p, now); err == nil {
+		t.Fatal("Commit without a period succeeded after a round trip")
+	}
+	p.Statements[0].St.From = time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC)
+	p.Statements[0].St.To = time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)
+	p = roundTrip(t, p)
+	recs, err := records(led, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recs[0].IDMethod != "manual" {
+		t.Errorf("IDMethod = %q after a round trip, want manual", recs[0].IDMethod)
+	}
+	mustCommit(t, led, p)
+}
+
+func TestEmptyMatchIsNeverAutomatic(t *testing.T) {
+	// Only an account with an empty Match fits: the user must pick it.
+	led := openLedger(t, wiseAccount("wise-any", "CAD", ""))
+	p := Prepare(parsers.Registry(), led, cadFixture(t, cadName))
+	if len(p.Statements) != 1 {
+		t.Fatalf("preview = %+v", p)
+	}
+	if s := p.Statements[0]; s.AccountID != "" || !reflect.DeepEqual(s.Candidates, []string{"wise-any"}) {
+		t.Errorf("AccountID %q, Candidates %v; want no auto-match and wise-any as a candidate", s.AccountID, s.Candidates)
+	}
+
+	// Beside an account whose Match fits, that account is the automatic match.
+	led = openLedger(t, wiseAccount("wise-any", "CAD", ""), wiseAccount("wise-cad", "CAD", "11111111"))
+	p = Prepare(parsers.Registry(), led, cadFixture(t, cadName))
+	s := p.Statements[0]
+	if s.AccountID != "wise-cad" || !reflect.DeepEqual(s.Candidates, []string{"wise-any", "wise-cad"}) {
+		t.Fatalf("AccountID %q, Candidates %v; want wise-cad matched among both", s.AccountID, s.Candidates)
+	}
+	recs, err := records(led, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if recs[0].IDMethod != "content" {
+		t.Errorf("IDMethod = %q, want the parser's content", recs[0].IDMethod)
+	}
 }
 
 // cadFixture returns the synthetic Wise CAD statement under the given name.
