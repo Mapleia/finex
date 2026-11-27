@@ -1,5 +1,5 @@
-// Package debuglog is the opt-in diagnostic log: one file per app run, with
-// amounts, quoted text and other statement data redacted before it is written.
+// Package debuglog is the opt-in diagnostic log: one file per app run. Only
+// values the program marks Safe are written; everything else is masked.
 package debuglog
 
 import (
@@ -7,7 +7,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"sync"
 	"time"
@@ -84,9 +83,18 @@ func (l *Log) Dir() string {
 	return l.dir
 }
 
-// Printf writes one timestamped line. The format string is kept as written.
-// int and bool arguments pass through; all others are redacted, so use %s
-// for them. A write failure drops the line.
+// safe is a value wrapped by Safe.
+type safe struct{ v any }
+
+// Safe marks program-chosen text or a number (a step name, parser ID, index
+// or count) as fit for the log. Never wrap statement data, file names or
+// wallet names.
+func Safe(v any) any { return safe{v} }
+
+// Printf writes one timestamped line. The format string must be a program
+// constant and is kept as written. A Safe argument is written as is, an error
+// (Safe or not) as its Go type only, and anything else as "…". A write failure
+// drops the line.
 func (l *Log) Printf(format string, args ...any) {
 	if l == nil {
 		return
@@ -96,16 +104,17 @@ func (l *Log) Printf(format string, args ...any) {
 	if !l.enabled {
 		return
 	}
-	safe := make([]any, len(args))
+	out := make([]any, len(args))
 	for i, a := range args {
-		switch a.(type) {
-		case int, bool:
-			safe[i] = a
-		default:
-			safe[i] = Redact(fmt.Sprint(a))
+		out[i] = "…"
+		if s, ok := a.(safe); ok {
+			out[i], a = s.v, s.v
+		}
+		if _, ok := a.(error); ok {
+			out[i] = fmt.Sprintf("%T", a)
 		}
 	}
-	l.logger.Info(fmt.Sprintf(format, safe...))
+	l.logger.Info(fmt.Sprintf(format, out...))
 }
 
 // prune keeps the newest keepOld log files. Names embed the timestamp, so
@@ -117,21 +126,4 @@ func prune(dir string) {
 		os.Remove(files[0])
 		files = files[1:]
 	}
-}
-
-// redactRe matches a quoted segment, an ISO date (kept) or a number.
-var redactRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|\d{4}-\d{2}-\d{2}|[-−$]*\d+(?:[.,]\d+)*`)
-
-// Redact replaces every double-quoted segment with "…" and every number
-// with #. ISO dates stay readable; punctuation after a number is kept.
-func Redact(s string) string {
-	return redactRe.ReplaceAllStringFunc(s, func(m string) string {
-		switch {
-		case m[0] == '"':
-			return `"…"`
-		case len(m) == 10 && m[4] == '-' && m[7] == '-':
-			return m
-		}
-		return "#"
-	})
 }

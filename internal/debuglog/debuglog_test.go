@@ -8,34 +8,17 @@ import (
 	"testing"
 )
 
-func TestRedact(t *testing.T) {
-	tests := []struct{ in, want string }{
-		{"opening 47.30 + rows 45.28 = 92.58, statement says 92.58", "opening # + rows # = #, statement says #"},
-		{`On 2021-04-12, "SHOP 0042": the balance after this row should be 12.00`, `On 2021-04-12, "…": the balance after this row should be #`},
-		{`file "Visa Statement-4321 2021-05-06.pdf": statement 2 has no account`, `file "…": statement # has no account`},
-		{`id "TRANSFER-123" is stored as -1.00 on 2024-01-02`, `id "…" is stored as # on 2024-01-02`},
-		{"card …0001", "card …#"},
-		{`quote "a \"b\" 9.99" then 5`, `quote "…" then #`},
-	}
-	for _, tt := range tests {
-		if got := Redact(tt.in); got != tt.want {
-			t.Errorf("Redact(%q) = %q; want %q", tt.in, got, tt.want)
-		}
-	}
-}
-
-func TestPrintfKeepsIntsRedactsRest(t *testing.T) {
+// TestPrintfAllowList: only Safe values are logged as written; an error,
+// even a Safe one, is logged as its type.
+func TestPrintfAllowList(t *testing.T) {
 	dir := t.TempDir()
 	l := New(dir, true)
-	l.Printf("commit %s: %d new, step %s", errors.New(`file "x.pdf" -5.00`), 3, "parse")
+	err := errors.New(`file "x.pdf" -5.00`)
+	l.Printf("commit %v: %d new, step %s, raw %d, wrapped %v", err, Safe(3), Safe("parse"), 7, Safe(err))
 	_, got, _ := strings.Cut(readLogs(t, dir), "msg=") // skip the timestamp
-	for _, bad := range []string{"x.pdf", "5.00"} {
-		if strings.Contains(got, bad) {
-			t.Errorf("log leaks %q: %s", bad, got)
-		}
-	}
-	if !strings.Contains(got, "3 new") {
-		t.Errorf("log lost the count: %s", got)
+	want := `"commit *errors.errorString: 3 new, step parse, raw %!d(string=…), wrapped *errors.errorString"`
+	if strings.TrimSpace(got) != want {
+		t.Errorf("got  %s\nwant %s", got, want)
 	}
 }
 
@@ -92,4 +75,24 @@ func readLogs(t *testing.T, dir string) string {
 		sb.Write(b)
 	}
 	return sb.String()
+}
+
+// TestPrintfMasksProbes: a path in an error, a bare description and a long
+// digit run never reach the log.
+func TestPrintfMasksProbes(t *testing.T) {
+	dir := t.TempDir()
+	l := New(dir, true)
+	_, pathErr := os.ReadFile(`C:\Users\someone\Downloads\Sample Bank 2021-05-06.pdf`)
+	l.Printf("read: %v", pathErr)
+	l.Printf("row: %s", "SAMPLE CAFE TORONTO")
+	l.Printf("account: %s", "1234-56-78901")
+	got := readLogs(t, dir)
+	for _, bad := range []string{"someone", "Sample Bank", "2021-05-06", "SAMPLE CAFE", "1234", "78901"} {
+		if strings.Contains(got, bad) {
+			t.Errorf("log leaks %q:\n%s", bad, got)
+		}
+	}
+	if !strings.Contains(got, "read: *fs.PathError") {
+		t.Errorf("error type not logged:\n%s", got)
+	}
 }
