@@ -127,6 +127,7 @@ func TestParseErrors(t *testing.T) {
 		"no closing":       head + "PREVIOUS ACCOUNT BALANCE $0.00\n",
 		"row with no end":  head + bal + "APR 03 APR 06 SOME BOOKSTORE\n55134220034000000000001\n",
 		"bad month":        head + bal + "FOO 03 APR 06 SOME BOOKSTORE\n$1.00\n",
+		"row inside a row": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nAPR 04 APR 06 OTHER SHOP\n$1.00\n",
 		"unknown currency": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nForeign Currency-XYZ 1.00 Exchange rate-1.000000\n$1.00\n",
 	} {
 		if _, err := Parser().Parse(textFile("x.pdf", text)); err == nil {

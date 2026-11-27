@@ -120,6 +120,9 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 			continue
 		}
 		switch {
+		case rowRe.MatchString(line):
+			// Two rows would merge into one, which reconcile could only flag.
+			return nil, fmt.Errorf("rbcvisa: row %q starts before row %q has an amount", line, cur.Description)
 		case refRe.MatchString(line):
 			cur.SourceID = line
 		case fxRe.MatchString(line):
