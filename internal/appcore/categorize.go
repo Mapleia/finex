@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -16,6 +17,9 @@ type MatchView struct {
 	Date, Wallet, Description, Amount, Category string
 	Labels                                      []string
 	Exported                                    bool // already in a Spendee export
+	// Before, Hit and After split Description around the part a search
+	// matched (Before+Hit+After == Description). Only Search sets them. Display only.
+	Before, Hit, After string
 }
 
 // ApplyRequest is what the page sends: the search it ran, the rows ticked
@@ -43,14 +47,15 @@ type RuleView struct {
 }
 
 // views converts rows for the page (never nil) and logs a failure under step.
-func (c *Core) views(step string, ms []categorize.Match) ([]MatchView, error) {
+// With q it also sets each row's matched span.
+func (c *Core) views(step string, ms []categorize.Match, q *categorize.Query) ([]MatchView, error) {
 	out := make([]MatchView, 0, len(ms))
 	for _, m := range ms {
 		amount, err := amountText(m.Txn.Amount, m.Currency)
 		if err != nil {
 			return nil, c.fail(step, err)
 		}
-		out = append(out, MatchView{
+		v := MatchView{
 			ID:          m.Txn.ID,
 			Date:        m.Txn.Date.Format("2006-01-02"),
 			Wallet:      m.Wallet,
@@ -59,7 +64,11 @@ func (c *Core) views(step string, ms []categorize.Match) ([]MatchView, error) {
 			Category:    m.Txn.Category,
 			Labels:      append([]string{}, m.Txn.Labels...),
 			Exported:    m.Txn.BatchID != 0,
-		})
+		}
+		if q != nil {
+			v.Before, v.Hit, v.After, _ = categorize.Span(q.Mode, q.Text, m.Txn.Description)
+		}
+		out = append(out, v)
 	}
 	return out, nil
 }
@@ -75,7 +84,7 @@ func (c *Core) Queue() ([]MatchView, error) {
 	if err != nil {
 		return nil, c.fail("queue", err)
 	}
-	return c.views("queue", ms)
+	return c.views("queue", ms, nil)
 }
 
 // Search lists every row whose description matches text, newest first,
@@ -86,11 +95,12 @@ func (c *Core) Search(text, mode string) ([]MatchView, error) {
 	if err := c.ready(); err != nil {
 		return nil, err
 	}
-	ms, err := categorize.Search(c.led, categorize.Query{Text: text, Mode: ledger.MatchMode(mode)})
+	q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+	ms, err := categorize.Search(c.led, q)
 	if err != nil {
 		return nil, c.fail("search", err)
 	}
-	return c.views("search", ms)
+	return c.views("search", ms, &q)
 }
 
 // Apply adds the category and labels to the ticked rows. A category must
@@ -168,4 +178,32 @@ func (c *Core) AddCategory(name string) error {
 		return c.fail("add category", err)
 	}
 	return nil
+}
+
+// Labels lists every label used on a transaction or a rule, sorted ignoring
+// case. Spellings that differ only in case count as one: the most used
+// spelling is kept, and on a tie the one that sorts first.
+func (c *Core) Labels() ([]string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return nil, err
+	}
+	uses, err := c.led.Labels()
+	if err != nil {
+		return nil, c.fail("labels", err)
+	}
+	best := map[string]string{} // lower-case name -> kept spelling
+	for name, n := range uses {
+		k := strings.ToLower(name)
+		if cur, ok := best[k]; !ok || n > uses[cur] || (n == uses[cur] && name < cur) {
+			best[k] = name
+		}
+	}
+	out := make([]string, 0, len(best))
+	for _, name := range best {
+		out = append(out, name)
+	}
+	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
+	return out, nil
 }

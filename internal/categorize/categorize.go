@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"finex/internal/ledger"
 )
@@ -229,4 +231,40 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 		return 0, err
 	}
 	return len(changes), nil
+}
+
+// Span splits description around the part that matches pattern under mode,
+// by the same rules as matches, so before+hit+after == description. hit
+// keeps the description's own case. ok is false where matches is false.
+func Span(mode ledger.MatchMode, pattern, description string) (before, hit, after string, ok bool) {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	if pattern == "" || (mode != ledger.Contains && mode != ledger.Exact) {
+		return "", "", "", false
+	}
+	trimmed := strings.TrimSpace(description)
+	lead := len(description) - len(strings.TrimLeftFunc(description, unicode.IsSpace))
+	// Lower the text rune by rune, as strings.ToLower does, noting for each
+	// lowered byte the original rune it came from.
+	var lower strings.Builder
+	var from, to []int // original start and end offsets in trimmed, per lowered byte
+	for i, r := range trimmed {
+		n := lower.Len()
+		lower.WriteRune(unicode.ToLower(r))
+		_, size := utf8.DecodeRuneInString(trimmed[i:])
+		end := i + size
+		for ; n < lower.Len(); n++ {
+			from, to = append(from, i), append(to, end)
+		}
+	}
+	text := lower.String()
+	start := 0
+	if mode == ledger.Exact {
+		if text != pattern {
+			return "", "", "", false
+		}
+	} else if start = strings.Index(text, pattern); start < 0 {
+		return "", "", "", false
+	}
+	h0, h1 := from[start], to[start+len(pattern)-1]
+	return description[:lead+h0], description[lead+h0 : lead+h1], description[lead+h1:], true
 }
