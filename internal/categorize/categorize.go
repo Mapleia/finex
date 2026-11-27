@@ -1,0 +1,236 @@
+// Package categorize finds transactions by description and applies categories
+// and labels to them, one-off or through saved rules.
+//
+// Labels are only ever added, never replaced or removed. Every row is listed
+// whatever its date: an account's Start is a backfill hint, not a cutoff.
+package categorize
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"finex/internal/ledger"
+)
+
+// Query is a description search. Blank Text matches nothing: it is an error.
+type Query struct {
+	Text string
+	Mode ledger.MatchMode
+}
+
+// Match is a stored transaction with its account's wallet and currency.
+type Match struct {
+	Txn              ledger.Txn
+	Wallet, Currency string
+}
+
+// check refuses a blank text or an unknown mode.
+func (q Query) check() error {
+	if strings.TrimSpace(q.Text) == "" {
+		return errors.New("search text is empty")
+	}
+	if q.Mode != ledger.Contains && q.Mode != ledger.Exact {
+		return fmt.Errorf("search mode %q is not supported", q.Mode)
+	}
+	return nil
+}
+
+// matches reports whether description fits pattern under mode, ignoring case
+// and surrounding spaces. A blank pattern or unknown mode matches nothing.
+func matches(mode ledger.MatchMode, pattern, description string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	description = strings.ToLower(strings.TrimSpace(description))
+	if pattern == "" {
+		return false
+	}
+	switch mode {
+	case ledger.Contains:
+		return strings.Contains(description, pattern)
+	case ledger.Exact:
+		return description == pattern
+	}
+	return false
+}
+
+// rows returns the transactions of every account that keep accepts, newest first.
+func rows(led *ledger.Ledger, keep func(ledger.Txn) bool) ([]Match, error) {
+	accounts, err := led.Accounts()
+	if err != nil {
+		return nil, err
+	}
+	var out []Match
+	for _, a := range accounts {
+		txns, err := led.Txns(a.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range txns {
+			if keep(x) {
+				out = append(out, Match{Txn: x, Wallet: a.Wallet, Currency: a.Currency})
+			}
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Match) int {
+		return cmp.Or(b.Txn.Date.Compare(a.Txn.Date), cmp.Compare(b.Txn.ID, a.Txn.ID))
+	})
+	return out, nil
+}
+
+// Search returns every transaction in every account that q matches, newest
+// first, categorized or not.
+func Search(led *ledger.Ledger, q Query) ([]Match, error) {
+	if err := q.check(); err != nil {
+		return nil, err
+	}
+	return rows(led, func(x ledger.Txn) bool { return matches(q.Mode, q.Text, x.Description) })
+}
+
+// Queue returns the transactions with no category and no export batch, newest first.
+func Queue(led *ledger.Ledger) ([]Match, error) {
+	return rows(led, func(x ledger.Txn) bool { return x.Category == "" && x.BatchID == 0 })
+}
+
+// Change is what Apply writes to each selected row.
+type Change struct {
+	Category string   // "" keeps each row's category; else must be in the category list
+	Labels   []string // added to each row's labels; trimmed, blanks dropped, each once; ',' is an error
+}
+
+// Result counts what Apply did.
+type Result struct {
+	Changed, Exported int   // Exported: changed rows that were already in Spendee
+	RuleID            int64 // 0 unless the rule was remembered
+}
+
+// addLabels returns have followed by the labels of add that it lacks.
+func addLabels(have, add []string) []string {
+	out := slices.Clone(have)
+	for _, l := range add {
+		if !slices.Contains(out, l) {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+// clean trims the category and labels of c and checks them against categories.
+func (c Change) clean(categories []string) (Change, error) {
+	c.Category = strings.TrimSpace(c.Category)
+	var labels []string
+	for _, l := range c.Labels {
+		l = strings.TrimSpace(l)
+		if strings.Contains(l, ",") {
+			return c, fmt.Errorf("label %q contains ','", l)
+		}
+		if l != "" {
+			labels = addLabels(labels, []string{l})
+		}
+	}
+	c.Labels = labels
+	if c.Category == "" && len(c.Labels) == 0 {
+		return c, errors.New("change sets no category and no labels")
+	}
+	if c.Category != "" && !slices.Contains(categories, c.Category) {
+		return c, fmt.Errorf("category %q is not in the category list", c.Category)
+	}
+	return c, nil
+}
+
+// Apply adds c to the rows ids, which must all be in Search(led, q) now and
+// listed once; one stale id refuses the whole call and writes nothing. With
+// remember it also saves q and c as a rule, after the rows are written.
+func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (Result, error) {
+	var res Result
+	if err := q.check(); err != nil {
+		return res, err
+	}
+	if len(ids) == 0 {
+		return res, errors.New("no rows selected")
+	}
+	categories, err := led.Categories()
+	if err != nil {
+		return res, err
+	}
+	if c, err = c.clean(categories); err != nil {
+		return res, err
+	}
+	found, err := Search(led, q)
+	if err != nil {
+		return res, err
+	}
+	byID := make(map[int64]Match, len(found))
+	for _, m := range found {
+		byID[m.Txn.ID] = m
+	}
+	changes := make([]ledger.CategoryChange, 0, len(ids))
+	for i, id := range ids {
+		m, ok := byID[id]
+		if !ok {
+			return res, fmt.Errorf("row %d is not in the search results; search again", id)
+		}
+		if slices.Contains(ids[:i], id) {
+			return res, fmt.Errorf("row %d is selected twice", id)
+		}
+		category := cmp.Or(c.Category, m.Txn.Category)
+		labels := addLabels(m.Txn.Labels, c.Labels)
+		if category != m.Txn.Category || len(labels) != len(m.Txn.Labels) {
+			res.Changed++
+			if m.Txn.BatchID != 0 {
+				res.Exported++
+			}
+		}
+		changes = append(changes, ledger.CategoryChange{ID: id, Category: category, Labels: labels})
+	}
+	if err := led.SetCategoryEach(changes); err != nil {
+		return Result{}, err
+	}
+	if remember {
+		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels})
+	}
+	return res, err
+}
+
+// ApplyRules runs the saved rules over rows with no category and no batch and
+// returns how many rows changed. A row's category comes from the first
+// matching rule (by ID) whose category is still in the list; its labels come
+// from every matching rule.
+func ApplyRules(led *ledger.Ledger) (int, error) {
+	rules, err := led.Rules()
+	if err != nil {
+		return 0, err
+	}
+	categories, err := led.Categories()
+	if err != nil {
+		return 0, err
+	}
+	queue, err := Queue(led)
+	if err != nil {
+		return 0, err
+	}
+	var changes []ledger.CategoryChange
+	for _, m := range queue {
+		category, labels := "", m.Txn.Labels
+		for _, r := range rules {
+			if !matches(r.Mode, r.Pattern, m.Txn.Description) {
+				continue
+			}
+			if category == "" && slices.Contains(categories, r.Category) {
+				category = r.Category
+			}
+			labels = addLabels(labels, r.Labels)
+		}
+		if category != "" || len(labels) != len(m.Txn.Labels) {
+			changes = append(changes, ledger.CategoryChange{ID: m.Txn.ID, Category: category, Labels: labels})
+		}
+	}
+	if len(changes) == 0 {
+		return 0, nil
+	}
+	if err := led.SetCategoryEach(changes); err != nil {
+		return 0, err
+	}
+	return len(changes), nil
+}
