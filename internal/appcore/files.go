@@ -27,18 +27,26 @@ type Choice struct{ ID, Wallet string }
 
 // StatementView is one statement of a file, as the files screen shows it.
 type StatementView struct {
-	Index       int
-	Account     string // identifier read from the file
-	AccountID   string
-	Candidates  []Choice
-	From, To    string // YYYY-MM-DD or ""
-	IDMethod    string
-	Rows        int
-	Opening     string // amountText, "" when not printed
-	Closing     string
-	Problems    []string
-	Refused     string
-	NeedsPeriod bool
+	Index      int
+	Account    string // identifier read from the file
+	AccountID  string
+	Candidates []Choice
+	From, To   string // YYYY-MM-DD or ""
+	IDMethod   string
+	Rows       int
+	Opening    string // amountText, "" when not printed
+	Closing    string
+	// In and Out sum the positive and negative rows (Out is negative);
+	// InRows and OutRows count them, and a zero row counts in neither.
+	In, Out         string
+	InRows, OutRows int
+	// RowsSum is Opening + Σ rows, "" without Opening. OffBy is
+	// |RowsSum − Closing|, "" when either is missing or they agree.
+	// Display only: Problems decides red.
+	RowsSum, OffBy string
+	Problems       []string
+	Refused        string
+	NeedsPeriod    bool
 }
 
 // FileView is one file in the files list. SHA is "" for a view Go doesn't
@@ -206,11 +214,7 @@ func (c *Core) fileView(p ingest.Preview, accounts []ledger.Account) FileView {
 				sv.Candidates = append(sv.Candidates, Choice{id, w})
 			}
 		}
-		var err error
-		if sv.Opening, err = printedAmount(pl.St.Opening, pl.St.Currency); err == nil {
-			sv.Closing, err = printedAmount(pl.St.Closing, pl.St.Currency)
-		}
-		if err != nil {
+		if err := statementSums(&sv, pl.St); err != nil {
 			v.Status, v.Message = "error", sentence(err).Error()
 			return v
 		}
@@ -243,6 +247,41 @@ func day(t time.Time) string {
 		return ""
 	}
 	return t.Format(time.DateOnly)
+}
+
+// statementSums fills sv's balances and the sums of st's rows.
+func statementSums(sv *StatementView, st statement.Statement) error {
+	var in, out money.Minor
+	for _, x := range st.Txns {
+		switch {
+		case x.Amount > 0:
+			in += x.Amount
+			sv.InRows++
+		case x.Amount < 0:
+			out += x.Amount
+			sv.OutRows++
+		}
+	}
+	var rowsSum, offBy *money.Minor
+	if st.Opening != nil {
+		s := *st.Opening + in + out
+		rowsSum = &s
+		if st.Closing != nil && s != *st.Closing {
+			d := max(s-*st.Closing, *st.Closing-s)
+			offBy = &d
+		}
+	}
+	for _, f := range []struct {
+		dst *string
+		m   *money.Minor
+	}{{&sv.Opening, st.Opening}, {&sv.Closing, st.Closing}, {&sv.In, &in}, {&sv.Out, &out},
+		{&sv.RowsSum, rowsSum}, {&sv.OffBy, offBy}} {
+		var err error
+		if *f.dst, err = printedAmount(f.m, st.Currency); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func printedAmount(m *money.Minor, currency string) (string, error) {
