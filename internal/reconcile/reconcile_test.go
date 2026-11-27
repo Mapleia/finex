@@ -108,6 +108,55 @@ func TestProofTotals(t *testing.T) {
 	}
 }
 
+func TestProofRunningComparesClosing(t *testing.T) {
+	st := statement.Statement{
+		Currency: "CAD",
+		Opening:  p(1000),
+		Closing:  p(701),
+		Txns:     []statement.Txn{{Date: day(1), Description: "COFFEE", Amount: -300, Balance: p(700)}},
+	}
+	got := Check(st, statement.ProofRunning)
+	if len(got) != 1 || !strings.Contains(got[0], "7.00") || !strings.Contains(got[0], "7.01") {
+		t.Fatalf("closing mismatch: got %v", got)
+	}
+	st.Closing = p(700)
+	if got := Check(st, statement.ProofRunning); got != nil {
+		t.Fatalf("closing matches: got %v", got)
+	}
+	// A trailing row with no printed balance still has to land on Closing.
+	st.Txns = append(st.Txns, statement.Txn{Date: day(2), Description: "TIP", Amount: -50})
+	if got := Check(st, statement.ProofRunning); len(got) != 1 {
+		t.Fatalf("trailing row without balance: got %v", got)
+	}
+}
+
+func TestProofRunningNothingToCheck(t *testing.T) {
+	st := statement.Statement{Txns: []statement.Txn{{Date: day(1), Description: "COFFEE", Amount: -300}}}
+	if got := Check(st, statement.ProofRunning); len(got) != 1 || !strings.Contains(got[0], "can't be checked") {
+		t.Fatalf("no balances: got %v", got)
+	}
+	// Only the seeding row has a balance and there is no closing: still nothing verified.
+	st.Txns[0].Balance = p(700)
+	if got := Check(st, statement.ProofRunning); len(got) != 1 {
+		t.Fatalf("seed only: got %v", got)
+	}
+}
+
+func TestProofTotalsMissingTotals(t *testing.T) {
+	st := statement.Statement{Currency: "CAD", Txns: []statement.Txn{{Amount: 5000}}}
+	if got := Check(st, statement.ProofTotals); len(got) != 2 {
+		t.Fatalf("both missing: got %v", got)
+	}
+	st.TotalIn = p(5000)
+	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "out") {
+		t.Fatalf("out missing: got %v", got)
+	}
+	st.TotalIn, st.TotalOut = nil, p(0)
+	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "in") {
+		t.Fatalf("in missing: got %v", got)
+	}
+}
+
 func TestProofFinalAndNone(t *testing.T) {
 	st := statement.Statement{Opening: p(1), Closing: p(99), Txns: []statement.Txn{{Amount: 5}}}
 	if got := Check(st, statement.ProofFinal); got != nil {

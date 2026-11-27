@@ -51,7 +51,8 @@ func checkStatement(st statement.Statement, decimals int) []string {
 
 // checkRunning proves every row's printed balance follows from the one before.
 // With no opening balance the first row's printed balance seeds the running
-// balance. After a mismatch the printed balance is trusted again, so one bad
+// balance. The last balance is also compared with Closing when it is set, and
+// a statement with nothing to compare is itself a problem. After a mismatch the printed balance is trusted again, so one bad
 // row is reported once.
 func checkRunning(st statement.Statement, decimals int) []string {
 	var problems []string
@@ -60,6 +61,7 @@ func checkRunning(st statement.Statement, decimals int) []string {
 	if seeded {
 		bal = *st.Opening
 	}
+	checked := 0 // balances actually compared, so "no problems" can't mean "nothing tested"
 	for _, t := range st.Txns {
 		if !seeded {
 			if t.Balance != nil {
@@ -68,18 +70,31 @@ func checkRunning(st statement.Statement, decimals int) []string {
 			continue
 		}
 		bal += t.Amount
-		if t.Balance == nil || bal == *t.Balance {
+		if t.Balance == nil {
 			continue
 		}
-		problems = append(problems, fmt.Sprintf("On %s, \"%s\": the balance after this row should be %s, but the statement says %s.",
-			t.Date.Format("2006-01-02"), t.Description, money.Format(bal, decimals), money.Format(*t.Balance, decimals)))
-		bal = *t.Balance
+		checked++
+		if bal != *t.Balance {
+			problems = append(problems, fmt.Sprintf("On %s, \"%s\": the balance after this row should be %s, but the statement says %s.",
+				t.Date.Format("2006-01-02"), t.Description, money.Format(bal, decimals), money.Format(*t.Balance, decimals)))
+			bal = *t.Balance
+		}
+	}
+	if seeded && st.Closing != nil {
+		checked++
+		if bal != *st.Closing {
+			problems = append(problems, fmt.Sprintf("The last row leaves a balance of %s, but the statement closes at %s.",
+				money.Format(bal, decimals), money.Format(*st.Closing, decimals)))
+		}
+	}
+	if checked == 0 {
+		return []string{"The statement has no balances to check the rows against, so it can't be checked."}
 	}
 	return problems
 }
 
 // checkTotals proves the rows' credits and debits match the printed totals.
-// A total the statement doesn't print is not checked.
+// A missing total is a problem, not a pass.
 func checkTotals(st statement.Statement, decimals int) []string {
 	var in, out money.Minor
 	for _, t := range st.Txns {
@@ -90,11 +105,17 @@ func checkTotals(st statement.Statement, decimals int) []string {
 		}
 	}
 	var problems []string
-	if st.TotalIn != nil && in != *st.TotalIn {
+	switch {
+	case st.TotalIn == nil:
+		problems = append(problems, "The statement's total in wasn't found, so it can't be checked.")
+	case in != *st.TotalIn:
 		problems = append(problems, fmt.Sprintf("The rows add up to %s in, but the statement says %s in.",
 			money.Format(in, decimals), money.Format(*st.TotalIn, decimals)))
 	}
-	if st.TotalOut != nil && out != *st.TotalOut {
+	switch {
+	case st.TotalOut == nil:
+		problems = append(problems, "The statement's total out wasn't found, so it can't be checked.")
+	case out != *st.TotalOut:
 		problems = append(problems, fmt.Sprintf("The rows add up to %s out, but the statement says %s out.",
 			money.Format(out, decimals), money.Format(*st.TotalOut, decimals)))
 	}

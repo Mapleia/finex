@@ -7,13 +7,13 @@
 `reconcile.Check(statement, proof)` returns one plain sentence per problem, or nil when the statement adds up. What it tests depends on the parser's `Proof` level:
 
 - `ProofStatement`: opening + the sum of all rows = closing. A missing opening or closing is itself a problem. The sentence names both figures, for example `opening 41.27 + rows -54.45 = -13.18, statement says -13.19`.
-- `ProofRunning`: each row's printed balance equals the balance before it plus its amount. A mismatch names the row's date and description. With no opening balance the first row's printed balance seeds the running balance. After a mismatch the printed balance is trusted again, so one bad row is reported once and not on every row after it.
-- `ProofTotals`: the rows' credits equal `TotalIn` and their debits equal `TotalOut`. A total the statement doesn't print is not checked.
+- `ProofRunning`: each row's printed balance equals the balance before it plus its amount, and the last balance equals `Closing` when there is one. A mismatch names the row's date and description. With no opening balance the first row's printed balance seeds the running balance. After a mismatch the printed balance is trusted again, so one bad row is reported once and not on every row after it. If nothing could be compared (no opening, no closing, and no row balances beyond the seed), that is reported as a problem.
+- `ProofTotals`: the rows' credits equal `TotalIn` and their debits equal `TotalOut`. A missing total is a problem ("wasn't found, so it can't be checked"), not a pass.
 - `ProofFinal` and `ProofNone`: nothing to test inside one statement, so the result is always nil.
 
 Amounts in the sentences use the statement currency's decimals, and 2 when the currency is empty or unknown.
 
-**Why:** Every proof is the same sum (opening + amounts = closing) because positive means money into the wallet, so cards and bank accounts need no special cases. Sentences are written for someone who isn't a programmer and has to decide what to do about the file. Check only reads a statement and never edits it.
+**Why:** Every proof is the same sum (opening + amounts = closing) because positive means money into the wallet, so cards and bank accounts need no special cases. Sentences are written for someone who isn't a programmer and has to decide what to do about the file. Check only reads a statement and never edits it. A statement never passes because nothing was tested: a missing balance or total is reported, because nil means "balanced".
 
 ## Statements of one account are chained by balance
 
