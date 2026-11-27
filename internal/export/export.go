@@ -23,6 +23,7 @@ type File struct {
 	CSV                     []byte
 	TxnIDs                  []int64
 	Opening                 *money.Minor // non-nil when this file carries the opening-balance row
+	Anchor                  time.Time    // first export only: From of the statement whose Opening it used
 	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
 }
 
@@ -97,10 +98,11 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 		return File{}, err
 	}
 	if !hasBatch {
-		opening, err := openingBalance(sts, all)
+		opening, anchor, err := openingBalance(sts, all)
 		if err != nil {
 			return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 		}
+		f.Anchor = anchor
 		if opening != 0 {
 			f.Opening = &opening
 			rows = append(rows, spendee.Row{Date: picked[0].Date, Amount: opening, Category: openingLabel, Note: openingLabel})
@@ -182,11 +184,11 @@ func period(s ledger.Statement) string {
 
 // openingBalance is the balance before the first stored row: the Opening of
 // the earliest statement that prints one, less the stored rows posted (or, with
-// no posting date, dated) before its From. Periods are in posting dates, so a
+// no posting date, dated) before its From. It also returns that From. Periods are in posting dates, so a
 // card row bought before From but posted after it is inside. Stored rows are
 // summed, not later openings, because a row in overlapping statements is
 // stored once.
-func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, error) {
+func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, time.Time, error) {
 	for _, s := range sts { // sorted by From
 		if s.Opening == nil {
 			continue
@@ -201,9 +203,9 @@ func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, erro
 				bal -= x.Amount
 			}
 		}
-		return bal, nil
+		return bal, s.From, nil
 	}
-	return 0, errors.New("no opening balance is known: no statement for this account prints one")
+	return 0, time.Time{}, errors.New("no opening balance is known: no statement for this account prints one")
 }
 
 // fileName is "<wallet> YYYY-MM-DD.csv" with characters Windows refuses in
@@ -224,7 +226,7 @@ func Confirm(led *ledger.Ledger, backupDir string, f File, now time.Time) error 
 	if _, err := led.Backup(backupDir, now); err != nil {
 		return fmt.Errorf("export %s: backup before confirming: %w", f.AccountID, err)
 	}
-	if _, err := led.ConfirmBatch(f.AccountID, f.TxnIDs, f.Opening, now); err != nil {
+	if _, err := led.ConfirmBatch(f.AccountID, f.TxnIDs, f.Opening, f.Anchor, now); err != nil {
 		return fmt.Errorf("export %s: confirming: %w", f.AccountID, err)
 	}
 	return nil

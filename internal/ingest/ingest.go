@@ -123,8 +123,8 @@ func match(accounts []ledger.Account, parserID string, st statement.Statement) (
 }
 
 // refusal says why st can't go into the account, or "" when it can. It checks
-// for rows already imported from another file, then for rows older than the
-// account's first export.
+// for rows already imported from another file, then for rows inside the
+// account's first exported opening balance.
 func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
 	if msg, err := reimported(led, accountID, st); msg != "" || err != nil {
 		return msg, err
@@ -191,11 +191,12 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 }
 
 // beforeFirstExport refuses st when the account has been exported and st holds
-// new rows dated before the first exported row, which the export's opening
-// balance already includes. A row is new unless its SourceID is already stored
-// for the account, so a row without a SourceID is always new.
+// new rows posted (or, with no posting date, dated) before the first export's
+// anchor: that export's opening balance already includes them. A row is new
+// unless its SourceID is already stored for the account, so a row without a
+// SourceID is always new.
 func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
-	first, exported, err := led.FirstExportedDate(accountID)
+	anchor, exported, err := led.ExportAnchor(accountID)
 	if err != nil || !exported {
 		return "", err
 	}
@@ -209,22 +210,26 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 			known[x.SourceID] = true
 		}
 	}
-	firstDay := first.Format(time.DateOnly)
 	n := 0
 	for _, x := range st.Txns {
-		if (x.SourceID == "" || !known[x.SourceID]) && x.Date.Format(time.DateOnly) < firstDay {
+		d := x.Posted
+		if d.IsZero() {
+			d = x.Date
+		}
+		if (x.SourceID == "" || !known[x.SourceID]) && d.Before(anchor) {
 			n++
 		}
 	}
 	if n == 0 {
 		return "", nil
 	}
+	day := anchor.Format(time.DateOnly)
 	if n == 1 {
-		return fmt.Sprintf("1 new row is dated before %s, this account's first exported row. "+
-			"The balance exported then already includes it, so adding it now would count it twice.", firstDay), nil
+		return fmt.Sprintf("1 new row is posted before %s, where this account's first export opened. "+
+			"The balance exported then already includes it, so adding it now would count it twice.", day), nil
 	}
-	return fmt.Sprintf("%d new rows are dated before %s, this account's first exported row. "+
-		"The balance exported then already includes them, so adding them now would count them twice.", n, firstDay), nil
+	return fmt.Sprintf("%d new rows are posted before %s, where this account's first export opened. "+
+		"The balance exported then already includes them, so adding them now would count them twice.", n, day), nil
 }
 
 // Revise returns a copy of p with each statement's Candidates, Problems and

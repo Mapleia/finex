@@ -43,7 +43,7 @@ The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` 
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
-Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. When no statement prints an opening balance, Build fails with an error saying no opening balance is known.
+Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. The file's `Anchor` is that statement's `From`, set on the first export only, whether or not the row is left out. When no statement prints an opening balance, Build fails with an error saying no opening balance is known.
 
 **Why:** the wallet in Spendee starts empty, so the first export must bring it to the real balance before the first row. Every stored row is exported, so the balance before the first row plus all the rows reaches the real balance, and each row counts exactly once even when statements overlap (Wise range exports). An earlier statement that prints no opening may still have stored rows, and those rows sit before the first printed opening, so they are taken out of it. Taking a later statement's own opening would be wrong with overlaps: a row already stored from an earlier file isn't stored again under the later one, so that opening plus the stored rows doesn't add up.
 
@@ -51,7 +51,7 @@ Until the account has a confirmed batch, Build puts one extra row first: categor
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
-`export.Confirm` is called after the user has imported the file into Spendee. It runs `ledger.Backup` into the backup folder first, and only when that succeeds calls `ledger.ConfirmBatch` with the file's transaction ids and opening amount. A failed backup records nothing, so the same file can be confirmed again.
+`export.Confirm` is called after the user has imported the file into Spendee. It runs `ledger.Backup` into the backup folder first, and only when that succeeds calls `ledger.ConfirmBatch` with the file's transaction ids, opening amount and anchor. A failed backup records nothing, so the same file can be confirmed again.
 
 **Why:** the batch record is the only thing that keeps a row from going into Spendee twice. A copy of the ledger from just before each change means a mistaken confirm can be undone by restoring it.
 

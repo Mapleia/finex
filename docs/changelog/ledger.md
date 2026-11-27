@@ -12,7 +12,7 @@
 
 *Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-26
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`; migration 4 adds `batches.anchor`.
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data. The app never opens it for writing.
 
@@ -94,6 +94,6 @@ A row with a `SourceID` is unique per account (`UNIQUE INDEX txn_source ON txns(
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`ConfirmBatch(account, txnIDs, opening, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account and appear once, and the list must not be empty; otherwise the call errors and writes nothing. `HasBatch` says whether the account has been exported before, and `FirstExportedDate` gives the date of its earliest exported row.
+`ConfirmBatch(account, txnIDs, opening, anchor, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account and appear once, and the list must not be empty; otherwise the call errors and writes nothing. The account's first batch must carry an anchor date, the `From` of the statement whose `Opening` that export used, and stores it in `batches.anchor` (`YYYY-MM-DD`); later batches store `''` and ignore the argument. `HasBatch` says whether the account has been exported before, and `ExportAnchor` returns the first batch's anchor, or an error if that batch has none.
 
-**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. An empty batch is refused because it would make `HasBatch` true with nothing exported, and the opening-balance row would never be written. The first exported date is what lets ingest refuse older rows that the already-exported opening balance includes.
+**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. An empty batch is refused because it would make `HasBatch` true with nothing exported, and the opening-balance row would never be written. The anchor is what lets ingest refuse rows posted before it, which the exported opening balance already includes. A first batch without one would switch that guard off, so it is refused. No database with batches predates migration 4, so it doesn't backfill.

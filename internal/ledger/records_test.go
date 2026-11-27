@@ -256,12 +256,16 @@ func TestConfirmBatch(t *testing.T) {
 	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
 		t.Fatalf("HasBatch before = %v, %v", ok, err)
 	}
-	if _, ok, err := l.FirstExportedDate("stub-visa"); err != nil || ok {
-		t.Fatalf("FirstExportedDate before = %v, %v", ok, err)
+	if _, ok, err := l.ExportAnchor("stub-visa"); err != nil || ok {
+		t.Fatalf("ExportAnchor before = %v, %v", ok, err)
 	}
 
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
-	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID, txns[1].ID}, minor(-10000), at)
+	if _, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID}, minor(-10000), time.Time{}, at); err == nil {
+		t.Fatal("first batch without an anchor succeeded")
+	}
+	assertBatchCount(t, l, 0)
+	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID, txns[1].ID}, minor(-10000), day(2026, 2, 1), at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,13 +282,13 @@ func TestConfirmBatch(t *testing.T) {
 	if ok, _ := l.HasBatch("other-visa"); ok {
 		t.Error("HasBatch(other-visa) is true")
 	}
-	first, ok, err := l.FirstExportedDate("stub-visa")
-	if err != nil || !ok || first.Format(time.DateOnly) != "2026-02-05" {
-		t.Errorf("FirstExportedDate = %v, %v, %v; want 2026-02-05", first, ok, err)
+	anchor, ok, err := l.ExportAnchor("stub-visa")
+	if err != nil || !ok || !anchor.Equal(day(2026, 2, 1)) {
+		t.Errorf("ExportAnchor = %v, %v, %v; want 2026-02-01", anchor, ok, err)
 	}
 
 	t.Run("same id again", func(t *testing.T) {
-		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID, txns[1].ID}, nil, at); err == nil {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID, txns[1].ID}, nil, time.Time{}, at); err == nil {
 			t.Fatal("confirming an exported row succeeded")
 		}
 		if got := mustTxns(t, l, "stub-visa"); got[0].BatchID != 0 {
@@ -293,13 +297,21 @@ func TestConfirmBatch(t *testing.T) {
 		assertBatchCount(t, l, 1)
 	})
 	t.Run("another account's id", func(t *testing.T) {
-		if _, err := l.ConfirmBatch("stub-visa", []int64{other[0].ID}, nil, at); err == nil {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{other[0].ID}, nil, time.Time{}, at); err == nil {
 			t.Fatal("confirming another account's row succeeded")
 		}
 		if got := mustTxns(t, l, "other-visa"); got[0].BatchID != 0 {
 			t.Error("the other account's row was written")
 		}
 		assertBatchCount(t, l, 1)
+	})
+	t.Run("later batch keeps the first anchor", func(t *testing.T) {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID}, nil, time.Time{}, at); err != nil {
+			t.Fatal(err)
+		}
+		if a, _, err := l.ExportAnchor("stub-visa"); err != nil || !a.Equal(day(2026, 2, 1)) {
+			t.Errorf("ExportAnchor = %v, %v; want 2026-02-01", a, err)
+		}
 	})
 }
 
@@ -340,7 +352,7 @@ func TestSetCategory(t *testing.T) {
 func TestConfirmBatchNeedsTransactions(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
-	if _, err := l.ConfirmBatch("stub-visa", nil, minor(-10000), at); err == nil {
+	if _, err := l.ConfirmBatch("stub-visa", nil, minor(-10000), day(2026, 2, 1), at); err == nil {
 		t.Fatal("ConfirmBatch with no transactions succeeded")
 	}
 	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
@@ -353,7 +365,7 @@ func TestConfirmBatchRepeatedID(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
 	id := mustTxns(t, l, "stub-visa")[0].ID
-	_, err := l.ConfirmBatch("stub-visa", []int64{id, id}, nil, time.Now())
+	_, err := l.ConfirmBatch("stub-visa", []int64{id, id}, nil, day(2026, 2, 1), time.Now())
 	if err == nil || !strings.Contains(err.Error(), "more than once") {
 		t.Fatalf("err = %v, want one saying the id is listed more than once", err)
 	}
@@ -489,7 +501,7 @@ func TestRemoveAccountKeepsSharedFile(t *testing.T) {
 func TestRemoveAccountAfterExport(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 3, 1)); err != nil {
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
 		t.Fatal(err)
 	}
 	if err := l.RemoveAccount("stub-visa"); err == nil || !strings.Contains(err.Error(), "exported") {

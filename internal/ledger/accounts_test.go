@@ -191,7 +191,7 @@ func TestUpdateAccountAfterExport(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	reg := stubRegistry()
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 3, 1)); err != nil {
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
 		t.Fatal(err)
 	}
 	tests := []struct {
@@ -218,7 +218,7 @@ func TestUpdateAccountStartAfterExport(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	reg := stubRegistry()
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 3, 1)); err != nil {
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
 		t.Fatal(err)
 	}
 	for _, start := range []time.Time{day(2026, 1, 1), {}} {

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"finex/internal/statement"
 )
@@ -23,7 +24,7 @@ func exportOne(t *testing.T, c *Core, id string) {
 	if err != nil || len(txns) == 0 {
 		t.Fatalf("Txns(%q) = %d rows, %v", id, len(txns), err)
 	}
-	if _, err := c.led.ConfirmBatch(id, []int64{txns[0].ID}, nil, c.cfg.Now()); err != nil {
+	if _, err := c.led.ConfirmBatch(id, []int64{txns[0].ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), c.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
 }

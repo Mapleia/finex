@@ -316,15 +316,21 @@ func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
 	return tx.Commit()
 }
 
-// FirstExportedDate returns the date of the account's earliest exported
-// transaction, and false if none has been exported.
-func (l *Ledger) FirstExportedDate(accountID string) (time.Time, bool, error) {
-	var date sql.NullString
-	err := l.db.QueryRow(`SELECT min(date) FROM txns WHERE account_id=? AND batch_id IS NOT NULL`, accountID).Scan(&date)
-	if err != nil || !date.Valid {
+// ExportAnchor returns the anchor stored on the account's first batch, and
+// false if the account has never been exported.
+func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
+	var anchor string
+	err := l.db.QueryRow(`SELECT anchor FROM batches WHERE account_id=? ORDER BY id LIMIT 1`, accountID).Scan(&anchor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
 		return time.Time{}, false, err
 	}
-	t, err := parseDate(date.String)
+	if anchor == "" {
+		return time.Time{}, false, fmt.Errorf("account %q was exported without an anchor date", accountID)
+	}
+	t, err := parseDate(anchor)
 	return t, err == nil, err
 }
 
@@ -337,10 +343,11 @@ func (l *Ledger) HasBatch(accountID string) (bool, error) {
 
 // ConfirmBatch records that the listed transactions were exported, with the
 // opening-balance amount exported alongside them (nil when there was none),
-// and returns the new batch id. Every id must be an unexported transaction of
-// the account, listed once, and the list must not be empty; otherwise nothing
-// is written.
-func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, at time.Time) (int64, error) {
+// and returns the new batch id. The account's first batch must carry anchor,
+// the From of the statement whose Opening it used; later batches ignore it.
+// Every id must be an unexported transaction of the account, listed once, and
+// the list must not be empty; otherwise nothing is written.
+func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, anchor, at time.Time) (int64, error) {
 	// An empty batch would make HasBatch true and suppress the opening row for good.
 	if len(txnIDs) == 0 {
 		return 0, errors.New("a batch needs at least one transaction")
@@ -357,8 +364,19 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO batches (account_id, opening, confirmed_at) VALUES (?, ?, ?)`,
-		accountID, nullMinor(opening), formatInstant(at))
+	var exported bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM batches WHERE account_id=?)`, accountID).Scan(&exported); err != nil {
+		return 0, err
+	}
+	stored := ""
+	if !exported {
+		if anchor.IsZero() {
+			return 0, errors.New("the first batch needs the anchor date of its opening balance")
+		}
+		stored = formatDate(anchor)
+	}
+	res, err := tx.Exec(`INSERT INTO batches (account_id, opening, anchor, confirmed_at) VALUES (?, ?, ?, ?)`,
+		accountID, nullMinor(opening), stored, formatInstant(at))
 	if err != nil {
 		return 0, err
 	}

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"finex/internal/ledger"
 	"finex/internal/statement"
@@ -71,7 +72,7 @@ func TestCoreApplyMessageWarnsExported(t *testing.T) {
 		t.Errorf("unexported Apply = %+v, want one change and no warning", got)
 	}
 
-	if _, err := c.led.ConfirmBatch("wise-jan", []int64{m.ID}, nil, c.cfg.Now()); err != nil {
+	if _, err := c.led.ConfirmBatch("wise-jan", []int64{m.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), c.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
 	req.Category = "Treats"

@@ -239,7 +239,7 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 	for _, x := range txns {
 		ids = append(ids, x.ID)
 	}
-	if _, err := led.ConfirmBatch("wise-cad", ids, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-cad", ids, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -253,8 +253,8 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 		t.Fatalf("preview = %+v", p)
 	}
 	refused := p.Statements[0].Refused
-	if !strings.Contains(refused, "2 new rows") || !strings.Contains(refused, "2024-01-01") {
-		t.Errorf("Refused = %q, want the count 2 and the date 2024-01-01", refused)
+	if !strings.Contains(refused, "2 new rows are posted before 2024-01-01") {
+		t.Errorf("Refused = %q, want the count 2 and the anchor 2024-01-01", refused)
 	}
 	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Error("Commit of a refused statement succeeded")
@@ -267,6 +267,47 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 		t.Fatalf("later rows refused: %+v", p)
 	}
 	mustCommit(t, led, p)
+}
+
+// TestRefusalUsesPostedDate: the first export opened from a February statement
+// holding a row bought Jan 30 and posted Feb 1. Its opening includes every row
+// posted before Feb 1, whatever its transaction date.
+func TestRefusalUsesPostedDate(t *testing.T) {
+	led := testLedger(t)
+	d := func(m time.Month, day int) time.Time { return time.Date(2024, m, day, 0, 0, 0, 0, time.UTC) }
+	opening := money.Minor(20000)
+	feb := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency, From: d(2, 1), To: d(2, 29),
+		Opening: &opening, Txns: []statement.Txn{{Date: d(1, 30), Posted: d(2, 1), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-1"}}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "feb", Name: "feb.csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: "wise-cad", IDMethod: "content", St: feb}}); err != nil {
+		t.Fatal(err)
+	}
+	txns, err := led.Txns("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, d(2, 1), now); err != nil {
+		t.Fatal(err)
+	}
+
+	jan := func(x statement.Txn) statement.Statement {
+		return statement.Statement{Account: "11111111", Currency: "CAD", From: d(1, 1), To: d(2, 1), Txns: []statement.Txn{x}}
+	}
+	// Dated and posted the day before the anchor: inside the exported opening.
+	msg, err := refusal(led, "wise-cad", jan(statement.Txn{Date: d(1, 31), Posted: d(1, 31), Amount: -500, Description: "Sample Shop", SourceID: "CARD-2"}))
+	if err != nil || msg != "1 new row is posted before 2024-02-01, where this account's first export opened. "+
+		"The balance exported then already includes it, so adding it now would count it twice." {
+		t.Errorf("refusal = %q, %v; want the posted-before sentence", msg, err)
+	}
+	// Bought before the first exported row but posted on the anchor day: not in the opening.
+	for _, x := range []statement.Txn{
+		{Date: d(2, 1), Posted: d(2, 1), Amount: -700, Description: "Sample Bakery", SourceID: "CARD-3"},
+		{Date: d(1, 29), Posted: d(2, 1), Amount: -800, Description: "Sample Grocer", SourceID: "CARD-4"},
+	} {
+		if msg, err := refusal(led, "wise-cad", jan(x)); err != nil || msg != "" {
+			t.Errorf("refusal(%s posted %s) = %q, %v; want none", x.Date.Format(time.DateOnly), x.Posted.Format(time.DateOnly), msg, err)
+		}
+	}
 }
 
 func TestPrepareKeepsRedStatements(t *testing.T) {
@@ -334,7 +375,7 @@ func TestCommitIgnoresStaleRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -393,7 +434,7 @@ func exportedFeb(t *testing.T, led *ledger.Ledger) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -409,7 +450,7 @@ func TestReviseAfterPickingAccount(t *testing.T) {
 	}
 	p.Statements[0].AccountID = "wise-cad"
 	got := Revise(reg, led, p)
-	if r := got.Statements[0].Refused; !strings.Contains(r, "new rows are dated before 2024-02-01") {
+	if r := got.Statements[0].Refused; !strings.Contains(r, "new rows are posted before 2024-02-01") {
 		t.Errorf("Refused = %q, want the before-first-export sentence", r)
 	}
 	if p.Statements[0].Refused != "" {
@@ -490,7 +531,7 @@ func TestRefusalSingular(t *testing.T) {
 		t.Fatalf("preview = %+v", p)
 	}
 	r := p.Statements[0].Refused
-	if !strings.HasPrefix(r, "1 new row is dated before 2024-02-01") || !strings.HasSuffix(r, "so adding it now would count it twice.") {
+	if !strings.HasPrefix(r, "1 new row is posted before 2024-02-01") || !strings.HasSuffix(r, "so adding it now would count it twice.") {
 		t.Errorf("Refused = %q, want the singular sentence", r)
 	}
 }

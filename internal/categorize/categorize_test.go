@@ -186,7 +186,7 @@ func TestQueueSkipsCategorizedAndExported(t *testing.T) {
 		t.Fatal(err)
 	}
 	card2 := find(t, led, "12.34 CAD")
-	if _, err := led.ConfirmBatch("wise-jan", []int64{card2.ID}, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-jan", []int64{card2.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 	q, err := Queue(led)
@@ -277,7 +277,7 @@ func TestApplyCountsExported(t *testing.T) {
 	led := setup(t, time.Time{})
 	setCategories(t, led, "Food")
 	x := find(t, led, "12.34 CAD")
-	if _, err := led.ConfirmBatch("wise-jan", []int64{x.ID}, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-jan", []int64{x.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 	res := mustApply(t, led, cafe, []int64{x.ID}, Change{Category: "Food"}, false)

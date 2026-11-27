@@ -140,8 +140,8 @@ func TestBuildFirstExportZeroOpening(t *testing.T) {
 	if got := csvLines(f); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("CSV\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if f.Opening != nil {
-		t.Fatalf("Opening = %v, want nil", show(f.Opening))
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 1, 1)) {
+		t.Fatalf("Opening = %v, Anchor = %v; want nil and 2024-01-01", show(f.Opening), f.Anchor)
 	}
 	if len(f.TxnIDs) != 4 || f.AccountID != acct.ID || f.Wallet != "Wise CAD" || f.Name != "Wise CAD 2026-11-27.csv" {
 		t.Fatalf("file = %+v", f)
@@ -165,8 +165,8 @@ func TestBuildSecondExportOnlyNew(t *testing.T) {
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
-	if f.Opening != nil || len(f.TxnIDs) != 3 {
-		t.Fatalf("Opening = %v, TxnIDs = %v; want no opening and 3 rows", show(f.Opening), f.TxnIDs)
+	if f.Opening != nil || !f.Anchor.IsZero() || len(f.TxnIDs) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, TxnIDs = %v; want no opening, no anchor and 3 rows", show(f.Opening), f.Anchor, f.TxnIDs)
 	}
 	lines := csvLines(f)
 	if len(lines) != 4 || !strings.HasPrefix(lines[1], "2024/02/01,Income,Food,100.00,") {
@@ -324,8 +324,8 @@ func TestBuildOpeningBeforeEarliestPrinted(t *testing.T) {
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
-	if f.Opening == nil || *f.Opening != 17000 || len(f.TxnIDs) != 3 {
-		t.Fatalf("Opening = %v, TxnIDs = %v; want 17000 and 3 rows", show(f.Opening), f.TxnIDs)
+	if f.Opening == nil || *f.Opening != 17000 || !f.Anchor.Equal(day(2024, 2, 1)) || len(f.TxnIDs) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, TxnIDs = %v; want 17000, 2024-02-01 and 3 rows", show(f.Opening), f.Anchor, f.TxnIDs)
 	}
 	if lines := csvLines(f); lines[1] != "2024/01/05,Income,Opening balance,170.00,,Opening balance" {
 		t.Fatalf("CSV\n%s", f.CSV)
@@ -433,6 +433,9 @@ func TestConfirmBacksUpFirst(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if has, _ := led.HasBatch(acct.ID); !has || len(entries) != 1 {
 		t.Fatalf("HasBatch = %v, backups = %d; want true and 1", has, len(entries))
+	}
+	if a, ok, err := led.ExportAnchor(acct.ID); err != nil || !ok || !a.Equal(f.Anchor) || a.IsZero() {
+		t.Errorf("ExportAnchor = %v, %v, %v; want the file's anchor %v", a, ok, err, f.Anchor)
 	}
 }
 

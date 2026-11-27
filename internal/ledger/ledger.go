@@ -97,6 +97,12 @@ var migrations = []func(*sql.Tx) error{
 			CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		// The From of the statement whose Opening the account's first export
+		// used, on that account's first batch; '' on later batches.
+		_, err := tx.Exec(`ALTER TABLE batches ADD COLUMN anchor TEXT NOT NULL DEFAULT ''`)
+		return err
+	},
 }
 
 // Open opens the ledger at path, creating it if needed, and runs any pending
