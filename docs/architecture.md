@@ -46,17 +46,106 @@ Imports only point downward in this list. A package never imports one above it.
 
 Only the packages under `internal/parsers/` name an institution. Everything else works from a parser's declared kind and proof level.
 
+```mermaid
+flowchart TD
+    classDef planned stroke-dasharray: 5 5
+
+    subgraph L1["1. app"]
+        cmd["cmd/finex (planned)"]:::planned
+    end
+    subgraph L2["2. page API"]
+        appcore["appcore (planned)"]:::planned
+    end
+    subgraph L3["3. operations"]
+        ingest
+        export
+        spendee["export/spendee"]
+        pairing["pairing (planned)"]:::planned
+        categorize["categorize (planned)"]:::planned
+        backfill["backfill (planned)"]:::planned
+    end
+    subgraph L4["4. storage"]
+        ledger
+    end
+    subgraph L5["5. checks"]
+        reconcile
+    end
+    subgraph L6["6. formats"]
+        parsers
+        rbcvisa["parsers/rbcvisa"]
+        wise["parsers/wise"]
+    end
+    subgraph L7["7. foundations"]
+        statement
+        money
+        pdftext
+        proc
+    end
+
+    cmd -.-> appcore
+    appcore -.-> ingest & export & pairing & categorize & backfill
+    appcore -.->|"builds the Registry"| parsers
+    pairing -.-> ledger
+    categorize -.-> ledger
+    backfill -.-> ledger
+    ingest --> ledger & reconcile & statement
+    export --> ledger & reconcile & spendee
+    ledger --> statement
+    reconcile --> statement
+    parsers --> rbcvisa & wise & statement
+    rbcvisa --> statement
+    wise --> statement
+    pdftext --> proc
+```
+
+Solid arrows are imports that exist today, checked with `go list`. Dashed arrows and boxes are planned, and their arrows follow the rule above. Nearly everything also imports `money`; those arrows are left out. `ingest` doesn't import `parsers`: `appcore` passes it the `statement.Registry`. Nothing imports `pdftext` yet.
+
 ## Data flow
 
+```mermaid
+flowchart TD
+    classDef planned stroke-dasharray: 5 5
+
+    drop[/"file dropped on the page"/] --> prepare["ingest.Prepare<br/>detect parser, parse, match account, reconcile"]
+    prepare --> preview["Preview<br/>detected parser, matched account, problems"]
+    preview --> pick{{"you pick the account and period"}}
+    pick --> commit["ingest.Commit<br/>one SQL transaction"]
+    commit --> ledger[("ledger<br/>finex.db")]
+
+    ledger --> cat["categorize (planned)<br/>category, labels"]:::planned
+    ledger --> pair["pairing (planned)<br/>pair id"]:::planned
+    cat --> ledger
+    pair --> ledger
+
+    ledger --> build["export.Build<br/>guards, opening row"]
+    build --> csv[/"Spendee CSV"/]
+    csv --> spendee{{"you import it into Spendee"}}
+    spendee --> confirm["export.Confirm"]
+    confirm -->|"1. backup"| bak[/"backups/finex-timestamp.db"/]
+    confirm -->|"2. mark the rows"| ledger
 ```
-file ─► ingest.Prepare ─► Preview (detected parser, matched account, problems) ─► user edits ─► ingest.Commit ─► ledger
-ledger ─► categorize / pairing (set category, labels, pair id) ─► ledger
-ledger ─► export.Build (guards, opening row, CSV) ─► user imports into Spendee ─► export.Confirm ─► ledger (batch)
-```
+
+`Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't go into Spendee twice.
 
 ## State
 
 Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+
+```mermaid
+erDiagram
+    accounts ||--o{ statements : "account_id"
+    accounts ||--o{ txns : "account_id"
+    accounts ||--o{ batches : "account_id"
+    files ||--o{ statements : "file_sha"
+    statements ||--o{ txns : "statement_id"
+    batches |o--o{ txns : "batch_id, NULL until exported"
+    categories {
+        int position PK
+        text name
+    }
+```
+
+`categories` has no link: `txns.category` stores the category's name as text. The `rules` table named above isn't in a migration yet.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
