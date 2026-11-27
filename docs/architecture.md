@@ -1,0 +1,81 @@
+# Architecture
+
+How finex is put together. The design (what it does and why) is in `docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md`. The reasoning behind each choice here is recorded in `docs/changelog/architecture.md`.
+
+## Repository layout
+
+One Go module, `finex`. It follows go.dev/doc/modules/layout's server-project shape: commands under `cmd/`, everything else under `internal/`, and no `pkg/`.
+
+```
+go.mod
+cmd/finex/                 desktop app: Wails main, bound App struct, paths
+  frontend/                the page: plain HTML/CSS/JS, embedded, no build step
+internal/
+  money/                   integer minor units, parse/format per currency
+  statement/               domain types (Statement, Txn, Kind, Proof) + Parser contract + Registry
+  parsers/                 parsers.Registry(): the one explicit list of supported formats
+    rbcvisa/  wise/  ...   one package per (institution, format); testdata/ beside each
+  pdftext/                 runs the bundled pdftotext
+  proc/                    hides child console windows (copied from vid-to-gif)
+  ledger/                  SQLite: accounts, categories, files, statements, txns, rules, batches; migrations; backups
+  reconcile/               balance proofs and chains (pure functions)
+  ingest/                  file → preview (detect, parse, match account, reconcile) → commit
+  pairing/                 transfer pairing and mirror rules            (plan 4)
+  categorize/              rules and the match search behind the panel  (plan 2)
+  backfill/                missing-statement checklist, next-to-fetch   (plan 5)
+  export/                  picks rows, guards, opening balance, batches
+    spendee/               the Spendee CSV layout
+  appcore/                 everything the page calls; no Wails import     (plan 2)
+docs/
+  architecture.md          this file
+  changelog/  debugging/   per-area notes (see their READMEs)
+  superpowers/             specs and plans
+```
+
+## Layers and import direction
+
+Imports only point downward in this list. A package never imports one above it.
+
+1. `cmd/finex`: Wails glue only. Each bound method is one call into `appcore`.
+2. `appcore`: the page's API. It holds no business rules, only orchestration, events and turning errors into plain sentences.
+3. `ingest`, `export`, `pairing`, `categorize`, `backfill`: the operations.
+4. `ledger`: the only package that talks to SQLite.
+5. `reconcile`: pure checks over `statement` values.
+6. `parsers` and `parsers/*`: turn file bytes into `statement` values. They never touch the ledger.
+7. `statement`, `money`, `pdftext`, `proc`: the foundations.
+
+Only the packages under `internal/parsers/` name an institution. Everything else works from a parser's declared kind and proof level.
+
+## Data flow
+
+```
+file ─► ingest.Prepare ─► Preview (detected parser, matched account, problems) ─► user edits ─► ingest.Commit ─► ledger
+ledger ─► categorize / pairing (set category, labels, pair id) ─► ledger
+ledger ─► export.Build (guards, opening row, CSV) ─► user imports into Spendee ─► export.Confirm ─► ledger (batch)
+```
+
+## State
+
+Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+
+- **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
+- **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
+- **All-or-nothing writes:** a file's statements and transactions are committed in one SQL transaction. A conflict or error writes nothing.
+
+## Concurrency
+
+The ledger has one writer. `appcore` runs operations one at a time. Extracting text from many dropped PDFs runs in parallel, up to 4 at a time, because `pdftotext` is the slow step. The results are then committed one by one.
+
+## Errors and logs
+
+Errors returned from `internal/` packages are wrapped with `%w` and say which file or statement and which step failed. `appcore` turns them into sentences for the page. The debug log records the same context but never amounts, account numbers, names or descriptions from a statement.
+
+## Tests
+
+- `_test.go` files sit beside the code. Fixtures are in each package's `testdata/` and are synthetic only.
+- Real statements are read from `FINEX_PRIVATE_SAMPLES`, with one subfolder per parser package (`rbcvisa/`, `wise/`, …). Tests that need them skip when it's unset. Nothing from those files is printed except file names.
+- The page's logic lives in small `.js` modules tested with `node --test`, as in vid-to-gif.
+
+## Building
+
+`go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif. The `wails` CLI isn't needed, because the page has no build step. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.

@@ -4,7 +4,7 @@
 
 **Goal:** A headless, tested Go engine that takes statement files (RBC Visa PDF and Wise balance CSV first), identifies their wallet and period, records them in a SQLite ledger with exact dedupe, proves each statement balances, and writes a Spendee import CSV per wallet.
 
-**Architecture:** Parsers register under a `source.Registry`. Nothing outside `internal/parsers/*` names an institution. `ingest` runs detect → parse → match account → reconcile and produces a preview, and committing that preview writes the ledger. `export` reads the ledger, refuses wallets with unaccepted red statements, adds the one-time opening-balance row and hands rows to the Spendee writer. Everything here is plain Go with no Wails, so it builds and tests on any OS. The desktop app (plan 2) is a thin layer over it, the same split vid-to-gif uses with `internal/appcore`.
+**Architecture:** Domain types and the parser contract live in `internal/statement`; parsers are listed explicitly in `internal/parsers`. Layout and import rules: `docs/architecture.md`. Nothing outside `internal/parsers/*` names an institution. `ingest` runs detect → parse → match account → reconcile and produces a preview, and committing that preview writes the ledger. `export` reads the ledger, refuses wallets with unaccepted red statements, adds the one-time opening-balance row and hands rows to the Spendee writer. Everything here is plain Go with no Wails, so it builds and tests on any OS. The desktop app (plan 2) is a thin layer over it, the same split vid-to-gif uses with `internal/appcore`.
 
 **Tech Stack:** Go 1.26.2, `modernc.org/sqlite` (pure Go), stdlib `encoding/csv`, xpdf `pdftotext` 4.06 as an external exe.
 
@@ -12,7 +12,7 @@
 
 **Plan series** (each one produces working, tested software; later plans get written when their turn comes):
 
-1. **Core engine** (this plan): money, registry, RBC Visa PDF + Wise CSV parsers, config, ledger, ingest, reconciliation, Spendee export.
+1. **Core engine** (this plan): money, registry, RBC Visa PDF + Wise CSV parsers, ledger (with accounts), ingest, reconciliation, Spendee export.
 2. Desktop app: Wails shell, setup screen, drop zone / files list, wallets overview (red statements, accept-with-note, export + column mapping shown), categorize side panel with labels and rules.
 3. Remaining v1 parsers: RBC QBO (final-balance check), Simplii chequing/savings and Visa, Amex xlsx and PDF (`-table`), EQ savings and card (totals + $0 final), Tangerine, Wealthsimple chequing PDF and activities CSV (multi-wallet), Wise card FX fields.
 4. Transfers: Wise conversion pairing by `BALANCE-` id, amount/opposite-sign pairing within 5 days on either date, transfers-to-confirm list, mirror rules for no-statement wallets.
@@ -26,9 +26,11 @@
 - "Money is stored as integer minor units per currency (JPY has 0 decimals; CAD/USD/MYR 2). No floats anywhere on the money path."
 - "Any network access at runtime" is an anti-goal. Nothing in this plan opens a socket.
 - "Statement data, account numbers or the ledger ending up in the git repo" is an anti-goal. Every `testdata/` file is synthetic, with made-up merchants, amounts and account numbers.
-- Real statements live outside the repo in the folder named by `FINEX_PRIVATE_SAMPLES` (subfolders `rbc-visa/`, `wise/`). Tests that need them `t.Skip` when it is unset.
+- Real statements live outside the repo in the folder named by `FINEX_PRIVATE_SAMPLES` (one subfolder per parser package: `rbcvisa/`, `wise/`). Tests that need them `t.Skip` when it is unset.
 - PDF text comes from xpdf `pdftotext` 4.06, run as `pdftotext -enc UTF-8 -eol unix <mode> <file.pdf> -`. Parsers must not assume ASCII.
 - Sign convention inside the engine: a positive amount is money **into** the wallet. Card balances are stored the same way, so an owed balance of $187.56 is `-18756`. Every proof is then `opening + Σ amounts = closing`.
+- **Readable by humans:** every package has a doc comment saying what it is for, and every exported identifier has a doc comment. Code is `gofmt`ed and `go vet ./...` is clean. Names follow Effective Go (no stutter like `ledger.LedgerAccount`; no `util`/`common`). Prefer plain loops and early returns over clever code. Layout and import direction follow `docs/architecture.md`.
+- **Changelog:** each task's commit includes new or rewritten entries in `docs/changelog/<area>.md`, written to the rules in `docs/changelog/README.md` (standalone entries that describe what's true now). Diagnosed problems go in `docs/debugging/<area>.md`.
 - Spendee CSV header is exactly `Date,Type,Category,Amount,Labels,Note`, with dates as `YYYY/MM/DD` (import test 2026-11-27, "Year/Month/Day").
 
 ## Review Focus
@@ -37,7 +39,7 @@
 2. **An older statement added after the wallet's first export.** Its rows would be exported on top of an opening balance that already includes them. Expected: Prepare refuses rows dated before the first exported row. Test: `TestPrepareRefusesRowsBeforeFirstExport` (Task 8).
 3. **Amount text in odd shapes**: `1,234.56`, `-$0.05`, `$ 5.00`, JPY `1,000`, CAD `12.345`. Expected: exact minor units, and an error when there are more decimals than the currency allows. Test: `TestParse` table (Task 1).
 4. **An RBC Visa statement spanning Dec→Jan.** Expected: December rows get the previous year. Test: `TestParseDecJan` (Task 3).
-5. **The same file renamed and dropped again, or a file whose account matches zero or several configured accounts.** Expected: duplicate refused, naming the earlier ingest; an unmatched file can't be committed until the user picks the account. Tests: `TestPrepareDuplicateBySHA`, `TestPrepareAmbiguousAccount` (Task 8).
+5. **The same file renamed and dropped again, or a file whose account matches zero or several set-up accounts.** Expected: duplicate refused, naming the earlier ingest; an unmatched file can't be committed until the user picks the account. Tests: `TestPrepareDuplicateBySHA`, `TestPrepareAmbiguousAccount` (Task 8).
 
 ---
 
@@ -90,14 +92,14 @@ func TestDecimals(t *testing.T) {
 
 ---
 
-### Task 2: Source registry, pdftotext runner, proc
+### Task 2: Statement types, registry, pdftotext runner, proc
 
 **Files:**
-- Create: `internal/source/source.go`, `internal/source/source_test.go`, `internal/pdftext/pdftext.go`, `internal/pdftext/pdftext_test.go`
+- Create: `internal/statement/statement.go`, `internal/statement/registry.go`, `internal/statement/registry_test.go`, `internal/pdftext/pdftext.go`, `internal/pdftext/pdftext_test.go`
 - Copy unchanged from `%USERPROFILE%\Documents\Code\vid-to-gif`: `internal/proc/proc_windows.go`, `internal/proc/proc_other.go` (change only the package doc comment's "vid2gif" mention)
 
 **Interfaces:**
-- Produces, in `source`:
+- Produces, in `statement`:
 
 ```go
 type Kind string // "chequing", "savings", "credit", "prepaid", "multicurrency", "investment", "mirrored"
@@ -154,21 +156,21 @@ func (r *Registry) Detect(f File) (Parser, Confidence, error)
 
 - Produces, in `pdftext`: `pdftext.Find(getenv func(string) string, exeDir string) (string, error)` (order: `FINEX_PDFTOTEXT`, `<exeDir>\bin\pdftotext.exe`, `PATH`); `pdftext.Extract(exe string) func(data []byte, mode string) (string, error)`.
 
-- [ ] **Step 1: Write failing registry tests** in `source_test.go`, using two stub parsers:
+- [ ] **Step 1: Write failing registry tests** in `registry_test.go`, using two stub parsers:
   - `TestDetectPicksHighest`: stub A returns `Name`, stub B returns `Content`, so Detect returns B with `Content`.
   - `TestDetectTieIsAmbiguous`: both return `Content`, so `errors.Is(err, ErrAmbiguous)`.
   - `TestDetectNoneUsesRejectHint`: neither claims the file and one `Reject` returns `"use balance statements"`. The result is `*UnsupportedError` with that `Hint`.
   - `TestNewFileMemoizesText`: the pdf func counts calls. Calling `Text("-raw")` twice makes one call; `Text("-table")` makes a second.
 
-- [ ] **Step 2: Run `go test ./internal/source/`.** Expected: FAIL, undefined.
+- [ ] **Step 2: Run `go test ./internal/statement/`.** Expected: FAIL, undefined.
 
-- [ ] **Step 3: Implement `source.go`.** A nil `pdf` func makes `Text` return an error.
+- [ ] **Step 3: Implement `statement.go` (types) and `registry.go`.** A nil `pdf` func makes `Text` return an error.
 
-- [ ] **Step 4: Write `TestExtractRealPDF`** in `pdftext_test.go`. It skips unless `FINEX_PRIVATE_SAMPLES` is set and `Find` succeeds. It extracts the first `rbc-visa/*.pdf` with `-raw` and asserts the text contains `STATEMENT FROM`.
+- [ ] **Step 4: Write `TestExtractRealPDF`** in `pdftext_test.go`. It skips unless `FINEX_PRIVATE_SAMPLES` is set and `Find` succeeds. It extracts the first `rbcvisa/*.pdf` with `-raw` and asserts the text contains `STATEMENT FROM`.
 
 - [ ] **Step 5: Implement `pdftext.go`.** Write the data to a temp `.pdf` (deleted afterwards). Run `exec.Command(exe, "-enc", "UTF-8", "-eol", "unix", mode, tmp, "-")` with `proc.Hide`. A non-zero exit becomes an error carrying stderr.
 
-- [ ] **Step 6: Run `go test ./internal/source/ ./internal/pdftext/ ./internal/proc/`.** Expected: PASS (the real-PDF test skips without samples).
+- [ ] **Step 6: Run `go test ./internal/statement/ ./internal/pdftext/ ./internal/proc/`.** Expected: PASS (the real-PDF test skips without samples).
 
 - [ ] **Step 7: Commit** `feat: parser registry and pdftotext runner`.
 
@@ -180,8 +182,8 @@ func (r *Registry) Detect(f File) (Parser, Confidence, error)
 - Create: `internal/parsers/rbcvisa/rbcvisa.go`, `internal/parsers/rbcvisa/rbcvisa_test.go`, `internal/parsers/rbcvisa/testdata/feb.txt`, `internal/parsers/rbcvisa/testdata/decjan.txt`
 
 **Interfaces:**
-- Consumes: `source.*`, `money.Parse`.
-- Produces: `rbcvisa.Parser() source.Parser` with `ID "rbc-visa-pdf"`, `Institution "RBC"`, `Format "PDF"`, `Kinds {credit}`, `Proof ProofStatement`.
+- Consumes: `statement.*`, `money.Parse`.
+- Produces: `rbcvisa.Parser() statement.Parser` with `ID "rbc-visa-pdf"`, `Institution "RBC"`, `Format "PDF"`, `Kinds {credit}`, `Proof ProofStatement`.
 
 Raw text shape, verified on 11 real statements (write the fixtures in this shape with made-up values):
 
@@ -234,12 +236,12 @@ func TestDetect(t *testing.T) {
 }
 
 func TestRealStatementsReconcileAndChain(t *testing.T) {
-	// skip unless FINEX_PRIVATE_SAMPLES; for every rbc-visa/*.pdf: opening + Σ = closing,
+	// skip unless FINEX_PRIVATE_SAMPLES; for every rbcvisa/*.pdf: opening + Σ = closing,
 	// and sorted by From, each Closing == next Opening. Reports file names only, never amounts.
 }
 ```
 
-`parseFixture` builds a `source.File` whose `Text` returns the fixture for `-raw`. `date` is a test helper for a UTC midnight.
+`parseFixture` builds a `statement.File` whose `Text` returns the fixture for `-raw`. `date` is a test helper for a UTC midnight.
 
 - [ ] **Step 3: Run `go test ./internal/parsers/rbcvisa/`.** Expected: FAIL.
 
@@ -260,10 +262,10 @@ func TestRealStatementsReconcileAndChain(t *testing.T) {
 ### Task 4: Wise balance-statement CSV parser and the parser list
 
 **Files:**
-- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only), `internal/parsers/all/all.go`
+- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only), `internal/parsers/parsers.go`
 
 **Interfaces:**
-- Produces: `wise.Parser() source.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`. Also `all.Registry() *source.Registry`, which registers `rbcvisa.Parser()` and `wise.Parser()`.
+- Produces: `wise.Parser() statement.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`. Also `parsers.Registry() *statement.Registry`, which registers `rbcvisa.Parser()` and `wise.Parser()`.
 
 The real header (copy it into the fixture exactly):
 `"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"`
@@ -296,49 +298,64 @@ The transaction-history header starts with `ID,Status,Direction,"Created on"`.
   - `Opening = oldest.Balance − oldest.Amount`.
   - Card FX fields are left empty (plan 3).
 
-- [ ] **Step 5: Write `all.go`.** Run `go test ./internal/parsers/...` with and without samples. Expected: PASS.
+- [ ] **Step 5: Write `parsers.go`.** Run `go test ./internal/parsers/...` with and without samples. Expected: PASS.
 
 - [ ] **Step 6: Commit** `feat: Wise balance statement parser`.
 
 ---
 
-### Task 5: Config
+### Task 5: Ledger foundation: open, migrations, accounts, categories, backup
 
 **Files:**
-- Create: `internal/config/config.go`, `internal/config/config_test.go`
+- Create: `internal/ledger/ledger.go` (Open, Close, migrations), `internal/ledger/accounts.go`, `internal/ledger/backup.go`, `internal/ledger/ledger_test.go`, `internal/ledger/accounts_test.go`
+- Modify: `go.mod` (add `modernc.org/sqlite v1.60.1`; run `go mod verify`)
 
 **Interfaces:**
+- Consumes: `statement.Kind`, `statement.Registry.ByID`, `money.Decimals`.
 - Produces:
 
 ```go
+func Open(path string) (*Ledger, error) // runs pending migrations; WAL; foreign_keys=ON
+func (l *Ledger) Close() error
+
 type Account struct {
-	ID          string      `json:"id"`          // stable slug, e.g. "rbc-visa"
-	Institution string      `json:"institution"`
-	Kind        source.Kind `json:"kind"`
-	Formats     []string    `json:"formats"`     // parser IDs
-	Currency    string      `json:"currency"`
-	Wallet      string      `json:"wallet"`      // Spendee wallet name
-	Match       string      `json:"match"`       // identifier suffix, e.g. "4321" or a Wise balance id
-	Start       string      `json:"start,omitempty"` // YYYY-MM-DD; rows before it are never exported
+	ID          string         // stable slug, e.g. "rbc-visa"
+	Institution string
+	Kind        statement.Kind
+	Formats     []string       // parser IDs
+	Currency    string
+	Wallet      string         // Spendee wallet name
+	Match       string         // identifier suffix, e.g. "4321" or a Wise balance id
+	Start       time.Time      // zero = no start date; rows before it are never exported
 }
-type Config struct {
-	Accounts   []Account `json:"accounts"`
-	Categories []string  `json:"categories"`
-}
-func Load(path string) (Config, error) // missing file → zero Config, nil
-func Save(path string, c Config) error // temp file + rename
-func (c Config) Validate(reg *source.Registry) error
-func (c Config) Account(id string) (Account, bool)
+func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error
+func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error
+func (l *Ledger) Accounts() ([]Account, error) // by ID
+func (l *Ledger) Account(id string) (Account, bool, error)
+
+func (l *Ledger) SetCategories(names []string) error // replaces the list; trims, drops empties and duplicates
+func (l *Ledger) Categories() ([]string, error)      // in the order given
+
+func (l *Ledger) Backup(dir string, now time.Time) (string, error) // VACUUM INTO dir/finex-YYYYMMDD-HHMMSS.db; keeps newest 20
 ```
 
+Decisions:
+- Migrations are a `[]func(*sql.Tx) error` slice, as in vid-to-gif's `internal/shelf/migrate.go`. `PRAGMA user_version` records how many have run, and each one runs in its own SQL transaction. A shipped migration is never edited.
+- The first migration creates `accounts` and `categories`. `accounts.formats` is a JSON array.
+- `AddAccount` and `UpdateAccount` reject a duplicate or empty ID, an empty `Wallet`, a currency `money.Decimals` doesn't know, empty `Formats`, and a format ID that `reg.ByID` doesn't know or whose parser doesn't list `Kind`. Each rejection is an error naming the field.
+
 - [ ] **Step 1: Write failing tests**
-  - `TestLoadMissingIsEmpty`
-  - `TestSaveLoadRoundTrip` (in `t.TempDir()`)
-  - `TestValidate`, a table of rejects: duplicate ID, an unknown parser ID in `Formats`, an unknown currency, an empty `Wallet`, a `Start` that isn't `YYYY-MM-DD`. A valid two-account config passes.
+  - `TestOpenMigratesOnce`: Open, Close, Open again on the same path. `user_version` equals `len(migrations)` and no error occurs.
+  - `TestOpenNewerSchemaRefuses`: a db with a `user_version` above `len(migrations)` gives an error saying the app is older than the data.
+  - `TestAddAccountValidation`: a table of the rejects above, plus one valid account that round-trips through `Account()` with every field equal (including `Start`).
+  - `TestCategoriesRoundTrip`: `[" Groceries", "Groceries", "", "Salary"]` reads back as `["Groceries", "Salary"]`.
+  - `TestBackup`: after 22 backups with distinct `now` values, 20 files remain, the oldest two are gone, and the newest opens with `Open` and lists the same accounts.
 
-- [ ] **Step 2: Run, implement, run.** Expected: FAIL, then PASS.
+- [ ] **Step 2: Run `go test ./internal/ledger/`.** Expected: FAIL.
 
-- [ ] **Step 3: Commit** `feat: account config`.
+- [ ] **Step 3: Implement.** Expected: PASS.
+
+- [ ] **Step 4: Commit** `feat: ledger foundation with accounts and backups`.
 
 ---
 
@@ -351,7 +368,7 @@ func (c Config) Account(id string) (Account, bool)
 - Produces:
 
 ```go
-func Check(st source.Statement, proof source.Proof) []string // problems as plain sentences; nil = balanced
+func Check(st statement.Statement, proof statement.Proof) []string // problems as plain sentences; nil = balanced
 type Link struct{ From, To time.Time; Opening, Closing *money.Minor }
 type Break struct{ Index int; Want, Got money.Minor } // Links[Index].Opening != Links[Index-1].Closing
 func Chain(links []Link) []Break // links sorted by From
@@ -370,25 +387,22 @@ func Chain(links []Link) []Break // links sorted by From
 
 ---
 
-### Task 7: Ledger
+### Task 7: Ledger records: files, statements, transactions, batches
 
 **Files:**
-- Create: `internal/ledger/ledger.go`, `internal/ledger/schema.sql` (embedded), `internal/ledger/ledger_test.go`
-- Modify: `go.mod` (add `modernc.org/sqlite v1.60.1`)
+- Create: `internal/ledger/records.go`, `internal/ledger/records_test.go`
+- Modify: `internal/ledger/ledger.go` (append migration 2: `files`, `statements`, `txns`, `batches`)
 
 **Interfaces:**
-- Consumes: `source.Statement`, `source.Txn`, `money.Minor`.
+- Consumes: Task 5's `Ledger`, `Account`; `statement.Statement`, `statement.Txn`, `money.Minor`.
 - Produces:
 
 ```go
-func Open(path string) (*Ledger, error) // creates schema; WAL; foreign keys on
-func (l *Ledger) Close() error
-
 type FileRecord struct{ SHA, Name, ParserID string; IngestedAt time.Time }
 type StatementRecord struct {
 	AccountID string
 	IDMethod  string // content | filename | manual
-	St        source.Statement
+	St        statement.Statement
 	Problems  []string
 }
 type IngestResult struct{ New, AlreadyKnown int }
@@ -417,12 +431,12 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 ```
 
 Schema (the decisions; columns follow the structs):
-- `files(sha PRIMARY KEY, ...)`, `statements(id, file_sha REFERENCES files, ...)`, `txns(id, statement_id REFERENCES statements, ...)`, `batches(id, account_id, opening, confirmed_at)`.
+- `files(sha PRIMARY KEY, ...)`, `statements(id, file_sha REFERENCES files, ...)`, `txns(id, statement_id REFERENCES statements, ...)`, `batches(id, account_id, opening, confirmed_at)`. Every `account_id` column `REFERENCES accounts(id)`.
 - Dates are stored as `TEXT 'YYYY-MM-DD'`, money as `INTEGER`, labels as a JSON array.
 - `CREATE UNIQUE INDEX txn_source ON txns(account_id, source_id) WHERE source_id <> ''`.
 - `CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position)`.
 
-- [ ] **Step 1: Write failing tests** (ledger at `t.TempDir()/ledger.db`)
+- [ ] **Step 1: Write failing tests** (ledger at `t.TempDir()/finex.db` with one or two accounts added)
   - `TestIngestAndReadBack`: one file, one statement, three txns. `Txns` returns them in order with every field intact, including FX and a nil `Balance` path.
   - `TestIngestOverlapCountsKnown`: a second file repeats 2 of the txn ids, identical, plus 1 new, giving `New 1, AlreadyKnown 2`.
   - `TestIngestConflictingSourceID`: the same id with a different amount gives `errors.Is(err, ErrConflict)`. `FileBySHA` for the second file is false (rolled back).
@@ -440,7 +454,7 @@ Schema (the decisions; columns follow the structs):
 
 - [ ] **Step 4: Run.** Expected: PASS.
 
-- [ ] **Step 5: Commit** `feat: SQLite ledger`.
+- [ ] **Step 5: Commit** `feat: ledger records with exact dedupe`.
 
 ---
 
@@ -450,12 +464,12 @@ Schema (the decisions; columns follow the structs):
 - Create: `internal/ingest/ingest.go`, `internal/ingest/ingest_test.go`
 
 **Interfaces:**
-- Consumes: `source.Registry.Detect`, `config.Config`, `ledger.*`, `reconcile.Check`.
+- Consumes: `statement.Registry.Detect`, `ledger.Accounts`, `ledger.*`, `reconcile.Check`.
 - Produces:
 
 ```go
 type Planned struct {
-	St         source.Statement
+	St         statement.Statement
 	AccountID  string   // "" until matched or picked
 	Candidates []string // account IDs that fit; the user picks when len != 1
 	Problems   []string // from reconcile.Check
@@ -468,7 +482,7 @@ type Preview struct {
 	Err string                   // parser failed
 	Statements []Planned
 }
-func Prepare(reg *source.Registry, cfg config.Config, led *ledger.Ledger, f source.File) Preview
+func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Preview // accounts come from led.Accounts()
 func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, error)
 ```
 
@@ -476,7 +490,7 @@ func Commit(led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, 
 - The user edits `AccountID`, `St.From` and `St.To` on the Preview before `Commit`. Commit sets `IDMethod "manual"` for any statement whose AccountID wasn't the single auto-match, or whose period was empty.
 - `Commit` errors when there's a Duplicate, a statement has an empty AccountID or zero period, or a statement is Refused. It never commits part of a file.
 
-- [ ] **Step 1: Write failing tests**, using `all.Registry()`, the Wise CAD fixture, and a two-account config (Wise CAD `Match "11111111"`, Wise USD):
+- [ ] **Step 1: Write failing tests**, using `parsers.Registry()`, the Wise CAD fixture, and a ledger with two accounts (Wise CAD `Match "11111111"`, Wise USD):
   - `TestPrepareMatchesAccount`: `AccountID == "wise-cad"` and no Problems.
   - `TestPrepareDuplicateBySHA`: commit, then prepare the same bytes under another name. `Duplicate.Name` is the first name and `Commit` errors.
   - `TestPrepareAmbiguousAccount`: rename the fixture to `export.csv`. `AccountID == ""`, `Candidates == ["wise-cad"]`, and Commit errors until AccountID and the period are set. It then succeeds and the record shows `IDMethod "manual"`.
@@ -519,13 +533,13 @@ type File struct {
 type BlockedError struct{ Reasons []string }
 var ErrUncategorized = errors.New("export: uncategorized transactions")
 var ErrNothing = errors.New("export: nothing new")
-func Build(led *ledger.Ledger, acct config.Account, today time.Time) (File, error)
-func Confirm(led *ledger.Ledger, f File, now time.Time) error // → ledger.ConfirmBatch
+func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, error)
+func Confirm(led *ledger.Ledger, backupDir string, f File, now time.Time) error // led.Backup first, then led.ConfirmBatch; a failed backup confirms nothing
 ```
 
 Build's rules, in order:
 1. Blocked when any statement for the account has Problems and no AcceptNote. Also blocked by a `reconcile.Chain` break whose later statement has no AcceptNote. Reasons name the statement period.
-2. Rows are the unexported txns dated on or after `acct.Start`.
+2. Rows are the unexported txns dated on or after `acct.Start` (when non-zero).
 3. Any of those with an empty Category gives `ErrUncategorized` (with the count wrapped in).
 4. If `!HasBatch`, prepend the opening row. Its amount is the first row's statement Opening plus the amounts of the earlier rows in that statement (those before Start). It is dated the first row's date, with category `"Opening balance"` and note `"Opening balance"`, and is omitted when the amount is zero.
 5. The note is the description. A foreign row appends ` (MYR 20.00 @ 0.357500)` (currency, amount formatted with that currency's decimals, then the rate).
@@ -548,6 +562,7 @@ Date,Type,Category,Amount,Labels,Note
   - `TestBuildBlockedByRedStatement`, then `Accept` with a note, then Build succeeds.
   - `TestBuildUncategorized`
   - `TestBuildNothingNew`
+  - `TestConfirmBacksUpFirst`: Confirm with a `backupDir` that's a regular file (so the backup can't be written) errors, and `HasBatch` stays false. With a real dir, one backup file appears and the batch is recorded.
 
 - [ ] **Step 3: Run, implement, run** `go test ./...`. Expected: all PASS. With `FINEX_PRIVATE_SAMPLES` set, the real-file tests pass too.
 

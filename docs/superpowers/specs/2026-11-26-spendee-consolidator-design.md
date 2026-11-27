@@ -75,7 +75,7 @@ Sign conventions, date formats, year inference, section-based signs etc. are eac
 
 ## Setup screen (v1)
 
-Add an account: pick institution (supported list only) → account kind (only kinds that institution has a parser for) → one or more accepted formats (only registered ones; e.g. Amex: Excel *and* PDF) → currency → Spendee wallet name → matching hint (e.g. last four digits) → start date. Mirrored accounts instead get a mirror rule. Accounts can be edited, marked inactive (with a last-activity month), or removed while nothing is exported. The screen writes the app's config (JSON, in the data folder, never the repo); it is no longer hand-edited. Spendee's default category list ships as an editable list.
+Add an account: pick institution (supported list only) → account kind (only kinds that institution has a parser for) → one or more accepted formats (only registered ones; e.g. Amex: Excel *and* PDF) → currency → Spendee wallet name → matching hint (e.g. last four digits) → start date. Mirrored accounts instead get a mirror rule. Accounts can be edited, marked inactive (with a last-activity month), or removed while nothing is exported. Accounts and the category list are stored in the ledger database (in the data folder, never the repo), so one file holds everything; nothing is hand-edited. Spendee's default category list ships as an editable list.
 
 ## The first user's setup (verified test case)
 
@@ -98,7 +98,7 @@ Add an account: pick institution (supported list only) → account kind (only ki
 
 Not imported. The user will import into **new** wallets alongside the old ones, compare, and only then **delete every old Spendee wallet except TNG eWallet and Grab** (including the old Cash, BANK Cash, Laundry, Tuition and Employer TFSA/RRSP wallets). **TNG eWallet** and **Grab** (MYR e-wallets) stay as manual Spendee wallets; top-ups to them from Wise are ordinary expenses via category rules, not transfers. ATM withdrawals are expenses in a "Cash" category (the user holds little cash). The **Employer TFSA / RRSP** (Maple Life group plan) are not tracked: contributions came off payroll, so Wealthsimple's transfers in from them get category "Investment transfer in" + label "Acme". campus laundry-card loads are expenses on whatever paid for them.
 
-Wise also has an empty IDR balance; skip balances with no transactions (or list it in config as ignored).
+Wise also has an empty IDR balance; skip balances with no transactions (or mark it ignored in setup).
 
 ## Source formats: the v1 parser set (verified against real samples)
 
@@ -130,6 +130,7 @@ SQLite (pure-Go `modernc.org/sqlite`, as in vid-to-gif) in the app's data folder
 
 - **Files**: sha256 of content, original name, detected wallet, period, how it was identified (content / filename / manual), when ingested, reconciliation result.
 - **Transactions**: wallet, date, amount (minor units), description/note, source id if the institution provides one, source file, category, transfer pair id, exported-in-batch id.
+- **Accounts and categories**: what the setup screen records.
 - **Rules**: match (contains / exact on description) → category; mirror rules (below).
 - **Export batches**: when, which wallet, which transactions.
 
@@ -147,7 +148,7 @@ Driven by each parser's declared proof level, never by institution:
 - **Chain**: each statement's closing equals the next statement's opening for that wallet. A break means a missing or duplicated statement.
 - **Coverage / gaps view**: per wallet, which months are covered and which are missing (e.g. "RBC Visa: missing Mar 2022").
 - **RBC chequing**: final balance vs. the QBO ledger balance.
-- **Inactive wallets** (all three EQ accounts): config marks them inactive with a last-activity month; the gaps view stops expecting statements after it, and the wallet's final balance must be $0.00. Empty statements EQ may keep issuing can be dropped in or ignored.
+- **Inactive wallets** (all three EQ accounts): setup marks them inactive with a last-activity month; the gaps view stops expecting statements after it, and the wallet's final balance must be $0.00. Empty statements EQ may keep issuing can be dropped in or ignored.
 - **Investment wallets** (Wealthsimple and mirrored): no check; their balance in Spendee means "net contributed", not market value.
 - A failing statement is shown red with its parsed rows next to its printed totals, and **blocks export of that wallet** until fixed or explicitly accepted (accept requires a note, stored in the ledger).
 
@@ -200,7 +201,7 @@ Review queue (N left) │ Category: [Groceries      ]
 - Select all / per-row checkboxes; the button shows the selected count.
 - "Remember as rule" saves the search as a rule for future imports.
 - The panel also has a **Labels** field next to Category, applied the same way (bulk, per selected row, rememberable as part of the rule). A rule can set a category, labels, or both.
-- Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in config.
+- Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in the ledger.
 
 ## Labels
 
@@ -260,7 +261,7 @@ Evidence from the user's existing Spendee data (a 1,012-row export of their hand
 
 ## Left to the builder
 
-Config JSON shape; parser interface details in Go; data folder (follow vid-to-gif's `paths.go`); Amex xlsx reading (stdlib `archive/zip` + `encoding/xml` vs. a library); transfer pairing window; page layout beyond the categorize screen; visual style; packaging (`release.ps1` / MSI like vid-to-gif); test strategy, with synthetic or redacted fixtures only in the repo.
+Parser interface details in Go; data folder (follow vid-to-gif's `paths.go`); Amex xlsx reading (stdlib `archive/zip` + `encoding/xml` vs. a library); transfer pairing window; page layout beyond the categorize screen; visual style; packaging (`release.ps1` / MSI like vid-to-gif); test strategy, with synthetic or redacted fixtures only in the repo.
 
 **Real statements during development** (user approved): the builder may parse and test against the user's real statement files, kept **outside the repo** (design call: a folder named by an environment variable, e.g. `FINEX_PRIVATE_SAMPLES`; tests that need it skip when it's unset). Each parser is checked against the real files as it is written. Nothing from them is committed.
 

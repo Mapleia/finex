@@ -1,0 +1,41 @@
+# Architecture
+
+## Repository layout follows go.dev's server-project shape
+
+*Where:* repo root · *Updated:* 2026-11-26
+
+The one command is `cmd/finex/`, with its page in `cmd/finex/frontend/`. All other code is in `internal/`, and there's no `pkg/`. Package names say what the code does (`ledger`, `reconcile`, `pairing`). No `util`, `common` or `models`. The full tree is in `docs/architecture.md`.
+
+**Why:** this is the layout go.dev/doc/modules/layout recommends for a module with a command and private packages. Terraform does the same with about 60 packages under `internal/`. Nothing outside the app imports these packages, so `pkg/` would add a folder level and no meaning. Russ Cox has noted most of the ecosystem doesn't use it. The Wails template puts `main.go` at the root because the `wails` CLI builds from there. finex builds with plain `go build` like the user's vid-to-gif, so it doesn't need the root layout.
+
+## Domain types live in `internal/statement`
+
+*Where:* `internal/statement` · *Updated:* 2026-11-26
+
+`statement` defines `Statement`, `Txn`, `Kind`, `Proof`, the `Parser` contract and the `Registry`. Parsers produce these values. The ledger, reconciliation and ingest consume them.
+
+**Why:** every layer shares these types, and a named domain package reads well at the call site (`statement.Txn`). It avoids a catch-all `types` or `models` package, which the Go style guides advise against. It's also a small leaf package, so parsers depend on it alone, not on the ledger.
+
+## Parsers are listed explicitly
+
+*Where:* `internal/parsers/parsers.go` · *Updated:* 2026-11-26
+
+`parsers.Registry()` builds the registry from one literal list of each parser package's `Parser()`. Parser packages don't register themselves in `init()`.
+
+**Why:** a person can see every supported format in one place, and tests can build a registry with any subset. Terraform's backends and Hugo's output formats use the same explicit style. Self-registration through blank imports (Caddy's style) hides the list and only pays off with build-tag selection, which finex doesn't need.
+
+## Accounts and categories live in the SQLite ledger
+
+*Where:* `internal/ledger` · *Updated:* 2026-11-26
+
+The setup screen's accounts (institution, kind, formats, currency, Spendee wallet, matching hint, start date) and the category list are tables in `finex.db`, next to the files, statements and transactions. No JSON config file exists.
+
+**Why:** the user chose this. With one file, a backup or restore can never hold transactions whose account is missing. Foreign keys enforce the rule that an account with exported transactions can't be removed. Hand-editing the config isn't a goal, because the setup screen replaces it.
+
+## One writer, all-or-nothing commits, backup before export confirm
+
+*Where:* `internal/ledger`, `internal/export` · *Updated:* 2026-11-26
+
+Only `internal/ledger` opens the database. A dropped file's statements and transactions are written in one SQL transaction. `export.Confirm` copies the database to `backups\` with `VACUUM INTO` (keeping the newest 20) before it records a batch. Schema changes are numbered migrations tracked with `PRAGMA user_version`, which is the pattern vid-to-gif's shelf uses.
+
+**Why:** silently dropping, merging or double-exporting a transaction is an anti-goal. Partial commits would allow the first. Losing the export record would allow the last, since Spendee doesn't dedupe imports.
