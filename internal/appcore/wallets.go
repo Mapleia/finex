@@ -215,9 +215,8 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 	return d, nil
 }
 
-// AcceptStatement records note for one of the account's statements, which
-// clears its blockers. The id must belong to the account; the note must not
-// be blank.
+// AcceptStatement accepts one of the account's statements with a non-blank
+// note, clearing its blockers.
 func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -253,8 +252,7 @@ func (c *Core) walletsBuild(accountID string) (ledger.Account, export.File, erro
 	return a, f, nil
 }
 
-// sameBuild reports whether two builds would write the same file for the
-// same rows and flag the same new categories.
+// sameBuild reports whether two builds have the same CSV, rows and new categories.
 func sameBuild(a, b export.File) bool {
 	return bytes.Equal(a.CSV, b.CSV) && slices.Equal(a.TxnIDs, b.TxnIDs) && slices.Equal(a.NewCategories, b.NewCategories)
 }
@@ -319,9 +317,8 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 	return true, nil
 }
 
-// ConfirmExport records the saved build as imported into Spendee, after
-// checking a fresh build still matches it, and adds its new categories to
-// the list.
+// ConfirmExport records the saved build as imported, if a fresh build still
+// matches it, and adds its new categories to the list.
 func (c *Core) ConfirmExport(accountID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
