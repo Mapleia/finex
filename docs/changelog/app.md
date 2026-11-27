@@ -44,6 +44,37 @@ An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then 
 
 *Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-11-27
 
-`styles.css` holds every colour, radius and small-text size as a `:root` token: surfaces (`--bg`, `--surface`), text (`--fg`, `--muted`), lines, the accent, and three tone pairs: `--ok-*`, `--bad-*` and `--warn-*`. Screen stylesheets use the tokens and hold no colour values. `styles.css` also sets the shared parts: a 20/16/14px heading scale; one table style (muted semibold headers, ruled rows, and `.num` for right-aligned tabular amounts); a `.pill` that screens tint with a tone; and `.error` text in `--bad-fg`. Every `select`, `textarea`, `button` and text or date input gets one look from a zero-specificity `:where(...)` rule: white surface, 1px line, 4px radius, 30px minimum height, a darker border on hover, a pressed fill on active, and half opacity when disabled. Screen rules override it where a control should not look like a box (tabs, queue rows, blocker links). Every focusable control and `summary` shows a 2px accent outline on keyboard focus. Checkboxes and text selection use the accent. The files stylesheet is scoped to `#files`, so its class names reach no other screen. The page is light only (`color-scheme: light`).
+The page looks like an audited financial statement. Every screen is a white sheet with a 2px black rule across its top, on a pale grey ground. The rules are set out in `DESIGN.md`.
 
-**Why:** one person checks money to the cent here, so the same state must look the same on every screen. For example, a statement that doesn't add up is `--bad` both as a file pill and as a wallet pill. Tokens also leave a dark theme as one override block.
+- **Tokens:** `styles.css` holds every colour as a `:root` token. The tokens are ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn. Screen stylesheets use the tokens and are scoped to their section id.
+- **Contrast:** `contrast.test.js` reads the tokens and checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1. A low pair fails the test, and so does a token that isn't there.
+- **Type:**
+  - Bahnschrift sets headings, tabs, table headers and status tags.
+  - Segoe UI Variable Text sets everything else, with tabular lining figures.
+  - Both are Windows system fonts, so nothing is bundled.
+- **Colour:** green is kept for proof (Balanced, Committed, ready). Each status tag names its state in words, and the colour repeats it.
+- **Tags:** on a Files card the tag is pinned to the top-right corner by a `minmax(0, 1fr) auto` header grid, so long names wrap without moving it. In Wallets it sits in a fixed State column.
+- **Buttons:** each panel has one solid ink primary button. Other buttons are outlined in ink.
+- **Focus:** keyboard focus shows a 2px ink outline.
+- **Tabs:** they follow the workflow: Setup, Files, Categorize, Wallets.
+- **Theme:** the page is light only.
+
+**Why:** finex checks money to the cent, so the look borrows the convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline, with no font files to license.
+
+## Arithmetic stack on statements
+
+*Where:* `cmd/finex/frontend/sums.js`, `files.js`, `wallets.js` · *Updated:* 2026-11-27
+
+A Files card and the Wallets statement detail show a statement's figures as a short schedule:
+
+1. Opening.
+2. "In, *n* rows" and "Out, *n* rows".
+3. A total, set with a single rule above and a double rule below:
+   - **Balanced:** the total is "Closing, as printed".
+   - **Off by:** the total is the difference, in the error colour. It follows two working lines: "Closing, from rows", then "Closing, as printed" in muted text.
+
+Go supplies every figure as text, in the `StatementView` fields `In`, `Out`, `InRows`, `OutRows`, `RowsSum` and `OffBy`. The page does no money maths: `sumLines` only picks which lines to show, and skips empty values.
+
+A closing counts as proven only when `RowsSum` is present and equals `Closing`. Without a row sum, the closing is a plain line with no rules. A red file's commit button reads "Commit anyway" (`commitLabel`).
+
+**Why:** the card shows the proof itself, so a statement that doesn't add up says by how much without the user doing sums. Leaving the arithmetic in Go keeps the page untrusted and exact.

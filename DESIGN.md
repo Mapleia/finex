@@ -1,0 +1,149 @@
+---
+name: finex
+description: The audited statement. White sheets with black rules on a light ground, where a closing balance is ruled off only when the arithmetic proves it.
+colors:
+  ground: "#E9EBE8"
+  sheet: "#FFFFFF"
+  ink: "#111111"
+  ink-hover: "#333333"
+  on-ink: "#FFFFFF"
+  muted: "#575757"
+  line: "#CFCFCF"
+  control: "#767676"
+  hover: "#F1F2F0"
+  selection: "#D9DDE3"
+  proof: "#0B5D4B"
+  error: "#B00020"
+  warn: "#7A4A00"
+typography:
+  mark:
+    fontFamily: "Bahnschrift, Segoe UI, sans-serif"
+    fontSize: "19px"
+    fontWeight: 700
+    lineHeight: 1
+  headline:
+    fontFamily: "Bahnschrift, Segoe UI, sans-serif"
+    fontSize: "22px"
+    fontWeight: 600
+    lineHeight: 1.2
+  title:
+    fontFamily: "Bahnschrift, Segoe UI, sans-serif"
+    fontSize: "17px"
+    fontWeight: 600
+    lineHeight: 1.2
+  tab:
+    fontFamily: "Bahnschrift, Segoe UI, sans-serif"
+    fontSize: "15px"
+    fontWeight: 500
+    lineHeight: 1.2
+  tag:
+    fontFamily: "Bahnschrift, Segoe UI, sans-serif"
+    fontSize: "12px"
+    fontWeight: 600
+    lineHeight: 1.4
+  body:
+    fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "14px"
+    fontWeight: 400
+    lineHeight: 1.45
+    fontFeature: "tnum, lnum"
+  small:
+    fontFamily: "Segoe UI Variable Text, Segoe UI, system-ui, sans-serif"
+    fontSize: "12px"
+    fontWeight: 400
+    lineHeight: 1.45
+rounded:
+  control: "2px"
+rules:
+  sheet-top: "2px solid ink"
+  table-head: "1.5px solid ink"
+  row: "1px solid line"
+  total-above: "1px solid currentColor"
+  total-below: "4px double currentColor"
+spacing:
+  page: "16px"
+  sheet: "16px 18px 20px"
+  card: "14px 16px 16px"
+  gap: "16px"
+---
+
+# finex design
+
+## World
+
+finex looks like an audited financial statement. Each screen is a white sheet with a black rule across its top, laid on a pale grey ground. Figures sit in a right-hand column. A total gets a single rule above and a double rule below, the accountant's mark that a figure is final.
+
+That convention is finex's promise in print form. finex proves opening + rows = closing before anything is committed or exported, so the page rules a figure off only when Go has proven it.
+
+This is an Operate surface for a monthly 15 to 30 minute task done at a desk. The tool should fade into the task: system fonts, one green, black and white, and no decoration that doesn't carry state.
+
+## Colour
+
+The strategy is restrained: ink on white, plus one colour per meaning.
+
+- **Ground** `#E9EBE8` sits behind the sheets. **Sheet** `#FFFFFF` holds every screen and every file card.
+- **Ink** `#111111` covers text, rules and the primary button. **Muted** `#575757` is for secondary text and working lines.
+- **Proof** `#0B5D4B` is the only green, kept for proven states: Balanced, Committed and ready.
+- **Error** `#B00020` marks Doesn't add up, Refused, Error and red wallets, and the Off by total.
+- **Warn** `#7A4A00` marks needs-input states, duplicates, uncategorized wallets and the banner.
+- **Control** `#767676` draws form-control borders and the dashed drop zone, and meets 3:1 on white.
+
+`contrast.test.js` checks every text and background pair in `styles.css` at 4.5:1, and control borders and the focus ring at 3:1. It fails on a pair below its minimum or on a missing token. The page is light only.
+
+## Type
+
+- **Bahnschrift** names things: the mark, headings, tabs, table headers and status tags.
+- **Segoe UI Variable Text** carries everything else.
+- Both ship with Windows, so nothing is bundled and nothing loads from the network.
+- The body sets `tabular-nums lining-nums`, so every amount lines up in its column.
+- The scale is fixed: 22, 17 and 15px headings, 14px body, 12px small text and tags.
+
+## Rules
+
+Rules are the main material, and each weight has one job.
+
+- **2px ink:** the top of a sheet or file card, and under the title bar.
+- **1.5px ink:** under a table header, and around buttons and status tags.
+- **1px line:** between table rows and between statements on a card.
+- **The total:** a single 1px rule above and a 4px double rule below, both in `currentColor`.
+
+## The arithmetic stack
+
+A statement's figures are a short schedule (`sums.js`, `.sums`). It appears on a Files card and in the Wallets statement detail. Go supplies every figure as text, and the page does no money maths. A line shows only when its value is non-empty.
+
+1. Opening
+2. In, *n* rows
+3. Out, *n* rows
+4. The bottom line, which depends on the state:
+   - **Proven** (Go's row sum is present and equal to the printed closing): the total is "Closing, as printed", in ink.
+   - **Doesn't add up** (Go sends `OffBy`): the working lines "Closing, from rows" and "Closing, as printed" (muted) come first, then the total "Off by", in the error colour.
+   - **Can't be checked** (no row sum): "Closing, as printed" is an ordinary line with no rules. Nothing proven, nothing ruled.
+
+Both totals have the same geometry: rule weights, spacing and width are identical. Only the colour and the label change. State never depends on colour alone: the label ("Off by" or "Closing, as printed") and the status tag carry it.
+
+## Status tags
+
+- **Shape:** a tag is rectangular, uses 12px Bahnschrift, and has a 1.5px border.
+- **Colour:** proof and warn tags are outlined in their colour. Error tags are filled, with white text.
+- **Words:** the tag's words always name the state.
+- **Files card position:** the tag sits in the card's top-right corner, in the same place on every card. The header is a grid of `minmax(0, 1fr) auto`, with the tag aligned to the start. A long file name or parser line wraps inside its own column and never moves the tag.
+- **Wallets position:** the state tag lives in a fixed-width State column.
+
+## Components
+
+- **Title bar:** the white bar holds the `finex` mark and the screen tabs, in workflow order: Setup, Files, Categorize, Wallets. The current tab has a 3px ink underline, and a 2px ink rule closes the bar. Setup's step tabs use the same underline.
+- **Buttons:**
+  - Default buttons are outlined: 1.5px ink border on white, 2px radius, 30px minimum height.
+  - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add account or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
+  - On hover, a default button takes the hover fill and the primary turns `#333333`. Disabled buttons drop to 45% opacity.
+- **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
+- **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
+- **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
+- **Errors:** error text uses the error colour. Setup's form error has a 1.5px error border. The banner has a 1.5px warn border on white.
+- **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
+
+## Layout
+
+- The Files screen lays its cards on the ground in a grid of columns at least 360px wide, two across at 800px.
+- Every other screen is one sheet.
+- Screen styles are scoped to their section id. Tokens and shared parts live in `styles.css`.
