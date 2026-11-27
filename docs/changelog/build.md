@@ -22,3 +22,11 @@ Adding anything else needs the user's approval first. Versions are pinned in `go
 PDFs are turned into text by xpdf's `pdftotext` 4.06. It is run as `pdftotext -enc UTF-8 -eol unix <mode> file.pdf -`, where the mode is `-raw` for most statements and `-table` for Amex PDF. The exe is bundled with the app and pinned by sha256. It is found through `FINEX_PDFTOTEXT`, then `bin\pdftotext.exe` next to the app, then `PATH`.
 
 **Why:** every PDF layout was verified against this tool's output during design, so its exact text is what the parsers expect. Poppler's `pdftotext` lays out text differently. xpdf is a single exe with no DLLs, which keeps bundling simple. Its `-table` mode keeps each Amex PDF row on one line, so the Amex parser doesn't need text positions.
+
+## Line endings are normalized to LF, except test fixtures
+
+*Where:* `.gitattributes` · *Updated:* 2026-11-26
+
+`.gitattributes` sets `* text=auto eol=lf`, so files are stored and checked out with LF on Windows, whatever `core.autocrlf` says. Files under any `testdata/` folder are marked `-text` and are never converted.
+
+**Why:** Without it, Windows autocrlf rewrites line endings and makes diffs noisy. Fixtures must stay byte-exact because parsers are tested against the exact text of a statement, and a changed line ending could change what a test proves.
