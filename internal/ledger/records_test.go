@@ -368,3 +368,27 @@ func TestIngestSameFileTwice(t *testing.T) {
 		t.Fatalf("err = %v, want one saying the file is already ingested", err)
 	}
 }
+
+func TestIngestRepeatedSourceIDInOneFile(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	row := statement.Txn{Date: day(2026, 2, 3), Amount: -300, Description: "PARKING METER", SourceID: "P1"}
+	_, err := l.Ingest(file("f1"), []StatementRecord{record("stub-visa", []statement.Txn{row, row})})
+	if !errors.Is(err, ErrConflict) || !strings.Contains(err.Error(), `"P1"`) {
+		t.Fatalf("err = %v, want ErrConflict naming P1", err)
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 0 {
+		t.Errorf("%d txns stored, want 0", n)
+	}
+}
+
+func TestIngestAllAlreadyKnown(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	res := mustIngest(t, l, file("f2"), record("stub-visa", threeTxns()))
+	if res != (IngestResult{AlreadyKnown: 3}) {
+		t.Errorf("result = %+v, want AlreadyKnown 3", res)
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
+		t.Errorf("%d txns stored, want 3", n)
+	}
+}

@@ -40,9 +40,9 @@ The account (balance id) and period come from the file name `statement_<id>_<CUR
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-27
 
-A Wise row's `SourceID` is its `TransferWise ID` plus `/out` when the amount is negative or `/in` when it is positive, for example `CARD-9/out` for a charge and `CARD-9/in` for its refund. Within one file, `SourceID` is unique unless two rows of the same direction share an id, which the ledger then reports as a conflict. Transfer pairing strips the suffix to match a currency conversion's `BALANCE-` id.
+A Wise row's `SourceID` is its `TransferWise ID` plus `/out` when the amount is negative or `/in` when it is positive, for example `CARD-9/out` for a charge and `CARD-9/in` for its refund. A row with an empty `TransferWise ID` gets an empty `SourceID`, so the ledger keys it by position. Within one file, `SourceID` is unique unless two rows of the same direction share an id, which the ledger refuses as a conflict even when the two rows are identical. Transfer pairing strips the suffix to match a currency conversion's `BALANCE-` id.
 
-**Why:** Wise gives a card charge and its refund the same `TransferWise ID`. The ledger dedupes on (account, `SourceID`) and fails loudly when one id arrives with different details, so with the raw id a file holding both rows could never be ingested. Making the direction part of the key separates the two rows while keeping a re-downloaded corrected row detectable. Pairing needs the bare id, so it strips the suffix.
+**Why:** Wise gives a card charge and its refund the same `TransferWise ID`. The ledger dedupes on (account, `SourceID`) and fails loudly when one id arrives with different details, so with the raw id a file holding both rows could never be ingested. Making the direction part of the key separates the two rows while keeping a re-downloaded corrected row detectable. Pairing needs the bare id, so it strips the suffix. A suffix on an empty id would give every id-less row of one direction the same key, `/in` or `/out`, and block the file.
 
 ## Wise's transaction-history export is refused with a hint
 

@@ -40,8 +40,10 @@ var ErrConflict = errors.New("ledger: same transaction id with different details
 //
 // A row with a SourceID that the account already has is not stored again; it
 // counts as AlreadyKnown when its date, amount and description match the stored
-// row and gives ErrConflict otherwise. Rows without a SourceID are always
-// stored, keyed by their position in the statement.
+// row and gives ErrConflict otherwise. A SourceID that appears twice for one
+// account within this call is ErrConflict too, even with identical details,
+// because the statement's balance counted both rows. Rows without a SourceID
+// are always stored, keyed by their position in the statement.
 func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, error) {
 	var res IngestResult
 	tx, err := l.db.Begin()
@@ -62,6 +64,8 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 		f.SHA, f.Name, f.ParserID, formatInstant(f.IngestedAt)); err != nil {
 		return res, err
 	}
+	type key struct{ account, id string }
+	seen := map[key]bool{}
 	for _, rec := range sts {
 		st := rec.St
 		r, err := tx.Exec(`INSERT INTO statements (file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
@@ -73,6 +77,13 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 		}
 		stID, _ := r.LastInsertId()
 		for pos, x := range st.Txns {
+			if x.SourceID != "" {
+				k := key{rec.AccountID, x.SourceID}
+				if seen[k] {
+					return res, fmt.Errorf("%w: id %q appears more than once in file %q", ErrConflict, x.SourceID, f.Name)
+				}
+				seen[k] = true
+			}
 			known, err := alreadyKnown(tx, rec.AccountID, st.Currency, x)
 			if err != nil {
 				return res, err

@@ -151,16 +151,21 @@ func parseRow(rec []string, col map[string]int, currency string) (statement.Txn,
 		return statement.Txn{}, err
 	}
 	// Wise reuses one TransferWise ID for a card charge and its refund, so the
-	// direction is part of the SourceID. Transfer pairing strips it again.
-	direction := "/in"
-	if amount < 0 {
-		direction = "/out"
+	// direction is part of the SourceID. Transfer pairing strips it again. A
+	// row with no ID gets no SourceID, so it is keyed by position instead.
+	id := rec[col["TransferWise ID"]]
+	if id != "" {
+		if amount < 0 {
+			id += "/out"
+		} else {
+			id += "/in"
+		}
 	}
 	return statement.Txn{
 		Date:        date,
 		Amount:      amount,
 		Description: rec[col["Description"]],
-		SourceID:    rec[col["TransferWise ID"]] + direction,
+		SourceID:    id,
 		Balance:     &balance,
 	}, nil
 }

@@ -155,3 +155,17 @@ func TestRealStatements(t *testing.T) {
 		}
 	}
 }
+
+func TestEmptyTransferWiseIDLeavesSourceIDEmpty(t *testing.T) {
+	f := statement.NewFile("statement_11111111_CAD_2024-01-01_2024-01-31.csv", []byte(
+		`"TransferWise ID",Date,Amount,Currency,Description,"Running Balance"`+"\n"+
+			",05-01-2024,-5.00,CAD,Sample Fee,95.00\n"+
+			"TRANSFER-1,01-01-2024,100.00,CAD,Received money from Sample Payer,100.00\n"), nil)
+	stmts, err := Parser().Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := stmts[0].Txns[1].SourceID; got != "" {
+		t.Errorf("SourceID = %q, want empty for a row with no TransferWise ID", got)
+	}
+}
