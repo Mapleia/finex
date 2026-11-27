@@ -87,7 +87,7 @@ type Txn struct {
 	Amount          money.Minor // positive = into the wallet
 	Description     string
 	SourceID        string      // "" = the format has no id; the ledger keys by (statement, position)
-	ForeignAmount   money.Minor // 0 when the row is not foreign
+	ForeignAmount   money.Minor // printed magnitude, always positive; 0 when the row is not foreign
 	ForeignCurrency string
 	Rate            string       // as printed, with a leading "." written as "0."
 	Balance         *money.Minor // running balance after this row, if printed

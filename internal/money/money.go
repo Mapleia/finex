@@ -17,11 +17,9 @@ type Minor int64
 
 // currencyDecimals maps each supported currency to its number of decimal places.
 var currencyDecimals = map[string]int{
-	"CAD": 2,
-	"USD": 2,
-	"MYR": 2,
-	"IDR": 2,
-	"JPY": 0,
+	"CAD": 2, "USD": 2, "MYR": 2, "SGD": 2, "EUR": 2, "GBP": 2, "AUD": 2,
+	"NZD": 2, "HKD": 2, "CHF": 2, "CNY": 2, "THB": 2, "IDR": 2, "PHP": 2,
+	"JPY": 0, "KRW": 0, "VND": 0,
 }
 
 // Decimals returns the number of decimal places of a currency code, and false
@@ -31,7 +29,7 @@ func Decimals(currency string) (int, bool) {
 	return d, ok
 }
 
-// Parse reads a statement amount such as "$1,234.56", "-$41.27" or "- $5.00"
+// Parse reads a statement amount such as "$1,234.56", "-$27.94" or "- $5.00"
 // into minor units with the given number of decimals. Spaces, "$" and "," are
 // ignored and one leading "-" makes the amount negative. Fewer decimals than
 // requested are padded ("1.5" is 150 for two decimals); more decimals are
@@ -77,7 +75,7 @@ func Parse(s string, decimals int) (Minor, error) {
 
 // Format writes m as plain decimal text with exactly the given number of
 // decimals and no currency symbol or thousands separators, for example
-// Format(-4127, 2) is "-41.27".
+// Format(-2794, 2) is "-27.94".
 func Format(m Minor, decimals int) string {
 	sign := ""
 	abs := uint64(m)
