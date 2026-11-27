@@ -110,6 +110,8 @@ func (c *Core) ready() error {
 		return errors.New("The app hasn't started yet.")
 	case c.boot.Error != "":
 		return errors.New(c.boot.Error)
+	case c.led == nil:
+		return errors.New("The app is closing.")
 	}
 	return nil
 }
