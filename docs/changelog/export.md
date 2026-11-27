@@ -54,3 +54,19 @@ Until the account has a confirmed batch, Build puts one extra row first: categor
 `export.Confirm` is called after the user has imported the file into Spendee. It runs `ledger.Backup` into the backup folder first, and only when that succeeds calls `ledger.ConfirmBatch` with the file's transaction ids and opening amount. A failed backup records nothing, so the same file can be confirmed again.
 
 **Why:** the batch record is the only thing that keeps a row from going into Spendee twice. A copy of the ledger from just before each change means a mistaken confirm can be undone by restoring it.
+
+## Save, then confirm, each against a fresh build
+
+*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-11-27
+
+The wallets screen exports in three calls, all keyed by account ID only. `BuildExport` runs `export.Build` and keeps the file in Go. `SaveExport` builds again and refuses with "The ledger changed since this export was built. Build it again." unless the CSV, the transaction ids and the new-category list all match the kept build; then it asks for a path and writes the CSV. `ConfirmExport` refuses unless that build was saved, builds once more and compares the same way, then calls `export.Confirm` with the backup folder `<DataDir>\backups`, adds the file's new category names to the category list, and forgets the build. A cancelled save dialog saves nothing and leaves Confirm refused. Blocked, uncategorized and nothing-new builds come back as plain sentences (`Nothing new.`). The panel lists the Spendee import steps, including `spendee.Mapping` column by column.
+
+**Why:** a batch recorded for rows other than those in the imported file puts the Spendee wallet off for good. The page could send back a stale or forged file, and the ledger can change between steps (a row recategorized after saving), so Go never takes the file or the ids from the page and rebuilds at each step instead.
+
+## New category names need a tick and join the list on confirm
+
+*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-11-27
+
+When the built file has `NewCategories` (it may include `Opening balance`), the export panel lists them with a "These names are right" checkbox, and `SaveExport` refuses unless it is ticked. Confirming adds those names to the category list, so the next export doesn't flag them again.
+
+**Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a stray category in the wallet. After the import the names exist in Spendee, so the list should know them too.
