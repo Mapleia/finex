@@ -10,7 +10,7 @@ People's money is spread over many accounts at many institutions. They want all 
 
 Two modes of use:
 
-1. **Backfill**: statements from roughly 2021 to now, imported into freshly created (empty) Spendee wallets. The user deletes and recreates the wallets in Spendee by hand; the app never talks to Spendee.
+1. **Backfill**: statements from roughly 2021 to now, imported into freshly created (empty) Spendee wallets, created next to the old hand-kept ones so the user can compare before deleting the old. The app never talks to Spendee.
 2. **Monthly**: once a month, drop in the new statements, categorize, export only what is new.
 
 ## Goals
@@ -96,7 +96,7 @@ Add an account: pick institution (supported list only) → account kind (only ki
 | Wealthsimple TFSA, Wealthsimple RRSP | Wealthsimple activities CSV (MoneyMovement rows only) | none (net contributed) |
 | RBC TFSA (GIC), RBC Direct Investing | none: **mirrored** | none (net contributed) |
 
-Not imported. The user will **delete every existing Spendee wallet except TNG eWallet and Grab** before the backfill (including the old Cash, BANK Cash, Laundry, Tuition and Employer TFSA/RRSP wallets). **TNG eWallet** and **Grab** (MYR e-wallets) stay as manual Spendee wallets; top-ups to them from Wise are ordinary expenses via category rules, not transfers. ATM withdrawals are expenses in a "Cash" category (the user holds little cash). The **Employer TFSA / RRSP** (Maple Life group plan) are not tracked: contributions came off payroll, so Wealthsimple's transfers in from them get category "Investment transfer in" + label "Acme". campus laundry-card loads are expenses on whatever paid for them.
+Not imported. The user will import into **new** wallets alongside the old ones, compare, and only then **delete every old Spendee wallet except TNG eWallet and Grab** (including the old Cash, BANK Cash, Laundry, Tuition and Employer TFSA/RRSP wallets). **TNG eWallet** and **Grab** (MYR e-wallets) stay as manual Spendee wallets; top-ups to them from Wise are ordinary expenses via category rules, not transfers. ATM withdrawals are expenses in a "Cash" category (the user holds little cash). The **Employer TFSA / RRSP** (Maple Life group plan) are not tracked: contributions came off payroll, so Wealthsimple's transfers in from them get category "Investment transfer in" + label "Acme". campus laundry-card loads are expenses on whatever paid for them.
 
 Wise also has an empty IDR balance; skip balances with no transactions (or list it in config as ignored).
 
