@@ -150,7 +150,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if v.Wallet != "Wise a" || v.Rows == 0 || len(v.Mapping) == 0 || v.Saved {
 		t.Errorf("ExportView = %+v", v)
 	}
-	built := slices.Clone(c.walletsBuilds()["a"].file.CSV)
+	built := slices.Clone(c.exports["a"].file.CSV)
 
 	path := filepath.Join(t.TempDir(), "out.csv")
 	var offered string
@@ -188,7 +188,7 @@ func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	saved := slices.Clone(c.walletsBuilds()["a"].file.TxnIDs)
+	saved := slices.Clone(c.exports["a"].file.TxnIDs)
 	path := filepath.Join(t.TempDir(), "out.csv")
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
 		t.Fatal(err)

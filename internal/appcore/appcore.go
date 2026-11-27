@@ -43,7 +43,8 @@ type Core struct {
 	led  *ledger.Ledger
 	boot *BootState // nil until Boot runs
 
-	files []*fileEntry // the files screen's list, in drop order
+	files   []*fileEntry              // the files screen's list, in drop order
+	exports map[string]*walletsExport // the last export build per account ID
 }
 
 // BootState is what the page needs before it shows any screen.
@@ -61,7 +62,7 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg}
+	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log

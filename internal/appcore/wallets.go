@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"finex/internal/export"
@@ -59,16 +58,6 @@ type ExportView struct {
 type walletsExport struct {
 	file  export.File
 	saved bool
-}
-
-// ponytail: kept outside Core so this task leaves appcore.go alone; move it
-// into a Core field when appcore.go is next edited. Inner maps are guarded by c.mu.
-var walletsExports sync.Map // *Core → map[string]*walletsExport
-
-// walletsBuilds returns c's builds by account ID. The caller holds c.mu.
-func (c *Core) walletsBuilds() map[string]*walletsExport {
-	m, _ := walletsExports.LoadOrStore(c, map[string]*walletsExport{})
-	return m.(map[string]*walletsExport)
 }
 
 var errExportChanged = errors.New("The ledger changed since this export was built. Build it again.")
@@ -265,8 +254,7 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 	if err := c.ready(); err != nil {
 		return ExportView{}, err
 	}
-	builds := c.walletsBuilds()
-	delete(builds, accountID)
+	delete(c.exports, accountID)
 	a, f, err := c.walletsBuild(accountID)
 	if err != nil {
 		return ExportView{}, err
@@ -279,7 +267,7 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 			return ExportView{}, c.fail("build export", err)
 		}
 	}
-	builds[accountID] = &walletsExport{file: f}
+	c.exports[accountID] = &walletsExport{file: f}
 	return v, nil
 }
 
@@ -292,7 +280,7 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 	if err := c.ready(); err != nil {
 		return false, err
 	}
-	kept, ok := c.walletsBuilds()[accountID]
+	kept, ok := c.exports[accountID]
 	if !ok {
 		return false, errors.New("Build the export first.")
 	}
@@ -327,8 +315,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 	if err := c.ready(); err != nil {
 		return err
 	}
-	builds := c.walletsBuilds()
-	kept, ok := builds[accountID]
+	kept, ok := c.exports[accountID]
 	if !ok || !kept.saved {
 		return errors.New("Save the file first, then import it into Spendee.")
 	}
@@ -336,7 +323,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 	if err := export.Confirm(c.led, filepath.Join(c.cfg.DataDir, "backups"), f, c.cfg.Now()); err != nil {
 		return c.fail("confirm export", err)
 	}
-	delete(builds, accountID)
+	delete(c.exports, accountID)
 	if err := c.appendCategories(f.NewCategories...); err != nil {
 		return c.fail("confirm export categories", err)
 	}
