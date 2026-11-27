@@ -363,13 +363,39 @@ func (c *Core) DiscardFile(sha string) error {
 	return nil
 }
 
-// PendingFiles returns the list, in drop order.
+// PendingFiles returns the list, in drop order. Files not yet settled are
+// revised first, so accounts added or changed since the drop show up.
 func (c *Core) PendingFiles() []FileView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.ready() == nil {
+		c.reviseFiles()
+	}
 	out := make([]FileView, 0, len(c.files))
 	for _, e := range c.files {
 		out = append(out, e.view)
 	}
 	return out
+}
+
+// reviseFiles re-checks every unsettled entry against the ledger. An entry
+// whose revise fails keeps its view. The caller holds c.mu.
+func (c *Core) reviseFiles() {
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		c.fail("pending files", err)
+		return
+	}
+	for _, e := range c.files {
+		switch e.view.Status {
+		case "committed", "duplicate", "unsupported", "error":
+			continue
+		}
+		p := ingest.Revise(c.reg, c.led, e.preview)
+		if p.Err != "" {
+			c.fail("revise file", errors.New(p.Err))
+			continue
+		}
+		e.preview, e.view = p, c.fileView(p, accounts)
+	}
 }

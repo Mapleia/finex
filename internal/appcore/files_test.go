@@ -300,6 +300,22 @@ func TestCommitNeedsAccount(t *testing.T) {
 	}
 }
 
+func TestPendingFilesSeesAccountAddedLater(t *testing.T) {
+	c, _ := newTestCore(t)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if v.Status != "needs-account" || len(v.Statements[0].Candidates) != 0 {
+		t.Fatalf("view = %s, candidates %+v; want needs-account with none", v.Status, v.Statements[0].Candidates)
+	}
+	addTestAccount(t, c, rbcAccount)
+	got := pendingBySHA(c, v.SHA)
+	if len(got) != 1 || len(got[0].Statements[0].Candidates) != 1 || got[0].Statements[0].Candidates[0] != (Choice{"rbc-visa", "RBC Visa"}) {
+		t.Fatalf("PendingFiles = %+v, want rbc-visa as the candidate", got)
+	}
+	if got, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0, AccountID: "rbc-visa"}}); err != nil || got.Status != "balanced" {
+		t.Errorf("picking the new account: %s, %v; want balanced", got.Status, err)
+	}
+}
+
 func TestDiscardFile(t *testing.T) {
 	c, _ := newTestCore(t)
 	v := c.AddFiles(writePDFs(t, 1))[0]
