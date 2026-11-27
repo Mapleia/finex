@@ -391,4 +391,122 @@ func TestIngestAllAlreadyKnown(t *testing.T) {
 	if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
 		t.Errorf("%d txns stored, want 3", n)
 	}
+	sts, err := l.Statements("stub-visa")
+	if err != nil || len(sts) != 2 || sts[1].FileSHA != "f2" {
+		t.Errorf("statements = %+v, %v; want the second file's statement stored", sts, err)
+	}
+}
+
+func TestIngestRejectsBlankIDMethod(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	rec := record("stub-visa", threeTxns())
+	rec.IDMethod = ""
+	if _, err := l.Ingest(file("f1"), []StatementRecord{rec}); err == nil || !strings.Contains(err.Error(), "IDMethod") {
+		t.Fatalf("Ingest with blank IDMethod error = %v, want one naming IDMethod", err)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); ok {
+		t.Error("file stored after a refused ingest")
+	}
+}
+
+func TestSetCategoryEach(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	txns := mustTxns(t, l, "stub-visa")
+	if err := l.SetCategory([]int64{txns[2].ID}, "Income", nil); err != nil {
+		t.Fatal(err)
+	}
+	err := l.SetCategoryEach([]CategoryChange{
+		{ID: txns[0].ID, Category: "Food", Labels: []string{"Home"}},
+		{ID: txns[1].ID, Category: "Food", Labels: []string{"Trip"}},
+		{ID: txns[2].ID, Category: ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mustTxns(t, l, "stub-visa")
+	if got[0].Category != "Food" || !reflect.DeepEqual(got[0].Labels, []string{"Home"}) ||
+		got[1].Category != "Food" || !reflect.DeepEqual(got[1].Labels, []string{"Trip"}) ||
+		got[2].Category != "" || got[2].Labels != nil {
+		t.Fatalf("after SetCategoryEach: %+v", got)
+	}
+	err = l.SetCategoryEach([]CategoryChange{
+		{ID: txns[0].ID, Category: "Rent"},
+		{ID: txns[2].ID + 100, Category: "Rent"},
+	})
+	if err == nil {
+		t.Error("SetCategoryEach with an unknown id succeeded")
+	}
+	if !reflect.DeepEqual(mustTxns(t, l, "stub-visa"), got) {
+		t.Error("a refused SetCategoryEach changed rows")
+	}
+	if err := l.SetCategoryEach(nil); err == nil {
+		t.Error("SetCategoryEach of an empty list succeeded")
+	}
+}
+
+func TestRemoveAccountFreesFiles(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	if err := l.RemoveAccount("stub-visa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := l.Account("stub-visa"); ok {
+		t.Error("account still stored")
+	}
+	if sts, err := l.Statements("stub-visa"); err != nil || len(sts) != 0 {
+		t.Errorf("statements = %v, %v", sts, err)
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 0 {
+		t.Errorf("%d txns left", n)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); ok {
+		t.Error("file record left with no statement")
+	}
+	if err := l.AddAccount(stubRegistry(), validAccount()); err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+}
+
+func TestRemoveAccountKeepsSharedFile(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()), record("other-visa", threeTxns()))
+	if err := l.RemoveAccount("stub-visa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); !ok {
+		t.Error("shared file record deleted")
+	}
+	if n := len(mustTxns(t, l, "other-visa")); n != 3 {
+		t.Errorf("other-visa has %d txns, want 3", n)
+	}
+	if sts, _ := l.Statements("other-visa"); len(sts) != 1 {
+		t.Errorf("other-visa has %d statements, want 1", len(sts))
+	}
+}
+
+func TestRemoveAccountAfterExport(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 3, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveAccount("stub-visa"); err == nil || !strings.Contains(err.Error(), "exported") {
+		t.Fatalf("RemoveAccount after export error = %v, want a refusal", err)
+	}
+	if _, ok, _ := l.Account("stub-visa"); !ok {
+		t.Error("account deleted")
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
+		t.Errorf("%d txns left, want 3", n)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); !ok {
+		t.Error("file deleted")
+	}
+	for _, id := range []string{"", "nope"} {
+		if err := l.RemoveAccount(id); err == nil {
+			t.Errorf("RemoveAccount(%q) succeeded", id)
+		}
+	}
 }
