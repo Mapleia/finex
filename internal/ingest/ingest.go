@@ -1,6 +1,5 @@
-// Package ingest turns a dropped file into a preview (detected parser, matched
-// account, reconciliation problems) that the user can correct, and then
-// commits the whole file to the ledger at once.
+// Package ingest turns a dropped file into a preview the user can correct,
+// then commits the whole file to the ledger at once.
 package ingest
 
 import (
@@ -98,10 +97,10 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 
 // match returns the IDs of the accounts st fits, and the one it identifies by
 // itself ("" when the user must pick). An account fits when it takes the
-// parser's format and st's currency, and st's identifier ends with the
-// account's Match; an empty identifier or an empty Match fits every such
-// account. The automatic match is the single account whose non-empty Match
-// the identifier ends with, so an account with no Match is never guessed.
+// parser's format and st's currency and st's identifier ends with its Match;
+// an empty identifier or Match fits every such account. Only a single
+// non-empty Match suffix is matched automatically, so an account with no
+// Match is never guessed.
 func match(accounts []ledger.Account, parserID string, st statement.Statement) (ids []string, auto string) {
 	matched := 0
 	for _, a := range accounts {
@@ -123,9 +122,9 @@ func match(accounts []ledger.Account, parserID string, st statement.Statement) (
 	return ids, auto
 }
 
-// refusal says why st can't go into the account, or returns "" when st is
-// fine. It checks for rows already imported from another file, then for rows
-// older than the account's first export.
+// refusal says why st can't go into the account, or "" when it can. It checks
+// for rows already imported from another file, then for rows older than the
+// account's first export.
 func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
 	if msg, err := reimported(led, accountID, st); msg != "" || err != nil {
 		return msg, err
@@ -134,10 +133,9 @@ func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (stri
 }
 
 // reimported catches a statement downloaded again as a file with other bytes.
-// It refuses st when a stored statement of the account overlaps st's period
-// and one of st's rows without a SourceID equals one of that statement's rows
-// (same date, amount and description). Dedupe by SourceID can't see such
-// rows, so they would be stored twice.
+// It refuses st when a stored statement of the account overlaps its period and
+// a row of st without a SourceID equals a row of that statement (same date,
+// amount and description). SourceID dedupe can't see such rows.
 func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
 	stored, err := led.Statements(accountID)
 	if err != nil {
@@ -184,15 +182,18 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
+	if n == 1 {
+		return fmt.Sprintf("1 row without a transaction id looks already imported from %q, whose period overlaps this one. "+
+			"Adding it again would count it twice.", earlier.Name), nil
+	}
 	return fmt.Sprintf("%d rows without a transaction id look already imported from %q, whose period overlaps this one. "+
 		"Adding them again would count them twice.", n, earlier.Name), nil
 }
 
-// beforeFirstExport refuses st when the account has been exported and st
-// holds new rows dated before the first exported row: that export's opening
-// balance already includes everything before it, so they would be counted
-// twice. A row is new unless its SourceID is already stored for the account,
-// so a row without a SourceID always counts as new here.
+// beforeFirstExport refuses st when the account has been exported and st holds
+// new rows dated before the first exported row, which the export's opening
+// balance already includes. A row is new unless its SourceID is already stored
+// for the account, so a row without a SourceID is always new.
 func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
 	first, exported, err := led.FirstExportedDate(accountID)
 	if err != nil || !exported {
@@ -218,15 +219,58 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 	if n == 0 {
 		return "", nil
 	}
+	if n == 1 {
+		return fmt.Sprintf("1 new row is dated before %s, this account's first exported row. "+
+			"The balance exported then already includes it, so adding it now would count it twice.", firstDay), nil
+	}
 	return fmt.Sprintf("%d new rows are dated before %s, this account's first exported row. "+
 		"The balance exported then already includes them, so adding them now would count them twice.", n, firstDay), nil
 }
 
+// Revise returns a copy of p with each statement's Candidates, Problems and
+// Refused worked out again from its St and AccountID, so the page can show the
+// outcome of an edit before Commit. Refused is "" while AccountID is empty.
+// AccountID, St and NeedsPeriod are kept, and a Preview with Duplicate,
+// Unsupported or Err set comes back unchanged. Commit still re-checks
+// everything, so a stale or forged Preview can't get past it.
+func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
+	if p.Duplicate != nil || p.Unsupported != "" || p.Err != "" {
+		return p
+	}
+	parser, ok := reg.ByID(p.ParserID)
+	if !ok {
+		p.Err = fmt.Sprintf("unknown parser %q", p.ParserID)
+		return p
+	}
+	accounts, err := led.Accounts()
+	if err != nil {
+		p.Err = err.Error()
+		return p
+	}
+	p.Statements = slices.Clone(p.Statements)
+	for i := range p.Statements {
+		pl := &p.Statements[i]
+		pl.Candidates, _ = match(accounts, p.ParserID, pl.St)
+		pl.Problems = reconcile.Check(pl.St, parser.Proof)
+		pl.Refused = ""
+		switch {
+		case pl.AccountID == "":
+		case !slices.Contains(pl.Candidates, pl.AccountID):
+			pl.Refused = fmt.Sprintf("this file doesn't fit account %q", pl.AccountID)
+		default:
+			if pl.Refused, err = refusal(led, pl.AccountID, pl.St); err != nil {
+				p.Err = err.Error()
+				return p
+			}
+		}
+	}
+	return p
+}
+
 // Commit stores the whole previewed file, or nothing. It refuses a duplicate,
-// a file that couldn't be read, and any statement without an account, without
-// a period, or refused for the account chosen now. The registry gives the
-// parser's proof, so each statement's problems are found again rather than
-// taken from the Preview.
+// an unreadable file, and any statement without an account or period or
+// refused for the chosen account. Problems are found again with the registry's
+// proof, not taken from the Preview.
 func Commit(reg *statement.Registry, led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, error) {
 	switch {
 	case p.Duplicate != nil:
@@ -244,9 +288,8 @@ func Commit(reg *statement.Registry, led *ledger.Ledger, p Preview, now time.Tim
 }
 
 // records checks each planned statement and turns it into a ledger record.
-// The candidates, the refusal and the problems are worked out again now,
-// since the Preview may have been edited or gone stale since Prepare. The
-// Preview's own Refused and Problems are ignored.
+// Candidates, refusal and problems are worked out again, since the Preview may
+// be edited or stale; its own Refused and Problems are ignored.
 func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
 	parser, ok := reg.ByID(p.ParserID)
 	if !ok {
