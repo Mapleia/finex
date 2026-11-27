@@ -1,7 +1,6 @@
 /* The wallets screen. */
 #wallets table { border-collapse: collapse; width: 100%; margin-bottom: 16px; }
 #wallets th, #wallets td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-#wallets button, #wallets textarea { font: inherit; }
 
 .wallets-error { color: var(--warn-fg); min-height: 1.45em; margin: 0 0 8px; }
 

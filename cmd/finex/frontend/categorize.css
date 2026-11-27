@@ -12,7 +12,7 @@
 .cz-pick:hover, .cz-pick:focus-visible { background: rgba(47, 93, 138, 0.12); }
 
 .cz-field { margin: 6px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
-.cz-field input[type="text"] { width: 16em; font: inherit; }
+.cz-field input[type="text"] { width: 16em; }
 .cz-counts { display: flex; gap: 16px; align-items: center; color: var(--muted); margin-top: 8px; }
 
 .cz-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; }
@@ -23,6 +23,6 @@
 .cz-done { opacity: 0.55; }
 .cz-exported { color: var(--warn-fg); font-size: 12px; }
 
-.cz-right > button { margin-top: 6px; font: inherit; padding: 6px 12px; }
+.cz-right > button { margin-top: 6px; }
 .cz-status { min-height: 1.45em; color: var(--muted); }
 .cz-rules { margin-top: 16px; }

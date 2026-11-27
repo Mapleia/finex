@@ -65,4 +65,17 @@ footer {
   color: var(--muted);
 }
 
-footer button { font: inherit; }
+
+/* One look for every form control. :where keeps it overridable by screen rules. */
+:where(select, textarea, button, input:not([type="checkbox"], [type="radio"])) {
+  font: inherit;
+  color: var(--fg);
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 4px 8px;
+}
+:where(select, button, input:not([type="checkbox"], [type="radio"])) { min-height: 30px; }
+:where(button:not(:disabled)) { cursor: pointer; }
+:where(button:disabled, select:disabled, input:disabled) { opacity: 0.5; }
+:where(select, textarea, button, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }

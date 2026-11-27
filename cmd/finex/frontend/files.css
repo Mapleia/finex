@@ -33,4 +33,3 @@
 .problems, .refused, .error { color: #7a1f1f; }
 .hint { color: var(--muted); }
 .actions { display: flex; gap: 8px; margin-top: 10px; }
-.file-card button, .dropzone button, .file-card select, .file-card input { font: inherit; }
