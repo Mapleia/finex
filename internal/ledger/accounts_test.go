@@ -52,8 +52,8 @@ func TestAddAccountValidation(t *testing.T) {
 		{"empty wallet", func(a *Account) { a.Wallet = "" }, "Wallet"},
 		{"unknown currency", func(a *Account) { a.Currency = "XXX" }, "Currency"},
 		{"no formats", func(a *Account) { a.Formats = nil }, "Formats"},
-		{"unknown format", func(a *Account) { a.Formats = []string{"nope"} }, "Formats"},
-		{"format lacks kind", func(a *Account) { a.Kind = statement.Chequing }, "Formats"},
+		{"unknown format", func(a *Account) { a.Formats = []string{"nope"} }, "unknown parser"},
+		{"format lacks kind", func(a *Account) { a.Kind = statement.Chequing }, "does not handle"},
 		{"no start date", func(a *Account) { a.Start = time.Time{} }, ""},
 	}
 	for _, tt := range tests {
@@ -91,6 +91,30 @@ func TestAddAccountDuplicateID(t *testing.T) {
 	err := l.AddAccount(reg, validAccount())
 	if err == nil || !strings.Contains(err.Error(), "ID") {
 		t.Fatalf("duplicate AddAccount error = %v, want one naming ID", err)
+	}
+}
+
+func TestAccountTextIsTrimmed(t *testing.T) {
+	l := openTemp(t)
+	reg := stubRegistry()
+	a := validAccount()
+	a.ID, a.Wallet, a.Institution, a.Match = " stub-visa ", "Stub Visa ", " Stub", "4321 "
+	if err := l.AddAccount(reg, a); err != nil {
+		t.Fatal(err)
+	}
+	got, ok, _ := l.Account("stub-visa")
+	if !ok || got.Wallet != "Stub Visa" || got.Institution != "Stub" || got.Match != "4321" {
+		t.Fatalf("stored account = %+v, found=%v", got, ok)
+	}
+	if err := l.AddAccount(reg, validAccount()); err == nil || !strings.Contains(err.Error(), "ID") {
+		t.Errorf("AddAccount of the trimmed duplicate error = %v, want one naming ID", err)
+	}
+	a.Wallet = "Renamed "
+	if err := l.UpdateAccount(reg, a); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := l.Account("stub-visa"); got.Wallet != "Renamed" {
+		t.Errorf("wallet after update = %q", got.Wallet)
 	}
 }
 

@@ -6,6 +6,8 @@ package ledger
 import (
 	"database/sql"
 	"fmt"
+	"net/url"
+	"path/filepath"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
 )
@@ -41,17 +43,15 @@ var migrations = []func(*sql.Tx) error{
 // Open opens the ledger at path, creating it if needed, and runs any pending
 // migrations. It fails if the file was written by a newer version of the app.
 func Open(path string) (*Ledger, error) {
-	db, err := sql.Open("sqlite", path)
+	// The pragmas go in the DSN so every pooled connection gets them, not only
+	// the first one. The path is escaped so "?" and "#" in it stay part of the name.
+	uri := (&url.URL{Path: filepath.ToSlash(path)}).EscapedPath()
+	dsn := "file:" + uri + "?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
-	db.SetMaxOpenConns(1) // one connection keeps the pragmas and writes serial
-	for _, p := range []string{"PRAGMA busy_timeout=5000", "PRAGMA journal_mode=WAL", "PRAGMA foreign_keys=ON"} {
-		if _, err := db.Exec(p); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
+	db.SetMaxOpenConns(1) // one writer at a time
 	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, err

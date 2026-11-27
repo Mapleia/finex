@@ -13,9 +13,6 @@ import (
 	"finex/internal/statement"
 )
 
-// dateLayout is how an account's Start date is stored.
-const dateLayout = "2006-01-02"
-
 // Account is one set-up account: where its statements come from and which
 // Spendee wallet its rows are exported to.
 type Account struct {
@@ -29,12 +26,23 @@ type Account struct {
 	Start       time.Time // zero = no start date; rows before it are never exported
 }
 
-// validate checks a against the parser registry. Each error names the field.
+// trimmed returns a with surrounding spaces removed from its text fields, so
+// " rbc-visa" and "rbc-visa" are one account and a wallet name matches Spendee's.
+func (a Account) trimmed() Account {
+	a.ID = strings.TrimSpace(a.ID)
+	a.Institution = strings.TrimSpace(a.Institution)
+	a.Wallet = strings.TrimSpace(a.Wallet)
+	a.Match = strings.TrimSpace(a.Match)
+	return a
+}
+
+// validate checks a (already trimmed) against the parser registry. Each error
+// names the field.
 func (a Account) validate(reg *statement.Registry) error {
-	if strings.TrimSpace(a.ID) == "" {
+	if a.ID == "" {
 		return errors.New("account ID is empty")
 	}
-	if strings.TrimSpace(a.Wallet) == "" {
+	if a.Wallet == "" {
 		return errors.New("account Wallet is empty")
 	}
 	if _, ok := money.Decimals(a.Currency); !ok {
@@ -57,6 +65,7 @@ func (a Account) validate(reg *statement.Registry) error {
 
 // AddAccount stores a new account. It fails if the ID is already taken.
 func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
+	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
 		return err
 	}
@@ -75,6 +84,7 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 // UpdateAccount replaces every field of the account with a.ID. It fails if
 // there is no such account.
 func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
+	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
 		return err
 	}
@@ -136,7 +146,7 @@ func scanAccount(s scanner) (Account, error) {
 		return Account{}, fmt.Errorf("account %q formats: %w", a.ID, err)
 	}
 	if start != "" {
-		t, err := time.Parse(dateLayout, start)
+		t, err := time.Parse(time.DateOnly, start)
 		if err != nil {
 			return Account{}, fmt.Errorf("account %q start: %w", a.ID, err)
 		}
@@ -150,7 +160,7 @@ func formatDate(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Format(dateLayout)
+	return t.Format(time.DateOnly)
 }
 
 // SetCategories replaces the category list. Names are trimmed; empty names
