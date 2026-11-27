@@ -1,0 +1,82 @@
+# finex
+
+finex is a Windows desktop app (Go, Wails v2, SQLite) that ingests bank statements, checks them against balance proofs, and exports a Spendee CSV. Design: `docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md`.
+
+Layout and import direction: `docs/architecture.md`. Follow it.
+
+## The main session is the project manager
+
+- Delegate implementation to right-sized agents. Code large tasks never in the main session.
+- Have agents write the progress ledger, the changelog entries and plan edits, so the main context stays small.
+- Review each agent's output before accepting it. Reject work that adds unapproved modules.
+- Specs and plans live in `docs/superpowers/specs/` and `docs/superpowers/plans/`. Execute a plan wave by wave.
+
+## Parallel waves
+
+- Run tasks that share no files in parallel, each in its own git worktree.
+- The main session merges the reviewed branches.
+
+## Review setup
+
+- One reviewer per wave, reading the combined diff, on a mid-tier model. It checks spec compliance and quality by hand. Use opus only for waves that touch money or the ledger.
+- Run the `code-review` (high) and `ponytail:ponytail-review` skills once, at the final whole-branch review. Use max or ultra only when the user asks.
+- A one-line fix gets no separate re-review; the next wave's reviewer checks it.
+
+## Tests
+
+- Each agent runs its own package's tests.
+- The main session runs the full suite once per merge.
+- Private-sample tests run only at the final review. They read `FINEX_PRIVATE_SAMPLES` (the real statements folder) and `FINEX_PDFTOTEXT` (the `pdftotext` binary).
+
+## Model per task
+
+Name the model in every agent brief.
+
+- Cheap model: mechanical work.
+- Standard model: integration.
+- Most capable model: money paths, parsers, the ledger and design.
+
+## Dependencies
+
+Only these are allowed:
+
+- Go standard library
+- `golang.org/x/*`
+- `modernc.org/sqlite`
+- `github.com/wailsapp/wails/v2`
+- xpdf `pdftotext` 4.06, pinned by sha256
+
+Ask the user in chat before adding anything else. Put this list in every implementation agent's brief. The policy is recorded in `docs/changelog/build.md`.
+
+## Code
+
+- Write code a human can read and maintain: a doc comment on every exported identifier, Effective Go naming, `gofmt` and `go vet` clean.
+- Name packages for what they hold. Create no `util` or `common` package.
+- Work test-first. The agent captures the RED output before writing the implementation and shows it in its report.
+
+## Changelog and debugging
+
+- Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Load only the area you work in.
+- Diagnosed problems go in `docs/debugging/<area>.md`: [`docs/debugging/README.md`](docs/debugging/README.md). Look there first when an area misbehaves.
+- Each entry stands alone and states what is true now. When a decision is overridden, rewrite the entry; never write "was X, now Y".
+- When reviewing, check that entries are standalone and describe the current state.
+
+## Defect checklist
+
+Put this checklist in every agent brief, and check it in every review.
+
+- Real personal or financial values appear nowhere: code, tests, fixtures, docs and comments use synthetic values.
+- Every check can fail. A check that passes when nothing was checked is a bug.
+- An empty ID or field matches nothing. Reject it before it reaches a query or a comparison.
+- Re-check in Go any state that crosses the page boundary. The page is untrusted.
+
+## Real data
+
+- Real statements stay outside the repo, in the folder `FINEX_PRIVATE_SAMPLES` points to.
+- Print only file names from them. Amounts, account numbers, names and descriptions stay out of output, logs, commits and notes.
+
+## Git
+
+- Commit only on feature or worktree branches.
+- Merge to `main` only when the user agrees.
+- The repo has no remote.
