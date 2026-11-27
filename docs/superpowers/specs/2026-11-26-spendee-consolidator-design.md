@@ -152,6 +152,8 @@ It stops when one of these is true:
 - **The user's chosen start date is reached** (optional per account).
 - **The user says the bank has no older statements** (banks keep a limited history; Amex xlsx only ~3 years). Then the earliest statement's opening balance becomes the wallet's opening-balance transaction.
 
+**Missing-statement checklist.** The user doesn't have to go in order. Dropping in, say, the oldest and the newest statement is enough: the app infers the wallet's statement cadence from the periods it has seen (e.g. RBC Visa closes around the 5th of each month; EQ is calendar months) and lists **every expected statement in between that is missing**, plus any from the newest one up to today. Each entry shows the expected period and, where the parser knows its naming, the filename to look for (*"Visa Statement-4321 2023-07-05.pdf"*). The list is stored in the ledger and shrinks as files arrive; a chain break between two statements also lands on it. If the bank truly can't supply one, the user marks it unavailable; the chain break across it then needs an accept-with-note like any red statement, so the gap is visible and never silent.
+
 For range-based formats (QBO, Wise CSV, Wealthsimple CSV, Amex custom ranges) the prompt asks for an earlier date range instead of "the previous month". The guide works off each parser's identify/period output and proof level, so it is institution-neutral.
 
 ## Backfill start and opening balances
