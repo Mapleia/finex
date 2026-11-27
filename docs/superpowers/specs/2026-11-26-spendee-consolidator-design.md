@@ -30,7 +30,6 @@ Two modes of use:
 - Importing from unsupported banks. No generic "map your CSV columns" importer: a user whose bank isn't supported waits until a parser is added. (Rationale, from the user: someone whose bank already gives them a usable CSV can edit that file into the budgeting app's format themselves; the app's value is in the banks that don't, like PDF-only cards, and in reconciliation across many accounts.)
 - Export targets other than Spendee in v1 (the structure allows them; none are built).
 - Multiple people in one install. One install serves one person.
-- Spendee labels. The user uses labels for merchants in Spendee, but the import template has no labels column.
 - Using the banks' own categories (Simplii, Amex, Wise supply some) as suggestions.
 - Market value, gains, dividends or trades inside investment accounts.
 - Month-by-month reconciliation of RBC chequing (its QBO only carries today's balance; see below).
@@ -153,7 +152,7 @@ Category **Transfer** on both sides; both sides are kept, so balances match.
 
 - **Wise conversions**: paired by shared `BALANCE-…` id; their fee rows are categorized as fees, not transfers.
 - **Between banks / cards** (card payments, Wise top-ups): pair candidates by equal amount, opposite sign, within a few days (window is the builder's call; ~5 days). Unambiguous pairs are auto-applied; ambiguous ones go to the user to confirm.
-- *First user:* **Wealthsimple TFSA / RRSP** are read from Wealthsimple's activities export (`activities-export-YYYY-MM-DD.csv`, all accounts in one file; columns `effective_date, account_type, activity_type, activity_sub_type, description, currency, net_cash_amount, …`). Keep only `activity_type = MoneyMovement` (EFT deposits, institution TRANSFERs, withdrawals); ignore Trade, Dividend, Interest. Wallet chosen by `account_type`. History starts Jan 2025. EFT deposits pair with the bank-side debit as Transfer. The two institution transfers in on 2026-05-14 (TFSA $11,842.60, RRSP $3,956.10) came from a **Maple Life group plan** the app doesn't track: categorize as an incoming "Investment transfer in" category, no pair. (The user confirmed the TFSA one; the RRSP one is assumed to be the same plan.) The export is cumulative, so re-dropping a newer one dedupes by (account, date, time, amount, description); there are no ids.
+- *First user:* **Wealthsimple TFSA / RRSP** are read from Wealthsimple's activities export (`activities-export-YYYY-MM-DD.csv`, all accounts in one file; columns `effective_date, account_type, activity_type, activity_sub_type, description, currency, net_cash_amount, …`). Keep only `activity_type = MoneyMovement` (EFT deposits, institution TRANSFERs, withdrawals); ignore Trade, Dividend, Interest. Wallet chosen by `account_type`. History starts Jan 2025. EFT deposits pair with the bank-side debit as Transfer. The two institution transfers in on 2026-05-14 (TFSA $11,842.60, RRSP $3,956.10) came from a **Maple Life group plan** the app doesn't track: categorize as an incoming "Investment transfer in" category, no pair. (Both confirmed by the user.) The export is cumulative, so re-dropping a newer one dedupes by (account, date, time, amount, description); there are no ids.
 - **Mirrored (no-statement) wallets**, generic; *first user:* RBC TFSA, RBC Direct Investing: no statements are read. A per-wallet rule (e.g. a description pattern on RBC chequing) matches transactions on tracked accounts and generates the counterpart (+500 in RBC TFSA for −500 from chequing), both tagged Transfer. Withdrawals mirror the other way. The user confirms each rule once. RBC TFSA was opened recently (a GIC, for a rebate), RBC Direct Investing has only two contributions (Jun 2024, $40 + $5), so both start at $0 and need no pre-backfill opening amount. If a contribution came from an untracked source, it goes in via manual entry.
 - A GIC that matures and pays out more than was contributed leaves the wallet negative by the interest. v1 does nothing special; the user adds a matching "Investment income" entry with the manual form if they want it at $0.
 - *First user:* ESOP sale proceeds landed in Wise; they are ordinary Wise income, not mirrored.
@@ -177,7 +176,14 @@ Review queue (N left) │ Category: [Groceries      ]
 - **All** matches are listed, including already-categorized ones (dimmed, unticked, overridable). "Only uncategorized" hides them.
 - Select all / per-row checkboxes; the button shows the selected count.
 - "Remember as rule" saves the search as a rule for future imports.
+- The panel also has a **Labels** field next to Category, applied the same way (bulk, per selected row, rememberable as part of the rule). A rule can set a category, labels, or both.
 - Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in config.
+
+## Labels
+
+A transaction has one category and any number of labels (app-neutral; each export target decides how to write them). Main use: **telling income apart by source**. The first user has had several jobs, severance and EI, and wants each deposit labelled by job, e.g. category "Salary" + label "Acme", category "Severance" + label "Acme", category "Government benefits" + label "EI". Payroll and EI deposits usually carry the payer in the description, so rules handle most of them; the rest go through the match panel. The same mechanism covers the merchant labels the user already keeps in Spendee (e.g. "Corner Roasters").
+
+Spendee's import template has no labels column, but its sample note (`Double cheeseburger #Friday`) suggests hashtags in the note become labels. The Spendee exporter writes labels as `#hashtags` appended to the note (multi-word labels need a rule, e.g. CamelCase or underscores: builder's call once the import test shows what Spendee does). If the test shows Spendee ignores hashtags, the labels stay as plain text in the note.
 
 ## Export (v1 target: Spendee import format)
 
@@ -187,7 +193,7 @@ Spendee's import template is four columns: `Category, Date, Amount, Note`. Walle
 
 Changing the category of an already-exported transaction: v1 warns that Spendee already has it and must be edited there.
 
-**Verify before the backfill** (Spendee's import rules are not documented, and this test has **not** been run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the sign decides expense vs income, (b) a single "Transfer" category accepts both directions, or else it must be two categories (e.g. "Transfer out" / "Transfer in"), (c) CSV is accepted, or else write `.xls`, (d) what happens to category names Spendee doesn't have, (e) a second import into the same wallet appends rather than replaces (monthly mode depends on it). *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.* Regardless of (d), the app checks every category against the config list before export and refuses unknown names.
+**Verify before the backfill** (Spendee's import rules are not documented, and this test has **not** been run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the sign decides expense vs income, (b) a single "Transfer" category accepts both directions, or else it must be two categories (e.g. "Transfer out" / "Transfer in"), (c) CSV is accepted, or else write `.xls`, (d) what happens to category names Spendee doesn't have, (e) a second import into the same wallet appends rather than replaces (monthly mode depends on it), (f) `#hashtags` in the note become Spendee labels, and how multi-word labels survive. *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.* Regardless of (d), the app checks every category against the config list before export and refuses unknown names.
 
 **Dates** (design call): Spendee gets the **transaction date** (what the user remembers), not the posted/effective date. Transfer pairing compares against both dates of a transaction, so a card payment posted days after the chequing debit still pairs.
 
