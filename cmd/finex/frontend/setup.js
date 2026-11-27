@@ -1,5 +1,191 @@
-// The setup screen. Filled in by a later task.
+// The setup screen: accounts, then the user's category list.
+// Text from Go only ever goes in via textContent, never innerHTML.
+import {
+  kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
+  categoriesFromText, categoriesToText, onboardingStep,
+} from "./setup-state.js";
 
-export function mount(section, app, on) {}
+const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
-export function show() {}
+let app, root, options, accounts = [], categories = [];
+let step = "accounts";
+let form = blankForm();
+let formError = "";
+let confirmingRemove = "";
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === "text") e.textContent = v;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
+    else if (k in e) e[k] = v;
+    else e.setAttribute(k, v);
+  }
+  e.append(...kids);
+  return e;
+}
+
+function field(label, control, note) {
+  return el("label", { className: "field" }, el("span", { text: label }), control, note ? el("small", { text: note }) : "");
+}
+
+function select(values, current, onchange, disabled = false) {
+  const s = el("select", { disabled, onchange: (e) => onchange(e.target.value) },
+    el("option", { value: "", text: "Choose…" }),
+    ...values.map((v) => el("option", { value: v, text: v })));
+  s.value = current;
+  return s;
+}
+
+export function mount(section, a) {
+  app = a;
+  root = section;
+  options = app.SetupOptions();
+}
+
+export async function show() {
+  options = await options;
+  try {
+    [accounts, categories] = await Promise.all([app.Accounts(), app.Categories()]);
+    accounts ??= [];
+    categories ??= [];
+    step = onboardingStep(accounts, categories);
+    if (step === "done") step = "accounts";
+    formError = "";
+  } catch (err) {
+    formError = String(err);
+  }
+  render();
+}
+
+function render() {
+  const tab = (name, text) => el("button", {
+    type: "button", text, "aria-current": step === name ? "step" : "false",
+    onclick: () => { step = name; render(); },
+  });
+  root.replaceChildren(
+    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("accounts", "1. Accounts"), tab("categories", "2. Categories")),
+    step === "accounts" ? accountsStep() : categoriesStep(),
+  );
+}
+
+function accountsStep() {
+  const rows = accounts.map((a) => el("tr", {},
+    el("td", { text: a.Wallet }), el("td", { text: a.Institution }), el("td", { text: a.Kind }),
+    el("td", { text: a.Formats.join(", ") }), el("td", { text: a.Currency }), el("td", { text: a.Match }),
+    el("td", { text: a.Start }),
+    el("td", { className: "actions" },
+      el("button", { type: "button", text: "Edit", onclick: () => { form = formFromAccount(a); formError = ""; render(); } }),
+      removeButton(a)),
+  ));
+  const table = accounts.length
+    ? el("table", {}, el("thead", {}, el("tr", {}, ...["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start", ""].map((h) => el("th", { text: h })))),
+      el("tbody", {}, ...rows))
+    : el("p", { className: "empty", text: "No accounts yet. Add the first one." });
+  return el("div", { className: "accounts" }, table, accountForm());
+}
+
+function removeButton(a) {
+  if (confirmingRemove === a.ID) {
+    const msg = a.Statements
+      ? `Remove ${a.Wallet}? Its ${a.Statements} ingested statement${a.Statements === 1 ? "" : "s"} and their rows will be deleted.`
+      : `Remove ${a.Wallet}?`;
+    return el("span", { className: "confirm" }, el("span", { text: msg }),
+      el("button", { type: "button", text: "Remove", onclick: () => doRemove(a.ID) }),
+      el("button", { type: "button", text: "Cancel", onclick: () => { confirmingRemove = ""; render(); } }));
+  }
+  return el("button", {
+    type: "button", text: "Remove", disabled: !canRemove(a),
+    title: canRemove(a) ? "" : "This account has been exported and can't be removed.",
+    onclick: () => { confirmingRemove = a.ID; render(); },
+  });
+}
+
+async function doRemove(id) {
+  confirmingRemove = "";
+  try {
+    await app.RemoveAccount(id);
+    accounts = (await app.Accounts()) ?? [];
+    if (form.ID === id) form = blankForm();
+    formError = "";
+  } catch (err) {
+    formError = String(err);
+  }
+  render();
+}
+
+function accountForm() {
+  const locked = lockedFields(accounts.find((a) => a.ID === form.ID) ?? {});
+  const kinds = kindsFor(options, form.Institution);
+  const formats = formatsFor(options, form.Institution, form.Kind);
+  const set = (key, value) => { form[key] = value; };
+  const redraw = () => render();
+
+  const checks = formats.map((f) => el("label", { className: "check" },
+    el("input", {
+      type: "checkbox", checked: form.Formats.includes(f.ParserID),
+      onchange: (e) => {
+        form.Formats = e.target.checked ? [...form.Formats, f.ParserID] : form.Formats.filter((x) => x !== f.ParserID);
+      },
+    }),
+    ` ${f.Format}`));
+
+  return el("form", {
+    className: "account-form",
+    onsubmit: async (e) => {
+      e.preventDefault();
+      try {
+        await app.SaveAccount(form);
+        accounts = (await app.Accounts()) ?? [];
+        form = blankForm();
+        formError = "";
+        if (onboardingStep(accounts, categories) === "categories") step = "categories";
+      } catch (err) {
+        formError = String(err);
+      }
+      render();
+    },
+  },
+    el("h2", { text: form.ID ? "Edit account" : "Add account" }),
+    field("Wallet (the Spendee wallet name)", el("input", { value: form.Wallet, required: true, oninput: (e) => set("Wallet", e.target.value) })),
+    field("Institution", select(options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
+    field("Kind", select(kinds, form.Kind, (v) => { set("Kind", v); set("Formats", []); redraw(); }, !form.Institution)),
+    el("fieldset", { className: "formats" }, el("legend", { text: "Statement formats" }),
+      ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
+    field("Currency", select(options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
+      locked.includes("currency") ? "Fixed: this account has been exported." : ""),
+    field("Match (identifier suffix, such as the last 4 digits)", el("input", { value: form.Match, oninput: (e) => set("Match", e.target.value) })),
+    field("Start", el("input", { type: "date", value: form.Start, oninput: (e) => set("Start", e.target.value) }),
+      "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
+    formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
+    el("div", { className: "buttons" },
+      el("button", { type: "submit", text: form.ID ? "Save changes" : "Add account" }),
+      form.ID ? el("button", { type: "button", text: "Cancel", onclick: () => { form = blankForm(); formError = ""; render(); } }) : ""),
+  );
+}
+
+function categoriesStep() {
+  const box = el("textarea", { rows: 12, value: categoriesToText(categories), "aria-label": "Categories, one per line" });
+  const status = el("p", { role: "status" });
+  return el("div", { className: "categories" },
+    el("h2", { text: "Categories" }),
+    el("p", { className: categories.length ? "" : "empty", text: categories.length ? "One category per line. The Categorize screen only offers these." : EMPTY_CATEGORIES }),
+    box,
+    el("div", { className: "buttons" }, el("button", {
+      type: "button", text: "Save",
+      onclick: async () => {
+        try {
+          await app.SaveCategories(categoriesFromText(box.value));
+          categories = (await app.Categories()) ?? [];
+          box.value = categoriesToText(categories);
+          status.className = "";
+          status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
+        } catch (err) {
+          status.className = "error";
+          status.textContent = String(err);
+        }
+      },
+    })),
+    status,
+  );
+}
