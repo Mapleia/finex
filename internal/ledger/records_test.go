@@ -336,3 +336,35 @@ func TestSetCategory(t *testing.T) {
 		t.Error("SetCategory of an unknown id succeeded")
 	}
 }
+
+func TestConfirmBatchNeedsTransactions(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	if _, err := l.ConfirmBatch("stub-visa", nil, minor(-10000), at); err == nil {
+		t.Fatal("ConfirmBatch with no transactions succeeded")
+	}
+	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
+		t.Errorf("HasBatch = %v, %v; want false", ok, err)
+	}
+	assertBatchCount(t, l, 0)
+}
+
+func TestConfirmBatchRepeatedID(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	id := mustTxns(t, l, "stub-visa")[0].ID
+	_, err := l.ConfirmBatch("stub-visa", []int64{id, id}, nil, time.Now())
+	if err == nil || !strings.Contains(err.Error(), "more than once") {
+		t.Fatalf("err = %v, want one saying the id is listed more than once", err)
+	}
+	assertBatchCount(t, l, 0)
+}
+
+func TestIngestSameFileTwice(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	_, err := l.Ingest(file("f1"), []StatementRecord{record("stub-visa", threeTxns())})
+	if err == nil || !strings.Contains(err.Error(), "already ingested") {
+		t.Fatalf("err = %v, want one saying the file is already ingested", err)
+	}
+}

@@ -50,6 +50,14 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 	}
 	defer tx.Rollback()
 
+	var earlier string
+	err = tx.QueryRow(`SELECT name FROM files WHERE sha=?`, f.SHA).Scan(&earlier)
+	if err == nil {
+		return res, fmt.Errorf("file %q is already ingested, as %q", f.Name, earlier)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return res, err
+	}
 	if _, err := tx.Exec(`INSERT INTO files (sha, name, parser_id, ingested_at) VALUES (?, ?, ?, ?)`,
 		f.SHA, f.Name, f.ParserID, formatInstant(f.IngestedAt)); err != nil {
 		return res, err
@@ -283,8 +291,20 @@ func (l *Ledger) HasBatch(accountID string) (bool, error) {
 // ConfirmBatch records that the listed transactions were exported, with the
 // opening-balance amount exported alongside them (nil when there was none),
 // and returns the new batch id. Every id must be an unexported transaction of
-// the account; otherwise nothing is written.
+// the account, listed once, and the list must not be empty; otherwise nothing
+// is written.
 func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, at time.Time) (int64, error) {
+	// An empty batch would make HasBatch true and suppress the opening row for good.
+	if len(txnIDs) == 0 {
+		return 0, errors.New("a batch needs at least one transaction")
+	}
+	seen := map[int64]bool{}
+	for _, id := range txnIDs {
+		if seen[id] {
+			return 0, fmt.Errorf("transaction %d is listed more than once", id)
+		}
+		seen[id] = true
+	}
 	tx, err := l.db.Begin()
 	if err != nil {
 		return 0, err

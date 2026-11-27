@@ -50,9 +50,9 @@ Pruning orders files by name with the `.db` ending removed, so a suffixed backup
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`Ingest(file, statements)` writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
+`Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
 
-Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked at ingest and not stored. `Txns` returns rows ordered by date, then statement and position.
+Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked by reconciliation before ingest; the ledger does not store it. `Txns` returns rows ordered by date, then statement and position.
 
 **Why:** text dates can't pick up a time zone in SQLite. Storing red statements keeps the problem visible until the user accepts it, instead of silently dropping rows.
 
@@ -68,6 +68,6 @@ A row with a `SourceID` is unique per account (`UNIQUE INDEX txn_source ON txns(
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`ConfirmBatch(account, txnIDs, opening, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account; otherwise the call errors and writes nothing. `HasBatch` says whether the account has been exported before, and `FirstExportedDate` gives the date of its earliest exported row.
+`ConfirmBatch(account, txnIDs, opening, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account and appear once, and the list must not be empty; otherwise the call errors and writes nothing. `HasBatch` says whether the account has been exported before, and `FirstExportedDate` gives the date of its earliest exported row.
 
-**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. The first exported date is what lets export refuse older rows that the already-exported opening balance includes.
+**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. An empty batch is refused because it would make `HasBatch` true with nothing exported, and the opening-balance row would never be written. The first exported date is what lets export refuse older rows that the already-exported opening balance includes.
