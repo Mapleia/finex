@@ -23,7 +23,7 @@
   1. No check passes when nothing was checked. An empty list, zero rows or zero matches is an error or an explicit "nothing", never a silent pass.
   2. No empty field or ID matches everything. A blank search text, rule pattern, account ID or selection is refused.
   3. Never trust state from across the page boundary. The page sends IDs and edits only, and Go re-reads the ledger and re-checks before it writes.
-- **Debug log:** off by default. A `debuglog.Printf` argument is never a `ledger.Txn`/`statement.Txn` field, an account `Match`, a file name or a wallet name. Pass error values, parser IDs, statement indexes and counts, and `Printf` redacts the rest (Task 4).
+- **Debug log:** off by default. A `debuglog.Printf` argument is never a `ledger.Txn`/`statement.Txn` field, an account `Match`, a file name or a wallet name. Logging is an allow-list: `Printf` masks every argument as `…` unless it is wrapped in `debuglog.Safe`, which takes only text and integers (step names, parser IDs, statement indexes, counts). An error argument logs as its Go type only. Never pass error text or a file path to `Safe`. The format string is a program constant. Tasks 6 to 10 wrap their step names, parser IDs and counts in `debuglog.Safe` and nothing else (Task 4).
 - **Money on the page:** amounts cross the boundary only as text from `money.Format`. The page never does arithmetic on money.
 - **Concurrency:** `appcore` holds one mutex around every operation. Inside `AddFiles` at most **4** files are prepared at once (`maxExtract = 4`), because `pdftotext` is the slow step. Commits run one at a time.
 - **Data folder:** `%LOCALAPPDATA%\finex\` holds `finex.db`, `backups\`, `logs\` and `webview\`.
@@ -38,7 +38,7 @@
 3. **The same file twice in one drop, or a renamed copy of one already pending.** Expected: the second is shown as a duplicate and can't be committed. Test: `TestAddFilesSameContentTwice` (Task 8).
 4. **Removing an account that has ingested but unexported statements, then dropping the same file again.** Expected: the account, its ingested statements and rows, and now-empty file records go together, and the re-drop is accepted. An exported account can't be removed. Tests: `TestRemoveAccountFreesFiles`, `TestRemoveAccountAfterExport` (Task 1), `TestAddFilesRedropAfterRemoval` (Task 8).
 5. **Recategorizing a transaction that has already been exported.** Expected: the change is applied in the ledger, and the result counts it and tells the user to edit it in Spendee too. The spec says v1 warns. Test: `TestApplyCountsExported` (Task 5).
-6. **A row dated before the account's `Start`.** `Start` is only a backfill hint, never a cutoff. Expected: the row is exported, listed in the queue and found by the search, and the opening row is the balance before the first stored row (the earliest printed Opening less the stored rows dated before it), omitted when zero. Tests: `TestBuildExportsRowsBeforeStart`, `TestBuildOpeningWithOverlap`, `TestBuildOpeningBeforeEarliestPrinted` (Task 3), `TestQueueIncludesRowsBeforeStart` (Task 5).
+6. **A row dated before the account's `Start`.** `Start` is only a backfill hint, never a cutoff. Expected: the row is exported, listed in the queue and found by the search, and the opening row is the balance before the first stored row (the earliest printed Opening less the stored rows whose Posted date, or Date when Posted is zero, is before that statement's `From`), omitted when zero. Tests: `TestBuildExportsRowsBeforeStart`, `TestBuildOpeningWithOverlap`, `TestBuildOpeningBeforeEarliestPrinted` (Task 3), `TestQueueIncludesRowsBeforeStart` (Task 5).
 7. **Labels.** Expected: the panel and rules only ever add labels, and v1 removes none. Test: `TestApplyAddsLabelsKeepsOthers` (Task 5).
 
 ---
@@ -343,7 +343,7 @@ type BootState struct {
 func (c *Core) Boot() BootState // opens DataDir\finex.db once; reads setting "debug_log"; seeds nothing
 func (c *Core) SetDebugLog(on bool) error // stores "on"/"" and calls Log.SetEnabled; writes Header when turned on
 func (c *Core) Close() error
-func sentence(err error) error // the error the page sees: first letter capitalised, ends with "."; logs the original via Log.Printf
+func sentence(err error) error // the error the page sees: first letter capitalised, ends with "."; logs through `Log.Printf` with the step name wrapped in `debuglog.Safe` and the error as its type only, never its text or a path
 
 // shared helpers, each defined once here and used by Tasks 7 to 10
 func amountText(m money.Minor, currency string) (string, error) // money.Format with the currency's decimals (money.Decimals); an unknown currency is an error
