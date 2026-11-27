@@ -1,5 +1,4 @@
-// The categorize screen: a review queue on the left, a search and apply
-// panel on the right. Go re-runs the search and re-checks every ID on Apply.
+// The categorize screen: review queue left, search and apply panel right.
 // Text from Go goes in via textContent only.
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, parseLabels, applyButtonText, canApply,
@@ -87,7 +86,7 @@ export function show() {
   });
 }
 
-// run calls fn and shows a failure in the status line.
+// run calls fn and shows any failure in the status line.
 async function run(fn) {
   try {
     await fn();

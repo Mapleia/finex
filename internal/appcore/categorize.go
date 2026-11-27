@@ -42,8 +42,7 @@ type RuleView struct {
 	Labels                  []string
 }
 
-// views converts rows for the page; the slice is never nil. Errors are
-// logged under step.
+// views converts rows for the page (never nil) and logs a failure under step.
 func (c *Core) views(step string, ms []categorize.Match) ([]MatchView, error) {
 	out := make([]MatchView, 0, len(ms))
 	for _, m := range ms {
