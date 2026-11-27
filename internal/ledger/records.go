@@ -1,0 +1,390 @@
+package ledger
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// FileRecord is one ingested file, keyed by the SHA-256 of its bytes.
+type FileRecord struct {
+	SHA, Name, ParserID string
+	IngestedAt          time.Time
+}
+
+// StatementRecord is one parsed statement ready to store: the account it was
+// matched to, how that match was made, and the reconciliation problems found.
+type StatementRecord struct {
+	AccountID string
+	IDMethod  string // content | filename | manual; overrides St.IDMethod
+	St        statement.Statement
+	Problems  []string
+}
+
+// IngestResult counts the transactions of one Ingest: rows stored for the
+// first time, and rows whose source id was already stored with the same details.
+type IngestResult struct{ New, AlreadyKnown int }
+
+// ErrConflict means a transaction id is already stored with a different date,
+// amount or description, as when a corrected statement is downloaded again.
+var ErrConflict = errors.New("ledger: same transaction id with different details")
+
+// Ingest stores a file and its statements in one SQL transaction. Any error,
+// including ErrConflict, leaves the ledger as it was.
+//
+// A row with a SourceID that the account already has is not stored again; it
+// counts as AlreadyKnown when its date, amount and description match the stored
+// row and gives ErrConflict otherwise. A SourceID that appears twice for one
+// account within this call is ErrConflict too, even with identical details,
+// because the statement's balance counted both rows. Rows without a SourceID
+// are always stored, keyed by their position in the statement.
+func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, error) {
+	var res IngestResult
+	tx, err := l.db.Begin()
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+
+	var earlier string
+	err = tx.QueryRow(`SELECT name FROM files WHERE sha=?`, f.SHA).Scan(&earlier)
+	if err == nil {
+		return res, fmt.Errorf("file %q is already ingested, as %q", f.Name, earlier)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return res, err
+	}
+	if _, err := tx.Exec(`INSERT INTO files (sha, name, parser_id, ingested_at) VALUES (?, ?, ?, ?)`,
+		f.SHA, f.Name, f.ParserID, formatInstant(f.IngestedAt)); err != nil {
+		return res, err
+	}
+	type key struct{ account, id string }
+	seen := map[key]bool{}
+	for _, rec := range sts {
+		st := rec.St
+		r, err := tx.Exec(`INSERT INTO statements (file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, '')`,
+			f.SHA, rec.AccountID, rec.IDMethod, formatDate(st.From), formatDate(st.To),
+			nullMinor(st.Opening), nullMinor(st.Closing), jsonList(rec.Problems))
+		if err != nil {
+			return res, err
+		}
+		stID, _ := r.LastInsertId()
+		for pos, x := range st.Txns {
+			if x.SourceID != "" {
+				k := key{rec.AccountID, x.SourceID}
+				if seen[k] {
+					return res, fmt.Errorf("%w: id %q appears more than once in file %q", ErrConflict, x.SourceID, f.Name)
+				}
+				seen[k] = true
+			}
+			known, err := alreadyKnown(tx, rec.AccountID, st.Currency, x)
+			if err != nil {
+				return res, err
+			}
+			if known {
+				res.AlreadyKnown++
+				continue
+			}
+			if _, err := tx.Exec(`INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description,
+				source_id, foreign_amount, foreign_currency, rate, category, labels)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '[]')`,
+				stID, rec.AccountID, pos, formatDate(x.Date), formatDate(x.Posted), x.Amount, x.Description,
+				x.SourceID, x.ForeignAmount, x.ForeignCurrency, x.Rate); err != nil {
+				return res, err
+			}
+			res.New++
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return IngestResult{}, err
+	}
+	return res, nil
+}
+
+// alreadyKnown reports whether account already stores x's SourceID with the
+// same date, amount and description. A stored row that differs is ErrConflict.
+func alreadyKnown(tx *sql.Tx, account, currency string, x statement.Txn) (bool, error) {
+	if x.SourceID == "" {
+		return false, nil
+	}
+	var date, desc string
+	var amount money.Minor
+	err := tx.QueryRow(`SELECT date, amount, description FROM txns WHERE account_id=? AND source_id=?`,
+		account, x.SourceID).Scan(&date, &amount, &desc)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if date == formatDate(x.Date) && amount == x.Amount && desc == x.Description {
+		return true, nil
+	}
+	d, _ := money.Decimals(currency)
+	return false, fmt.Errorf("%w: id %q is stored as %s on %s and now reads %s on %s",
+		ErrConflict, x.SourceID, money.Format(amount, d), date, money.Format(x.Amount, d), formatDate(x.Date))
+}
+
+// FileBySHA returns the ingested file with the given SHA, and false if there is none.
+func (l *Ledger) FileBySHA(sha string) (FileRecord, bool, error) {
+	var f FileRecord
+	var at string
+	err := l.db.QueryRow(`SELECT sha, name, parser_id, ingested_at FROM files WHERE sha=?`, sha).
+		Scan(&f.SHA, &f.Name, &f.ParserID, &at)
+	if errors.Is(err, sql.ErrNoRows) {
+		return FileRecord{}, false, nil
+	}
+	if err != nil {
+		return FileRecord{}, false, err
+	}
+	if f.IngestedAt, err = time.Parse(time.RFC3339Nano, at); err != nil {
+		return FileRecord{}, false, fmt.Errorf("file %q ingested_at: %w", sha, err)
+	}
+	return f, true, nil
+}
+
+// Statement is one stored statement. Problems are the reconciliation problems
+// found at ingest; AcceptNote is the user's reason for accepting them anyway.
+type Statement struct {
+	ID                 int64
+	FileSHA, AccountID string
+	From, To           time.Time // dates at UTC midnight
+	Opening, Closing   *money.Minor
+	Problems           []string
+	AcceptNote         string
+}
+
+// Statements returns the account's statements ordered by From.
+func (l *Ledger) Statements(accountID string) ([]Statement, error) {
+	rows, err := l.db.Query(`SELECT id, file_sha, account_id, from_date, to_date, opening, closing, problems, accept_note
+		FROM statements WHERE account_id=? ORDER BY from_date, id`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Statement
+	for rows.Next() {
+		var s Statement
+		var from, to, problems string
+		var opening, closing sql.NullInt64
+		if err := rows.Scan(&s.ID, &s.FileSHA, &s.AccountID, &from, &to, &opening, &closing, &problems, &s.AcceptNote); err != nil {
+			return nil, err
+		}
+		if s.From, err = parseDate(from); err != nil {
+			return nil, err
+		}
+		if s.To, err = parseDate(to); err != nil {
+			return nil, err
+		}
+		s.Opening, s.Closing = minorPtr(opening), minorPtr(closing)
+		if s.Problems, err = parseList(problems); err != nil {
+			return nil, fmt.Errorf("statement %d problems: %w", s.ID, err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
+// Accept records the user's note for accepting a statement's problems. The
+// note must not be blank.
+func (l *Ledger) Accept(statementID int64, note string) error {
+	note = strings.TrimSpace(note)
+	if note == "" {
+		return errors.New("accepting a statement needs a note")
+	}
+	res, err := l.db.Exec(`UPDATE statements SET accept_note=? WHERE id=?`, note, statementID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("statement %d does not exist", statementID)
+	}
+	return nil
+}
+
+// Txn is one stored transaction. Position is its index in its statement.
+type Txn struct {
+	ID, StatementID int64
+	AccountID       string
+	Position        int
+	Date, Posted    time.Time // dates at UTC midnight; Posted may be zero
+	Amount          money.Minor
+	Description     string
+	SourceID        string
+	ForeignAmount   money.Minor // printed magnitude, always positive; 0 when not foreign
+	ForeignCurrency string
+	Rate            string
+	Category        string
+	Labels          []string
+	BatchID         int64 // 0 = not exported
+}
+
+// Txns returns the account's transactions ordered by Date, then statement and
+// position.
+func (l *Ledger) Txns(accountID string) ([]Txn, error) {
+	rows, err := l.db.Query(`SELECT id, statement_id, account_id, position, date, posted, amount, description, source_id,
+		foreign_amount, foreign_currency, rate, category, labels, batch_id
+		FROM txns WHERE account_id=? ORDER BY date, statement_id, position`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Txn
+	for rows.Next() {
+		var x Txn
+		var date, posted, labels string
+		var batch sql.NullInt64
+		if err := rows.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
+			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch); err != nil {
+			return nil, err
+		}
+		if x.Date, err = parseDate(date); err != nil {
+			return nil, err
+		}
+		if x.Posted, err = parseDate(posted); err != nil {
+			return nil, err
+		}
+		if x.Labels, err = parseList(labels); err != nil {
+			return nil, fmt.Errorf("txn %d labels: %w", x.ID, err)
+		}
+		x.BatchID = batch.Int64
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// SetCategory sets the category and labels of every listed transaction, in one
+// SQL transaction. An unknown id changes nothing and is an error.
+func (l *Ledger) SetCategory(ids []int64, category string, labels []string) error {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		res, err := tx.Exec(`UPDATE txns SET category=?, labels=? WHERE id=?`, category, jsonList(labels), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("transaction %d does not exist", id)
+		}
+	}
+	return tx.Commit()
+}
+
+// FirstExportedDate returns the date of the account's earliest exported
+// transaction, and false if none has been exported.
+func (l *Ledger) FirstExportedDate(accountID string) (time.Time, bool, error) {
+	var date sql.NullString
+	err := l.db.QueryRow(`SELECT min(date) FROM txns WHERE account_id=? AND batch_id IS NOT NULL`, accountID).Scan(&date)
+	if err != nil || !date.Valid {
+		return time.Time{}, false, err
+	}
+	t, err := parseDate(date.String)
+	return t, err == nil, err
+}
+
+// HasBatch reports whether any export batch has been confirmed for the account.
+func (l *Ledger) HasBatch(accountID string) (bool, error) {
+	var ok bool
+	err := l.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM batches WHERE account_id=?)`, accountID).Scan(&ok)
+	return ok, err
+}
+
+// ConfirmBatch records that the listed transactions were exported, with the
+// opening-balance amount exported alongside them (nil when there was none),
+// and returns the new batch id. Every id must be an unexported transaction of
+// the account, listed once, and the list must not be empty; otherwise nothing
+// is written.
+func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, at time.Time) (int64, error) {
+	// An empty batch would make HasBatch true and suppress the opening row for good.
+	if len(txnIDs) == 0 {
+		return 0, errors.New("a batch needs at least one transaction")
+	}
+	seen := map[int64]bool{}
+	for _, id := range txnIDs {
+		if seen[id] {
+			return 0, fmt.Errorf("transaction %d is listed more than once", id)
+		}
+		seen[id] = true
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.Exec(`INSERT INTO batches (account_id, opening, confirmed_at) VALUES (?, ?, ?)`,
+		accountID, nullMinor(opening), formatInstant(at))
+	if err != nil {
+		return 0, err
+	}
+	batch, _ := res.LastInsertId()
+	for _, id := range txnIDs {
+		res, err := tx.Exec(`UPDATE txns SET batch_id=? WHERE id=? AND account_id=? AND batch_id IS NULL`, batch, id, accountID)
+		if err != nil {
+			return 0, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return 0, fmt.Errorf("transaction %d is not an unexported transaction of account %q", id, accountID)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return batch, nil
+}
+
+// parseDate reads a stored YYYY-MM-DD date; "" is the zero time.
+func parseDate(s string) (time.Time, error) {
+	if s == "" {
+		return time.Time{}, nil
+	}
+	return time.Parse(time.DateOnly, s)
+}
+
+// formatInstant stores a moment as RFC 3339 in UTC.
+func formatInstant(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+func nullMinor(m *money.Minor) any {
+	if m == nil {
+		return nil
+	}
+	return int64(*m)
+}
+
+func minorPtr(n sql.NullInt64) *money.Minor {
+	if !n.Valid {
+		return nil
+	}
+	m := money.Minor(n.Int64)
+	return &m
+}
+
+// jsonList stores a string list as a JSON array; nil is stored as "[]".
+func jsonList(list []string) string {
+	if len(list) == 0 {
+		return "[]"
+	}
+	b, _ := json.Marshal(list)
+	return string(b)
+}
+
+// parseList reads a stored JSON array; an empty array reads back as nil.
+func parseList(s string) ([]string, error) {
+	var list []string
+	if err := json.Unmarshal([]byte(s), &list); err != nil {
+		return nil, err
+	}
+	if len(list) == 0 {
+		return nil, nil
+	}
+	return list, nil
+}

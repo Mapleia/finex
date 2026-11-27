@@ -259,13 +259,13 @@ func TestRealStatementsReconcileAndChain(t *testing.T) {
 
 ---
 
-### Task 4: Wise balance-statement CSV parser and the parser list
+### Task 4: Wise balance-statement CSV parser
 
 **Files:**
-- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only), `internal/parsers/parsers.go`
+- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only)
 
 **Interfaces:**
-- Produces: `wise.Parser() statement.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`. Also `parsers.Registry() *statement.Registry`, which registers `rbcvisa.Parser()` and `wise.Parser()`.
+- Produces: `wise.Parser() statement.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`.
 
 The real header (copy it into the fixture exactly):
 `"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"`
@@ -277,7 +277,7 @@ The transaction-history header starts with `ID,Status,Direction,"Created on"`.
   - `CARD-2` −12.34 → 87.66
   - `FEE-BALANCE-3` −0.50 → 87.16
   - `BALANCE-4` −50.00 → 37.16
-  - Dates use DD-MM-YYYY.
+  - Dates use DD-MM-YYYY: `TRANSFER-1` on 01-01-2024, `CARD-2` and `FEE-BALANCE-3` on 05-01-2024, `BALANCE-4` on 10-01-2024.
 
 - [ ] **Step 2: Write the failing tests**
   - `TestParseCAD`:
@@ -298,7 +298,7 @@ The transaction-history header starts with `ID,Status,Direction,"Created on"`.
   - `Opening = oldest.Balance − oldest.Amount`.
   - Card FX fields are left empty (plan 3).
 
-- [ ] **Step 5: Write `parsers.go`.** Run `go test ./internal/parsers/...` with and without samples. Expected: PASS.
+- [ ] **Step 5: Run `go test ./internal/parsers/wise/` with and without samples. Expected: PASS.
 
 - [ ] **Step 6: Commit** `feat: Wise balance statement parser`.
 
@@ -375,7 +375,7 @@ func Chain(links []Link) []Break // links sorted by From
 ```
 
 - [ ] **Step 1: Write failing tests**
-  - `ProofStatement`: a balanced statement gives nil. One cent off gives one problem naming both figures, formatted with `money.Format` (e.g. `"opening 41.27 + rows −54.45 = −13.18, statement says −13.19"`). A missing Opening or Closing gives a problem.
+  - `ProofStatement`: a balanced statement gives nil. One cent off gives one problem naming both figures, formatted with `money.Format` (e.g. `"opening 41.27 + rows -54.45 = -13.18, statement says -13.19"` (ASCII minus, from `money.Format`)). A missing Opening or Closing gives a problem.
   - `ProofRunning`: a row whose `Balance` disagrees gives a problem naming the row's date and description. With a nil Opening, the first row seeds the balance.
   - `ProofTotals`: credits ≠ TotalIn gives a problem, and debits ≠ TotalOut gives a problem.
   - `ProofFinal`, `ProofNone`: always nil.
@@ -437,7 +437,7 @@ Schema (the decisions; columns follow the structs):
 - `CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position)`.
 
 - [ ] **Step 1: Write failing tests** (ledger at `t.TempDir()/finex.db` with one or two accounts added)
-  - `TestIngestAndReadBack`: one file, one statement, three txns. `Txns` returns them in order with every field intact, including FX and a nil `Balance` path.
+  - `TestIngestAndReadBack`: one file, one statement, three txns. `Txns` returns them in order with every field intact, including FX. (The running `Balance` is checked at ingest and not stored.)
   - `TestIngestOverlapCountsKnown`: a second file repeats 2 of the txn ids, identical, plus 1 new, giving `New 1, AlreadyKnown 2`.
   - `TestIngestConflictingSourceID`: the same id with a different amount gives `errors.Is(err, ErrConflict)`. `FileBySHA` for the second file is false (rolled back).
   - `TestRowsWithoutIDKeyByPosition`: two txns with empty `SourceID` and identical fields in one statement both get stored.
@@ -461,11 +461,13 @@ Schema (the decisions; columns follow the structs):
 ### Task 8: Ingest (prepare and commit)
 
 **Files:**
-- Create: `internal/ingest/ingest.go`, `internal/ingest/ingest_test.go`
+- Create: `internal/parsers/parsers.go`, `internal/ingest/ingest.go`, `internal/ingest/ingest_test.go`
 
 **Interfaces:**
 - Consumes: `statement.Registry.Detect`, `ledger.Accounts`, `ledger.*`, `reconcile.Check`.
 - Produces:
+
+`parsers.Registry() *statement.Registry`: a doc-commented literal list adding `rbcvisa.Parser()` then `wise.Parser()`. It's the only place parsers are listed.
 
 ```go
 type Planned struct {
@@ -556,7 +558,7 @@ Date,Type,Category,Amount,Labels,Note
   - `TestWriteJPY`: −1000 with 0 decimals gives `-1000`.
   - `TestWriteRejectsCommaLabel`
 
-- [ ] **Step 2: Write failing Build tests** (ledger with the Wise CAD fixture committed and categories set):
+- [ ] **Step 2: Write failing Build tests.** Build the ledger state directly: parse `internal/parsers/wise/testdata/` fixtures with `wise.Parser()`, run `reconcile.Check` for Problems, and call `ledger.Ingest` and `SetCategory`. Don't import `internal/ingest`, which is built in parallel.
   - `TestBuildFirstExportHasOpening`: Start 2024-01-02 drops `TRANSFER-1`. The opening row is +100.00 and the file holds 3 rows plus the opening.
   - `TestBuildSecondExportOnlyNew`: Confirm, ingest a later fixture, Build. Only the new rows appear and there's no opening.
   - `TestBuildBlockedByRedStatement`, then `Accept` with a note, then Build succeeds.

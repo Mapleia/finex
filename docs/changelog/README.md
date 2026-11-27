@@ -5,7 +5,9 @@ This folder records what the code does and why, one file per area. Read only the
 | File | Area |
 |---|---|
 | `architecture.md` | Repository layout, package boundaries, how the layers talk |
+| `foundations.md` | `internal/money`, `internal/pdftext`, `internal/proc` |
 | `parsers.md` | Statement parsers and the parser registry (`internal/statement`, `internal/parsers/...`) |
+| `ingest.md` | Turning a dropped file into a preview and committing it (`internal/ingest`) |
 | `ledger.md` | SQLite storage, schema, migrations, dedupe |
 | `reconciliation.md` | Balance proofs, chains, gaps, accept-with-note |
 | `transfers.md` | Transfer pairing and mirrored wallets |
