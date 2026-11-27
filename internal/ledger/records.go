@@ -346,7 +346,9 @@ func (l *Ledger) HasBatch(accountID string) (bool, error) {
 // and returns the new batch id. The account's first batch must carry anchor,
 // the From of the statement whose Opening it used; later batches ignore it.
 // Every id must be an unexported transaction of the account, listed once, and
-// the list must not be empty; otherwise nothing is written.
+// the list must not be empty; otherwise nothing is written. The first batch
+// also takes every other unexported row of the account posted (or, with no
+// posting date, dated) before anchor, since the opening already counts it.
 func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, anchor, at time.Time) (int64, error) {
 	// An empty batch would make HasBatch true and suppress the opening row for good.
 	if len(txnIDs) == 0 {
@@ -390,6 +392,14 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 			return 0, err
 		}
 		if err := mustAffect(res, fmt.Sprintf("transaction %d is not an unexported transaction of account %q", id, accountID)); err != nil {
+			return 0, err
+		}
+	}
+	if !exported {
+		// The opening already counts rows posted before the anchor, including
+		// ones stored after the build; they must never be exported.
+		if _, err := tx.Exec(`UPDATE txns SET batch_id=? WHERE account_id=? AND batch_id IS NULL
+			AND COALESCE(NULLIF(posted, ''), date) < ?`, batch, accountID, stored); err != nil {
 			return 0, err
 		}
 	}

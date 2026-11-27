@@ -326,3 +326,78 @@ func TestWalletsEmpty(t *testing.T) {
 		t.Errorf("Wallets() = %#v, %v; want an empty slice", ws, err)
 	}
 }
+
+// walletsWiseCSV writes a one-row Wise statement for account 11111111 into a
+// temp dir and returns its path. balance is the running balance after the row.
+func walletsWiseCSV(t *testing.T, from, to, id, date, amount, balance string) string {
+	t.Helper()
+	head, err := os.ReadFile(walletsFixture(walletsJan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, _, _ := bytes.Cut(head, []byte("\n"))
+	row := id + "," + date + "," + date + " 09:00:00.000," + amount + ",CAD,Sample row,," + balance + ",,,,,,,,,,,,0.00,,,"
+	path := filepath.Join(t.TempDir(), "statement_11111111_CAD_"+from+"_"+to+".csv")
+	if err := os.WriteFile(path, []byte(string(header)+"\n"+row+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// TestConfirmExportSweepsRowsBeforeAnchor: an earlier statement committed
+// between Save and Confirm of the first export holds rows that the saved
+// opening already counts, so the next export must leave them out.
+func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
+		t.Fatal(err)
+	}
+	first := c.exports["a"].file
+	// December opens at 20.00 and closes at 0.00, where January opens.
+	ingestFixture(t, c, walletsWiseCSV(t, "2023-12-01", "2023-12-31", "DEC-1", "15-12-2023", "-20.00", "0.00"))
+	walletsCategorizeAll(t, c, "a", "Food")
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatal(err)
+	}
+
+	// February continues from January's closing of 37.16.
+	ingestFixture(t, c, walletsWiseCSV(t, "2024-02-01", "2024-02-29", "FEB-1", "02-02-2024", "-7.16", "30.00"))
+	walletsCategorizeAll(t, c, "a", "Food")
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	next := c.exports["a"].file
+	txns, err := c.led.Txns("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	amount := map[int64]money.Minor{}
+	for _, x := range txns {
+		amount[x.ID] = x.Amount
+		if x.Date.Before(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)) && slices.Contains(next.TxnIDs, x.ID) {
+			t.Error("the next export holds the December row, which the first opening already counts")
+		}
+	}
+	var total money.Minor
+	if first.Opening != nil {
+		total = *first.Opening
+	}
+	for _, id := range slices.Concat(first.TxnIDs, next.TxnIDs) {
+		total += amount[id]
+	}
+	sts, err := c.led.Statements("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := sts[len(sts)-1]
+	if last.Closing == nil {
+		t.Fatal("February has no closing")
+	}
+	if total != *last.Closing {
+		t.Errorf("exported opening and rows sum to %d, want February's closing %d", total, *last.Closing)
+	}
+}

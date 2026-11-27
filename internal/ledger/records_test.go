@@ -522,3 +522,60 @@ func TestRemoveAccountAfterExport(t *testing.T) {
 		}
 	}
 }
+
+// TestConfirmBatchSweepsRowsBeforeAnchor: rows stored after the first build
+// but posted (or, with no posting date, dated) before its anchor are already
+// inside the exported opening, so the first batch marks them exported too.
+func TestConfirmBatchSweepsRowsBeforeAnchor(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("feb"), record("stub-visa", threeTxns()))
+	feb := mustTxns(t, l, "stub-visa")
+	jan := record("stub-visa", []statement.Txn{
+		{Date: day(2026, 1, 28), Posted: day(2026, 1, 30), Amount: -700, Description: "POSTED BEFORE", SourceID: "J1"},
+		{Date: day(2026, 1, 29), Amount: -300, Description: "DATED BEFORE", SourceID: "J2"},
+		{Date: day(2026, 1, 31), Posted: day(2026, 2, 1), Amount: -100, Description: "POSTED ON ANCHOR", SourceID: "J3"},
+	})
+	jan.St.From, jan.St.To = day(2026, 1, 1), day(2026, 1, 31)
+	other := jan
+	other.AccountID = "other-visa"
+	mustIngest(t, l, file("jan"), jan, other)
+
+	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	ids := []int64{feb[0].ID, feb[1].ID, feb[2].ID}
+	batch, err := l.ConfirmBatch("stub-visa", ids, minor(-10000), day(2026, 2, 1), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"A1": batch, "A2": batch, "A3": batch, "J1": batch, "J2": batch, "J3": 0}
+	for _, x := range mustTxns(t, l, "stub-visa") {
+		if x.BatchID != want[x.SourceID] {
+			t.Errorf("%s batch = %d, want %d", x.SourceID, x.BatchID, want[x.SourceID])
+		}
+	}
+	for _, x := range mustTxns(t, l, "other-visa") {
+		if x.BatchID != 0 {
+			t.Errorf("other-visa %s was marked exported", x.SourceID)
+		}
+	}
+
+	t.Run("later batch sweeps nothing", func(t *testing.T) {
+		late := record("stub-visa", []statement.Txn{
+			{Date: day(2026, 1, 15), Amount: -50, Description: "LATE", SourceID: "J4"},
+		})
+		mustIngest(t, l, file("late"), late)
+		var j3 int64
+		for _, x := range mustTxns(t, l, "stub-visa") {
+			if x.SourceID == "J3" {
+				j3 = x.ID
+			}
+		}
+		if _, err := l.ConfirmBatch("stub-visa", []int64{j3}, nil, time.Time{}, at); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range mustTxns(t, l, "stub-visa") {
+			if x.SourceID == "J4" && x.BatchID != 0 {
+				t.Error("a later batch marked a row before the anchor")
+			}
+		}
+	})
+}
