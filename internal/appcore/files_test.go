@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"finex/internal/ingest"
 	"finex/internal/ledger"
+	"finex/internal/money"
 	"finex/internal/statement"
 )
 
@@ -327,5 +329,69 @@ func TestDiscardFile(t *testing.T) {
 	}
 	if err := c.DiscardFile(v.SHA); err == nil {
 		t.Error("discarding twice: no error")
+	}
+}
+
+// walletsJanView prepares the January Wise fixture, lets edit change the
+// statement, and returns the files screen's view of it. The fixture's rows
+// are +100.00, -12.34, -0.50 and -50.00, from 0.00 to 37.16.
+func walletsJanView(t *testing.T, edit func(*statement.Statement)) StatementView {
+	t.Helper()
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	data, err := os.ReadFile(walletsFixture(walletsJan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.cfg.PDF))
+	if len(p.Statements) != 1 {
+		t.Fatalf("Prepare: %d statements, Err %q", len(p.Statements), p.Err)
+	}
+	edit(&p.Statements[0].St)
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.fileView(p, accounts)
+	if len(v.Statements) != 1 {
+		t.Fatalf("view %+v, want one statement", v)
+	}
+	return v.Statements[0]
+}
+
+func TestFileViewArithmeticBalanced(t *testing.T) {
+	st := walletsJanView(t, func(*statement.Statement) {})
+	if st.In != "100.00" || st.Out != "-62.84" || st.InRows != 1 || st.OutRows != 3 {
+		t.Errorf("In %q (%d rows), Out %q (%d rows); want 100.00 (1), -62.84 (3)", st.In, st.InRows, st.Out, st.OutRows)
+	}
+	if st.InRows+st.OutRows > st.Rows {
+		t.Errorf("InRows %d + OutRows %d > Rows %d", st.InRows, st.OutRows, st.Rows)
+	}
+	if st.Closing != "37.16" || st.RowsSum != st.Closing || st.OffBy != "" {
+		t.Errorf("Closing %q, RowsSum %q, OffBy %q; want 37.16, 37.16, \"\"", st.Closing, st.RowsSum, st.OffBy)
+	}
+}
+
+func TestFileViewArithmeticWrongClosing(t *testing.T) {
+	st := walletsJanView(t, func(s *statement.Statement) {
+		wrong := money.Minor(99999)
+		s.Closing = &wrong
+	})
+	if st.RowsSum != "37.16" || st.Closing != "999.99" || st.OffBy != "962.83" {
+		t.Errorf("RowsSum %q, Closing %q, OffBy %q; want 37.16, 999.99, 962.83", st.RowsSum, st.Closing, st.OffBy)
+	}
+}
+
+func TestFileViewArithmeticNoOpening(t *testing.T) {
+	st := walletsJanView(t, func(s *statement.Statement) { s.Opening = nil })
+	if st.RowsSum != "" || st.OffBy != "" || st.In != "100.00" {
+		t.Errorf("RowsSum %q, OffBy %q, In %q; want \"\", \"\", 100.00", st.RowsSum, st.OffBy, st.In)
+	}
+}
+
+func TestFileViewArithmeticNoRows(t *testing.T) {
+	st := walletsJanView(t, func(s *statement.Statement) { s.Txns = nil })
+	if st.In != "0.00" || st.Out != "0.00" || st.InRows != 0 || st.OutRows != 0 {
+		t.Errorf("In %q (%d), Out %q (%d); want 0.00 (0), 0.00 (0)", st.In, st.InRows, st.Out, st.OutRows)
 	}
 }
