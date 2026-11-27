@@ -2,24 +2,25 @@
 #setup .steps { display: flex; gap: 8px; margin-bottom: 16px; }
 #setup .steps button[aria-current="step"] { font-weight: 600; border-color: var(--accent); }
 
-#setup table { width: 100%; border-collapse: collapse; margin-bottom: 20px; }
-#setup th, #setup td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-#setup th { color: var(--muted); font-weight: 500; }
+#setup table { width: 100%; margin-bottom: 20px; }
 #setup td.actions { white-space: nowrap; }
+#setup td.actions > * + * { margin-left: 6px; }
 #setup .confirm { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
 
 #setup .empty { color: var(--muted); }
-#setup .error { color: var(--warn-fg); background: var(--warn-bg); padding: 8px 10px; border-radius: 4px; }
+#setup .error { background: var(--bad-bg); padding: 8px 10px; border-radius: var(--radius); }
 
 #setup .account-form { display: grid; gap: 12px; max-width: 480px; }
 #setup .field { display: grid; gap: 4px; }
 #setup .field small, #setup .formats small { color: var(--muted); }
-#setup .formats { border: 1px solid var(--line); border-radius: 4px; }
+#setup .formats { border: 1px solid var(--line); border-radius: var(--radius); }
 #setup .check { margin-right: 12px; }
 #setup .buttons { display: flex; gap: 8px; }
 
 #setup .categories { max-width: 480px; display: grid; gap: 10px; }
+#setup .categories > p { margin: 0; }
 #setup .category-rows { display: grid; gap: 6px; }
 #setup .category-row { display: flex; gap: 6px; }
 #setup .category-row input { flex: 1; }
+#setup .category-row button, #setup .add-category { min-width: 30px; }
 #setup .add-category { justify-self: start; }

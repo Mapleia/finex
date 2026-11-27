@@ -1,5 +1,5 @@
-/* The files screen. */
-.dropzone {
+/* The files screen. Scoped to #files so its class names stay out of other screens. */
+#files .dropzone {
   --wails-drop-target: drop; /* only highlights the zone; a drop anywhere in the window reaches OnFileDrop */
   padding: 32px;
   border: 2px dashed var(--line);
@@ -8,28 +8,28 @@
   color: var(--muted);
 }
 
-.dropzone.wails-drop-target-active { border-color: var(--accent); color: var(--fg); }
-.dropzone p { margin: 0 0 8px; }
+#files .dropzone.wails-drop-target-active { border-color: var(--accent); color: var(--fg); }
+#files .dropzone p { margin: 0 0 8px; }
 
-.file-cards { display: grid; gap: 12px; margin-top: 16px; }
+#files .file-cards { display: grid; gap: 12px; margin-top: 16px; }
 
-.file-card {
+#files .file-card {
   padding: 12px 14px;
   border: 1px solid var(--line);
   border-radius: 6px;
-  background: #fff;
+  background: var(--surface);
 }
 
-.file-card header { display: flex; gap: 10px; align-items: baseline; }
-.file-card .parser { color: var(--muted); }
+#files .file-card header { display: flex; gap: 10px; align-items: baseline; }
+#files .parser { color: var(--muted); }
+#files .file-card .pill { margin-left: auto; }
+#files .pill[data-status="balanced"], #files .pill[data-status="committed"] { background: var(--ok-bg); color: var(--ok-fg); }
+#files .pill[data-status="red"], #files .pill[data-status="refused"], #files .pill[data-status="error"] { background: var(--bad-bg); color: var(--bad-fg); }
+#files .pill[data-status^="needs-"], #files .pill[data-status="duplicate"] { background: var(--warn-bg); color: var(--warn-fg); }
 
-.pill { margin-left: auto; padding: 1px 8px; border-radius: 10px; background: var(--line); font-size: 12px; }
-.pill[data-status="balanced"], .pill[data-status="committed"] { background: #dcebdc; color: #1f4d1f; }
-.pill[data-status="red"], .pill[data-status="refused"], .pill[data-status="error"] { background: #f6dcdc; color: #7a1f1f; }
-.pill[data-status^="needs-"], .pill[data-status="duplicate"] { background: var(--warn-bg); color: var(--warn-fg); }
-
-.statement { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
-.statement p { margin: 2px 0; }
-.problems, .refused, .error { color: #7a1f1f; }
-.hint { color: var(--muted); }
-.actions { display: flex; gap: 8px; margin-top: 10px; }
+#files .statement { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+#files .statement p { margin: 2px 0; }
+#files .problems, #files .refused { color: var(--bad-fg); }
+#files .hint { color: var(--muted); }
+#files .actions { display: flex; gap: 8px; margin-top: 10px; }
+#files .actions + .error:not(:empty) { margin: 8px 0 0; }

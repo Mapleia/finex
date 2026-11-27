@@ -67,7 +67,7 @@ function walletRows(w) {
   const rows = [el("tr", {},
     el("td", { textContent: w.Wallet }),
     el("td", { textContent: covers }),
-    el("td", {}, el("span", { className: `wallets-pill wallets-${state.replace(" ", "-")}`, textContent: state })),
+    el("td", {}, el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: state })),
     el("td", { textContent: String(w.Unexported) }),
     el("td", { textContent: String(w.Uncategorized) }),
     el("td", {}, exportBtn))];
@@ -83,10 +83,10 @@ async function openDetail(w, id) {
   const d = await call(() => App.StatementDetail(w.AccountID, id));
   if (!d) return;
   const rows = el("table", { className: "wallets-rows" },
-    el("thead", {}, el("tr", {}, ...["Date", "Description", "Amount", "Category"].map((t) => el("th", { textContent: t })))),
+    el("thead", {}, el("tr", {}, ...["Date", "Description", "Amount", "Category"].map((t) => el("th", { textContent: t, className: t === "Amount" ? "num" : "" })))),
     el("tbody", {}, ...(d.Rows ?? []).map((r) => el("tr", {},
       el("td", { textContent: r.Date }), el("td", { textContent: r.Description }),
-      el("td", { className: "wallets-amount", textContent: r.Amount }), el("td", { textContent: r.Category })))));
+      el("td", { className: "num", textContent: r.Amount }), el("td", { textContent: r.Category })))));
   const note = el("textarea", { rows: 2, placeholder: "Why this statement is right as it is" });
   const accept = el("button", { type: "button", textContent: "Accept", disabled: true });
   note.addEventListener("input", () => { accept.disabled = !canAccept(note.value); });

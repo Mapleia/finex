@@ -3,26 +3,26 @@
 .cz-left { flex: 1; min-width: 0; }
 .cz-right { flex: 2.4; min-width: 0; border-left: 1px solid var(--line); padding-left: 16px; }
 
-.cz-left h3 { margin: 0 0 8px; font-size: 14px; }
 .cz-queue { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow-y: auto; }
 .cz-pick {
   display: block; width: 100%; padding: 4px 6px; border: 0; background: none;
-  font: inherit; text-align: left; cursor: pointer; white-space: pre-wrap;
+  text-align: left; white-space: pre-wrap;
 }
-.cz-pick:hover, .cz-pick:focus-visible { background: rgba(47, 93, 138, 0.12); }
+.cz-pick:hover, .cz-pick:focus-visible { background: var(--accent-soft); }
 
 .cz-field { margin: 6px 0; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .cz-field input[type="text"] { width: 16em; }
 .cz-counts { display: flex; gap: 16px; align-items: center; color: var(--muted); margin-top: 8px; }
 
-.cz-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; }
-.cz-matches, .cz-rules table { width: 100%; border-collapse: collapse; }
-.cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding: 3px 6px; text-align: left; }
-.cz-matches thead th { position: sticky; top: 0; background: var(--bg); color: var(--muted); font-weight: normal; }
-.cz-matches .num { text-align: right; font-variant-numeric: tabular-nums; }
-.cz-done { opacity: 0.55; }
-.cz-exported { color: var(--warn-fg); font-size: 12px; }
+.cz-scroll { max-height: 340px; overflow-y: auto; border: 1px solid var(--line); margin-top: 4px; background: var(--surface); }
+.cz-matches, .cz-rules table { width: 100%; }
+.cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding: 3px 6px; }
+.cz-matches thead th { position: sticky; top: 0; background: var(--surface); }
+.cz-matches td:nth-child(2) { white-space: nowrap; }
+.cz-done { color: var(--muted); }
+.cz-exported { color: var(--warn-fg); font-size: var(--text-sm); }
 
 .cz-right > button { margin-top: 6px; }
 .cz-status { min-height: 1.45em; color: var(--muted); }
+.cz-status.error { color: var(--bad-fg); }
 .cz-rules { margin-top: 16px; }

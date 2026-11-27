@@ -33,6 +33,7 @@ export function mount(sec, App) {
   ui.labels = el("input", { type: "text", placeholder: "e.g. Acme, Maple Life" });
   ui.similar = el("input", { type: "text" });
   ui.mode = el("select", {}, el("option", { value: "contains", textContent: "contains" }), el("option", { value: "exact", textContent: "exact" }));
+  ui.mode.setAttribute("aria-label", "Match mode");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
   ui.all = el("input", { type: "checkbox" });
@@ -91,12 +92,14 @@ async function run(fn) {
   try {
     await fn();
   } catch (err) {
-    say(String(err));
+    say(String(err), true);
   }
 }
 
-function say(text) {
+// say shows text in the status line; isError colours it as an error.
+function say(text, isError = false) {
   ui.status.textContent = text;
+  ui.status.classList.toggle("error", isError);
 }
 
 async function loadCategories() {
