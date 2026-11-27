@@ -28,8 +28,8 @@ type Log struct {
 	logger  *slog.Logger
 }
 
-// fileWriter opens, appends and closes on every line: nothing touches disk
-// until the first write, and no handle stays open to block deleting the folder.
+// fileWriter opens and closes the file on every line, so nothing touches disk
+// before the first write and no handle blocks deleting the folder.
 type fileWriter struct{ dir, name string }
 
 func (w fileWriter) Write(p []byte) (int, error) {
@@ -84,11 +84,9 @@ func (l *Log) Dir() string {
 	return l.dir
 }
 
-// Printf writes one timestamped line. The format string is code and is kept
-// as written. int and bool arguments pass through; every other argument is
-// formatted with fmt.Sprint and redacted, so amounts, strings and errors
-// never reach the file. Pass counts as int and use %s for the rest. A write
-// failure drops the line: diagnostics must never break the app.
+// Printf writes one timestamped line. The format string is kept as written.
+// int and bool arguments pass through; all others are redacted, so use %s
+// for them. A write failure drops the line.
 func (l *Log) Printf(format string, args ...any) {
 	if l == nil {
 		return
@@ -121,8 +119,7 @@ func prune(dir string) {
 	}
 }
 
-// redactRe matches, leftmost first, a double-quoted segment, an ISO date
-// (kept as is) or a number with its sign or currency prefix.
+// redactRe matches a quoted segment, an ISO date (kept) or a number.
 var redactRe = regexp.MustCompile(`"(?:[^"\\]|\\.)*"|\d{4}-\d{2}-\d{2}|[-−$]*\d+(?:[.,]\d+)*`)
 
 // Redact replaces every double-quoted segment with "…" and every number
