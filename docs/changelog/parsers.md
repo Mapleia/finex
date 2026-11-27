@@ -30,11 +30,19 @@ A parser may set `Reject`. When no parser claims a file, the registry calls each
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-26
 
-The `wise-balance-csv` parser reads the CSV that Wise exports per currency balance. It claims a file at `Content` confidence when the header has both `TransferWise ID` and `Running Balance`, finds columns by header name, and accepts a leading UTF-8 BOM. The `Date` column is `DD-MM-YYYY`. Wise lists rows newest first, so the parser reverses them to oldest first. Every row keeps its `TransferWise ID` as `SourceID` and its running balance as `Balance`. `Opening` is the oldest row's balance minus its amount, and `Closing` is the newest row's balance, so the proof is `opening + Σ amounts = closing` with a check on every row. Amounts go through `money.Parse` with the currency's decimals. A file that mixes currencies is an error. Card foreign-exchange columns are not read yet.
+The `wise-balance-csv` parser reads the CSV that Wise exports per currency balance. It claims a file at `Content` confidence when the header has both `TransferWise ID` and `Running Balance`, finds columns by header name, and accepts a leading UTF-8 BOM. The `Date` column is `DD-MM-YYYY`. Wise lists rows newest first, so the parser reverses them to oldest first. Every row keeps its running balance as `Balance`, and its `SourceID` is built from the `TransferWise ID` (see the next entry). `Opening` is the oldest row's balance minus its amount, and `Closing` is the newest row's balance, so the proof is `opening + Σ amounts = closing` with a check on every row. Amounts go through `money.Parse` with the currency's decimals. A file that mixes currencies is an error. Card foreign-exchange columns are not read yet.
 
 The account (balance id) and period come from the file name `statement_<id>_<CUR>_<from>_<to>.csv`, and the currency comes from the rows. When the name doesn't match, `Account` and `IDMethod` stay empty so the user picks the account, and the period is the first and last row dates. A header with no rows (a balance that was never used) gives zero statements and no error.
 
 **Why:** The running balance is the strongest proof any format offers, so the parser keeps it on every row rather than only at the ends. The file name is the only place the balance id appears, and a renamed file must not guess an account. A balance with no rows is a normal file, so it is skipped rather than reported as a failure.
+
+## Wise SourceIDs carry a direction suffix
+
+*Where:* `internal/parsers/wise` · *Updated:* 2026-11-27
+
+A Wise row's `SourceID` is its `TransferWise ID` plus `/out` when the amount is negative or `/in` when it is positive, for example `CARD-9/out` for a charge and `CARD-9/in` for its refund. Within one file, `SourceID` is unique unless two rows of the same direction share an id, which the ledger then reports as a conflict. Transfer pairing strips the suffix to match a currency conversion's `BALANCE-` id.
+
+**Why:** Wise gives a card charge and its refund the same `TransferWise ID`. The ledger dedupes on (account, `SourceID`) and fails loudly when one id arrives with different details, so with the raw id a file holding both rows could never be ingested. Making the direction part of the key separates the two rows while keeping a re-downloaded corrected row detectable. Pairing needs the bare id, so it strips the suffix.
 
 ## Wise's transaction-history export is refused with a hint
 

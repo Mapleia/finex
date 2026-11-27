@@ -1,0 +1,4 @@
+"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"
+CARD-9,20-02-2024,20-02-2024 12:00:00.000,20.00,CAD,Refund from Sample Cafe,,100.00,,,,,,,Sample Cafe,,,,,0.00,,,
+CARD-9,10-02-2024,10-02-2024 12:00:00.000,-20.00,CAD,Card transaction of 20.00 CAD issued by Sample Cafe,,80.00,,,,,,,Sample Cafe,,,,,0.00,,,
+TRANSFER-7,01-02-2024,01-02-2024 08:00:00.000,100.00,CAD,Received money from Sample Payer,,100.00,,,,Sample Payer,,,,,,,,0.00,,,

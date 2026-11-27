@@ -44,7 +44,7 @@ func TestParseCAD(t *testing.T) {
 	if s.Opening == nil || *s.Opening != 0 || s.Closing == nil || *s.Closing != 3716 {
 		t.Errorf("opening/closing = %v/%v, want 0/3716", s.Opening, s.Closing)
 	}
-	wantIDs := []string{"TRANSFER-1", "CARD-2", "FEE-BALANCE-3", "BALANCE-4"}
+	wantIDs := []string{"TRANSFER-1/in", "CARD-2/out", "FEE-BALANCE-3/out", "BALANCE-4/out"}
 	wantAmounts := []money.Minor{10000, -1234, -50, -5000}
 	wantBalances := []money.Minor{10000, 8766, 8716, 3716}
 	if len(s.Txns) != len(wantIDs) {
@@ -63,6 +63,24 @@ func TestParseCAD(t *testing.T) {
 	}
 	if !strings.Contains(s.Txns[1].Description, "Sample Cafe") {
 		t.Errorf("description = %q", s.Txns[1].Description)
+	}
+}
+
+func TestChargeAndRefundGetDistinctSourceIDs(t *testing.T) {
+	f := load(t, "testdata/statement_33333333_CAD_2024-02-01_2024-02-29.csv")
+	stmts, err := Parser().Parse(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"TRANSFER-7/in", "CARD-9/out", "CARD-9/in"}
+	txns := stmts[0].Txns
+	if len(txns) != len(want) {
+		t.Fatalf("got %d txns, want %d", len(txns), len(want))
+	}
+	for i, tx := range txns {
+		if tx.SourceID != want[i] {
+			t.Errorf("txn %d SourceID = %q, want %q", i, tx.SourceID, want[i])
+		}
 	}
 }
 
@@ -121,8 +139,13 @@ func TestRealStatements(t *testing.T) {
 			continue
 		}
 		for _, s := range stmts {
+			seen := map[string]bool{}
 			running := *s.Opening
 			for i, tx := range s.Txns {
+				if seen[tx.SourceID] {
+					t.Errorf("%s: row %d repeats a SourceID", filepath.Base(path), i)
+				}
+				seen[tx.SourceID] = true
 				running += tx.Amount
 				if tx.Balance == nil || *tx.Balance != running {
 					t.Errorf("%s: row %d balance does not follow the previous balance", filepath.Base(path), i)
