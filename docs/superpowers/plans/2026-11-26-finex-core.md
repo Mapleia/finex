@@ -277,7 +277,7 @@ The transaction-history header starts with `ID,Status,Direction,"Created on"`.
   - `CARD-2` −12.34 → 87.66
   - `FEE-BALANCE-3` −0.50 → 87.16
   - `BALANCE-4` −50.00 → 37.16
-  - Dates use DD-MM-YYYY.
+  - Dates use DD-MM-YYYY: `TRANSFER-1` on 01-01-2024, `CARD-2` and `FEE-BALANCE-3` on 05-01-2024, `BALANCE-4` on 10-01-2024.
 
 - [ ] **Step 2: Write the failing tests**
   - `TestParseCAD`:
@@ -375,7 +375,7 @@ func Chain(links []Link) []Break // links sorted by From
 ```
 
 - [ ] **Step 1: Write failing tests**
-  - `ProofStatement`: a balanced statement gives nil. One cent off gives one problem naming both figures, formatted with `money.Format` (e.g. `"opening 41.27 + rows −54.45 = −13.18, statement says −13.19"`). A missing Opening or Closing gives a problem.
+  - `ProofStatement`: a balanced statement gives nil. One cent off gives one problem naming both figures, formatted with `money.Format` (e.g. `"opening 41.27 + rows -54.45 = -13.18, statement says -13.19"` (ASCII minus, from `money.Format`)). A missing Opening or Closing gives a problem.
   - `ProofRunning`: a row whose `Balance` disagrees gives a problem naming the row's date and description. With a nil Opening, the first row seeds the balance.
   - `ProofTotals`: credits ≠ TotalIn gives a problem, and debits ≠ TotalOut gives a problem.
   - `ProofFinal`, `ProofNone`: always nil.
@@ -437,7 +437,7 @@ Schema (the decisions; columns follow the structs):
 - `CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position)`.
 
 - [ ] **Step 1: Write failing tests** (ledger at `t.TempDir()/finex.db` with one or two accounts added)
-  - `TestIngestAndReadBack`: one file, one statement, three txns. `Txns` returns them in order with every field intact, including FX and a nil `Balance` path.
+  - `TestIngestAndReadBack`: one file, one statement, three txns. `Txns` returns them in order with every field intact, including FX. (The running `Balance` is checked at ingest and not stored.)
   - `TestIngestOverlapCountsKnown`: a second file repeats 2 of the txn ids, identical, plus 1 new, giving `New 1, AlreadyKnown 2`.
   - `TestIngestConflictingSourceID`: the same id with a different amount gives `errors.Is(err, ErrConflict)`. `FileBySHA` for the second file is false (rolled back).
   - `TestRowsWithoutIDKeyByPosition`: two txns with empty `SourceID` and identical fields in one statement both get stored.
