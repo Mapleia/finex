@@ -36,12 +36,10 @@ func Currencies() []string {
 	return slices.Sorted(maps.Keys(currencyDecimals))
 }
 
-// Parse reads a statement amount such as "$1,234.56", "-$27.94" or "- $5.00"
-// into minor units with the given number of decimals. Spaces, "$" and "," are
-// ignored and one leading "-" makes the amount negative. Fewer decimals than
-// requested are padded ("1.5" is 150 for two decimals); more decimals are
-// accepted only when the extra digits are all zeros, so "1000.00" is a valid
-// yen amount but "12.345" is not a valid two-decimal amount.
+// Parse reads an amount such as "$1,234.56" or "- $5.00" into minor units.
+// Spaces, "$" and "," are ignored; one leading "-" negates. Short decimals are
+// padded ("1.5" is 150); extra decimals must be zeros ("1000.00" is valid yen,
+// "12.345" is not valid with two decimals).
 func Parse(s string, decimals int) (Minor, error) {
 	text := strings.NewReplacer(" ", "", "$", "", ",", "").Replace(s)
 	negative := strings.HasPrefix(text, "-")

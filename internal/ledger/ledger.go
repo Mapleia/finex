@@ -1,6 +1,6 @@
-// Package ledger is the only package that talks to SQLite. It owns the
-// database file: opening it, migrating its schema, and storing accounts,
-// categories, ingested files, statements, transactions and export batches.
+// Package ledger is the only package that talks to SQLite. It opens and
+// migrates the database and stores accounts, categories, rules, settings,
+// ingested files, statements, transactions and export batches.
 package ledger
 
 import (

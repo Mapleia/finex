@@ -56,10 +56,8 @@ func sameSecond(dir, stem string) int {
 	return next
 }
 
-// pruneBackups removes the oldest backups so that backupsKept remain. Names
-// sort the same as time, and a same-second "-001" suffix sorts after the plain
-// name once ".db" is trimmed. It matches names with filepath.Match on the file
-// name alone, so a folder name containing "[" or "*" is harmless.
+// pruneBackups keeps the newest backupsKept backups. Names sort as time once
+// ".db" is trimmed. Only the file name is matched, so "[" or "*" in dir is harmless.
 func pruneBackups(dir string) error {
 	entries, err := os.ReadDir(dir)
 	if err != nil {

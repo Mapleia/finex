@@ -38,12 +38,10 @@ var ErrConflict = errors.New("ledger: same transaction id with different details
 // Ingest stores a file and its statements in one SQL transaction. Any error,
 // including ErrConflict, leaves the ledger as it was.
 //
-// A row with a SourceID that the account already has is not stored again; it
-// counts as AlreadyKnown when its date, amount and description match the stored
-// row and gives ErrConflict otherwise. A SourceID that appears twice for one
-// account within this call is ErrConflict too, even with identical details,
-// because the statement's balance counted both rows. Rows without a SourceID
-// are always stored, keyed by their position in the statement.
+// A SourceID the account already has is not stored again: it is AlreadyKnown
+// when date, amount and description match, ErrConflict otherwise. A SourceID
+// repeated for one account within this call is ErrConflict, since the balance
+// counted both rows. Rows without a SourceID are always stored.
 func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, error) {
 	var res IngestResult
 	for i, rec := range sts {
