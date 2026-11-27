@@ -259,13 +259,13 @@ func TestRealStatementsReconcileAndChain(t *testing.T) {
 
 ---
 
-### Task 4: Wise balance-statement CSV parser and the parser list
+### Task 4: Wise balance-statement CSV parser
 
 **Files:**
-- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only), `internal/parsers/parsers.go`
+- Create: `internal/parsers/wise/wise.go`, `internal/parsers/wise/wise_test.go`, `internal/parsers/wise/testdata/statement_11111111_CAD_2024-01-01_2024-01-31.csv`, `internal/parsers/wise/testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv` (header only), `internal/parsers/wise/testdata/transaction-history.csv` (header only)
 
 **Interfaces:**
-- Produces: `wise.Parser() statement.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`. Also `parsers.Registry() *statement.Registry`, which registers `rbcvisa.Parser()` and `wise.Parser()`.
+- Produces: `wise.Parser() statement.Parser` with `ID "wise-balance-csv"`, `Institution "Wise"`, `Format "CSV"`, `Kinds {multicurrency}`, `Proof ProofRunning`.
 
 The real header (copy it into the fixture exactly):
 `"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"`
@@ -298,7 +298,7 @@ The transaction-history header starts with `ID,Status,Direction,"Created on"`.
   - `Opening = oldest.Balance − oldest.Amount`.
   - Card FX fields are left empty (plan 3).
 
-- [ ] **Step 5: Write `parsers.go`.** Run `go test ./internal/parsers/...` with and without samples. Expected: PASS.
+- [ ] **Step 5: Run `go test ./internal/parsers/wise/` with and without samples. Expected: PASS.
 
 - [ ] **Step 6: Commit** `feat: Wise balance statement parser`.
 
@@ -461,11 +461,13 @@ Schema (the decisions; columns follow the structs):
 ### Task 8: Ingest (prepare and commit)
 
 **Files:**
-- Create: `internal/ingest/ingest.go`, `internal/ingest/ingest_test.go`
+- Create: `internal/parsers/parsers.go`, `internal/ingest/ingest.go`, `internal/ingest/ingest_test.go`
 
 **Interfaces:**
 - Consumes: `statement.Registry.Detect`, `ledger.Accounts`, `ledger.*`, `reconcile.Check`.
 - Produces:
+
+`parsers.Registry() *statement.Registry`: a doc-commented literal list adding `rbcvisa.Parser()` then `wise.Parser()`. It's the only place parsers are listed.
 
 ```go
 type Planned struct {
@@ -556,7 +558,7 @@ Date,Type,Category,Amount,Labels,Note
   - `TestWriteJPY`: −1000 with 0 decimals gives `-1000`.
   - `TestWriteRejectsCommaLabel`
 
-- [ ] **Step 2: Write failing Build tests** (ledger with the Wise CAD fixture committed and categories set):
+- [ ] **Step 2: Write failing Build tests.** Build the ledger state directly: parse `internal/parsers/wise/testdata/` fixtures with `wise.Parser()`, run `reconcile.Check` for Problems, and call `ledger.Ingest` and `SetCategory`. Don't import `internal/ingest`, which is built in parallel.
   - `TestBuildFirstExportHasOpening`: Start 2024-01-02 drops `TRANSFER-1`. The opening row is +100.00 and the file holds 3 rows plus the opening.
   - `TestBuildSecondExportOnlyNew`: Confirm, ingest a later fixture, Build. Only the new rows appear and there's no opening.
   - `TestBuildBlockedByRedStatement`, then `Accept` with a note, then Build succeeds.
