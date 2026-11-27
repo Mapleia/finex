@@ -181,9 +181,11 @@ func period(s ledger.Statement) string {
 }
 
 // openingBalance is the balance before the first stored row: the Opening of
-// the earliest statement that prints one, less the stored rows dated before
-// that statement. Stored rows are summed, not later openings, because a row in
-// overlapping statements is stored once.
+// the earliest statement that prints one, less the stored rows posted (or, with
+// no posting date, dated) before its From. Periods are in posting dates, so a
+// card row bought before From but posted after it is inside. Stored rows are
+// summed, not later openings, because a row in overlapping statements is
+// stored once.
 func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, error) {
 	for _, s := range sts { // sorted by From
 		if s.Opening == nil {
@@ -191,7 +193,11 @@ func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, erro
 		}
 		bal := *s.Opening
 		for _, x := range all {
-			if x.Date.Before(s.From) {
+			d := x.Posted
+			if d.IsZero() {
+				d = x.Date
+			}
+			if d.Before(s.From) {
 				bal -= x.Amount
 			}
 		}

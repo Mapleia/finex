@@ -20,7 +20,7 @@
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
-`File.NewCategories` lists the categories written in the file that aren't in `ledger.Categories()`, sorted, each once. It includes `Opening balance` when the file has the opening row. Confirming the export adds these names to the list (Task 9).
+`File.NewCategories` lists the categories written in the file that aren't in `ledger.Categories()`, sorted, each once. It includes `Opening balance` when the file has the opening row.
 
 **Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a new category in the wallet. Showing the unfamiliar names before the import lets the user catch it.
 
@@ -43,7 +43,7 @@ The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` 
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
-Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows dated before that statement's `From`. It's left out when that amount is zero. When no statement prints an opening balance, Build fails with an error saying no opening balance is known.
+Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. When no statement prints an opening balance, Build fails with an error saying no opening balance is known.
 
 **Why:** the wallet in Spendee starts empty, so the first export must bring it to the real balance before the first row. Every stored row is exported, so the balance before the first row plus all the rows reaches the real balance, and each row counts exactly once even when statements overlap (Wise range exports). An earlier statement that prints no opening may still have stored rows, and those rows sit before the first printed opening, so they are taken out of it. Taking a later statement's own opening would be wrong with overlaps: a row already stored from an earlier file isn't stored again under the later one, so that opening plus the stored rows doesn't add up.
 

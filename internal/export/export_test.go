@@ -122,9 +122,9 @@ func mustBuild(t *testing.T, led *ledger.Ledger, acct ledger.Account) File {
 	return f
 }
 
-// TestBuildFirstExportHasOpening: the January fixture opens at 0, so there is
+// TestBuildFirstExportZeroOpening: the January fixture opens at 0, so there is
 // no opening row, and TRANSFER-1 is exported although it is dated before Start.
-func TestBuildFirstExportHasOpening(t *testing.T) {
+func TestBuildFirstExportZeroOpening(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, fixture(t, janCSV))
 	categorizeAll(t, led, acct)
@@ -329,6 +329,19 @@ func TestBuildOpeningBeforeEarliestPrinted(t *testing.T) {
 	}
 	if lines := csvLines(f); lines[1] != "2024/01/05,Income,Opening balance,170.00,,Opening balance" {
 		t.Fatalf("CSV\n%s", f.CSV)
+	}
+}
+
+// TestBuildOpeningUsesPostedDate: a card row bought before the period but
+// posted in it is in the printed Opening's statement, so it isn't subtracted.
+func TestBuildOpeningUsesPostedDate(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	store(t, led, acct, "feb", day(2024, 2, 1), day(2024, 2, 29), minor(20000), minor(19000),
+		statement.Txn{Date: day(2024, 1, 30), Posted: day(2024, 2, 1), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-904/out"})
+	categorizeAll(t, led, acct)
+
+	if f := mustBuild(t, led, acct); f.Opening == nil || *f.Opening != 20000 {
+		t.Fatalf("Opening = %v, want 20000", show(f.Opening))
 	}
 }
 
