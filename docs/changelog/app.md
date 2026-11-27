@@ -73,7 +73,7 @@ A Files card and the Wallets statement detail show a statement's figures as a sh
    - **Balanced:** the total is "Closing, as printed".
    - **Off by:** the total is the difference, in the error colour. It follows two working lines: "Closing, from rows", then "Closing, as printed" in muted text.
 
-Go supplies every figure as text, in the `StatementView` fields `In`, `Out`, `InRows`, `OutRows`, `RowsSum` and `OffBy`. The page does no money maths: `sumLines` only picks which lines to show, and skips empty values.
+Go supplies every figure as text, in the `StatementView` fields `In`, `Out`, `InRows`, `OutRows`, `RowsSum` and `OffBy`; the Wallets `StatementDetail` carries `RowsSum` and `OffBy` too, from the same function (`rowsSumOffBy`). The page does no money maths: `sumLines` only picks which lines to show, and skips empty values.
 
 A closing counts as proven only when `RowsSum` is present and equals `Closing`. Without a row sum, the closing is a plain line with no rules. A red file's commit button reads "Commit anyway" (`commitLabel`).
 

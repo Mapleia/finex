@@ -110,6 +110,38 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	if d.Closing != "999.99" || d.RowsSum == "" || d.RowsSum == d.Closing {
 		t.Errorf("Closing %q, RowsSum %q: want 999.99 and a different sum", d.Closing, d.RowsSum)
 	}
+	sts, err := c.led.Statements("a")
+	if err != nil || len(sts) != 1 || sts[0].Opening == nil {
+		t.Fatalf("Statements = %+v, %v", sts, err)
+	}
+	txns, err := c.led.Txns("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := *sts[0].Opening
+	for _, x := range txns {
+		sum += x.Amount
+	}
+	want := money.Format(max(sum-99999, 99999-sum), 2)
+	if d.OffBy != want || d.OffBy == "" || d.OffBy[0] == '-' {
+		t.Errorf("OffBy = %q, want %q", d.OffBy, want)
+	}
+}
+
+func TestStatementDetailBalancedHasNoOffBy(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	sts, err := c.led.Statements("a")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements = %+v, %v", sts, err)
+	}
+	d, err := c.StatementDetail("a", sts[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.RowsSum == "" || d.RowsSum != d.Closing || d.OffBy != "" {
+		t.Errorf("RowsSum %q, Closing %q, OffBy %q: want equal sums and no OffBy", d.RowsSum, d.Closing, d.OffBy)
+	}
 }
 
 func TestAcceptStatementWrongAccount(t *testing.T) {

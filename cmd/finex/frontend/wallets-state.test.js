@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, canExport, canAccept, exportSteps } from "./wallets-state.js";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.js";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -59,4 +59,18 @@ test("exportSteps with new categories", () => {
   assert.equal(steps.length, 7);
   assert.match(steps[5], /Create a new Category/);
   assert.match(steps[6], /I imported it into Spendee/);
+});
+
+test("stateLabel gives plain words for every state walletState returns", () => {
+  const got = [
+    wallet({ Blockers: [{ StatementID: 1, Reason: "x" }] }),
+    wallet({ Uncategorized: 2 }),
+    wallet({ Unexported: 0 }),
+    wallet({}),
+  ].map((w) => stateLabel(walletState(w)));
+  assert.deepEqual(got, ["Doesn't add up", "Uncategorized", "Nothing new", "Ready"]);
+});
+
+test("stateLabel has no label for an unknown state", () => {
+  assert.equal(stateLabel("bogus"), undefined);
 });

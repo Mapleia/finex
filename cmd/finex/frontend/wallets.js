@@ -1,6 +1,6 @@
 // The wallets screen: one row per wallet, a statement detail with Accept, and
 // the export panel. Text from Go goes in via textContent only.
-import { blockersByStatement, walletState, canExport, canAccept, exportSteps } from "./wallets-state.js";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.js";
 import { sumLines, sumsTable } from "./sums.js";
 
 let App, root, list, panel, error;
@@ -68,7 +68,7 @@ function walletRows(w) {
   const rows = [el("tr", {},
     el("td", { textContent: w.Wallet }),
     el("td", { textContent: covers }),
-    el("td", {}, el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: state })),
+    el("td", {}, el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: stateLabel(state) })),
     el("td", { textContent: String(w.Unexported) }),
     el("td", { textContent: String(w.Uncategorized) }),
     el("td", {}, exportBtn))];

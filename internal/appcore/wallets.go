@@ -39,6 +39,7 @@ type RowView struct{ Date, Description, Amount, Category string }
 type StatementDetail struct {
 	ID                                  int64
 	From, To, Opening, Closing, RowsSum string // RowsSum: Opening + Σ rows, "" without Opening
+	OffBy                               string // |RowsSum - Closing|, "" when they agree or a balance is missing
 	Problems                            []string
 	AcceptNote                          string
 	Rows                                []RowView
@@ -195,11 +196,14 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 		sum += x.Amount
 		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
 	}
-	if s.Opening != nil {
-		d.Opening, d.RowsSum = text(*s.Opening), text(*s.Opening+sum)
-	}
-	if s.Closing != nil {
-		d.Closing = text(*s.Closing)
+	rowsSum, offBy := rowsSumOffBy(s.Opening, s.Closing, sum)
+	for _, f := range []struct {
+		dst *string
+		m   *money.Minor
+	}{{&d.Opening, s.Opening}, {&d.Closing, s.Closing}, {&d.RowsSum, rowsSum}, {&d.OffBy, offBy}} {
+		if f.m != nil {
+			*f.dst = text(*f.m)
+		}
 	}
 	return d, nil
 }

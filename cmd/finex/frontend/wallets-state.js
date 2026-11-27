@@ -18,6 +18,16 @@ export function walletState(w) {
   return "ready";
 }
 
+const STATE_LABELS = {
+  red: "Doesn't add up",
+  ready: "Ready",
+  uncategorized: "Uncategorized",
+  "nothing new": "Nothing new",
+};
+
+// stateLabel is the plain label for a walletState value.
+export const stateLabel = (state) => STATE_LABELS[state];
+
 export const canExport = (w) => walletState(w) === "ready";
 
 export const canAccept = (note) => (note ?? "").trim() !== "";

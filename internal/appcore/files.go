@@ -262,15 +262,7 @@ func statementSums(sv *StatementView, st statement.Statement) error {
 			sv.OutRows++
 		}
 	}
-	var rowsSum, offBy *money.Minor
-	if st.Opening != nil {
-		s := *st.Opening + in + out
-		rowsSum = &s
-		if st.Closing != nil && s != *st.Closing {
-			d := max(s-*st.Closing, *st.Closing-s)
-			offBy = &d
-		}
-	}
+	rowsSum, offBy := rowsSumOffBy(st.Opening, st.Closing, in+out)
 	for _, f := range []struct {
 		dst *string
 		m   *money.Minor
@@ -282,6 +274,22 @@ func statementSums(sv *StatementView, st statement.Statement) error {
 		}
 	}
 	return nil
+}
+
+// rowsSumOffBy returns Opening + rows, and its absolute difference from
+// Closing. rowsSum is nil without an opening; offBy is nil without a closing
+// or when the two agree.
+func rowsSumOffBy(opening, closing *money.Minor, rows money.Minor) (rowsSum, offBy *money.Minor) {
+	if opening == nil {
+		return nil, nil
+	}
+	s := *opening + rows
+	rowsSum = &s
+	if closing != nil && s != *closing {
+		d := max(s-*closing, *closing-s)
+		offBy = &d
+	}
+	return rowsSum, offBy
 }
 
 func printedAmount(m *money.Minor, currency string) (string, error) {
