@@ -12,7 +12,7 @@
 
 *Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-26
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`.
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data. The app never opens it for writing.
 
@@ -45,3 +45,29 @@ An account says which parsers read its statements (`Formats`, a JSON array of pa
 Pruning orders files by name with the `.db` ending removed, so a suffixed backup sorts after the plain one from the same second. It matches names with `filepath.Match` on the file name only, so a backup folder whose own name contains `[` or `*` is still pruned.
 
 **Why:** `VACUUM INTO` copies a live WAL database without a separate checkpoint step and produces a file that `Open` accepts. UTC keeps name order equal to time order across daylight-saving changes. The suffix is one above the highest existing one, not the first free number, because pruning may already have deleted the plain name, and reusing it would give a new backup the oldest-looking name and get it pruned first.
+
+## Files, statements and transactions
+
+*Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
+
+`Ingest(file, statements)` writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
+
+Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked at ingest and not stored. `Txns` returns rows ordered by date, then statement and position.
+
+**Why:** text dates can't pick up a time zone in SQLite. Storing red statements keeps the problem visible until the user accepts it, instead of silently dropping rows.
+
+## Exact dedupe by source id
+
+*Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
+
+A row with a `SourceID` is unique per account (`UNIQUE INDEX txn_source ON txns(account_id, source_id) WHERE source_id <> ''`). When ingest meets an id the account already has, it compares date, amount and description. If all three match, the row is not stored again and counts as `AlreadyKnown`, so overlapping exports add only their new rows. If any differs, ingest returns `ErrConflict` naming the id and both amounts and dates, and nothing from that file is written. Rows without a `SourceID` are always stored, keyed by `(statement_id, position)`, so two identical rows in one statement (two equal parking charges on one day) are both kept.
+
+**Why:** a differing row under the same id means the bank corrected the statement. Keeping either copy silently would make the ledger disagree with one of the two statements, so the user has to decide. Formats without ids can't be deduped by content without dropping real repeated charges, so they rely on statements not overlapping.
+
+## Export batches
+
+*Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
+
+`ConfirmBatch(account, txnIDs, opening, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account; otherwise the call errors and writes nothing. `HasBatch` says whether the account has been exported before, and `FirstExportedDate` gives the date of its earliest exported row.
+
+**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. The first exported date is what lets export refuse older rows that the already-exported opening balance includes.

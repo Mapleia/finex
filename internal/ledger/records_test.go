@@ -1,0 +1,338 @@
+package ledger
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+func day(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+
+func minor(m money.Minor) *money.Minor { return &m }
+
+// ledgerWithAccounts opens a temp ledger holding "stub-visa" and "other-visa".
+func ledgerWithAccounts(t *testing.T) *Ledger {
+	t.Helper()
+	l := openTemp(t)
+	reg := stubRegistry()
+	a := validAccount()
+	if err := l.AddAccount(reg, a); err != nil {
+		t.Fatal(err)
+	}
+	a.ID, a.Wallet, a.Match = "other-visa", "Other Visa", "9876"
+	if err := l.AddAccount(reg, a); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+// threeTxns is a synthetic statement period with one FX row.
+func threeTxns() []statement.Txn {
+	return []statement.Txn{
+		{Date: day(2026, 2, 3), Posted: day(2026, 2, 4), Amount: -1250, Description: "MAPLE GROCER", SourceID: "A1"},
+		{Date: day(2026, 2, 5), Posted: day(2026, 2, 6), Amount: -2794, Description: "TOKYO NOODLE", SourceID: "A2",
+			ForeignAmount: 3000, ForeignCurrency: "JPY", Rate: "0.009313"},
+		{Date: day(2026, 2, 9), Amount: 5000, Description: "PAYMENT THANK YOU", SourceID: "A3"},
+	}
+}
+
+func record(account string, txns []statement.Txn) StatementRecord {
+	return StatementRecord{
+		AccountID: account,
+		IDMethod:  "content",
+		St: statement.Statement{
+			Account: "4321", Currency: "CAD", Kind: statement.Credit,
+			From: day(2026, 2, 1), To: day(2026, 2, 28),
+			Opening: minor(-10000), Closing: minor(-9044),
+			Txns: txns,
+		},
+	}
+}
+
+func file(sha string) FileRecord {
+	return FileRecord{SHA: sha, Name: sha + ".pdf", ParserID: "stub-pdf", IngestedAt: time.Date(2026, 3, 1, 9, 30, 0, 0, time.UTC)}
+}
+
+func mustIngest(t *testing.T, l *Ledger, f FileRecord, sts ...StatementRecord) IngestResult {
+	t.Helper()
+	res, err := l.Ingest(f, sts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func mustTxns(t *testing.T, l *Ledger, account string) []Txn {
+	t.Helper()
+	txns, err := l.Txns(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return txns
+}
+
+func TestIngestAndReadBack(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	in := threeTxns()
+	bal := money.Minor(-11250)
+	in[0].Balance = &bal // checked at ingest, not stored
+
+	res := mustIngest(t, l, file("f1"), record("stub-visa", in))
+	if res != (IngestResult{New: 3}) {
+		t.Errorf("result = %+v, want New 3", res)
+	}
+
+	f, ok, err := l.FileBySHA("f1")
+	if err != nil || !ok {
+		t.Fatalf("FileBySHA = %v, %v", ok, err)
+	}
+	if want := file("f1"); f.Name != want.Name || f.ParserID != want.ParserID || !f.IngestedAt.Equal(want.IngestedAt) {
+		t.Errorf("file = %+v, want %+v", f, want)
+	}
+
+	sts, err := l.Statements("stub-visa")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements = %v, %v", sts, err)
+	}
+	st := sts[0]
+	if st.FileSHA != "f1" || st.AccountID != "stub-visa" || !st.From.Equal(day(2026, 2, 1)) || !st.To.Equal(day(2026, 2, 28)) ||
+		*st.Opening != -10000 || *st.Closing != -9044 || st.Problems != nil || st.AcceptNote != "" {
+		t.Errorf("statement = %+v", st)
+	}
+
+	got := mustTxns(t, l, "stub-visa")
+	if len(got) != 3 {
+		t.Fatalf("got %d txns, want 3", len(got))
+	}
+	for i, g := range got {
+		w := threeTxns()[i]
+		want := Txn{
+			ID: g.ID, StatementID: st.ID, AccountID: "stub-visa", Position: i,
+			Date: w.Date, Posted: w.Posted, Amount: w.Amount, Description: w.Description, SourceID: w.SourceID,
+			ForeignAmount: w.ForeignAmount, ForeignCurrency: w.ForeignCurrency, Rate: w.Rate,
+		}
+		if !reflect.DeepEqual(g, want) {
+			t.Errorf("txn %d:\n got  %+v\n want %+v", i, g, want)
+		}
+	}
+}
+
+func TestStatementProblemsStored(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	rec := record("stub-visa", threeTxns())
+	rec.Problems = []string{"closing balance does not match"}
+	mustIngest(t, l, file("f1"), rec)
+	sts, err := l.Statements("stub-visa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(sts[0].Problems, rec.Problems) {
+		t.Errorf("Problems = %q, want %q", sts[0].Problems, rec.Problems)
+	}
+}
+
+func TestIngestOverlapCountsKnown(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+
+	again := threeTxns()[1:]
+	again = append(again, statement.Txn{Date: day(2026, 3, 2), Amount: -800, Description: "CORNER CAFE", SourceID: "A4"})
+	res := mustIngest(t, l, file("f2"), record("stub-visa", again))
+	if res != (IngestResult{New: 1, AlreadyKnown: 2}) {
+		t.Errorf("result = %+v, want New 1, AlreadyKnown 2", res)
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 4 {
+		t.Errorf("%d txns stored, want 4", n)
+	}
+}
+
+func TestSourceIDsArePerAccount(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	res := mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	if res != (IngestResult{New: 3}) {
+		t.Errorf("result = %+v, want New 3", res)
+	}
+}
+
+func TestIngestConflictingSourceID(t *testing.T) {
+	tests := []struct {
+		name   string
+		change func(*statement.Txn)
+	}{
+		{"amount", func(x *statement.Txn) { x.Amount = -2795 }},
+		{"date", func(x *statement.Txn) { x.Date = day(2026, 2, 6) }},
+		{"description", func(x *statement.Txn) { x.Description = "TOKYO NOODLE BAR" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := ledgerWithAccounts(t)
+			mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+
+			// A new row first, so a partial write would show up.
+			changed := threeTxns()[1]
+			tt.change(&changed)
+			second := []statement.Txn{{Date: day(2026, 3, 2), Amount: -800, Description: "CORNER CAFE", SourceID: "A4"}, changed}
+			_, err := l.Ingest(file("f2"), []StatementRecord{record("stub-visa", second)})
+			if !errors.Is(err, ErrConflict) {
+				t.Fatalf("err = %v, want ErrConflict", err)
+			}
+			if !strings.Contains(err.Error(), `"A2"`) {
+				t.Errorf("err = %v, want it to name the id", err)
+			}
+			if tt.name == "amount" && (!strings.Contains(err.Error(), "-27.94") || !strings.Contains(err.Error(), "-27.95")) {
+				t.Errorf("err = %v, want both amounts", err)
+			}
+
+			if _, ok, err := l.FileBySHA("f2"); err != nil || ok {
+				t.Errorf("FileBySHA(f2) = %v, %v; want false (rolled back)", ok, err)
+			}
+			if sts, _ := l.Statements("stub-visa"); len(sts) != 1 {
+				t.Errorf("%d statements, want 1", len(sts))
+			}
+			if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
+				t.Errorf("%d txns, want 3 (nothing from f2)", n)
+			}
+		})
+	}
+}
+
+func TestIngestUnknownAccountWritesNothing(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	if _, err := l.Ingest(file("f1"), []StatementRecord{record("nope", threeTxns())}); err == nil {
+		t.Fatal("Ingest for an unknown account succeeded")
+	}
+	if _, ok, _ := l.FileBySHA("f1"); ok {
+		t.Error("file row kept after a failed ingest")
+	}
+}
+
+func TestRowsWithoutIDKeyByPosition(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	row := statement.Txn{Date: day(2026, 2, 3), Amount: -300, Description: "PARKING METER"}
+	res := mustIngest(t, l, file("f1"), record("stub-visa", []statement.Txn{row, row}))
+	if res != (IngestResult{New: 2}) {
+		t.Errorf("result = %+v, want New 2", res)
+	}
+	got := mustTxns(t, l, "stub-visa")
+	if len(got) != 2 || got[0].Position != 0 || got[1].Position != 1 {
+		t.Errorf("txns = %+v, want both rows at positions 0 and 1", got)
+	}
+}
+
+func TestAcceptNeedsNote(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	sts, _ := l.Statements("stub-visa")
+	id := sts[0].ID
+
+	if err := l.Accept(id, "  "); err == nil {
+		t.Error("Accept with a blank note succeeded")
+	}
+	if err := l.Accept(id+100, "fine"); err == nil {
+		t.Error("Accept of an unknown statement succeeded")
+	}
+	if err := l.Accept(id, "bank fee printed twice"); err != nil {
+		t.Fatal(err)
+	}
+	sts, _ = l.Statements("stub-visa")
+	if sts[0].AcceptNote != "bank fee printed twice" {
+		t.Errorf("AcceptNote = %q", sts[0].AcceptNote)
+	}
+}
+
+func TestConfirmBatch(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	txns := mustTxns(t, l, "stub-visa")
+	other := mustTxns(t, l, "other-visa")
+
+	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
+		t.Fatalf("HasBatch before = %v, %v", ok, err)
+	}
+	if _, ok, err := l.FirstExportedDate("stub-visa"); err != nil || ok {
+		t.Fatalf("FirstExportedDate before = %v, %v", ok, err)
+	}
+
+	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID, txns[1].ID}, minor(-10000), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if batch == 0 {
+		t.Fatal("batch id is 0")
+	}
+	got := mustTxns(t, l, "stub-visa")
+	if got[0].BatchID != 0 || got[1].BatchID != batch || got[2].BatchID != batch {
+		t.Errorf("batch ids = %d %d %d, want 0 %d %d", got[0].BatchID, got[1].BatchID, got[2].BatchID, batch, batch)
+	}
+	if ok, err := l.HasBatch("stub-visa"); err != nil || !ok {
+		t.Errorf("HasBatch after = %v, %v", ok, err)
+	}
+	if ok, _ := l.HasBatch("other-visa"); ok {
+		t.Error("HasBatch(other-visa) is true")
+	}
+	first, ok, err := l.FirstExportedDate("stub-visa")
+	if err != nil || !ok || first.Format(time.DateOnly) != "2026-02-05" {
+		t.Errorf("FirstExportedDate = %v, %v, %v; want 2026-02-05", first, ok, err)
+	}
+
+	t.Run("same id again", func(t *testing.T) {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID, txns[1].ID}, nil, at); err == nil {
+			t.Fatal("confirming an exported row succeeded")
+		}
+		if got := mustTxns(t, l, "stub-visa"); got[0].BatchID != 0 {
+			t.Error("the unexported row was written by the failed batch")
+		}
+		assertBatchCount(t, l, 1)
+	})
+	t.Run("another account's id", func(t *testing.T) {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{other[0].ID}, nil, at); err == nil {
+			t.Fatal("confirming another account's row succeeded")
+		}
+		if got := mustTxns(t, l, "other-visa"); got[0].BatchID != 0 {
+			t.Error("the other account's row was written")
+		}
+		assertBatchCount(t, l, 1)
+	})
+}
+
+func assertBatchCount(t *testing.T, l *Ledger, want int) {
+	t.Helper()
+	var n int
+	if err := l.db.QueryRow(`SELECT count(*) FROM batches`).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != want {
+		t.Errorf("%d batches, want %d", n, want)
+	}
+}
+
+func TestSetCategory(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	txns := mustTxns(t, l, "stub-visa")
+
+	labels := []string{"trip", "japan"}
+	if err := l.SetCategory([]int64{txns[0].ID, txns[1].ID}, "Food", labels); err != nil {
+		t.Fatal(err)
+	}
+	got := mustTxns(t, l, "stub-visa")
+	for i := range 2 {
+		if got[i].Category != "Food" || !reflect.DeepEqual(got[i].Labels, labels) {
+			t.Errorf("txn %d: %q %q, want Food %q", i, got[i].Category, got[i].Labels, labels)
+		}
+	}
+	if got[2].Category != "" || got[2].Labels != nil {
+		t.Errorf("txn 2 changed: %q %q", got[2].Category, got[2].Labels)
+	}
+	if err := l.SetCategory([]int64{txns[2].ID + 100}, "Food", nil); err == nil {
+		t.Error("SetCategory of an unknown id succeeded")
+	}
+}

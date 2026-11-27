@@ -1,6 +1,6 @@
 // Package ledger is the only package that talks to SQLite. It owns the
 // database file: opening it, migrating its schema, and storing accounts,
-// categories and (in later tasks) statements and transactions.
+// categories, ingested files, statements, transactions and export batches.
 package ledger
 
 import (
@@ -36,6 +36,53 @@ var migrations = []func(*sql.Tx) error{
 				position INTEGER PRIMARY KEY,
 				name     TEXT NOT NULL UNIQUE
 			);`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			CREATE TABLE files (
+				sha         TEXT PRIMARY KEY,
+				name        TEXT NOT NULL,
+				parser_id   TEXT NOT NULL,
+				ingested_at TEXT NOT NULL -- RFC 3339, UTC
+			);
+			CREATE TABLE statements (
+				id          INTEGER PRIMARY KEY,
+				file_sha    TEXT NOT NULL REFERENCES files(sha),
+				account_id  TEXT NOT NULL REFERENCES accounts(id),
+				id_method   TEXT NOT NULL, -- content | filename | manual
+				from_date   TEXT NOT NULL, -- YYYY-MM-DD
+				to_date     TEXT NOT NULL,
+				opening     INTEGER,       -- minor units; NULL when not printed
+				closing     INTEGER,
+				problems    TEXT NOT NULL, -- JSON array of sentences
+				accept_note TEXT NOT NULL
+			);
+			CREATE TABLE batches (
+				id           INTEGER PRIMARY KEY,
+				account_id   TEXT NOT NULL REFERENCES accounts(id),
+				opening      INTEGER,      -- opening-balance row amount, NULL when none was exported
+				confirmed_at TEXT NOT NULL -- RFC 3339, UTC
+			);
+			CREATE TABLE txns (
+				id               INTEGER PRIMARY KEY,
+				statement_id     INTEGER NOT NULL REFERENCES statements(id),
+				account_id       TEXT NOT NULL REFERENCES accounts(id),
+				position         INTEGER NOT NULL,
+				date             TEXT NOT NULL, -- YYYY-MM-DD
+				posted           TEXT NOT NULL, -- YYYY-MM-DD, or empty
+				amount           INTEGER NOT NULL,
+				description      TEXT NOT NULL,
+				source_id        TEXT NOT NULL, -- empty when the format has no id
+				foreign_amount   INTEGER NOT NULL,
+				foreign_currency TEXT NOT NULL,
+				rate             TEXT NOT NULL,
+				category         TEXT NOT NULL,
+				labels           TEXT NOT NULL, -- JSON array
+				batch_id         INTEGER REFERENCES batches(id) -- NULL = not exported
+			);
+			CREATE UNIQUE INDEX txn_source ON txns(account_id, source_id) WHERE source_id <> '';
+			CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position);`)
 		return err
 	},
 }
