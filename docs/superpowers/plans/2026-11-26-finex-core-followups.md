@@ -43,6 +43,7 @@ Minor findings from plan 2's final review (`.superpowers/sdd/2026-11-27-finex-de
 - M9: the `json:"needsPeriod"` tag on `ingest.Planned` is dead now that previews stay in Go. Delete it.
 - M10: view fields the page never reads: `ExportView.Saved`, `FileView.New`, `AlreadyKnown`, `Categorized`, `StatementView.IDMethod`. The brief asked for them, so deleting them needs a ruling.
 - M11: the `el()` DOM helper is copied in files.js, wallets.js, categorize.js and setup.js; share one. setup.go formats the start date by hand where `day(a.Start)` exists; categorize.go uses `"2006-01-02"` instead of `time.DateOnly`.
+- W1 M1: `ledger.kinds` copies `statement.Kinds`; T7 reads kinds from the registry, so nothing depends on the copy.
 - W1 M2: `TestRemoveAccountAfterExport` doesn't check that the statements survive.
 - W1 M3: rule labels aren't trimmed in the ledger; every page path goes through categorize, which trims.
 - W1 M4: `TestAddRuleRejectsBlank` doesn't check the field text in the error.
