@@ -32,8 +32,7 @@ type Blocker struct {
 	Reason      string // the sentence BlockedError carries
 }
 
-// BlockedError means the account has statements whose problems or chain
-// breaks haven't been accepted. Each reason names the statement period.
+// BlockedError means Blockers listed statements; Reasons are their reasons.
 type BlockedError struct{ Reasons []string }
 
 func (e *BlockedError) Error() string {
