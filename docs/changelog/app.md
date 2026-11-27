@@ -28,6 +28,14 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore` · *Updated:* 2026-11-27
 
-`Boot` seeds no categories. The user builds the list on the setup screen. Exporting can add names to it, such as "Opening balance".
+`Boot` seeds no categories. The user builds the list on the second step of the setup screen, a textarea with one name per line, which says "No categories yet" while the list is empty. Exporting can add names to it, such as "Opening balance".
 
 **Why:** categories differ per person, and they must match the user's Spendee categories. A seeded list would hold names the user has to delete first.
+
+## Setup screen: accounts and onboarding
+
+*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/setup.js`, `setup-state.js` · *Updated:* 2026-11-27
+
+An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects only offer matching choices and Go checks it again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows, after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories. The screen opens on the first unfinished one, and the user can return to either at any time.
+
+**Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what exported amounts depend on (`Currency`) leaves the backfill hint editable.
