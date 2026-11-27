@@ -184,6 +184,10 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
+	if n == 1 {
+		return fmt.Sprintf("1 row without a transaction id looks already imported from %q, whose period overlaps this one. "+
+			"Adding it again would count it twice.", earlier.Name), nil
+	}
 	return fmt.Sprintf("%d rows without a transaction id look already imported from %q, whose period overlaps this one. "+
 		"Adding them again would count them twice.", n, earlier.Name), nil
 }
@@ -218,8 +222,52 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 	if n == 0 {
 		return "", nil
 	}
+	if n == 1 {
+		return fmt.Sprintf("1 new row is dated before %s, this account's first exported row. "+
+			"The balance exported then already includes it, so adding it now would count it twice.", firstDay), nil
+	}
 	return fmt.Sprintf("%d new rows are dated before %s, this account's first exported row. "+
 		"The balance exported then already includes them, so adding them now would count them twice.", n, firstDay), nil
+}
+
+// Revise returns a copy of p with each statement's Candidates, Problems and
+// Refused worked out again from its St and AccountID, so the page can show the
+// outcome of an edit before Commit. Refused is "" while AccountID is empty.
+// AccountID, St and NeedsPeriod are kept, and a Preview with Duplicate,
+// Unsupported or Err set comes back unchanged. Commit still re-checks
+// everything, so a stale or forged Preview can't get past it.
+func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
+	if p.Duplicate != nil || p.Unsupported != "" || p.Err != "" {
+		return p
+	}
+	parser, ok := reg.ByID(p.ParserID)
+	if !ok {
+		p.Err = fmt.Sprintf("unknown parser %q", p.ParserID)
+		return p
+	}
+	accounts, err := led.Accounts()
+	if err != nil {
+		p.Err = err.Error()
+		return p
+	}
+	p.Statements = slices.Clone(p.Statements)
+	for i := range p.Statements {
+		pl := &p.Statements[i]
+		pl.Candidates, _ = match(accounts, p.ParserID, pl.St)
+		pl.Problems = reconcile.Check(pl.St, parser.Proof)
+		pl.Refused = ""
+		switch {
+		case pl.AccountID == "":
+		case !slices.Contains(pl.Candidates, pl.AccountID):
+			pl.Refused = fmt.Sprintf("this file doesn't fit account %q", pl.AccountID)
+		default:
+			if pl.Refused, err = refusal(led, pl.AccountID, pl.St); err != nil {
+				p.Err = err.Error()
+				return p
+			}
+		}
+	}
+	return p
 }
 
 // Commit stores the whole previewed file, or nothing. It refuses a duplicate,
