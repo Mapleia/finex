@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  categoriesFromText, categoriesToText, onboardingStep,
+  cleanCategories, onboardingStep,
 } from "./setup-state.js";
 
 const options = {
@@ -42,11 +42,10 @@ test("an exported account locks its currency and can't be removed", () => {
   assert.equal(canRemove({ Exported: false }), true);
 });
 
-test("categoriesFromText trims, drops blanks and repeats", () => {
-  assert.deepEqual(categoriesFromText("Food & Drink\n\n Salary \nSalary"), ["Food & Drink", "Salary"]);
-  assert.deepEqual(categoriesFromText(""), []);
-  assert.equal(categoriesToText(["Food", "Salary"]), "Food\nSalary");
-  assert.equal(categoriesToText(null), "");
+test("cleanCategories trims, drops blanks and repeats", () => {
+  assert.deepEqual(cleanCategories(["Food & Drink", "", " Salary ", "Salary"]), ["Food & Drink", "Salary"]);
+  assert.deepEqual(cleanCategories([]), []);
+  assert.deepEqual(cleanCategories(null), []);
 });
 
 test("onboardingStep", () => {

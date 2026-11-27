@@ -2,7 +2,7 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  categoriesFromText, categoriesToText, onboardingStep,
+  cleanCategories, onboardingStep,
 } from "./setup-state.js";
 
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
@@ -164,20 +164,51 @@ function accountForm() {
   );
 }
 
+// One text field per category; the rows live in the DOM until Save.
+function categoryRow(name = "") {
+  const row = el("div", { className: "category-row" },
+    el("input", {
+      type: "text", value: name, "aria-label": "Category name",
+      onkeydown: (e) => {
+        if (e.key !== "Enter") return;
+        e.preventDefault();
+        const next = categoryRow();
+        row.after(next);
+        next.querySelector("input").focus();
+      },
+    }),
+    el("button", {
+      type: "button", text: "×", "aria-label": name ? `Remove ${name}` : "Remove category",
+      onclick: () => row.remove(),
+    }));
+  return row;
+}
+
 function categoriesStep() {
-  const box = el("textarea", { rows: 12, value: categoriesToText(categories), "aria-label": "Categories, one per line" });
+  const rows = el("div", { className: "category-rows" });
+  const fill = (list) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
+  fill(categories);
   const status = el("p", { role: "status" });
   return el("div", { className: "categories" },
     el("h2", { text: "Categories" }),
-    el("p", { className: categories.length ? "" : "empty", text: categories.length ? "One category per line. The Categorize screen only offers these." : EMPTY_CATEGORIES }),
-    box,
+    el("p", { className: categories.length ? "" : "empty", text: categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES }),
+    rows,
+    el("button", {
+      type: "button", text: "+", className: "add-category", "aria-label": "Add category",
+      onclick: () => {
+        const row = categoryRow();
+        rows.append(row);
+        row.querySelector("input").focus();
+      },
+    }),
     el("div", { className: "buttons" }, el("button", {
       type: "button", text: "Save",
       onclick: async () => {
         try {
-          await app.SaveCategories(categoriesFromText(box.value));
+          const names = [...rows.querySelectorAll("input")].map((i) => i.value);
+          await app.SaveCategories(cleanCategories(names));
           categories = (await app.Categories()) ?? [];
-          box.value = categoriesToText(categories);
+          fill(categories);
           status.className = "";
           status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
         } catch (err) {

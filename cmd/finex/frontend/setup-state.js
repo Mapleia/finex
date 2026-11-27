@@ -32,18 +32,14 @@ export function canRemove(view) {
   return !view.Exported;
 }
 
-/** One category per line, trimmed; blank lines and repeats dropped. */
-export function categoriesFromText(text) {
+/** Category names trimmed; blanks and repeats dropped, first wins. */
+export function cleanCategories(names) {
   const out = [];
-  for (const line of text.split("\n")) {
-    const name = line.trim();
+  for (const raw of names ?? []) {
+    const name = raw.trim();
     if (name && !out.includes(name)) out.push(name);
   }
   return out;
-}
-
-export function categoriesToText(list) {
-  return (list ?? []).join("\n");
 }
 
 /** Which onboarding step to open on: "accounts", "categories" or "done". */

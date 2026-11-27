@@ -28,7 +28,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore` · *Updated:* 2026-11-27
 
-`Boot` seeds no categories. The user builds the list on the second step of the setup screen, a textarea with one name per line, which says "No categories yet" while the list is empty. Exporting can add names to it, such as "Opening balance".
+`Boot` seeds no categories. The user builds the list on the second step of the setup screen: one text field per category, a "+" button to add a field, and Enter in a field adds one after it. A new list starts with one empty field and says "No categories yet". Removing a field changes only the page; Save trims the names, drops blanks and repeats, and stores the list. Exporting can add names to it, such as "Opening balance".
 
 **Why:** categories differ per person, and they must match the user's Spendee categories. A seeded list would hold names the user has to delete first.
 
