@@ -20,13 +20,15 @@ A file whose `user_version` is higher than the slice length is refused with an e
 
 ## Accounts
 
-*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-26
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
 
 An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, empty formats, and any format that the registry doesn't know or whose parser doesn't list the account's kind. Each error names the field.
 
 `Start` is a date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
 
-**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite.
+`UpdateAccount` finds the account by `ID`, so the ID never changes. Once the account has an export batch (`HasBatch`), it also refuses a change to `Currency` or `Start`, with an error naming the field and saying the account has been exported. To change them, the user removes and recreates the account.
+
+**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite. After an export, the first batch's opening balance covers every row before the first exported row, and Spendee holds amounts in the account's currency. An earlier `Start` would export rows that opening already includes, a later one would leave unexported rows behind for good, and a currency with different decimals would rescale every amount.
 
 ## Categories
 

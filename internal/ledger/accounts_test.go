@@ -182,3 +182,32 @@ func TestCategoriesRoundTrip(t *testing.T) {
 		t.Fatalf("Categories after replace = %q", got)
 	}
 }
+
+func TestUpdateAccountAfterExport(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	reg := stubRegistry()
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 3, 1)); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		field  string
+		change func(*Account)
+	}{
+		{"Currency", func(a *Account) { a.Currency = "USD" }},
+		{"Start", func(a *Account) { a.Start = day(2026, 1, 1) }},
+		{"Start", func(a *Account) { a.Start = time.Time{} }},
+	}
+	for _, tt := range tests {
+		a := validAccount()
+		tt.change(&a)
+		if err := l.UpdateAccount(reg, a); err == nil || !strings.Contains(err.Error(), tt.field) || !strings.Contains(err.Error(), "exported") {
+			t.Errorf("changing %s after an export: err = %v, want a refusal naming it", tt.field, err)
+		}
+	}
+	a := validAccount()
+	a.Wallet = "Renamed"
+	if err := l.UpdateAccount(reg, a); err != nil {
+		t.Errorf("renaming the wallet after an export: %v", err)
+	}
+}

@@ -82,23 +82,36 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 }
 
 // UpdateAccount replaces every field of the account with a.ID. It fails if
-// there is no such account.
+// there is no such account. The ID is the key, so it never changes. Once the
+// account has been exported, Currency and Start are fixed too: the exported
+// opening balance and amounts depend on them.
 func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
 		return err
 	}
-	formats, _ := json.Marshal(a.Formats)
-	res, err := l.db.Exec(`UPDATE accounts SET institution=?, kind=?, formats=?, currency=?, wallet=?, match=?, start=?
-		WHERE id=?`,
-		a.Institution, a.Kind, string(formats), a.Currency, a.Wallet, a.Match, formatDate(a.Start), a.ID)
+	old, exists, err := l.Account(a.ID)
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
+	if !exists {
 		return fmt.Errorf("account ID %q does not exist", a.ID)
 	}
-	return nil
+	exported, err := l.HasBatch(a.ID)
+	if err != nil {
+		return err
+	}
+	if exported && a.Currency != old.Currency {
+		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, old.Currency)
+	}
+	if exported && formatDate(a.Start) != formatDate(old.Start) {
+		return fmt.Errorf("account Start can't change: account %q has been exported, and its opening balance depends on Start", a.ID)
+	}
+	formats, _ := json.Marshal(a.Formats)
+	_, err = l.db.Exec(`UPDATE accounts SET institution=?, kind=?, formats=?, currency=?, wallet=?, match=?, start=?
+		WHERE id=?`,
+		a.Institution, a.Kind, string(formats), a.Currency, a.Wallet, a.Match, formatDate(a.Start), a.ID)
+	return err
 }
 
 const accountCols = `id, institution, kind, formats, currency, wallet, match, start`
