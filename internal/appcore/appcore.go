@@ -1,10 +1,6 @@
-// Package appcore is everything the page calls. It holds no business rules,
-// only orchestration, events and plain-sentence errors, and never imports
-// Wails, so it is tested like any other package.
-//
-// The page sends IDs and edits only; Go re-reads the ledger and re-checks
-// before it writes. View structs carry no json tags, so the page reads their
-// fields by Go name.
+// Package appcore is everything the page calls, with no Wails import. The
+// page sends IDs and edits only; Go re-checks before it writes. View structs
+// have no json tags, so the page reads fields by Go name.
 package appcore
 
 import (
@@ -118,8 +114,7 @@ func (c *Core) ready() error {
 	return nil
 }
 
-// SetDebugLog stores the setting and turns the log on or off. Turning it on
-// writes the Header lines first.
+// SetDebugLog stores and applies the setting; turning it on writes Header.
 func (c *Core) SetDebugLog(on bool) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

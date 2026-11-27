@@ -28,8 +28,7 @@ func main() {
 	log := debuglog.New(filepath.Join(root, "logs"), false) // Boot applies the stored setting
 	cfg := appcore.Config{DataDir: root, Header: []string{"finex " + version + " on " + windowsVersion()}}
 	if exe, err := pdftext.Find(os.Getenv, exeDir()); err != nil {
-		// The log is still off here, so the failure goes in the header,
-		// which is written whenever logging turns on. No path or error text.
+		// The log is still off, so note it in the header (written when logging turns on).
 		cfg.Header = append(cfg.Header, "pdftotext: not found")
 	} else {
 		cfg.PDF = pdftext.Extract(exe)
