@@ -8,13 +8,29 @@
 
 **Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so it's an error instead.
 
+## Blockers: which statements stop an export
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-27
+
+`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note. The blocker is on the later statement. Each reason names the statement's period (`2024-02-01 to 2024-02-29`). Accepting the statement removes its blocker.
+
+**Why:** the wallets overview must name each red statement so the user can open and accept it, and `Build` refuses on the same list. One function serves both, so the overview and the export can't disagree.
+
+## New categories in a built file
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-27
+
+`File.NewCategories` lists the categories written in the file that aren't in `ledger.Categories()`, sorted, each once. It includes `Opening balance` when the file has the opening row. Confirming the export adds these names to the list (Task 9).
+
+**Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a new category in the wallet. Showing the unfamiliar names before the import lets the user catch it.
+
 ## What Build exports, and when it refuses
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
 `export.Build` works on one account and changes nothing in the ledger. In order:
 
-1. It refuses with a `BlockedError` when a statement has reconciliation problems and no accept note, or when `reconcile.Chain` finds a statement that doesn't open where the previous one closed and that later statement has no accept note. Each reason names the statement's period (`2024-02-01 to 2024-02-29`).
+1. It refuses with a `BlockedError` when `Blockers` lists any statement. The error's reasons are the blockers' reasons, in the same order.
 2. The rows are every unexported transaction of the account. The account's `Start` plays no part: it only tells the backfill guide how far back statements are expected, so a row dated before it is exported like any other.
 3. No rows gives `ErrNothing`. Any row without a category gives `ErrUncategorized`, with the count in the message.
 4. The note is the description. A foreign row gets ` (MYR 20.00 @ 0.314000)` appended: currency, the printed foreign amount with that currency's decimals, then the rate as printed.

@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -22,6 +23,13 @@ type File struct {
 	CSV                     []byte
 	TxnIDs                  []int64
 	Opening                 *money.Minor // non-nil when this file carries the opening-balance row
+	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
+}
+
+// Blocker is one statement that keeps the account from exporting.
+type Blocker struct {
+	StatementID int64
+	Reason      string // the sentence BlockedError carries
 }
 
 // BlockedError means the account has statements whose problems or chain
@@ -41,30 +49,34 @@ var ErrNothing = errors.New("export: nothing new")
 // openingLabel is the category and note of the opening-balance row.
 const openingLabel = "Opening balance"
 
-// Build makes the Spendee file for acct's unexported rows dated on or after
-// acct.Start. today names the file. The ledger is not changed; Confirm records
-// the export once the user has imported it.
+// Build makes the Spendee file for every unexported row of acct. today names
+// the file. The ledger is not changed; Confirm records the export once the user
+// has imported it.
 func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, error) {
-	sts, err := led.Statements(acct.ID)
+	bs, err := Blockers(led, acct.ID)
 	if err != nil {
 		return File{}, err
 	}
-	if reasons := blockers(sts); len(reasons) > 0 {
-		return File{}, &BlockedError{Reasons: reasons}
+	if len(bs) > 0 {
+		blocked := &BlockedError{}
+		for _, b := range bs {
+			blocked.Reasons = append(blocked.Reasons, b.Reason)
+		}
+		return File{}, blocked
+	}
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		return File{}, err
 	}
 
 	all, err := led.Txns(acct.ID)
 	if err != nil {
 		return File{}, err
 	}
-	start := ""
-	if !acct.Start.IsZero() {
-		start = acct.Start.Format(time.DateOnly)
-	}
 	var picked []ledger.Txn
 	uncategorized := 0
 	for _, x := range all {
-		if x.BatchID != 0 || x.Date.Format(time.DateOnly) < start {
+		if x.BatchID != 0 {
 			continue
 		}
 		picked = append(picked, x)
@@ -86,7 +98,7 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 		return File{}, err
 	}
 	if !hasBatch {
-		opening, err := openingBalance(sts, all, picked[0])
+		opening, err := openingBalance(sts, all)
 		if err != nil {
 			return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 		}
@@ -108,6 +120,10 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 		f.TxnIDs = append(f.TxnIDs, x.ID)
 	}
 
+	if f.NewCategories, err = newCategories(led, rows); err != nil {
+		return File{}, err
+	}
+
 	decimals, ok := money.Decimals(acct.Currency)
 	if !ok {
 		return File{}, fmt.Errorf("export %s: unsupported currency %q", acct.ID, acct.Currency)
@@ -120,52 +136,69 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 	return f, nil
 }
 
-// blockers names every statement with unaccepted problems, and every
-// statement that opens away from the previous one's closing without a note.
-func blockers(sts []ledger.Statement) []string {
-	var reasons []string
+// Blockers lists the account's statements with unaccepted problems, then
+// those that open away from the previous closing without a note (the later
+// statement of each break).
+func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
+	sts, err := led.Statements(accountID)
+	if err != nil {
+		return nil, err
+	}
+	var out []Blocker
 	links := make([]reconcile.Link, len(sts))
 	for i, s := range sts {
 		links[i] = reconcile.Link{From: s.From, To: s.To, Opening: s.Opening, Closing: s.Closing}
 		if len(s.Problems) > 0 && s.AcceptNote == "" {
-			reasons = append(reasons, fmt.Sprintf("the statement for %s has problems that haven't been accepted", period(s)))
+			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s has problems that haven't been accepted", period(s))})
 		}
 	}
 	for _, b := range reconcile.Chain(links) {
 		if s := sts[b.Index]; s.AcceptNote == "" {
-			reasons = append(reasons, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s)))
+			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s))})
 		}
 	}
-	return reasons
+	return out, nil
+}
+
+// newCategories returns the rows' categories missing from the ledger's list,
+// sorted and each once.
+func newCategories(led *ledger.Ledger, rows []spendee.Row) ([]string, error) {
+	known, err := led.Categories()
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, r := range rows {
+		if !slices.Contains(known, r.Category) && !slices.Contains(out, r.Category) {
+			out = append(out, r.Category)
+		}
+	}
+	slices.Sort(out)
+	return out, nil
 }
 
 func period(s ledger.Statement) string {
 	return s.From.Format(time.DateOnly) + " to " + s.To.Format(time.DateOnly)
 }
 
-// openingBalance is the balance just before first: the earliest printed
-// opening plus every stored row dated before first. Statements may overlap,
-// and a row seen twice is stored once, so the stored rows are summed rather
-// than any later statement's own opening.
-func openingBalance(sts []ledger.Statement, all []ledger.Txn, first ledger.Txn) (money.Minor, error) {
-	var opening *money.Minor
+// openingBalance is the balance before the first stored row: the Opening of
+// the earliest statement that prints one, less the stored rows dated before
+// that statement. Stored rows are summed, not later openings, because a row in
+// overlapping statements is stored once.
+func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, error) {
 	for _, s := range sts { // sorted by From
-		if s.Opening != nil {
-			opening = s.Opening
-			break
+		if s.Opening == nil {
+			continue
 		}
-	}
-	if opening == nil {
-		return 0, errors.New("no opening balance is known: no statement for this account prints one")
-	}
-	bal := *opening
-	cut := first.Date.Format(time.DateOnly)
-	for _, x := range all {
-		if x.Date.Format(time.DateOnly) < cut {
-			bal += x.Amount
+		bal := *s.Opening
+		for _, x := range all {
+			if x.Date.Before(s.From) {
+				bal -= x.Amount
+			}
 		}
+		return bal, nil
 	}
-	return bal, nil
+	return 0, errors.New("no opening balance is known: no statement for this account prints one")
 }
 
 // fileName is "<wallet> YYYY-MM-DD.csv" with characters Windows refuses in
