@@ -15,13 +15,13 @@ const (
 	Exact    MatchMode = "exact"    // case-insensitive, whole description, surrounding spaces ignored
 )
 
-// Rule gives a category and labels to rows whose description matches Pattern.
+// Rule is a stored categorization rule; internal/categorize applies it.
 type Rule struct {
 	ID       int64
 	Mode     MatchMode
-	Pattern  string   // trimmed, never empty
-	Category string   // "" = leave the category alone
-	Labels   []string // added to a row's labels
+	Pattern  string // trimmed, never empty
+	Category string // "" = no category
+	Labels   []string
 }
 
 // AddRule stores r after the existing rules and returns its id. It refuses a
@@ -52,7 +52,7 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	return res.LastInsertId()
 }
 
-// Rules returns every rule by ID, oldest first; the first match wins.
+// Rules returns every rule by ID, oldest first.
 func (l *Ledger) Rules() ([]Rule, error) {
 	rows, err := l.db.Query(`SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`)
 	if err != nil {

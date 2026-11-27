@@ -42,9 +42,9 @@ An account says which parsers read its statements (`Formats`, a JSON array of pa
 
 *Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-27
 
-A rule matches a description and gives a category, labels, or both. `Contains` is a case-insensitive substring match; `Exact` is a case-insensitive match of the whole description with surrounding spaces ignored. `Rules()` returns them by ID, oldest first, and the first match wins. A `Category` of `""` leaves the row's category alone; labels are added to the row's own. `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error.
+The `rules` table stores each rule's mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority order. How rules are matched and applied belongs to `internal/categorize` (see `categorization.md`). `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error.
 
-**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. First-match-wins by age keeps the order stable and visible without a separate priority field.
+**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. Ordering by ID gives a stable priority without a separate priority field.
 
 ## Settings
 
