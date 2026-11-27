@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, statusText, needsInput, editsFromForm } from "./files-state.js";
+import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
 
 test("upsertFile replaces by SHA and appends new files", () => {
   const a = { SHA: "a", Status: "needs-account" };
@@ -51,4 +51,10 @@ test("editsFromForm takes form values and keeps the rest", () => {
     { Index: 0, AccountID: "cad", From: "2021-01-01", To: "2021-01-31" },
     { Index: 1, AccountID: "visa", From: "2021-04-07", To: "2021-05-06" },
   ]);
+});
+
+test("commitLabel says Commit anyway only for a red file", () => {
+  assert.equal(commitLabel({ Status: "red" }), "Commit anyway");
+  assert.equal(commitLabel({ Status: "balanced" }), "Commit");
+  assert.equal(commitLabel({}), "Commit");
 });

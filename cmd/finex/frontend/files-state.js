@@ -28,6 +28,9 @@ export function canCommit(view) {
   return view.Status === "red" || view.Status === "balanced";
 }
 
+// commitLabel names the commit button; a red file commits with its problems on record.
+export const commitLabel = (view) => (view.Status === "red" ? "Commit anyway" : "Commit");
+
 export function statusText(status) {
   return LABELS[status] ?? status;
 }

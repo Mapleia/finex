@@ -1,0 +1,43 @@
+// The arithmetic stack on a statement: Opening, In, Out, then a total.
+// Go supplies every figure as text; the page does no money maths, it only
+// picks which lines to show.
+
+const rows = (n) => `${n ?? 0} row${n === 1 ? "" : "s"}`;
+
+// sumLines lists the lines for one statement, skipping empty values.
+// Kinds: "line"; "muted" (a working line); "total" (a proven closing);
+// "off" (the difference on a statement that doesn't add up). A closing is
+// proven only when Go's row sum is present and equals it.
+export function sumLines(s) {
+  const out = [];
+  const add = (kind, label, value) => { if (value) out.push({ kind, label, value }); };
+  add("line", "Opening", s.Opening);
+  add("line", `In, ${rows(s.InRows)}`, s.In);
+  add("line", `Out, ${rows(s.OutRows)}`, s.Out);
+  if (s.OffBy) {
+    add("line", "Closing, from rows", s.RowsSum);
+    add("muted", "Closing, as printed", s.Closing);
+    add("off", "Off by", s.OffBy);
+  } else if (s.RowsSum && s.RowsSum === s.Closing) {
+    add("total", "Closing, as printed", s.Closing);
+  } else {
+    add("line", "Closing, from rows", s.RowsSum);
+    add("line", "Closing, as printed", s.Closing);
+  }
+  return out;
+}
+
+// sumsTable draws the lines as a two-column table; Files and Wallets share it.
+// Values go in via textContent.
+export function sumsTable(lines) {
+  const table = document.createElement("table");
+  table.className = "sums";
+  const body = table.createTBody();
+  for (const l of lines) {
+    const row = body.insertRow();
+    row.className = l.kind;
+    row.insertCell().textContent = l.label;
+    row.insertCell().textContent = l.value;
+  }
+  return table;
+}
