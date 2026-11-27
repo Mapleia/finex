@@ -93,6 +93,8 @@ Add an account: pick institution (supported list only) → account kind (only ki
 | Wealthsimple TFSA, Wealthsimple RRSP | Wealthsimple activities CSV (MoneyMovement rows only) | none (net contributed) |
 | RBC TFSA (GIC), RBC Direct Investing | none: **mirrored** | none (net contributed) |
 
+Not imported (stay as they are in Spendee, or are dropped): **Employer TFSA / RRSP** (the Maple Life group plan; contributions came off payroll, so no tracked account sees them; Wealthsimple's transfers in from them get category "Investment transfer in" + label "Acme"); **TNG eWallet (MYR)**: no wallet; Wise MYR top-ups to it are ordinary expenses via a category rule, not transfers.
+
 Wise also has an empty IDR balance; skip balances with no transactions (or list it in config as ignored).
 
 ## Source formats: the v1 parser set (verified against real samples)
