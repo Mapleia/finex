@@ -1,0 +1,376 @@
+package appcore
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"finex/internal/categorize"
+	"finex/internal/ingest"
+	"finex/internal/ledger"
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// maxExtract is how many files AddFiles prepares at once; pdftotext is the slow step.
+const maxExtract = 4
+
+// Choice is an account the user can pick for a statement.
+type Choice struct{ ID, Wallet string }
+
+// StatementView is one statement of a file, as the files screen shows it.
+type StatementView struct {
+	Index       int
+	Account     string // identifier read from the file
+	AccountID   string
+	Candidates  []Choice
+	From, To    string // YYYY-MM-DD or ""
+	IDMethod    string
+	Rows        int
+	Opening     string // amountText, "" when not printed
+	Closing     string
+	Problems    []string
+	Refused     string
+	NeedsPeriod bool
+}
+
+// FileView is one file in the files list. SHA is "" for a view Go doesn't
+// keep: an unreadable path, or a repeat of a file already in the list.
+type FileView struct {
+	SHA, Name, Parser string // Parser: "<Institution> <Format>"
+	// Status is duplicate, unsupported, error, needs-account, needs-period,
+	// refused, red, balanced or committed.
+	Status     string
+	Message    string
+	Statements []StatementView
+	// Set when committed. Categorized counts rows across the whole ledger.
+	New, AlreadyKnown, Categorized int
+}
+
+// StatementEdit is the user's account pick and period for one statement.
+type StatementEdit struct {
+	Index               int
+	AccountID, From, To string
+}
+
+// fileEntry is one file in the list. The preview never leaves Go.
+type fileEntry struct {
+	preview ingest.Preview
+	view    FileView
+}
+
+// entry finds the file with that SHA. The caller holds c.mu.
+func (c *Core) entry(sha string) (int, *fileEntry) {
+	i := slices.IndexFunc(c.files, func(e *fileEntry) bool { return e.view.SHA == sha })
+	if i < 0 {
+		return -1, nil
+	}
+	return i, c.files[i]
+}
+
+// AddFiles reads and prepares the files at paths, at most maxExtract at a
+// time, and adds them to the list. It emits "file:prepared" with each view as
+// it is ready and returns the views in paths' order.
+func (c *Core) AddFiles(paths []string) []FileView {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	views := make([]FileView, len(paths))
+	done := func(i int, v FileView) {
+		views[i] = v
+		c.emit("file:prepared", v)
+	}
+	if err := c.ready(); err != nil {
+		for i, p := range paths {
+			done(i, FileView{Name: filepath.Base(p), Status: "error", Message: err.Error(), Statements: []StatementView{}})
+		}
+		return views
+	}
+
+	// A committed entry doesn't block a re-drop: Prepare asks the ledger.
+	seen := map[string]string{} // SHA -> name, pending or earlier in this drop
+	for _, e := range c.files {
+		if e.view.Status != "committed" {
+			seen[e.view.SHA] = e.view.Name
+		}
+	}
+	type job struct {
+		i int
+		f statement.File
+	}
+	var jobs []job
+	for i, p := range paths {
+		v := FileView{Name: filepath.Base(p), Statements: []StatementView{}}
+		data, err := c.readFile(p)
+		if err != nil {
+			v.Status, v.Message = "error", err.Error()
+			done(i, v)
+			continue
+		}
+		sum := sha256.Sum256(data)
+		sha := hex.EncodeToString(sum[:])
+		if first, ok := seen[sha]; ok {
+			v.Status, v.Message = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first)
+			done(i, v)
+			continue
+		}
+		seen[sha] = v.Name
+		jobs = append(jobs, job{i, statement.NewFile(v.Name, data, c.cfg.PDF)})
+	}
+	if len(jobs) == 0 {
+		return views
+	}
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		msg := c.fail("add files", err).Error()
+		for _, j := range jobs {
+			done(j.i, FileView{Name: j.f.Name, Status: "error", Message: msg, Statements: []StatementView{}})
+		}
+		return views
+	}
+
+	previews := make([]ingest.Preview, len(paths))
+	ch := make(chan job)
+	var wg sync.WaitGroup
+	for range min(maxExtract, len(jobs)) {
+		wg.Go(func() {
+			for j := range ch {
+				previews[j.i] = ingest.Prepare(c.reg, c.led, j.f)
+				done(j.i, c.fileView(previews[j.i], accounts))
+			}
+		})
+	}
+	for _, j := range jobs {
+		ch <- j
+	}
+	close(ch)
+	wg.Wait()
+
+	for _, j := range jobs {
+		e := &fileEntry{previews[j.i], views[j.i]}
+		if i, _ := c.entry(e.view.SHA); i >= 0 {
+			c.files[i] = e // the committed entry of a re-drop
+		} else {
+			c.files = append(c.files, e)
+		}
+	}
+	return views
+}
+
+// readFile reads one dropped path, refusing a folder.
+func (c *Core) readFile(path string) ([]byte, error) {
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return nil, errors.New("This is a folder. Drop the files inside it instead.")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		c.fail("read file", err)
+		return nil, errors.New("This file can't be read.")
+	}
+	return data, nil
+}
+
+// fileView builds the page's view of p; accounts give the candidates' wallets.
+func (c *Core) fileView(p ingest.Preview, accounts []ledger.Account) FileView {
+	v := FileView{SHA: p.SHA, Name: p.Name, Statements: []StatementView{}}
+	if parser, ok := c.reg.ByID(p.ParserID); ok {
+		v.Parser = parser.Institution + " " + parser.Format
+	}
+	switch {
+	case p.Duplicate != nil:
+		v.Status, v.Message = "duplicate", fmt.Sprintf("This file is already in the ledger, as %q.", p.Duplicate.Name)
+		return v
+	case p.Unsupported != "":
+		v.Status, v.Message = "unsupported", sentence(errors.New(p.Unsupported)).Error()
+		return v
+	case p.Err != "":
+		v.Status, v.Message = "error", c.fail("prepare "+p.ParserID, errors.New(p.Err)).Error()
+		return v
+	}
+	wallets := map[string]string{}
+	for _, a := range accounts {
+		wallets[a.ID] = a.Wallet
+	}
+	for i, pl := range p.Statements {
+		sv := StatementView{Index: i, Account: pl.St.Account, AccountID: pl.AccountID, Candidates: []Choice{},
+			From: day(pl.St.From), To: day(pl.St.To), IDMethod: pl.St.IDMethod, Rows: len(pl.St.Txns),
+			Problems: append([]string{}, pl.Problems...), Refused: pl.Refused, NeedsPeriod: pl.NeedsPeriod}
+		for _, id := range pl.Candidates {
+			if w, ok := wallets[id]; ok {
+				sv.Candidates = append(sv.Candidates, Choice{id, w})
+			}
+		}
+		var err error
+		if sv.Opening, err = printedAmount(pl.St.Opening, pl.St.Currency); err == nil {
+			sv.Closing, err = printedAmount(pl.St.Closing, pl.St.Currency)
+		}
+		if err != nil {
+			v.Status, v.Message = "error", sentence(err).Error()
+			return v
+		}
+		v.Statements = append(v.Statements, sv)
+	}
+	v.Status, v.Message = fileStatus(v.Statements)
+	return v
+}
+
+// fileStatus is the first status that applies, with its message.
+func fileStatus(sts []StatementView) (string, string) {
+	has := func(f func(StatementView) bool) bool { return slices.ContainsFunc(sts, f) }
+	switch {
+	case len(sts) == 0:
+		return "balanced", "No transactions in this file."
+	case has(func(s StatementView) bool { return s.AccountID == "" }):
+		return "needs-account", "Pick the account for each statement."
+	case has(func(s StatementView) bool { return s.From == "" || s.To == "" }):
+		return "needs-period", "Set the period of each statement."
+	case has(func(s StatementView) bool { return s.Refused != "" }):
+		return "refused", "A statement can't be added. The reason is shown with it."
+	case has(func(s StatementView) bool { return len(s.Problems) > 0 }):
+		return "red", "The balances don't add up. You can still commit it; its wallet stays red until you accept it."
+	}
+	return "balanced", ""
+}
+
+func day(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.Format(time.DateOnly)
+}
+
+func printedAmount(m *money.Minor, currency string) (string, error) {
+	if m == nil {
+		return "", nil
+	}
+	return amountText(*m, currency)
+}
+
+// EditFile applies the user's account picks and periods to the stored
+// preview and checks it again. The page sends edits only.
+func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return FileView{}, err
+	}
+	_, e := c.entry(sha)
+	if e == nil {
+		return FileView{}, errors.New("This file isn't in the list.")
+	}
+	switch e.view.Status {
+	case "committed", "duplicate", "unsupported", "error":
+		return FileView{}, errors.New("Only a file waiting to be committed can be edited.")
+	}
+	p := e.preview
+	p.Statements = slices.Clone(p.Statements)
+	for _, ed := range edits {
+		if ed.Index < 0 || ed.Index >= len(p.Statements) {
+			return FileView{}, fmt.Errorf("This file has no statement %d.", ed.Index+1)
+		}
+		pl := &p.Statements[ed.Index]
+		from, err := editDate(ed.From, pl.St.From, pl.NeedsPeriod)
+		if err != nil {
+			return FileView{}, fmt.Errorf("Statement %d: %w", ed.Index+1, err)
+		}
+		to, err := editDate(ed.To, pl.St.To, pl.NeedsPeriod)
+		if err != nil {
+			return FileView{}, fmt.Errorf("Statement %d: %w", ed.Index+1, err)
+		}
+		if !from.IsZero() && !to.IsZero() && from.After(to) {
+			return FileView{}, fmt.Errorf("Statement %d: the period ends before it starts.", ed.Index+1)
+		}
+		pl.AccountID, pl.St.From, pl.St.To = strings.TrimSpace(ed.AccountID), from, to
+	}
+	p = ingest.Revise(c.reg, c.led, p)
+	if p.Err != "" {
+		return FileView{}, c.fail("revise file", errors.New(p.Err))
+	}
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		return FileView{}, c.fail("edit file", err)
+	}
+	e.preview, e.view = p, c.fileView(p, accounts)
+	return e.view, nil
+}
+
+// editDate parses a period date the user set. A period the parser read
+// can't be changed, so text must then be "" or that date.
+func editDate(text string, have time.Time, editable bool) (time.Time, error) {
+	text = strings.TrimSpace(text)
+	if !editable {
+		if text == "" || text == day(have) {
+			return have, nil
+		}
+		return have, errors.New("the period comes from the file and can't be changed.")
+	}
+	if text == "" {
+		return time.Time{}, nil
+	}
+	t, err := time.Parse(time.DateOnly, text)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%q isn't a date like 2024-01-31.", text)
+	}
+	return t, nil
+}
+
+// CommitFile stores a red or balanced file, then runs the saved rules over
+// the ledger. The file stays in the list as committed.
+func (c *Core) CommitFile(sha string) (FileView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return FileView{}, err
+	}
+	_, e := c.entry(sha)
+	if e == nil {
+		return FileView{}, errors.New("This file isn't in the list.")
+	}
+	if s := e.view.Status; s != "red" && s != "balanced" {
+		return FileView{}, errors.New("Only a balanced or red file can be committed.")
+	}
+	res, err := ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now())
+	if err != nil {
+		return FileView{}, c.fail("commit file", err)
+	}
+	n, rulesErr := categorize.ApplyRules(c.led)
+	v := &e.view
+	v.Status, v.New, v.AlreadyKnown, v.Categorized = "committed", res.New, res.AlreadyKnown, n
+	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d.", res.New, res.AlreadyKnown, n)
+	if rulesErr != nil {
+		return *v, fmt.Errorf("The file is committed, but the rules couldn't run: %w", c.fail("apply rules", rulesErr))
+	}
+	return *v, nil
+}
+
+// DiscardFile removes a file from the list. It writes nothing to the ledger.
+func (c *Core) DiscardFile(sha string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	i, _ := c.entry(sha)
+	if i < 0 {
+		return errors.New("This file isn't in the list.")
+	}
+	c.files = slices.Delete(c.files, i, i+1)
+	return nil
+}
+
+// PendingFiles returns the list, in drop order.
+func (c *Core) PendingFiles() []FileView {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	out := make([]FileView, 0, len(c.files))
+	for _, e := range c.files {
+		out = append(out, e.view)
+	}
+	return out
+}

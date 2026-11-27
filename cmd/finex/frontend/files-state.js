@@ -1,0 +1,53 @@
+// Page logic for the files screen. Go holds the previews and re-checks every
+// edit; the page only shows views and sends account picks and dates.
+
+const LABELS = {
+  duplicate: "Duplicate",
+  unsupported: "Not supported",
+  error: "Error",
+  "needs-account": "Needs an account",
+  "needs-period": "Needs a period",
+  refused: "Refused",
+  red: "Doesn't add up",
+  balanced: "Balanced",
+  committed: "Committed",
+};
+
+const FIXED = ["committed", "duplicate", "unsupported", "error"];
+
+// upsertFile returns list with view in place of the file with its SHA, or
+// appended. A view without a SHA (one Go doesn't keep) is always appended.
+export function upsertFile(list, view) {
+  const out = [...(list ?? [])];
+  const i = view.SHA ? out.findIndex((v) => v.SHA === view.SHA) : -1;
+  if (i >= 0) out[i] = view;
+  else out.push(view);
+  return out;
+}
+
+export function canCommit(view) {
+  return view.Status === "red" || view.Status === "balanced";
+}
+
+export function statusText(status) {
+  return LABELS[status] ?? status;
+}
+
+// needsInput: the card shows an account select (several candidates, or none
+// picked) or date fields.
+export function needsInput(view) {
+  if (FIXED.includes(view.Status)) return false;
+  return (view.Statements ?? []).some((s) => (s.Candidates ?? []).length > 1 || !s.AccountID || s.NeedsPeriod);
+}
+
+// editsFromForm turns form values named account-<i>, from-<i> and to-<i>
+// into StatementEdits; a missing field keeps the statement's current value.
+export function editsFromForm(view, values) {
+  const get = (name, have) => (values[name] ?? have ?? "").trim();
+  return (view.Statements ?? []).map((s) => ({
+    Index: s.Index,
+    AccountID: get(`account-${s.Index}`, s.AccountID),
+    From: get(`from-${s.Index}`, s.From),
+    To: get(`to-${s.Index}`, s.To),
+  }));
+}

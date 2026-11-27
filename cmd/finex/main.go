@@ -45,6 +45,7 @@ func main() {
 		OnStartup:   app.startup,
 		OnShutdown:  app.shutdown,
 		Bind:        []any{app},
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
 		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(root, "webview")},
 	})
 	if err != nil {

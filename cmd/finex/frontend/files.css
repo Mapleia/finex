@@ -1,1 +1,36 @@
 /* The files screen. */
+.dropzone {
+  --wails-drop-target: drop; /* Wails sends drops on this element to OnFileDrop */
+  padding: 32px;
+  border: 2px dashed var(--line);
+  border-radius: 6px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.dropzone.wails-drop-target-active { border-color: var(--accent); color: var(--fg); }
+.dropzone p { margin: 0 0 8px; }
+
+.file-cards { display: grid; gap: 12px; margin-top: 16px; }
+
+.file-card {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.file-card header { display: flex; gap: 10px; align-items: baseline; }
+.file-card .parser { color: var(--muted); }
+
+.pill { margin-left: auto; padding: 1px 8px; border-radius: 10px; background: var(--line); font-size: 12px; }
+.pill[data-status="balanced"], .pill[data-status="committed"] { background: #dcebdc; color: #1f4d1f; }
+.pill[data-status="red"], .pill[data-status="refused"], .pill[data-status="error"] { background: #f6dcdc; color: #7a1f1f; }
+.pill[data-status^="needs-"], .pill[data-status="duplicate"] { background: var(--warn-bg); color: var(--warn-fg); }
+
+.statement { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.statement p { margin: 2px 0; }
+.problems, .refused, .error { color: #7a1f1f; }
+.hint { color: var(--muted); }
+.actions { display: flex; gap: 8px; margin-top: 10px; }
+.file-card button, .dropzone button, .file-card select, .file-card input { font: inherit; }

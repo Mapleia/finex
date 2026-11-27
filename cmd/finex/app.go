@@ -24,7 +24,10 @@ type App struct {
 	core *appcore.Core
 }
 
-func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	runtime.OnFileDrop(ctx, func(_, _ int, paths []string) { a.core.AddFiles(paths) })
+}
 
 func (a *App) shutdown(context.Context) { a.core.Close() }
 

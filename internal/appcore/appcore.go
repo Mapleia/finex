@@ -42,6 +42,8 @@ type Core struct {
 	reg  *statement.Registry
 	led  *ledger.Ledger
 	boot *BootState // nil until Boot runs
+
+	files []*fileEntry // the files screen's list, in drop order
 }
 
 // BootState is what the page needs before it shows any screen.
