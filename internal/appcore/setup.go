@@ -41,10 +41,10 @@ type AccountForm struct {
 	Kind                    statement.Kind
 	Formats                 []string
 	Currency, Wallet, Match string
-	Start                   string // "YYYY-MM-DD" or "": how far back the backfill guide looks; not an export cutoff
+	Start                   string // "YYYY-MM-DD" or "": backfill hint, not an export cutoff
 }
 
-// AccountView is a stored account and what the page needs to lock it.
+// AccountView is a stored account plus its export and statement state.
 type AccountView struct {
 	AccountForm
 	Exported   bool // Currency is fixed and Remove is refused; Start can still change
@@ -95,7 +95,7 @@ func (c *Core) Accounts() ([]AccountView, error) {
 	return out, nil
 }
 
-// view adds the export and statement state to a. The caller holds c.mu.
+// view builds a's AccountView. The caller holds c.mu.
 func (c *Core) view(a ledger.Account) (AccountView, error) {
 	exported, err := c.led.HasBatch(a.ID)
 	if err != nil {

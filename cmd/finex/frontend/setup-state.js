@@ -1,4 +1,4 @@
-// Pure logic for the setup screen: no DOM, no calls into Go.
+// Setup screen logic with no DOM and no Go calls.
 
 /** Kinds the institution has formats for. */
 export function kindsFor(options, institution) {
