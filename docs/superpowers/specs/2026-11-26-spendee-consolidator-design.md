@@ -197,21 +197,38 @@ Review queue (N left) │ Category: [Groceries      ]
 
 A transaction has one category and any number of labels (app-neutral; each export target decides how to write them). Main use: **telling income apart by source**. The first user has had several jobs, severance and EI, and wants each deposit labelled by job, e.g. category "Salary" + label "Acme", category "Severance" + label "Acme", category "Government benefits" + label "EI". Payroll and EI deposits usually carry the payer in the description, so rules handle most of them; the rest go through the match panel. The same mechanism covers the merchant labels the user already keeps in Spendee (e.g. "Corner Roasters").
 
-Spendee's import template has no labels column, but its sample note (`Double cheeseburger #Friday`) suggests hashtags in the note become labels. The Spendee exporter writes labels as `#hashtags` appended to the note (multi-word labels need a rule, e.g. CamelCase or underscores: builder's call once the import test shows what Spendee does). If the test shows Spendee ignores hashtags, the labels stay as plain text in the note.
+The Spendee exporter writes labels to Spendee's **Labels** import field (see Export).
 
 ## Export (v1 target: Spendee import format)
 
 The exporter is chosen per install (v1: Spendee only). Everything before export (ledger, reconciliation, transfers, categories) is app-neutral; a target declares its file layout, sign convention, date format and whether it wants one file per wallet.
 
-Spendee's import template is four columns: `Category, Date, Amount, Note`. Wallet and currency are chosen in Spendee at upload, so the app writes **one CSV per wallet**, containing only transactions not yet exported. Amount: negative for money out, positive for money in (Spendee's own export shows expenses negative). Date `YYYY-MM-DD`. Note: the bank description, plus foreign-currency amount and rate when present. A wallet with a red (unaccepted) statement is not exported. After the user confirms the import, the batch is marked exported.
+**Spendee's import** (reported by the user from Spendee's import screen): the user uploads a file, chooses the wallet, then maps each column to one of: *Category name, Labels, Amount, Amount (only expenses), Amount (only income), Date, Type (Expense/Income), Note, Don't import*. Options: for non-existing categories, **"Create a new Category"**; the imported file's date format (`Day-Month-Year`, `Month.Day.Year`, `Year/Month/Day`, …). There is **no currency, original-amount or rate field**, and no transfer type.
+
+So the Spendee exporter writes **one CSV per wallet** (wallet chosen at upload), containing only transactions not yet exported, with columns in this order:
+
+| Column | Maps to | Content |
+|---|---|---|
+| Date | Date | transaction date, year first (`YYYY/MM/DD` to match the "Year/Month/Day" option; builder confirms the exact separator in the test) |
+| Type | Type (Expense/Income) | `Expense` for money out, `Income` for money in |
+| Category | Category name | category name |
+| Amount | Amount | signed, exact statement amount in the wallet currency (with Type present, the sign is belt-and-braces) |
+| Labels | Labels | comma-separated, as Spendee's own export writes them (`Pizza,Burgers`) |
+| Note | Note | bank description; plus original amount + rate for foreign-currency rows |
+
+A wallet with a red (unaccepted) statement is not exported. After the user confirms the import, the batch is marked exported. The app shows the user which option to pick for each column and the date format, since Spendee asks every time.
+
+**Categories:** Spendee can create missing categories on import, so the user doesn't have to pre-create "Severance" etc. To avoid typo categories (`Grocieries`), the app still keeps its category list and flags any name not seen before at export time, for the user to confirm.
 
 Changing the category of an already-exported transaction: v1 warns that Spendee already has it and must be edited there.
 
-**Verify before the backfill** (Spendee's import rules are not documented, and this test has **not** been run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the sign decides expense vs income, (b) a single "Transfer" category accepts both directions, or else it must be two categories (e.g. "Transfer out" / "Transfer in"), (c) CSV is accepted, or else write `.xls`, (d) what happens to category names Spendee doesn't have, (e) a second import into the same wallet appends rather than replaces (monthly mode depends on it), (f) `#hashtags` in the note become Spendee labels, and how multi-word labels survive. (g) whether the import accepts extra columns for a transaction's **original currency, original amount and conversion rate** (Spendee records these when entering by hand; the template doesn't show them). Use them only if the wallet-currency amount stays exactly what the statement says; Spendee re-converting with its own rate would break the to-the-cent match.
+**Transfers in Spendee:** the import has no transfer type, so app-paired transfers arrive as an Expense on one wallet and an Income on the other, both in a transfer category. Spendee categories are per type, so this may need two categories ("Transfer out" for Expense, "Transfer in" for Income) or one name Spendee creates under both types; the test settles it. Balances match either way.
 
-Evidence from the user's existing Spendee data (a 1,012-row export of their hand-entered Amex wallet): the export's `Currency` column is always the wallet currency (CAD) even for purchases entered in a foreign currency, and 36 of those rows hold **sub-cent CAD amounts** (e.g. `-52.1700238`, `-73.64000419`), i.e. Spendee stored its own conversion, not the statement's CAD figure. The export never shows the original currency or rate. It also shows Spendee has real transfer types (`Incoming Transfer` / `Outgoing Transfer`, 39 rows); whether the CSV import can create them is part of test (b).
+**Verify before the backfill** (not run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the column mapping above works and amounts land exactly, (b) how the transfer category behaves across Expense and Income, (c) CSV is accepted, or else write `.xls`, (d) "Create a new Category" creates them under the right type, (e) a second import into the same wallet **appends** rather than replaces (monthly mode depends on it), (f) comma-separated Labels become separate labels and multi-word labels ("Maple Life") survive, (g) the exact date string accepted for "Year/Month/Day". *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.*
 
-**Foreign-currency transactions** (design call): the ledger keeps original amount, original currency and rate wherever the source has them (RBC Visa, Amex, Wise card rows). The v1 Spendee export writes the wallet-currency amount (exact, from the statement) and puts the original amount and rate in the note. If (g) shows Spendee can take them as real fields without altering the wallet amount, the exporter writes them there instead. *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.* Regardless of (d), the app checks every category against the config list before export and refuses unknown names.
+Evidence from the user's existing Spendee data (a 1,012-row export of their hand-entered Amex wallet): the export's `Currency` column is always the wallet currency (CAD) even for purchases entered in a foreign currency, and 36 of those rows hold **sub-cent CAD amounts** (e.g. `-52.1700238`, `-73.64000419`), i.e. Spendee stored its own conversion, not the statement's CAD figure. It also shows real transfer types (`Incoming Transfer` / `Outgoing Transfer`, 39 rows) that the import can't create.
+
+**Foreign-currency transactions:** the ledger keeps original amount, original currency and rate wherever the source has them (RBC Visa, Amex, Wise card rows). Since the import has no currency fields, the Spendee export writes the exact wallet-currency amount and puts the original amount and rate in the note. (Entering foreign amounts in Spendee would let it convert with its own rate, which the evidence above shows drifts off the statement.)
 
 **Dates** (design call): Spendee gets the **transaction date** (what the user remembers), not the posted/effective date. Transfer pairing compares against both dates of a transaction, so a card payment posted days after the chequing debit still pairs.
 
@@ -232,4 +249,4 @@ Config JSON shape; parser interface details in Go; data folder (follow vid-to-gi
 
 - RBC Visa Dec→Jan statement year handling (no sample).
 - Simplii statements spanning pages; Simplii Visa credits/refunds (no sample).
-- Spendee import behaviour listed under Export.
+- Spendee import behaviour listed under Export (verify list).
