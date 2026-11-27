@@ -142,6 +142,18 @@ Driven by each parser's declared proof level, never by institution:
 - **Investment wallets** (Wealthsimple and mirrored): no check; their balance in Spendee means "net contributed", not market value.
 - A failing statement is shown red with its parsed rows next to its printed totals, and **blocks export of that wallet** until fixed or explicitly accepted (accept requires a note, stored in the ledger).
 
+## Backfill guide ("keep going back")
+
+Per wallet, the Wallets overview shows the next statement to fetch, so backfill is a guided loop instead of guesswork: *"RBC Visa: earliest so far covers Feb 6 – Mar 5, 2022. Add the statement before it (ending about Feb 5, 2022)."* The prompt advances each time an earlier statement is added and chains (its closing = the later statement's opening).
+
+It stops when one of these is true:
+
+- **An opening balance of $0.00 that the user confirms is the account's first statement.** A $0.00 opening is not proof by itself: a credit card paid in full, or an emptied savings account (the first user's EQ accounts), often opens a month at $0.00. So the app asks: *"Opening balance is $0.00. Is this the first statement since the account opened?" [Yes, this is the start] [No, keep going back]*.
+- **The user's chosen start date is reached** (optional per account).
+- **The user says the bank has no older statements** (banks keep a limited history; Amex xlsx only ~3 years). Then the earliest statement's opening balance becomes the wallet's opening-balance transaction.
+
+For range-based formats (QBO, Wise CSV, Wealthsimple CSV, Amex custom ranges) the prompt asks for an earlier date range instead of "the previous month". The guide works off each parser's identify/period output and proof level, so it is institution-neutral.
+
 ## Backfill start and opening balances
 
 A start date **per account**, set in setup (the first user: around 2021-01-01; their Wise starts 2023, RBC Visa Jan 2022, Amex Apr 2023). Each wallet's first export includes one "Opening balance" transaction equal to the balance just before its first included transaction, so the Spendee wallet starts right without any manual override. (Card wallets opened in the window start at 0 and need none.)
