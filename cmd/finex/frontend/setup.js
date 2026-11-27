@@ -189,9 +189,15 @@ function categoriesStep() {
   const fill = (list) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
   fill(categories);
   const status = el("p", { role: "status" });
+  const hint = el("p");
+  const setHint = () => {
+    hint.className = categories.length ? "" : "empty";
+    hint.textContent = categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES;
+  };
+  setHint();
   return el("div", { className: "categories" },
     el("h2", { text: "Categories" }),
-    el("p", { className: categories.length ? "" : "empty", text: categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES }),
+    hint,
     rows,
     el("button", {
       type: "button", text: "+", className: "add-category", "aria-label": "Add category",
@@ -209,6 +215,7 @@ function categoriesStep() {
           await app.SaveCategories(cleanCategories(names));
           categories = (await app.Categories()) ?? [];
           fill(categories);
+          setHint();
           status.className = "";
           status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
         } catch (err) {
