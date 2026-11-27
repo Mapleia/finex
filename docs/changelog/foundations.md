@@ -41,3 +41,11 @@ Every amount in finex is a `money.Minor`, an `int64` count of the currency's sma
 `proc.Hide(cmd)` sets `CREATE_NO_WINDOW` on Windows when the app has no console of its own (the desktop app), so running `pdftotext` doesn't flash a black window. When there is a console, the command is left alone. On other systems it does nothing. The code is copied from vid-to-gif.
 
 **Why:** The desktop app runs without a console, and every child process would otherwise open a window. The same package already works in vid-to-gif, so it is reused unchanged.
+
+## The debug log never holds statement data
+
+*Where:* `internal/debuglog` · *Updated:* 2026-11-27
+
+The debug log is off by default and writes `finex-YYYYMMDD-HHMMSS.log` in the logs folder, created on the first line; the 4 newest old files are kept. `Log.Printf` keeps the format string as written and passes `int` and `bool` arguments through, so counts and indexes stay readable. Every other argument (strings, errors, `int64`, `money.Minor`, `time.Time`) goes through `fmt.Sprint` and `Redact`. `Redact` replaces each double-quoted segment with `"…"` and each number, with its sign or `$` prefix, with `#`. ISO dates `YYYY-MM-DD` stay. So `file "Visa 4321.pdf": row 47.30` is logged as `file "…": row #`. Callers pass error values, parser IDs, statement indexes and counts; descriptions, account matches, file names and wallet names are never passed.
+
+**Why:** The log can leave the user's machine in a bug report, and amounts, account numbers and descriptions are the data to protect. finex has no URLs, so vid-to-gif's URL rules do not apply. Redaction follows the argument type because amounts are numbers: an `int64` or `money.Minor` is dropped no matter where it is formatted, while an `int` count is safe to show. Quoted text and digits inside error messages are scrubbed as well, since errors often embed file names and amounts.
