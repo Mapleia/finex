@@ -2,6 +2,7 @@
 // the page sends account picks and dates only.
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
 import { sumLines, sumsTable } from "./sums.js";
+import { toast } from "./toast.js";
 
 let App;
 let list = [];
@@ -60,12 +61,13 @@ function card(view) {
   const editable = needsInput(view);
   for (const s of view.Statements ?? []) form.append(statement(s, editable));
   if (editable) {
-    form.addEventListener("change", async () => {
+    form.addEventListener("change", async (e) => {
       const edits = editsFromForm(view, Object.fromEntries(new FormData(form)));
       try {
         replace(view, await App.EditFile(view.SHA, edits));
       } catch (err) {
-        fail(err);
+        e.target.focus(); // the field just changed is the one to fix
+        toast(String(err), { error: true });
       }
     });
   }

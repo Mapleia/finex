@@ -39,7 +39,10 @@
   justify-items: start;
 }
 .cz-form > label { font-weight: 600; }
-.cz-form > input { width: 100%; }
+.cz-form > :is(input, .chip-field, .cz-match) { width: 100%; }
+.cz-match { display: flex; gap: 8px; }
+.cz-match input { flex: 1; min-width: 0; }
+.cz-hint { margin: -2px 0 2px; color: var(--muted); font-size: var(--text-sm); }
 
 .cz-check { display: inline-flex; gap: 6px; align-items: center; }
 

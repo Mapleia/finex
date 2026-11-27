@@ -2,8 +2,9 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep,
+  cleanCategories, onboardingStep, fieldFor,
 } from "./setup-state.js";
+import { toast } from "./toast.js";
 
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
@@ -29,8 +30,8 @@ function field(label, control, note) {
   return el("label", { className: "field" }, el("span", { text: label }), control, note ? el("small", { text: note }) : "");
 }
 
-function select(values, current, onchange, disabled = false) {
-  const s = el("select", { disabled, onchange: (e) => onchange(e.target.value) },
+function select(name, values, current, onchange, disabled = false) {
+  const s = el("select", { name, disabled, onchange: (e) => onchange(e.target.value) },
     el("option", { value: "", text: "Choose…" }),
     ...values.map((v) => el("option", { value: v, text: v })));
   s.value = current;
@@ -140,31 +141,44 @@ function accountForm() {
         form = blankForm();
         formError = "";
         if (onboardingStep(accounts, categories) === "categories") step = "categories";
+        render();
       } catch (err) {
-        formError = String(err);
+        formError = "";
+        render();
+        focusField(fieldFor(String(err)));
+        toast(String(err), { error: true });
       }
-      render();
     },
   },
     el("h2", { text: form.ID ? "Edit account" : "Add account" }),
-    field("Wallet (the Spendee wallet name)", el("input", { value: form.Wallet, required: true, oninput: (e) => set("Wallet", e.target.value) })),
-    field("Institution", select(options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
-    field("Kind", select(kinds, form.Kind, (v) => { set("Kind", v); set("Formats", []); redraw(); }, !form.Institution)),
-    el("fieldset", { className: "formats" }, el("legend", { text: "Statement formats" }),
+    field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", e.target.value) })),
+    field("Institution", select("Institution", options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
+    field("Kind", select("Kind", kinds, form.Kind, (v) => { set("Kind", v); set("Formats", []); redraw(); }, !form.Institution)),
+    el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
       ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
-    field("Currency", select(options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
+    field("Currency", select("Currency", options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
       locked.includes("currency") ? "Fixed: this account has been exported." : ""),
-    field("Match (optional)", el("input", { value: form.Match, oninput: (e) => set("Match", e.target.value) }),
+    field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", e.target.value) }),
       form.Institution === "Wise"
         ? "The balance ID: the number in the statement's file name, statement_<ID>_CAD_….csv. Blank: you pick the account for each file."
         : "The last digits of the card or account number. Blank: you pick the account for each file."),
-    field("Start", el("input", { type: "date", value: form.Start, oninput: (e) => set("Start", e.target.value) }),
+    field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", e.target.value) }),
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
     el("div", { className: "buttons" },
       el("button", { type: "submit", className: "primary", text: form.ID ? "Save changes" : "Add account" }),
       form.ID ? el("button", { type: "button", text: "Cancel", onclick: () => { form = blankForm(); formError = ""; render(); } }) : ""),
   );
+}
+
+// focusField moves focus to the account-form field a save error is about:
+// the first format box for Formats (Institution before one is chosen), and
+// Wallet when the field is disabled.
+function focusField(key) {
+  const target = key === "Formats"
+    ? root.querySelector(".formats input") ?? root.querySelector('.account-form [name="Institution"]')
+    : root.querySelector(`.account-form [name="${key}"]`);
+  (target && !target.disabled ? target : root.querySelector('.account-form [name="Wallet"]'))?.focus();
 }
 
 // One text field per category; the rows live in the DOM until Save.
@@ -222,8 +236,11 @@ function categoriesStep() {
           status.className = "";
           status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
         } catch (err) {
-          status.className = "error";
-          status.textContent = String(err);
+          status.textContent = "";
+          const inputs = [...rows.querySelectorAll("input")];
+          const named = String(err).match(/"([^"]+)"/)?.[1];
+          (inputs.find((i) => named && i.value.trim() === named) ?? inputs.find((i) => !i.value.trim()) ?? inputs[0])?.focus();
+          toast(String(err), { error: true });
         }
       },
     })),

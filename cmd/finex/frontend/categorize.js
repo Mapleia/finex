@@ -1,9 +1,11 @@
 // The categorize screen: review queue left, search and apply panel right.
 // Text from Go goes in via textContent only.
 import {
-  initialSelection, visible, counts, toggleAll, selectedVisible, parseLabels, applyButtonText, canApply,
+  initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText,
 } from "./categorize-state.js";
+import { chipField } from "./chips.js";
+import { toast } from "./toast.js";
 
 const SEARCH_DELAY_MS = 200;
 
@@ -19,8 +21,16 @@ function check(text, input) {
 }
 
 // formRow is one row of the form grid: label, field, then an optional extra.
-function formRow(text, input, extra = el("span")) {
-  return [el("label", { htmlFor: input.id, textContent: text }), input, extra];
+// cell is what fills the field column when it wraps the input.
+function formRow(text, input, extra = el("span"), cell = input) {
+  return [el("label", { htmlFor: input.id, textContent: text }), cell, extra];
+}
+
+// described renders Description with the matched part in a <mark>, from
+// Go's Before/Hit/After; without a hit it is the plain text.
+function described(m) {
+  if (!m.Hit) return [m.Description];
+  return [m.Before ?? "", el("mark", { textContent: m.Hit }), m.After ?? ""];
 }
 
 // emptyRow is a muted one-line row spanning the table.
@@ -29,7 +39,7 @@ function emptyRow(cols, text) {
 }
 
 let app, section;
-let queue = [], matches = [], categories = [], selection = new Set();
+let queue = [], matches = [], categories = [], knownLabels = [], selection = new Set();
 let searchSeq = 0, searchTimer = 0, picked = null;
 const ui = {};
 
@@ -42,9 +52,10 @@ export function mount(sec, App) {
   ui.category.setAttribute("list", "cz-categories");
   ui.datalist = el("datalist", { id: "cz-categories" });
   ui.addCategory = el("button", { type: "button", hidden: true, textContent: "Add to list" });
-  ui.labels = el("input", { type: "text", id: "cz-labels", placeholder: "e.g. Acme, Maple Life" });
+  ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
   ui.similar = el("input", { type: "text", id: "cz-similar" });
-  ui.mode = el("select", {}, el("option", { value: "contains", textContent: "contains" }), el("option", { value: "exact", textContent: "exact" }));
+  ui.similar.setAttribute("aria-describedby", "cz-similar-hint");
+  ui.mode = el("select", {}, el("option", { value: "contains", textContent: "contains" }), el("option", { value: "exact", textContent: "is exactly" }));
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
@@ -69,8 +80,12 @@ export function mount(sec, App) {
       el("div", { className: "cz-right" },
         el("div", { className: "cz-form" },
           ...formRow("Category", ui.category, el("span", {}, ui.datalist, ui.addCategory)),
-          ...formRow("Labels", ui.labels),
-          ...formRow("Similar", ui.similar, ui.mode)),
+          ...formRow("Labels", ui.labels.input, el("span"), ui.labels.root),
+          ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
+          el("span"),
+          el("p", { id: "cz-similar-hint", className: "cz-hint",
+            textContent: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
+          el("span")),
         el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),
         el("div", { className: "cz-apply" }, check("Remember as rule for future imports", ui.remember), ui.apply),
@@ -88,7 +103,6 @@ export function mount(sec, App) {
     renderMatches();
   });
   ui.category.addEventListener("input", renderControls);
-  ui.labels.addEventListener("input", renderControls);
   ui.addCategory.addEventListener("click", () => run(addCategory));
   ui.apply.addEventListener("click", () => run(apply));
   renderAll();
@@ -96,7 +110,7 @@ export function mount(sec, App) {
 
 export function show() {
   run(async () => {
-    await Promise.all([loadCategories(), loadQueue(), loadRules()]);
+    await Promise.all([loadCategories(), loadLabels(), loadQueue(), loadRules()]);
     if (ui.similar.value.trim()) await search();
   });
 }
@@ -120,6 +134,12 @@ async function loadCategories() {
   categories = (await app.Categories()) ?? [];
   ui.datalist.replaceChildren(...categories.map((c) => el("option", { value: c })));
   renderControls();
+}
+
+// loadLabels fetches the labels used before, for suggestions. An app without
+// App.Labels gives none.
+async function loadLabels() {
+  knownLabels = (typeof app.Labels === "function" ? await app.Labels() : []) ?? [];
 }
 
 async function loadQueue() {
@@ -167,7 +187,7 @@ function scheduleSearch() {
   searchTimer = setTimeout(() => run(search), SEARCH_DELAY_MS);
 }
 
-// search asks Go for the matches of the Similar box. A blank box shows none.
+// search asks Go for the matches of the Description box. A blank box shows none.
 async function search() {
   const seq = ++searchSeq;
   const text = ui.similar.value;
@@ -180,28 +200,51 @@ async function search() {
 
 async function addCategory() {
   const name = ui.category.value.trim();
-  await app.AddCategory(name);
+  try {
+    await app.AddCategory(name);
+  } catch (err) {
+    ui.category.focus();
+    toast(String(err), { error: true });
+    return;
+  }
   ui.category.value = name;
   await loadCategories();
   say(`Added "${name}" to your categories.`);
 }
 
+// fixFirst sends the user to the field that stops Apply, with a toast saying why.
+function fixFirst(input, text) {
+  input.focus();
+  toast(text, { error: true });
+}
+
 async function apply() {
+  const name = ui.category.value.trim();
+  if (name && !categories.includes(name)) {
+    ui.category.value = "";
+    renderControls();
+    return fixFirst(ui.category, `'${name}' isn't one of your categories. Pick one from the list, or add it first.`);
+  }
+  if (ui.labels.pending()) {
+    return fixFirst(ui.labels.input, "Finish the label you started: press Enter to add it, or clear it.");
+  }
   const shown = visible(matches, ui.only.checked);
   const req = {
     Text: ui.similar.value,
     Mode: ui.mode.value,
     IDs: selectedVisible(selection, shown).map((m) => m.ID),
     Category: ui.category.value.trim(),
-    Labels: parseLabels(ui.labels.value),
+    Labels: ui.labels.values(),
     Remember: ui.remember.checked,
   };
   ui.apply.disabled = true;
   try {
     const res = await app.Apply(req);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
+  } catch (err) {
+    toast(String(err), { error: true });
   } finally {
-    await Promise.all([loadQueue(), loadRules(), search()]);
+    await Promise.all([loadQueue(), loadRules(), loadLabels(), search()]);
   }
 }
 
@@ -232,7 +275,7 @@ function renderMatches() {
     const current = [m.Category, ...(m.Labels ?? [])].filter(Boolean).join(" · ");
     const row = el("tr", { className: m.Category ? "cz-done" : "" },
       el("td", {}, tick), el("td", { textContent: m.Date }), el("td", { textContent: m.Wallet }),
-      el("td", { textContent: m.Description }), el("td", { className: "num", textContent: m.Amount }),
+      el("td", {}, ...described(m)), el("td", { className: "num", textContent: m.Amount }),
       el("td", { textContent: current || "—" }));
     if (m.Exported) row.lastChild.append(el("span", { className: "cz-exported", textContent: "In Spendee" }));
     return row;
@@ -242,10 +285,10 @@ function renderMatches() {
 
 function renderControls() {
   const category = ui.category.value.trim();
-  const labels = parseLabels(ui.labels.value);
+  const labels = ui.labels.values();
   const n = selectedVisible(selection, visible(matches, ui.only.checked)).length;
   const unknown = category !== "" && !categories.includes(category);
   ui.addCategory.hidden = !unknown;
   ui.apply.textContent = applyButtonText(category, labels, n);
-  ui.apply.disabled = unknown || !canApply(category, labels, n);
+  ui.apply.disabled = !canApply(category, labels, n);
 }
