@@ -224,7 +224,17 @@ Changing the category of an already-exported transaction: v1 warns that Spendee 
 
 **Transfers in Spendee:** the import has no transfer type, so app-paired transfers arrive as an Expense on one wallet and an Income on the other, both in a transfer category. Spendee categories are per type, so this may need two categories ("Transfer out" for Expense, "Transfer in" for Income) or one name Spendee creates under both types; the test settles it. Balances match either way.
 
-**Verify before the backfill** (not run yet): import one small wallet's CSV into a throwaway Spendee wallet and confirm (a) the column mapping above works and amounts land exactly, (b) how the transfer category behaves across Expense and Income, (c) CSV is accepted, or else write `.xls`, (d) "Create a new Category" creates them under the right type, (e) a second import into the same wallet **appends** rather than replaces (monthly mode depends on it), (f) comma-separated Labels become separate labels and multi-word labels ("Maple Life") survive, (g) the exact date string accepted for "Year/Month/Day". *Builder's plan therefore starts with a minimal export from one parser and this user-run import test, before the ledger UI is built.*
+**Import test results** (run 2026-11-27 in a throwaway "Test" wallet, CAD):
+
+- CSV is accepted (`.xls`, `.xlsx`, `.csv`). The header row is skipped by default ("Include first row" unticked).
+- Date format list includes `Year-Month-Day` and `Year/Month/Day`; `2026/11/13` parsed as 13 Nov (no day/month swap). The exporter may use ISO `YYYY-MM-DD` with "Year-Month-Day".
+- **Type wins over sign:** an `Expense` row with amount `7.00` imported as −7.00. Without a Type column mapped, a negative amount imports as an expense. The exporter writes both.
+- Labels: `Maple Life,Coffee` became two labels; multi-word labels survive.
+- "Create a new category" created `Zz Test New Category`; Spendee then shows a notice that new categories were created.
+- "Transfer" as Expense and as Income both imported under the name "Transfer" (shown with two different icons, i.e. Spendee keeps an expense and an income category). One name in the app is enough.
+- A second import into the same wallet **appended** (balance 912.40 → 906.85, earlier rows kept). Spendee does not appear to dedupe, so the app's export ledger is what prevents double imports.
+- **The column mapping is not remembered** between imports; the user re-maps each time. The app shows the mapping to choose next to each exported file.
+- Wallet balance after file 1: exactly the expected 912.40 (to the cent).
 
 Evidence from the user's existing Spendee data (a 1,012-row export of their hand-entered Amex wallet): the export's `Currency` column is always the wallet currency (CAD) even for purchases entered in a foreign currency, and 36 of those rows hold **sub-cent CAD amounts** (e.g. `-52.1700238`, `-73.64000419`), i.e. Spendee stored its own conversion, not the statement's CAD figure. It also shows real transfer types (`Incoming Transfer` / `Outgoing Transfer`, 39 rows) that the import can't create.
 
@@ -249,4 +259,3 @@ Config JSON shape; parser interface details in Go; data folder (follow vid-to-gi
 
 - RBC Visa Dec→Jan statement year handling (no sample).
 - Simplii statements spanning pages; Simplii Visa credits/refunds (no sample).
-- Spendee import behaviour listed under Export (verify list).
