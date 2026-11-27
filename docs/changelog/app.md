@@ -58,11 +58,11 @@ The page looks like an audited financial statement. Every screen is a white shee
 - **Focus:** keyboard focus shows a 2px ink outline.
 - **Tabs:** they follow the workflow: Setup, Files, Categorize, Wallets.
 - **Categorize:**
-  - Category, Labels and Similar sit on a form grid: labels in one column, fields at one width, with "Add to list" and the match mode in a third column.
+  - Category, Labels and Description sit on a form grid: labels in one column, fields at one width, with "Add to list" in a third column. The match mode ("contains" or "is exactly") sits before the description text, with a one-line hint under it.
   - "only uncategorized" sits on the counts line over the matches table, which it filters, and select-all sits in that table's header.
   - Queue rows put the date, description and right-aligned amount on a grid, and the picked row is marked with `aria-current`.
   - The queue, the matches table and the rules each show a one-line empty state.
-  - An error shows in the status line with an error border.
+  - A load error shows in the status line with an error border.
 - **Theme:** the page is light only.
 
 **Why:** finex checks money to the cent, so the look borrows the convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline, with no font files to license.
@@ -84,3 +84,53 @@ Go supplies every figure as text, in the `StatementView` fields `In`, `Out`, `In
 A closing counts as proven only when `RowsSum` is present and equals `Closing`. Without a row sum, the closing is a plain line with no rules. A red file's commit button reads "Commit anyway" (`commitLabel`).
 
 **Why:** the card shows the proof itself, so a statement that doesn't add up says by how much without the user doing sums. Leaving the arithmetic in Go keeps the page untrusted and exact.
+
+## Toasts for errors the user can fix
+
+*Where:* `cmd/finex/frontend/toast.js` · *Updated:* 2026-11-27
+
+A problem the user can fix in a field shows as a toast in the bottom-right corner, and focus moves to the field to fix.
+
+- **Look:** toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors.
+- **Setup account form:** a save error focuses the field it names first (`fieldFor` in `setup-state.js`): the first format box for Formats, and Wallet when it names none.
+- **Setup categories:** a save error focuses the category it quotes, or the first blank one.
+- **Files:** a period or date error on a file card focuses the field just changed.
+- **Categorize:**
+  - Apply is enabled whenever `canApply` allows.
+  - If the Category isn't in the user's list, Apply clears the field, focuses it and toasts "'<name>' isn't one of your categories. Pick one from the list, or add it first."
+  - A label still being typed stops Apply with a toast.
+  - An Add to list or Apply error is toasted.
+- **Unchanged:** boot errors, the missing-pdftotext banner, and load failures stay inline.
+
+**Why:** a disabled button with no reason, or an error far from its field, leaves the user guessing. A toast says what to do, and focus puts them where to do it.
+
+## Label chips with suggestions
+
+*Where:* `cmd/finex/frontend/chips.js`, `categorize-state.js` · *Updated:* 2026-11-27
+
+Categorize's Labels field is a chip field. Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last one. Blanks are ignored, and so are repeats of a chip, ignoring case.
+
+**Suggestions:**
+- The suggestion list is an ARIA combobox, built from `App.Labels()`, which lists every label used before. It loads with the screen and again after each Apply.
+- `rankSuggestions` orders them: prefix matches, then other matches ignoring case, then near-duplicates. `isNear` treats two labels as near-duplicates when they differ by a plural "s", or by one edit for words of 4 or more letters.
+
+**Committing text:** `resolveLabel` decides:
+- Text equal to a known label, ignoring case, takes the known spelling.
+- A near-duplicate asks "Use '<known>'?", with Use and Keep mine, so the user decides.
+
+Apply still sends `Labels` as a list of strings. A page without `App.Labels` gets no suggestions.
+
+**Why:** labels typed freehand drift into near-copies ("Home", "Homes"), which split the user's records in Spendee. Suggesting and asking catches that without deciding for the user.
+
+## Match highlighting in Categorize
+
+*Where:* `cmd/finex/frontend/categorize.js` · *Updated:* 2026-11-27
+
+The search row reads "Description [contains | is exactly] [text]" (the mode values are still `contains` and `exact`), with the hint "Finds the rows to update. With Remember as rule, future imports that match get the same category."
+
+**Highlighting:**
+- Search results carry `Before`, `Hit` and `After` from `categorize.Span`, which follows the same rules as `matches()`.
+- Each description in the matches table shows the hit in a `<mark>`, built from those strings as text nodes. Without a hit, the description shows plain.
+- The mark uses the `--mark` token, and ink and muted text on it are in the contrast test.
+
+**Why:** seeing exactly which part matched shows what a remembered rule will catch on future imports.

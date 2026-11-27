@@ -12,6 +12,7 @@ colors:
   control: "#767676"
   hover: "#F1F2F0"
   selection: "#D9DDE3"
+  mark: "#F3E2A9"
   proof: "#0B5D4B"
   error: "#B00020"
   warn: "#7A4A00"
@@ -137,11 +138,17 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add account or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
   - On hover, a default button takes the hover fill and the primary turns `#333333`. Disabled buttons drop to 45% opacity.
 - **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
-- **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Similar. A checkbox puts its box before its words.
+- **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Description; a one-line muted hint may sit under a field in the field column. A checkbox puts its box before its words.
 - **Empty lists:** an empty queue, table or rule list shows one muted line that says what the emptiness means or what to do next, never a bare header.
+- **Toasts:** a problem the user can fix in a field shows as a toast (`toast.js`), and focus moves to that field. Each toast is a white box with a 2px top rule (ink, or the error colour for errors) and a soft shadow, stacked bottom-right clear of the footer. A toast closes after 6 seconds or on its ×. Error toasts use `role="alert"`, and others are polite. The message says what is wrong and what to do. Failures that are not about a field, such as boot, a missing pdftotext or a load error, stay inline.
+- **Chip field:** a multi-value field (`chips.js`) where typed text becomes 1.5px ink-outlined chips in Bahnschrift. Each chip has an × named "Remove label <name>".
+  - **Adding:** Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last chip. A blank or a repeat of an existing chip (ignoring case) adds nothing.
+  - **Suggestions:** the list drops below the field as an ARIA combobox: arrow keys move, Enter picks and Esc closes. Suggestions come in order: prefix matches, then other matches, then near-duplicates.
+  - **Near-duplicates:** text that nearly repeats a known value prompts "Use '<known>'?", with Use and Keep mine, in a warn-bordered box. Text equal to a known value ignoring case takes the known spelling.
+- **Match highlight:** the part of a description a search matched is a `<mark>` on the mark token (`#F3E2A9`), keeping the row's text colour.
 - **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
-- **Errors:** error text uses the error colour. Setup's form error has a 1.5px error border. The banner has a 1.5px warn border on white.
+- **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
 
 ## Layout
