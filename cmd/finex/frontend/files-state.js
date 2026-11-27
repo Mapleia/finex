@@ -1,5 +1,4 @@
-// Page logic for the files screen. Go holds the previews and re-checks every
-// edit; the page only shows views and sends account picks and dates.
+// The files screen's logic, without the DOM.
 
 const LABELS = {
   duplicate: "Duplicate",

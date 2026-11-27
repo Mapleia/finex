@@ -163,7 +163,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	return views
 }
 
-// readFile reads one dropped path, refusing a folder.
+// readFile reads a dropped path; a folder is refused.
 func (c *Core) readFile(path string) ([]byte, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return nil, errors.New("This is a folder. Drop the files inside it instead.")
@@ -252,8 +252,7 @@ func printedAmount(m *money.Minor, currency string) (string, error) {
 	return amountText(*m, currency)
 }
 
-// EditFile applies the user's account picks and periods to the stored
-// preview and checks it again. The page sends edits only.
+// EditFile applies the page's edits to the stored preview and re-checks it.
 func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
