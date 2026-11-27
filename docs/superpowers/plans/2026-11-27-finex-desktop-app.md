@@ -35,8 +35,10 @@
 1. **Stale or forged page state:** IDs from an old search, a preview edited to an account that no longer fits, a file saved and then recategorized before Confirm. Expected: Go refuses and writes nothing. Tests: `TestApplyRejectsIDsOutsideSearch` (Task 5), `TestEditFileWrongAccountIsRefused` (Task 8), `TestConfirmExportRefusesChangedLedger` (Task 9).
 2. **Blank or whitespace-only search text, rule pattern or selection.** Expected: an error, never "matches every transaction". Tests: `TestSearchBlankText`, `TestApplyEmptySelection` (Task 5), `TestAddRuleRejectsBlank` (Task 1).
 3. **The same file twice in one drop, or a renamed copy of one already pending.** Expected: the second is shown as a duplicate and can't be committed. Test: `TestAddFilesSameContentTwice` (Task 8).
-4. **Removing an account that has ingested but unexported statements, then dropping the same file again.** Expected: the account, its statements, rows and now-empty file records go together, and the re-drop is accepted. An exported account can't be removed. Tests: `TestRemoveAccountFreesFiles`, `TestRemoveAccountAfterExport` (Task 1).
+4. **Removing an account that has ingested but unexported statements, then dropping the same file again.** Expected: the account, its ingested statements and rows, and now-empty file records go together, and the re-drop is accepted. An exported account can't be removed. Tests: `TestRemoveAccountFreesFiles`, `TestRemoveAccountAfterExport` (Task 1).
 5. **Recategorizing a transaction that has already been exported.** Expected: the change is applied in the ledger, and the result counts it and tells the user to edit it in Spendee too. The spec says v1 warns. Test: `TestApplyCountsExported` (Task 5).
+6. **A row dated before the account's `Start`.** `Start` is only a backfill hint, never a cutoff. Expected: the row is exported, listed in the queue and found by the search, and the opening row is the earliest statement's Opening, omitted when zero. Tests: `TestBuildExportsRowsBeforeStart`, `TestBuildOpeningWithOverlap` (Task 3), `TestQueueIncludesRowsBeforeStart` (Task 5).
+7. **Labels.** Expected: the panel and rules only ever add labels, and v1 removes none. Test: `TestApplyAddsLabelsKeepsOthers` (Task 5).
 
 ---
 
@@ -46,7 +48,7 @@
 Wave 1 (parallel):  T1 ledger+money   T2 ingest   T3 export   T4 debuglog
                         │    │            │           │          │
 Wave 2 (parallel):  T5 categorize◄─T1     │           │          │
-                    T6 shell+appcore◄─T1, T4 ─────────┼──────────┘   (T6 blocked on the user's category list)
+                    T6 shell+appcore◄─T1, T4 ─────────┼──────────┘
                         │                 │           │
 Wave 3 (parallel):  T7 setup◄─T6   T8 files◄─T2,T6   T9 wallets◄─T3,T6   T10 categorize panel◄─T5,T6
 ```
@@ -63,7 +65,7 @@ Who owns which shared files:
 
 ### Task 1: Ledger: rules, settings, per-row categorizing, account removal, deferred minors
 
-Engine change. Plan 2 needs a rules table (the spec's "Rules: match (contains / exact on description) → category"), one setting (debug log on or off; the project has no JSON config), a write that gives each row its own labels in one SQL transaction (labels are added per row, see Task 5), and "removed while nothing is exported" from the spec's setup section. It also picks up the deferred ledger minors from `2026-11-26-finex-core-followups.md`: Task 5 Kind/duplicate formats, Task 7 M1, M5 and M6.
+Engine change. Plan 2 needs a rules table (the spec's "Rules: match (contains / exact on description) → category"), one setting (debug log on or off; the project has no JSON config), a write that gives each row its own labels in one SQL transaction (labels are added per row, see Task 5), and account removal from the spec's setup section (an unexported account is removed together with its ingested statements and rows; an exported account can't be removed). It relaxes the `Start` lock on `UpdateAccount`: `Start` is only a backfill hint, so it can change after an export. It also picks up the deferred ledger minors from `2026-11-26-finex-core-followups.md`: Task 5 Kind/duplicate formats, Task 7 M1, M5 and M6.
 
 **Files:**
 - Modify: `internal/ledger/ledger.go` (migration 3), `internal/ledger/accounts.go`, `internal/ledger/records.go`, `internal/money/money.go`
@@ -102,7 +104,7 @@ type CategoryChange struct {
 }
 func (l *Ledger) SetCategoryEach(changes []CategoryChange) error // one SQL transaction; empty list or unknown id = error, nothing written
 
-func (l *Ledger) RemoveAccount(id string) error // refuses when HasBatch; else deletes its txns, statements, then file rows left with no statement, then the account, in one SQL transaction
+func (l *Ledger) RemoveAccount(id string) error // an exported account (HasBatch) is refused; otherwise deletes its ingested txns and statements, then file rows left with no statement, then the account, in one SQL transaction
 
 func (l *Ledger) Setting(key string) (string, error) // "" when unset
 func (l *Ledger) SetSetting(key, value string) error
@@ -121,6 +123,7 @@ CREATE TABLE rules (
 CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 ```
 
+- `UpdateAccount` after an export (`HasBatch`) refuses only a change to `Currency`. `Start` can be set, changed or cleared, because it changes no exported data. The `ID` never changes, since the account is found by it.
 - `Account.validate` also refuses: a `Kind` that is not one of the seven `statement` kinds, a parser ID listed twice in `Formats`, and a format whose parser's `Institution` differs from `a.Institution`. The setup screen relies on that last check (Task 7).
 - `Ingest` refuses a `StatementRecord` whose `IDMethod` is not `content`, `filename` or `manual`, and writes nothing. It checks the errors from `LastInsertId`/`RowsAffected` everywhere in `records.go` instead of discarding them.
 
@@ -131,15 +134,16 @@ CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
   - `TestSetCategoryEach`: two rows get different labels in one call and read back. A list holding one unknown id changes neither row. An empty list errors.
   - `TestRemoveAccountFreesFiles`: ingest a file for account `a`, then `RemoveAccount("a")`. `Statements("a")` and `Txns("a")` are empty, `FileBySHA` reports false, and the same `Ingest` call succeeds again after re-adding the account.
   - `TestRemoveAccountAfterExport`: after `ConfirmBatch`, `RemoveAccount` errors and nothing is deleted. `RemoveAccount("")` and `RemoveAccount("nope")` error.
+  - `TestUpdateAccountStartAfterExport`: this replaces the two `Start` rows of the existing `TestUpdateAccountAfterExport`, which keeps its `Currency` row and its wallet rename. After `ConfirmBatch`, setting `Start` to another date and then clearing it both succeed and read back. Changing `Currency` still errors, naming the field and "exported".
   - `TestRemoveAccountKeepsSharedFile`: one file with statements for accounts `a` and `b`. Removing `a` keeps the file record and `b`'s rows.
   - `TestSettings`: an unset key reads `""`. Set, then read back. Set again, and the value is overwritten.
   - `TestAddAccountValidation` gets new cases: Kind `"cheque"`, Formats `{"wise-csv","wise-csv"}`, and Institution `"Other"` with a Wise format. Each errors.
   - `TestIngestRejectsBlankIDMethod`: an `IDMethod` of `""` errors, and `FileBySHA` reports false.
   - `TestIngestAllAlreadyKnown`: a second file whose every SourceID is already stored gives `IngestResult{New: 0, AlreadyKnown: n}`, and the statement is stored.
-- [ ] **Step 2: Run** `go test ./internal/ledger/ ./internal/money/`. Expected: FAIL, with undefined `Currencies`, `AddRule`, `SetCategoryEach`, `RemoveAccount` and `Setting`. Paste the output.
-- [ ] **Step 3: Implement** the interfaces above. `RemoveAccount` deletes files with `DELETE FROM files WHERE sha NOT IN (SELECT file_sha FROM statements)`, scoped to the SHAs the account's statements used.
+- [ ] **Step 2: Run** `go test ./internal/ledger/ ./internal/money/`. Expected: FAIL, with undefined `Currencies`, `AddRule`, `SetCategoryEach`, `RemoveAccount` and `Setting`, and `TestUpdateAccountStartAfterExport` failing on the `Start` refusal. Paste the output.
+- [ ] **Step 3: Implement** the interfaces above. In `UpdateAccount`, delete the `Start` branch of the after-export check and keep the `Currency` one. `RemoveAccount` deletes files with `DELETE FROM files WHERE sha NOT IN (SELECT file_sha FROM statements)`, scoped to the SHAs the account's statements used.
 - [ ] **Step 4: Run** `go test ./internal/ledger/ ./internal/money/ && go vet ./...`. Expected: PASS. Also run `go test ./...`, which shows that ingest and export still pass.
-- [ ] **Step 5: Changelog** `ledger.md`. Add entries for: rules (first match wins; a blank pattern is impossible, through both a CHECK and Go); the settings table (why it exists and that there's still no JSON config); account removal (what it deletes; refused once exported); the stricter account and ingest validation. Then **commit** `feat(ledger): rules, settings, per-row categorizing, account removal`.
+- [ ] **Step 5: Changelog** `ledger.md`. Add entries for: rules (first match wins; a blank pattern is impossible, through both a CHECK and Go); the settings table (why it exists and that there's still no JSON config); account removal (an unexported account is removed together with its ingested statements and rows; refused once exported); the stricter account and ingest validation. Rewrite the Accounts entry so it says `Start` is only a backfill hint that can change after an export, and only `Currency` is locked. Then **commit** `feat(ledger): rules, settings, per-row categorizing, account removal`.
 
 ---
 
@@ -167,9 +171,9 @@ Engine change. The files screen lets the user pick an account and set a period. 
 
 ---
 
-### Task 3: Export: Blockers and new categories
+### Task 3: Export: Blockers, new categories, every row, opening balance
 
-Engine change. The wallets overview has to name each red statement by ID so the user can open and accept it. It has to use the same rule `Build` uses, not a second copy of it in appcore. The spec's "flags any name not seen before at export time" needs the file's categories that aren't in the list.
+Engine change. The wallets overview has to name each red statement by ID so the user can open and accept it. It has to use the same rule `Build` uses, not a second copy of it in appcore. The spec's "flags any name not seen before at export time" needs the file's categories that aren't in the list. The spec also makes `Start` a backfill hint and not an export cutoff, so `Build` exports every unexported row and the opening row is the earliest statement's Opening.
 
 **Files:**
 - Modify: `internal/export/export.go`, `internal/export/export_test.go`
@@ -190,14 +194,24 @@ NewCategories []string // categories written in the file (including "Opening bal
 
 `Build` calls `Blockers` and builds `BlockedError.Reasons` from it, so the two can't drift apart.
 
+Row selection and opening change as follows. `Build` no longer reads `acct.Start`.
+
+- The rows are every unexported transaction of the account, whatever its date.
+- On a first export (`!HasBatch`) the opening row's amount is the `Opening` of the account's earliest statement by `From` that has a non-nil `Opening`, with no rows added to it. The row is dated the first exported row's date, and it is omitted when the amount is zero. With no such statement, `Build` still fails with the "no opening balance" error.
+
 - [ ] **Step 1: Write failing tests.**
   - `TestBlockersNameStatement`: a red statement gives one Blocker whose `StatementID` is that statement's ID. After `Accept`, `Blockers` is empty.
   - `TestBlockersChainBreak`: two statements that don't chain. The Blocker is on the later statement's ID.
   - `TestBuildNewCategories`: the category list is `{"Food & Drink"}` and the rows are categorized `Food & Drink` and `Salary` on a first export with an opening row. `NewCategories` is `{"Opening balance", "Salary"}`.
-- [ ] **Step 2: Run** `go test ./internal/export/`. Expected: FAIL, undefined `Blockers`. Paste the output.
-- [ ] **Step 3: Implement.** Turn `blockers(sts)` into `Blockers` returning `[]Blocker`.
+  - `TestBuildExportsRowsBeforeStart`: new. Account `Start` is 2024-02-01 and the January fixture is ingested. Every row is in the file, including those dated before `Start`, and `len(TxnIDs)` equals the number of stored rows.
+  - `TestBuildFirstExportHasOpening`: rewrite the existing test. With `Start` 2024-01-02, all four January rows are in the file, including `TRANSFER-1`, which is dated before `Start`. The January fixture opens at 0, so there is no opening row and `f.Opening` is nil.
+  - `TestBuildOpeningWithOverlap`: rewrite the existing test. `Start` is irrelevant. Change `file-a`'s opening to 5000 and its closing to 12000. The file holds all three rows once each (T1, T2, T3), the opening row is `2024/01/03,Income,Opening balance,50.00,,Opening balance` (the first exported row's date), and `f.Opening` is 5000. It must not use `file-b`'s opening of 10000.
+  - `TestBuildOpeningIsEarliestStatement`: new. Store a February statement (Opening 2000) before a January statement (Opening 500). `f.Opening` is 500, taken by `From` and not by the order they were stored.
+  - `TestBuildNoOpeningKnown` stays as it is.
+- [ ] **Step 2: Run** `go test ./internal/export/`. Expected: FAIL, undefined `Blockers`, and the `Start` and opening tests failing (rows missing, opening 7000 instead of 5000). Paste the output.
+- [ ] **Step 3: Implement.** Turn `blockers(sts)` into `Blockers` returning `[]Blocker`. In `Build`, drop the `Start` comparison from the row filter, and make `openingBalance` return the earliest-by-`From` non-nil `Opening` without adding earlier rows to it.
 - [ ] **Step 4: Run** `go test ./internal/export/ && go vet ./...`. Expected: PASS.
-- [ ] **Step 5: Changelog** `export.md`: one entry for Blockers as the single red-statement rule, and one for NewCategories (the typo guard; confirming adds the names to the list, see Task 9). Then **commit** `feat(export): Blockers and new-category flag`.
+- [ ] **Step 5: Changelog** `export.md`: one entry for Blockers as the single red-statement rule, and one for NewCategories (the typo guard; confirming adds the names to the list, see Task 9). Rewrite the "What Build exports" entry (every unexported row; `Start` is not a cutoff) and the "opening-balance row" entry (the earliest statement's Opening, dated the first exported row's date, omitted when zero), and update their *Updated* lines. Then **commit** `feat(export): Blockers, new-category flag, every row exported`.
 
 ---
 
@@ -262,15 +276,17 @@ func ApplyRules(led *ledger.Ledger) (int, error) // rows changed
 ```
 
 - Rules for both:
-  - Rows dated before their account's `Start` never appear, because they are never exported.
+  - Every row appears, whatever its date. An account's `Start` is a backfill hint and not a cutoff, so a row dated before it is in the queue and the search like any other.
   - `Apply` refuses: an empty or repeated `ids`; any id not in `Search(led, q)` now (one stale id refuses the whole call); a `Change` with no category and no labels after cleaning; and a category not in the list. It writes all its rows with one `SetCategoryEach`. With `remember`, it saves `ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels}`.
-  - `ApplyRules` looks at rows with no category and no batch on or after Start. For each, the first matching rule (by ID) sets the category when the rule has one and adds its labels. A row counts only if something changed, so a labels-only rule run twice counts once.
+  - Labels are only ever added. Neither `Apply` nor a rule removes a label, and v1 has no way to.
+  - `ApplyRules` looks at rows with no category and no batch. For each, the first matching rule (by ID) sets the category when the rule has one and adds its labels. A row counts only if something changed, so a labels-only rule run twice counts once.
 
-- [ ] **Step 1: Write failing tests.** Build the ledger directly: two accounts using the Wise fixtures, then `Ingest`.
+- [ ] **Step 1: Write failing tests.** Build the ledger directly: two accounts using the Wise fixtures, then `Ingest`. A fresh ledger's category list is empty, so each `Apply` test sets the list first with `SetCategories`.
   - `TestSearchContainsAndExact`: the two accounts are the CAD fixture `statement_11111111_…` and the CAD fixture `statement_33333333_…`, set up as two accounts. `contains "sample cafe"` finds rows in both accounts (`CARD-2`, `CARD-9`), newest first. `exact "  Refund from Sample Cafe "` matches one row. `exact "Sample Cafe"` matches nothing, and that gives an empty result, not an error.
   - `TestSearchBlankText`: `""` and `"  "` error. Mode `"regex"` errors.
   - `TestSearchListsCategorized`: an already-categorized row is in the result with its Category set.
-  - `TestQueueSkipsCategorizedExportedAndBeforeStart`.
+  - `TestQueueSkipsCategorizedAndExported`.
+  - `TestQueueIncludesRowsBeforeStart`: an account whose `Start` is after some of its rows. Those rows are in `Queue` and in `Search`.
   - `TestApplyRejectsIDsOutsideSearch`: one id from another search makes the call error, and no row changed.
   - `TestApplyEmptySelection`: nil ids error. An empty Change errors. `"Grocieries"`, which is not in the list, errors.
   - `TestApplyAddsLabelsKeepsOthers`: a row with labels `{"Corner Roasters"}` given `{"Acme"," ","Acme"}` ends with `{"Corner Roasters","Acme"}`.
@@ -280,23 +296,22 @@ func ApplyRules(led *ledger.Ledger) (int, error) // rows changed
 - [ ] **Step 2: Run** `go test ./internal/categorize/`. Expected: FAIL (package has no Go files / undefined). Paste the output.
 - [ ] **Step 3: Implement.** One unexported `matches(mode, pattern, description string) bool` is shared by Search and ApplyRules.
 - [ ] **Step 4: Run** `go test ./internal/categorize/ && go vet ./...`. Expected: PASS.
-- [ ] **Step 5: Changelog** `categorization.md` (create it): the match modes; why labels are added, not replaced (no data loss; removing a label is not in v1); rows before Start are left out; the stale-id refusal; first rule wins. Then **commit** `feat: categorize rules and match search`.
+- [ ] **Step 5: Changelog** `categorization.md` (create it): the match modes; why labels are only ever added, never replaced or removed (no data loss; removing a label is not in v1); every row is listed, including rows dated before `Start`, because `Start` is only a backfill hint; the stale-id refusal; first rule wins. Then **commit** `feat: categorize rules and match search`.
 
 ---
 
-### Task 6: Wails shell, `internal/appcore` core, page skeleton, Spendee's default categories
+### Task 6: Wails shell, `internal/appcore` core, page skeleton
 
 **Files:**
 - Create: `cmd/finex/main.go`, `cmd/finex/app.go`, `cmd/finex/paths.go` (all `//go:build windows`, modelled on vid-to-gif's `cmd/vid2gif-app`)
 - Create: `internal/appcore/appcore.go`, `internal/appcore/appcore_test.go`
-- Create: `internal/export/spendee/categories.go`, plus a test in `internal/export/spendee/spendee_test.go`
 - Create: `cmd/finex/frontend/index.html`, `app.js`, `styles.css`, `package.json` (`{"private":true,"type":"module"}`), stubs `setup.js`, `files.js`, `wallets.js`, `categorize.js`, `setup.css`, `files.css`, `wallets.css`, `categorize.css`
 - Create: `docs/building.md`
 - Modify: `go.mod`, `go.sum`
 - Changelog: `docs/changelog/app.md` (create), `docs/changelog/build.md`
 
 **Interfaces:**
-- Consumes: `ledger.Open`, `Categories`, `SetCategories`, `Setting`, `SetSetting` (Task 1); `debuglog` (Task 4); `parsers.Registry()`; `pdftext.Find`/`Extract`.
+- Consumes: `ledger.Open`, `Setting`, `SetSetting` (Task 1); `debuglog` (Task 4); `parsers.Registry()`; `pdftext.Find`/`Extract`.
 - Produces, in `appcore` (later tasks add methods to `*Core` in their own files):
 
 ```go
@@ -315,7 +330,7 @@ type BootState struct {
 	DebugLog  bool   `json:"debugLog"`
 	LogDir    string `json:"logDir"`
 }
-func (c *Core) Boot() BootState // opens DataDir\finex.db once; seeds categories when the list is empty; reads setting "debug_log"
+func (c *Core) Boot() BootState // opens DataDir\finex.db once; reads setting "debug_log"; seeds nothing
 func (c *Core) SetDebugLog(on bool) error // stores "on"/"" and calls Log.SetEnabled; writes Header when turned on
 func (c *Core) Close() error
 func sentence(err error) error // the error the page sees: first letter capitalised, ends with "."; logs the original via Log.Printf
@@ -324,27 +339,25 @@ func sentence(err error) error // the error the page sees: first letter capitali
 Every later method locks `c.mu`, and when Boot failed it returns `errors.New(BootState.Error)`.
 
 - `internal/appcore/appcore_test.go` provides `newTestCore(t *testing.T, opts ...func(*Config)) (*Core, *recorder)`. By default the core has a temp `DataDir`, `parsers.Registry()`, a `PDF` fake that returns `internal/parsers/rbcvisa/testdata/apr.txt` for any input, and `Now` fixed at `2026-11-27T12:00:00Z`. Each `opts` function can change the `Config` before `New`, for example to swap in another `PDF` fake or set it to nil. It calls `Boot` and fails the test when `Error != ""`. The `recorder` collects emitted events, as vid-to-gif's does. Later tasks use this file and don't edit it.
-- In `spendee`: `var DefaultCategories = []string{...}`. These are Spendee's built-in category names, spelled exactly as Spendee spells them.
+- No category list is seeded. Categories differ per person, so the list starts empty and the user builds it in the setup screen (Task 7).
 - `cmd/finex/app.go`: `type App struct{ ctx context.Context; core *appcore.Core }` with `startup`, `shutdown` (which calls `core.Close`), `Boot()`, `SetDebugLog(on bool) error` and `OpenLogs()` (explorer, copied from vid-to-gif). Each bound method is a single call into `core`. `main.go` sets up `options.App{Title: "finex", Width: 1200, Height: 760, MinWidth: 900, MinHeight: 560, AssetServer: &assetserver.Options{Assets: assets}, Bind: []any{app}, Windows: &windows.Options{WebviewUserDataPath: <root>\webview}}`. `paths.go` provides `dataRoot()` (`os.UserCacheDir()` + `finex`), `exeDir()` and `windowsVersion()`. `pdftext.Find(os.Getenv, exeDir())` failing leaves `Config.PDF` nil and logs the error.
 - The page: `index.html` has a nav (Setup · Files · Wallets · Categorize), one `<section id="…">` per screen, a footer with a "Debug log" checkbox and "Open log folder", and a banner area for `BootState.Error` and `!PDFReader`. `app.js` waits for `window.go`, calls `Boot`, and calls `mount(section, window.go.main.App, window.runtime.EventsOn)` on each screen module, then `show()` whenever its tab is picked. Each stub module exports `mount` and `show` doing nothing.
 
-- [ ] **Step 1: Ask the user for Spendee's default category list.** Stop and ask for the exact names and spelling, either from Spendee's category screen or from an export of a fresh wallet. The spec only confirms `Food & Drink` and `Subscriptions`. Don't guess the rest. Put the answer in `DefaultCategories` in Spendee's order.
-- [ ] **Step 2: Add Wails.** Run `go get github.com/wailsapp/wails/v2@v2.17.0`, then `go mod tidy`, then `go mod verify`. Expected: `all modules verified`.
-- [ ] **Step 3: Write failing tests.**
-  - `TestBootSeedsCategories`: a fresh core's `led.Categories()` equals `spendee.DefaultCategories`. Set the list to `{"Salary"}`, Close, make a new Core on the same DataDir, and Boot. The list is still `{"Salary"}`.
+- [ ] **Step 1: Add Wails.** Run `go get github.com/wailsapp/wails/v2@v2.17.0`, then `go mod tidy`, then `go mod verify`. Expected: `all modules verified`.
+- [ ] **Step 2: Write failing tests.**
+  - `TestBootLeavesCategoriesEmpty`: a fresh core's `led.Categories()` is empty after `Boot`.
   - `TestBootReportsNewerSchema`: set `PRAGMA user_version = 99` on the db file. `Boot().Error` is non-empty, and a later method returns that error.
   - `TestDebugLogSetting`: `SetDebugLog(true)`, then a new Core on the same DataDir gives `Boot().DebugLog == true`.
   - `TestSentence`: `sentence(errors.New("statement 1 has no account; pick one"))` gives `"Statement 1 has no account; pick one."`.
-  - `TestDefaultCategories` in `spendee`: the list is non-empty, has no duplicates or blanks, and contains `"Food & Drink"`.
-- [ ] **Step 4: Run** `go test ./internal/appcore/ ./internal/export/spendee/`. Expected: FAIL. Paste the output.
-- [ ] **Step 5: Implement** appcore, then `cmd/finex` and the page skeleton.
-- [ ] **Step 6: Verify.**
+- [ ] **Step 3: Run** `go test ./internal/appcore/`. Expected: FAIL. Paste the output.
+- [ ] **Step 4: Implement** appcore, then `cmd/finex` and the page skeleton.
+- [ ] **Step 5: Verify.**
   - `go test ./... && go vet ./... && go vet -tags desktop,production ./cmd/finex`. Expected: PASS.
   - `go list -deps ./internal/appcore | grep -c wailsapp`. Expected: `0`.
   - Build with the command in Global Constraints. Expected: `dist/finex.exe` exists.
   - Start `dist/finex.exe` with `FINEX_PDFTOTEXT` unset and no `pdftotext` on PATH. Expected: the window opens with four tabs and the PDF-reader banner. Close it.
-- [ ] **Step 7: `docs/building.md`.** Copy vid-to-gif's "The app" section, adapted: the build command, `node --test "cmd/finex/frontend/*.test.js"`, and `FINEX_PDFTOTEXT` for a dev machine. Say that packaging is plan 6.
-- [ ] **Step 8: Changelog.** `app.md`: entries for the appcore boundary (the page sends IDs and edits, Go keeps previews and exports and re-checks), one mutex, the data folder, and the seeded categories (seeded only when the list is empty; the setup screen refuses an empty list, so a seed never comes back). `build.md`: Wails v2.17.0 added, built without the CLI. Then **commit** `feat: desktop shell and appcore core`.
+- [ ] **Step 6: `docs/building.md`.** Copy vid-to-gif's "The app" section, adapted: the build command, `node --test "cmd/finex/frontend/*.test.js"`, and `FINEX_PDFTOTEXT` for a dev machine. Say that packaging is plan 6.
+- [ ] **Step 7: Changelog.** `app.md`: entries for the appcore boundary (the page sends IDs and edits, Go keeps previews and exports and re-checks), one mutex, the data folder, and the category list (nothing is seeded; categories differ per person, so the list starts empty and the user builds it in setup). `build.md`: Wails v2.17.0 added, built without the CLI. Then **commit** `feat: desktop shell and appcore core`.
 
 ---
 
@@ -356,7 +369,7 @@ Every later method locks `c.mu`, and when Boot failed it returns `errors.New(Boo
 - Changelog: `docs/changelog/app.md`
 
 **Interfaces:**
-- Consumes: `newTestCore`, `sentence` (Task 6); `AddAccount`, `UpdateAccount`, `RemoveAccount`, `Accounts`, `HasBatch`, `Statements`, `SetCategories`, `money.Currencies` (Task 1).
+- Consumes: `newTestCore`, `sentence` (Task 6); `AddAccount`, `UpdateAccount`, `RemoveAccount`, `Accounts`, `HasBatch`, `Statements`, `Categories`, `SetCategories`, `money.Currencies` (Task 1).
 - Produces:
 
 ```go
@@ -379,37 +392,40 @@ type AccountForm struct {
 	Kind        statement.Kind
 	Formats     []string
 	Currency, Wallet, Match string
-	Start       string // "YYYY-MM-DD" or ""
+	Start       string // "YYYY-MM-DD" or "": how far back the backfill guide expects statements. Not an export cutoff.
 }
 type AccountView struct {
 	AccountForm
-	Exported   bool // Currency and Start are fixed; Remove is refused
+	Exported   bool // Currency is fixed and Remove is refused; Start can still change
 	Statements int
 }
 func (c *Core) SetupOptions() SetupOptions
 func (c *Core) Accounts() ([]AccountView, error)
 func (c *Core) SaveAccount(f AccountForm) (AccountView, error) // new: ID is a slug of Wallet (lower case, runs of non-alphanumerics → "-", "-2", "-3"… when taken; an empty slug is an error)
-func (c *Core) RemoveAccount(id string) error
-func (c *Core) Categories() ([]string, error)
-func (c *Core) SaveCategories(names []string) error // a list empty after trimming is refused
+func (c *Core) RemoveAccount(id string) error // an unexported account goes with its ingested statements and rows; an exported one is refused
+func (c *Core) Categories() ([]string, error) // starts empty: nothing is seeded
+func (c *Core) SaveCategories(names []string) error // the user's own list, trimmed and de-duplicated; an empty list is allowed
 ```
 
   `cmd/finex/setup.go` binds the six methods one-to-one.
-- `setup-state.js` exports `kindsFor(options, institution)`, `formatsFor(options, institution, kind)`, `blankForm()`, `formFromAccount(view)`, `lockedFields(view)` (gives `["currency","start"]` when exported), `canRemove(view)`, `categoriesFromText(text)` (one per line, trimmed, blanks and repeats dropped) and `categoriesToText(list)`.
-- The screen has an accounts table (wallet, institution, kind, formats, currency, match, start, Edit and Remove buttons) and a form with dependent selects: institution, then kind, then format checkboxes. Remove asks for confirmation first. Below them is the category list as a textarea with a Save button. Errors show beside the form.
+- `setup-state.js` exports `kindsFor(options, institution)`, `formatsFor(options, institution, kind)`, `blankForm()`, `formFromAccount(view)`, `lockedFields(view)` (gives `["currency"]` when exported), `canRemove(view)`, `categoriesFromText(text)` (one per line, trimmed, blanks and repeats dropped), `categoriesToText(list)` and `onboardingStep(accounts, categories)` (`"accounts"` when there are no accounts, `"categories"` when there are accounts but no categories, otherwise `"done"`).
+- The screen has an accounts table (wallet, institution, kind, formats, currency, match, start, Edit and Remove buttons) and a form with dependent selects: institution, then kind, then format checkboxes. Remove asks for confirmation first, and for an account that has statements it says they and their rows will be deleted. The start-date field says it only sets how far back the backfill guide looks. Errors show beside the form.
+- Onboarding: the screen is two steps, Accounts and Categories, and it opens on `onboardingStep`. The categories step is where the user builds their own list (a textarea, one name per line, with a Save button). The list starts empty, and the step says so: "No categories yet. Add the ones you use. The Categorize screen only offers these." Nothing is pre-filled. The user can come back to the step at any time.
 
 - [ ] **Step 1: Write failing Go tests.**
   - `TestSetupOptionsFromRegistry`: there is one institution entry per distinct `Institution`, and Wise's kinds include `multicurrency` with format `wise-csv`.
   - `TestSaveAccountSlug`: Wallet `"RBC Visa"` gets ID `rbc-visa`. A second `"RBC  Visa!"` gets `rbc-visa-2`. Wallet `"!!!"` errors.
-  - `TestSaveAccountEdit` changes Match and keeps the ID. Editing Currency on an exported account returns the ledger's sentence.
+  - `TestSaveAccountEdit` changes Match and keeps the ID. Editing Currency on an exported account returns the ledger's sentence. Editing Start on an exported account succeeds.
   - `TestSaveAccountBadStart`: `"2021-13-01"` errors and nothing is stored.
   - `TestRemoveAccountExported`: the call errors and the account is still listed.
-  - `TestSaveCategoriesRefusesEmpty`: `{"  ", ""}` errors and the list is unchanged.
-- [ ] **Step 2: Write failing JS tests** in `setup-state.test.js`. They cover `kindsFor`/`formatsFor` on a two-institution options object, `lockedFields` for an exported view, and `categoriesFromText("Food & Drink\n\n Salary \nSalary")` giving `["Food & Drink","Salary"]`.
+  - `TestRemoveAccountUnexportedDeletesRows`: ingest a file for an account, remove it, and `Accounts()` is empty. Adding the account again shows zero statements.
+  - `TestCategoriesStartEmpty`: on a fresh core `Categories()` is empty, not an error.
+  - `TestSaveCategoriesTrimsAndDedupes`: `{" Food ", "", "Food", "Salary"}` stores `{"Food","Salary"}`. Saving `{}` clears the list.
+- [ ] **Step 2: Write failing JS tests** in `setup-state.test.js`. They cover `kindsFor`/`formatsFor` on a two-institution options object, `lockedFields` for an exported view (`["currency"]`), `categoriesFromText("Food & Drink\n\n Salary \nSalary")` giving `["Food & Drink","Salary"]`, and `onboardingStep` for the three cases.
 - [ ] **Step 3: Run** `go test ./internal/appcore/ -run 'Setup|SaveAccount|RemoveAccount|SaveCategories'` and `node --test cmd/finex/frontend/setup-state.test.js`. Expected: FAIL. Paste the output.
 - [ ] **Step 4: Implement** Go, the bindings, `setup-state.js` and `setup.js`.
 - [ ] **Step 5: Run** both commands again, then `go vet ./...`. Expected: PASS. Build the exe, add a made-up account, edit it and remove it. Expected: the table updates each time.
-- [ ] **Step 6: Changelog** `app.md`: account IDs are slugs of the wallet name and never change; the institution must match the formats (Go checks it); an empty category list is refused. Then **commit** `feat: setup screen`.
+- [ ] **Step 6: Changelog** `app.md`: account IDs are slugs of the wallet name and never change; the institution must match the formats (Go checks it); `Start` is a backfill hint and can change after an export, while `Currency` is locked; removing an unexported account deletes its statements and rows, and an exported account can't be removed; onboarding has a category step and the list starts empty (no default list, because categories differ per person). Then **commit** `feat: setup screen`.
 
 ---
 
@@ -506,7 +522,7 @@ type WalletView struct {
 	Statements                               int
 	From, To                                 string // earliest From, latest To; "" when none
 	Blockers                                 []BlockerView
-	Unexported, Uncategorized                int    // rows on or after Start
+	Unexported, Uncategorized                int    // every row not yet exported, whatever its date
 	Exported                                 bool
 }
 type RowView struct{ Date, Description, Amount, Category string }
@@ -610,8 +626,8 @@ func (c *Core) AddCategory(name string) error // appends one trimmed, non-blank,
   - `applyButtonText(category, labels, n)`, e.g. `Apply "Groceries" to 16 selected`. Labels only: `Apply labels "Acme" to 3 selected`. When `n == 0` the button is disabled.
 - The layout follows the approved mockup (`.superpowers/brainstorm/6082-1795733293/content/categorize-v2.html`, "side panel, v2"):
   - Left: the review queue with "N left", newest first. Picking an item fills Similar with its description and runs Search.
-  - Right: a Category input with a `<datalist>` of the categories. When the typed name isn't in the list, an "Add to list" button appears.
-  - Right: a Labels input (comma-separated), the Similar input, and the contains/exact select. Search runs about 200 ms after typing stops. Then an "only uncategorized" checkbox.
+  - Right: a Category input with a `<datalist>` of the user's own categories (the list starts empty). Apply accepts only a name in the list. When the typed name isn't in it, an "Add to list" button appears, and that is the only way a new name gets in from here.
+  - Right: a Labels input (comma-separated; these labels are added to the rows' existing ones, and the panel has no way to remove one), the Similar input, and the contains/exact select. Search runs about 200 ms after typing stops. Then an "only uncategorized" checkbox.
   - Right: the counts line with "select all", then a scrollable table of every match (tick, date, wallet, description, amount, current). Categorized rows are dimmed and unticked, and exported rows carry an "in Spendee" mark.
   - Right: "Remember as rule for future imports" and the Apply button.
   - Below: a collapsible rules list with Remove.

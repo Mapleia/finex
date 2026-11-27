@@ -22,7 +22,7 @@ Two modes of use:
 - Pair transfers between the user's own wallets so both sides carry the Transfer category and balances still match.
 - Fast bulk categorization (see the categorize screen below).
 - Produce per-wallet import CSVs for an online budgeting app. Spendee is the v1 target; the export side is a registered target like the parsers, so other apps (with their own CSV layouts) can be added the same way.
-- A setup screen: any user can add their accounts from the supported banks and formats, with no hand-editing.
+- A setup screen: any user can add their accounts from the supported banks and formats, and build their own category list, with no hand-editing.
 - Adding a bank or format = writing one parser and registering it; nothing else in the app names a bank.
 
 ## Non-goals (v1)
@@ -75,7 +75,9 @@ Sign conventions, date formats, year inference, section-based signs etc. are eac
 
 ## Setup screen (v1)
 
-Add an account: pick institution (supported list only) → account kind (only kinds that institution has a parser for) → one or more accepted formats (only registered ones; e.g. Amex: Excel *and* PDF) → currency → Spendee wallet name → matching hint (e.g. last four digits) → start date. Mirrored accounts instead get a mirror rule. Accounts can be edited, marked inactive (with a last-activity month), or removed while nothing is exported. Accounts and the category list are stored in the ledger database (in the data folder, never the repo), so one file holds everything; nothing is hand-edited. Spendee's default category list ships as an editable list.
+Add an account: pick institution (supported list only) → account kind (only kinds that institution has a parser for) → one or more accepted formats (only registered ones; e.g. Amex: Excel *and* PDF) → currency → Spendee wallet name → matching hint (e.g. last four digits) → start date (optional; see "Backfill start and opening balances"). Mirrored accounts instead get a mirror rule. Accounts can be edited, marked inactive (with a last-activity month), or removed. Removing an account that hasn't been exported also deletes its ingested statements and rows; an exported account can't be removed. Accounts and the category list are stored in the ledger database (in the data folder, never the repo), so one file holds everything; nothing is hand-edited.
+
+**Categories are the user's own.** Categories differ per person, so the app ships no default list and seeds nothing. Setup and onboarding has a step where the user builds their own category list, which starts empty. Everything that offers a category (the categorize panel, rules) uses that list.
 
 ## The first user's setup (verified test case)
 
@@ -159,16 +161,22 @@ Per wallet, the Wallets overview shows the next statement to fetch, so backfill 
 It stops when one of these is true:
 
 - **An opening balance of $0.00 that the user confirms is the account's first statement.** A $0.00 opening is not proof by itself: a credit card paid in full, or an emptied savings account (the first user's EQ accounts), often opens a month at $0.00. So the app asks: *"Opening balance is $0.00. Is this the first statement since the account opened?" [Yes, this is the start] [No, keep going back]*.
-- **The user's chosen start date is reached** (optional per account).
+- **The account's start date is reached** (optional per account; see the next section).
 - **The user says the bank has no older statements** (banks keep a limited history; Amex xlsx only ~3 years). Then the earliest statement's opening balance becomes the wallet's opening-balance transaction.
 
-**Missing-statement checklist.** The user doesn't have to go in order. Dropping in, say, the oldest and the newest statement is enough: the app infers the wallet's statement cadence from the periods it has seen (e.g. RBC Visa closes around the 5th of each month; EQ is calendar months) and lists **every expected statement in between that is missing**, plus any from the newest one up to today. Each entry shows the expected period and, where the parser knows its naming, the filename to look for (*"Visa Statement-4321 2023-07-05.pdf"*). The list is stored in the ledger and shrinks as files arrive; a chain break between two statements also lands on it. If the bank truly can't supply one, the user marks it unavailable; the chain break across it then needs an accept-with-note like any red statement, so the gap is visible and never silent.
+**Missing-statement checklist.** The user doesn't have to go in order. Dropping in, say, the oldest and the newest statement is enough: the app infers the wallet's statement cadence from the periods it has seen (e.g. RBC Visa closes around the 5th of each month; EQ is calendar months) and lists **every expected statement in between that is missing**, plus any from the newest one up to today. When the account has a start date, the checklist begins there. Each entry shows the expected period and, where the parser knows its naming, the filename to look for (*"Visa Statement-4321 2023-07-05.pdf"*). The list is stored in the ledger and shrinks as files arrive; a chain break between two statements also lands on it. If the bank truly can't supply one, the user marks it unavailable; the chain break across it then needs an accept-with-note like any red statement, so the gap is visible and never silent.
 
 For range-based formats (QBO, Wise CSV, Wealthsimple CSV, Amex custom ranges) the prompt asks for an earlier date range instead of "the previous month". The guide works off each parser's identify/period output and proof level, so it is institution-neutral.
 
 ## Backfill start and opening balances
 
-A start date **per account**, set in setup (the first user: around 2021-01-01; their Wise starts 2023, RBC Visa Jan 2022, Amex Apr 2023). Each wallet's first export includes one "Opening balance" transaction equal to the balance just before its first included transaction, so the Spendee wallet starts right without any manual override. (Card wallets opened in the window start at 0 and need none.)
+A start date **per account**, set in setup (the first user: around 2021-01-01; their Wise starts 2023, RBC Visa Jan 2022, Amex Apr 2023). It is **not an export cutoff**, and Spendee has no such field. It only tells this app how far back the backfill guide expects statements: it is where the "keep going back" prompt stops and where the missing-statement checklist starts. A stored row dated before the start date is a hint that earlier statements may exist, and the app may say so.
+
+**Every ingested row is exported.** No row is excluded for being dated before the start date, and the review queue and the match search include all rows.
+
+Each wallet's first export includes one "Opening balance" transaction, so the Spendee wallet starts right without any manual override. Its amount is the Opening of the account's earliest statement (by From) that prints one, it is dated the first exported row's date, and it is omitted when zero. (Card wallets opened in the window start at 0 and need none.)
+
+The start date can be changed at any time, also after an export, because it changes no exported data. An account's currency can't be changed after an export.
 
 ## Transfers
 
@@ -200,8 +208,8 @@ Review queue (N left) │ Category: [Groceries      ]
 - **All** matches are listed, including already-categorized ones (dimmed, unticked, overridable). "Only uncategorized" hides them.
 - Select all / per-row checkboxes; the button shows the selected count.
 - "Remember as rule" saves the search as a rule for future imports.
-- The panel also has a **Labels** field next to Category, applied the same way (bulk, per selected row, rememberable as part of the rule). A rule can set a category, labels, or both.
-- Category names must match Spendee's (default ones seen: "Food & Drink", "Subscriptions"). v1 keeps the category list in the ledger.
+- The panel also has a **Labels** field next to Category, applied the same way (bulk, per selected row, rememberable as part of the rule). A rule can set a category, labels, or both. Labels from the panel or a rule are only ever added to a row's labels; v1 removes none.
+- The panel accepts only categories in the user's own list. A name that isn't in the list shows an **"Add to list"** button; that is the only way a new category enters the list from here. The list lives in the ledger and starts empty.
 
 ## Labels
 
@@ -228,7 +236,7 @@ So the Spendee exporter writes **one CSV per wallet** (wallet chosen at upload),
 
 A wallet with a red (unaccepted) statement is not exported. After the user confirms the import, the batch is marked exported. The app shows the user which option to pick for each column and the date format, since Spendee asks every time.
 
-**Categories:** Spendee can create missing categories on import, so the user doesn't have to pre-create "Severance" etc. To avoid typo categories (`Grocieries`), the app still keeps its category list and flags any name not seen before at export time, for the user to confirm.
+**Categories:** Spendee can create missing categories on import, so the user doesn't have to pre-create "Severance" etc. To avoid typo categories (`Grocieries`), the app keeps the user's own category list (it starts empty) and flags any name in the file that isn't in the list at export time, for the user to confirm.
 
 Changing the category of an already-exported transaction: v1 warns that Spendee already has it and must be edited there.
 
