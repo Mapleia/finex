@@ -46,6 +46,13 @@ var ErrConflict = errors.New("ledger: same transaction id with different details
 // are always stored, keyed by their position in the statement.
 func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, error) {
 	var res IngestResult
+	for i, rec := range sts {
+		switch rec.IDMethod {
+		case "content", "filename", "manual":
+		default:
+			return res, fmt.Errorf("statement %d: IDMethod %q is not content, filename or manual", i, rec.IDMethod)
+		}
+	}
 	tx, err := l.db.Begin()
 	if err != nil {
 		return res, err
@@ -75,7 +82,10 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 		if err != nil {
 			return res, err
 		}
-		stID, _ := r.LastInsertId()
+		stID, err := r.LastInsertId()
+		if err != nil {
+			return res, err
+		}
 		for pos, x := range st.Txns {
 			if x.SourceID != "" {
 				k := key{rec.AccountID, x.SourceID}
@@ -203,10 +213,7 @@ func (l *Ledger) Accept(statementID int64, note string) error {
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("statement %d does not exist", statementID)
-	}
-	return nil
+	return mustAffect(res, fmt.Sprintf("statement %d does not exist", statementID))
 }
 
 // Txn is one stored transaction. Position is its index in its statement.
@@ -273,8 +280,39 @@ func (l *Ledger) SetCategory(ids []int64, category string, labels []string) erro
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("transaction %d does not exist", id)
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", id)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// CategoryChange is the category and labels to write to one transaction.
+type CategoryChange struct {
+	ID       int64
+	Category string
+	Labels   []string
+}
+
+// SetCategoryEach writes each change's Category and Labels verbatim, like
+// SetCategory, in one SQL transaction. An empty list or an unknown id is an
+// error, and nothing is written.
+func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
+	if len(changes) == 0 {
+		return errors.New("no category changes given")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, c := range changes {
+		res, err := tx.Exec(`UPDATE txns SET category=?, labels=? WHERE id=?`, c.Category, jsonList(c.Labels), c.ID)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", c.ID)); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
@@ -326,20 +364,35 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 	if err != nil {
 		return 0, err
 	}
-	batch, _ := res.LastInsertId()
+	batch, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
 	for _, id := range txnIDs {
 		res, err := tx.Exec(`UPDATE txns SET batch_id=? WHERE id=? AND account_id=? AND batch_id IS NULL`, batch, id, accountID)
 		if err != nil {
 			return 0, err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return 0, fmt.Errorf("transaction %d is not an unexported transaction of account %q", id, accountID)
+		if err := mustAffect(res, fmt.Sprintf("transaction %d is not an unexported transaction of account %q", id, accountID)); err != nil {
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return batch, nil
+}
+
+// mustAffect returns an error with text msg when res changed no row.
+func mustAffect(res sql.Result, msg string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // parseDate reads a stored YYYY-MM-DD date; "" is the zero time.

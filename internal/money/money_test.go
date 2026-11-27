@@ -1,6 +1,16 @@
 package money
 
-import "testing"
+import (
+	"slices"
+	"testing"
+)
+
+func TestCurrenciesSorted(t *testing.T) {
+	got := Currencies()
+	if len(got) != 17 || !slices.IsSorted(got) || !slices.Contains(got, "CAD") || !slices.Contains(got, "JPY") {
+		t.Errorf("Currencies() = %q", got)
+	}
+}
 
 func TestParse(t *testing.T) {
 	for _, c := range []struct {

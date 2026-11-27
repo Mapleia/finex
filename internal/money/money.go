@@ -6,7 +6,9 @@ package money
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 )
 
@@ -27,6 +29,11 @@ var currencyDecimals = map[string]int{
 func Decimals(currency string) (int, bool) {
 	d, ok := currencyDecimals[currency]
 	return d, ok
+}
+
+// Currencies returns every supported currency code, sorted.
+func Currencies() []string {
+	return slices.Sorted(maps.Keys(currencyDecimals))
 }
 
 // Parse reads a statement amount such as "$1,234.56", "-$27.94" or "- $5.00"

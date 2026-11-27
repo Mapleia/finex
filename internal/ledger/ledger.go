@@ -85,6 +85,18 @@ var migrations = []func(*sql.Tx) error{
 			CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position);`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			CREATE TABLE rules (
+				id       INTEGER PRIMARY KEY,
+				mode     TEXT NOT NULL CHECK (mode IN ('contains', 'exact')),
+				pattern  TEXT NOT NULL CHECK (pattern <> ''),
+				category TEXT NOT NULL,
+				labels   TEXT NOT NULL -- JSON array
+			);
+			CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+		return err
+	},
 }
 
 // Open opens the ledger at path, creating it if needed, and runs any pending

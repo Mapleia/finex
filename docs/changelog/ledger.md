@@ -12,7 +12,7 @@
 
 *Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-26
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`.
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data. The app never opens it for writing.
 
@@ -22,13 +22,37 @@ A file whose `user_version` is higher than the slice length is refused with an e
 
 *Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
 
-An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, empty formats, and any format that the registry doesn't know or whose parser doesn't list the account's kind. Each error names the field.
+An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, a `Kind` that is not one of the seven `statement` kinds, empty formats, a parser ID listed twice in `Formats`, and any format that the registry doesn't know, whose parser doesn't list the account's kind, or whose parser's `Institution` differs from the account's. Each error names the field. `money.Currencies()` lists the supported codes, sorted, for the setup screen to offer.
 
-`Start` is an optional date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. It only tells the backfill guide how far back statements are expected; it never decides which rows are exported. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
+`Start` is an optional date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. It is only a backfill hint: it tells the backfill guide how far back statements are expected and never decides which rows are exported. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
 
-`UpdateAccount` finds the account by `ID`, so the ID never changes. Once the account has an export batch (`HasBatch`), it also refuses a change to `Currency`, with an error naming the field and saying the account has been exported. To change it, the user removes and recreates the account. `Start` and the other fields can still be edited after an export.
+`UpdateAccount` finds the account by `ID`, so the ID never changes. Once the account has an export batch (`HasBatch`), only `Currency` is locked: a change to it is refused with an error naming the field and saying the account has been exported. `Start` can be set, changed or cleared after an export, like the other fields.
 
-**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite. Spendee holds amounts in the account's currency, so a currency with different decimals would rescale every amount already exported. `Start` changes no exported data, so editing it is always safe.
+**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. The institution check lets the setup screen offer only the formats of the chosen bank and still be refused if the page sends another. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite. Spendee holds amounts in the account's currency, so a currency with different decimals would rescale every amount already exported. `Start` changes no exported data, so editing it is always safe.
+
+## Account removal
+
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
+
+`RemoveAccount(id)` deletes an unexported account together with its ingested statements and transactions, in one SQL transaction. A file record is deleted too when none of its statements is left; a file that also holds another account's statement stays. An empty or unknown ID is an error, and an account with an export batch (`HasBatch`) is refused and nothing is deleted.
+
+**Why:** setup mistakes (wrong currency, wrong match) should be fixable by removing and re-adding the account, and freeing the file records lets the same files be dropped again. Once rows are in Spendee, deleting them here would let a re-ingest export them twice, so an exported account stays.
+
+## Rules
+
+*Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-27
+
+A rule matches a description and gives a category, labels, or both. `Contains` is a case-insensitive substring match; `Exact` is a case-insensitive match of the whole description with surrounding spaces ignored. `Rules()` returns them by ID, oldest first, and the first match wins. A `Category` of `""` leaves the row's category alone; labels are added to the row's own. `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error.
+
+**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. First-match-wins by age keeps the order stable and visible without a separate priority field.
+
+## Settings
+
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
+
+`Setting(key)` and `SetSetting(key, value)` read and write the `settings` table, a key-value store; an unset key reads `""`. Its first use is whether the debug log is on.
+
+**Why:** the app has no JSON config file, and one setting doesn't justify adding one. Keeping it in the ledger means it travels with the backups and the one data file.
 
 ## Categories
 
@@ -52,9 +76,9 @@ Pruning orders files by name with the `.db` ending removed, so a suffixed backup
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
+`Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A `StatementRecord` whose `IDMethod` is not `content`, `filename` or `manual` is refused before anything is written. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
 
-Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked by reconciliation before ingest; the ledger does not store it. `Txns` returns rows ordered by date, then statement and position.
+Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked by reconciliation before ingest; the ledger does not store it. `Txns` returns rows ordered by date, then statement and position. `SetCategory` writes one category and label list to many rows; `SetCategoryEach` writes each row its own, verbatim (`""` blanks the category). Both run in one SQL transaction, and an unknown id or an empty `SetCategoryEach` list writes nothing.
 
 **Why:** text dates can't pick up a time zone in SQLite. Storing red statements keeps the problem visible until the user accepts it, instead of silently dropping rows.
 
