@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/money"
 	"finex/internal/reconcile"
 	"finex/internal/statement"
 )
@@ -122,11 +123,77 @@ func match(accounts []ledger.Account, parserID string, st statement.Statement) (
 	return ids, auto
 }
 
-// refusal says why st can't go into the account: once the account has been
-// exported, its first export's opening balance already includes everything
-// before it, so new rows dated earlier would be counted twice. It returns ""
-// when st is fine.
+// refusal says why st can't go into the account, or returns "" when st is
+// fine. It checks for rows already imported from another file, then for rows
+// older than the account's first export.
 func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
+	if msg, err := reimported(led, accountID, st); msg != "" || err != nil {
+		return msg, err
+	}
+	return beforeFirstExport(led, accountID, st)
+}
+
+// reimported catches a statement downloaded again as a file with other bytes.
+// It refuses st when a stored statement of the account overlaps st's period
+// and one of st's rows without a SourceID equals one of that statement's rows
+// (same date, amount and description). Dedupe by SourceID can't see such
+// rows, so they would be stored twice.
+func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
+	stored, err := led.Statements(accountID)
+	if err != nil {
+		return "", err
+	}
+	overlapping := map[int64]string{} // statement id -> its file's SHA
+	for _, s := range stored {
+		if !s.From.After(st.To) && !st.From.After(s.To) {
+			overlapping[s.ID] = s.FileSHA
+		}
+	}
+	if len(overlapping) == 0 {
+		return "", nil
+	}
+	txns, err := led.Txns(accountID)
+	if err != nil {
+		return "", err
+	}
+	type row struct {
+		date        string
+		amount      money.Minor
+		description string
+	}
+	fileOf := map[row]string{} // stored row -> its file's SHA
+	for _, x := range txns {
+		if sha, ok := overlapping[x.StatementID]; ok {
+			fileOf[row{x.Date.Format(time.DateOnly), x.Amount, x.Description}] = sha
+		}
+	}
+	n, sha := 0, ""
+	for _, x := range st.Txns {
+		if x.SourceID != "" {
+			continue
+		}
+		if s, ok := fileOf[row{x.Date.Format(time.DateOnly), x.Amount, x.Description}]; ok {
+			n++
+			sha = s
+		}
+	}
+	if n == 0 {
+		return "", nil
+	}
+	earlier, _, err := led.FileBySHA(sha)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d rows without a transaction id look already imported from %q, whose period overlaps this one. "+
+		"Adding them again would count them twice.", n, earlier.Name), nil
+}
+
+// beforeFirstExport refuses st when the account has been exported and st
+// holds new rows dated before the first exported row: that export's opening
+// balance already includes everything before it, so they would be counted
+// twice. A row is new unless its SourceID is already stored for the account,
+// so a row without a SourceID always counts as new here.
+func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
 	first, exported, err := led.FirstExportedDate(accountID)
 	if err != nil || !exported {
 		return "", err

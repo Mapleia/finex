@@ -26,4 +26,12 @@ The stored `IDMethod` is the parser's (`content` or `filename`) when the account
 
 Once an account has an exported row, a statement for it is refused when it holds new rows dated before `ledger.FirstExportedDate`. A row is new when its `SourceID` isn't stored for the account yet, or when it has no `SourceID`. Dates are compared as `YYYY-MM-DD`. `Refused` names the count and the date, for example `2 new rows are dated before 2024-01-01, this account's first exported row.` `Commit` works the refusal out again for the account chosen at that point, since the user may have picked it after `Prepare`.
 
-**Why:** the first export sent Spendee an opening balance that already includes everything before it. Exporting those older rows on top would count them twice. Rows already stored are skipped by dedupe, so an overlapping re-download is still accepted.
+**Why:** the first export sent Spendee an opening balance that already includes everything before it. Exporting those older rows on top would count them twice. Rows whose `SourceID` is already stored are skipped by dedupe, so an overlapping re-download of a format with ids is still accepted. A row without a `SourceID` can't be recognised that way, so it always counts as new here; a re-download that repeats such rows is caught by the re-import check (next entry) first.
+
+## A statement imported again from another file is refused
+
+*Where:* `internal/ingest` · *Updated:* 2026-11-27
+
+A statement is refused when the account already has a stored statement whose period overlaps it and at least one of its rows without a `SourceID` equals a row of that stored statement: same date, amount and description. `Refused` names the count and the earlier file, for example `1 rows without a transaction id look already imported from "statement_11111111_CAD_2024-01-01_2024-01-31.csv", whose period overlaps this one.` This check runs before the first-export check, in `Prepare` for the automatic match and again in `Commit` for the chosen account. Resolving it, for instance confirming a genuine repeat, is left to the user in the app's UI.
+
+**Why:** the same statement downloaded twice can have different bytes (a PDF with a new creation time), so the SHA check misses it. Rows with a `SourceID` are deduped by the ledger, but rows without one, such as some RBC Visa credits and payments, would be stored a second time. Each copy reconciles on its own and the chain check skips two copies of one period, so nothing else would catch it, and the wallet would be off by those rows. Requiring an overlapping period keeps statements of other periods out of the comparison. The cost is that a real repeat purchase (same day, amount and merchant) in an overlapping download blocks the file until the user confirms it.

@@ -348,3 +348,34 @@ func TestCommitIgnoresStaleRefusal(t *testing.T) {
 		t.Errorf("Commit to an unexported account: %v", err)
 	}
 }
+
+func TestPrepareRefusesReimportedRowsWithoutID(t *testing.T) {
+	led := testLedger(t)
+	reg := parsers.Registry()
+	const janName = "statement_11111111_CAD_2024-01-01_2024-01-31.csv"
+	idless := ",05-01-2024,-5.00,CAD,Sample Fee,95.00\n" +
+		"TRANSFER-1,01-01-2024,100.00,CAD,Received money from Sample Payer,100.00\n"
+	mustCommit(t, led, Prepare(reg, led, statement.NewFile(janName, []byte(wiseHeader+idless), nil)))
+
+	// An overlapping download that repeats the id-less fee.
+	again := statement.NewFile("statement_11111111_CAD_2024-01-02_2024-02-29.csv", []byte(wiseHeader+
+		"TRANSFER-8,01-02-2024,10.00,CAD,Received money from Sample Payer,105.00\n"+idless), nil)
+	p := Prepare(reg, led, again)
+	if len(p.Statements) != 1 {
+		t.Fatalf("preview = %+v", p)
+	}
+	refused := p.Statements[0].Refused
+	if !strings.Contains(refused, "1 row") || !strings.Contains(refused, janName) || !strings.Contains(refused, "already imported") {
+		t.Errorf("Refused = %q, want the count 1 and the earlier file %q", refused, janName)
+	}
+	if _, err := Commit(reg, led, p, now); err == nil {
+		t.Error("Commit of a re-imported statement succeeded")
+	}
+
+	// An id-less row that no stored row equals is new, even in an overlapping period.
+	other := statement.NewFile("statement_11111111_CAD_2024-01-02_2024-02-29.csv", []byte(wiseHeader+
+		",20-01-2024,-7.00,CAD,Sample Fee,93.00\n"), nil)
+	if p := Prepare(reg, led, other); len(p.Statements) != 1 || p.Statements[0].Refused != "" {
+		t.Errorf("statement with a new id-less row refused: %+v", p)
+	}
+}
