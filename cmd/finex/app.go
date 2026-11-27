@@ -1,0 +1,58 @@
+//go:build windows
+
+package main
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"finex/internal/appcore"
+)
+
+// version is set by release builds: -ldflags "-X main.version=0.1.0".
+var version = "dev"
+
+// App is bound to the page as window.go.main.App. Each method is one call
+// into internal/appcore.
+type App struct {
+	ctx  context.Context
+	core *appcore.Core
+}
+
+func (a *App) startup(ctx context.Context) { a.ctx = ctx }
+
+func (a *App) shutdown(context.Context) { a.core.Close() }
+
+func (a *App) emit(name string, data any) { runtime.EventsEmit(a.ctx, name, data) }
+
+// Boot opens the ledger and reports what the page must show first.
+func (a *App) Boot() appcore.BootState { return a.core.Boot() }
+
+// SetDebugLog turns the debug log on or off and remembers it.
+func (a *App) SetDebugLog(on bool) error { return a.core.SetDebugLog(on) }
+
+// OpenLogs opens the debug log folder in Explorer.
+func (a *App) OpenLogs() {
+	d := a.core.Log.Dir()
+	_ = os.MkdirAll(d, 0o755) // logs appear only after the first line
+	explorer(`"` + d + `"`)
+}
+
+// explorer passes args verbatim: Go's quoting breaks Explorer's arguments
+// with spaces. Windows paths cannot contain '"'.
+func explorer(args string) {
+	exe := "explorer.exe"
+	if root := os.Getenv("SystemRoot"); root != "" {
+		exe = filepath.Join(root, "explorer.exe")
+	}
+	cmd := exec.Command(exe)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: "explorer.exe " + args}
+	if err := cmd.Start(); err == nil {
+		go cmd.Wait() // explorer exits 1 even on success
+	}
+}

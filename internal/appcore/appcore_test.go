@@ -1,0 +1,224 @@
+package appcore
+
+import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"finex/internal/debuglog"
+	"finex/internal/ingest"
+	"finex/internal/ledger"
+	"finex/internal/money"
+	"finex/internal/parsers"
+	"finex/internal/statement"
+
+	_ "modernc.org/sqlite"
+)
+
+type event struct {
+	name string
+	data any
+}
+
+// recorder collects emitted events.
+type recorder struct {
+	mu  sync.Mutex
+	evs []event
+}
+
+func (r *recorder) emit(name string, data any) {
+	r.mu.Lock()
+	r.evs = append(r.evs, event{name, data})
+	r.mu.Unlock()
+}
+
+func (r *recorder) all() []event {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.evs)
+}
+
+// testConfig is newTestCore's default Config: a temp DataDir, a fixed clock,
+// and a PDF fake that returns the rbcvisa apr.txt fixture for data starting
+// with "%PDF" and fails on anything else, as pdftotext does. (Answering every
+// input would let rbcvisa claim CSV files too.)
+func testConfig(t *testing.T) Config {
+	t.Helper()
+	text, err := os.ReadFile(filepath.Join("..", "parsers", "rbcvisa", "testdata", "apr.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return Config{
+		DataDir: t.TempDir(),
+		PDF: func(data []byte, _ string) (string, error) {
+			if !bytes.HasPrefix(data, []byte("%PDF")) {
+				return "", errors.New("not a PDF")
+			}
+			return string(text), nil
+		},
+		Now: func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
+	}
+}
+
+// newTestCore returns a booted Core; opts may change the Config before New.
+func newTestCore(t *testing.T, opts ...func(*Config)) (*Core, *recorder) {
+	t.Helper()
+	cfg := testConfig(t)
+	for _, o := range opts {
+		o(&cfg)
+	}
+	rec := &recorder{}
+	c := New(rec.emit, debuglog.New(filepath.Join(cfg.DataDir, "logs"), false), parsers.Registry(), cfg)
+	t.Cleanup(func() { c.Close() })
+	if s := c.Boot(); s.Error != "" {
+		t.Fatalf("Boot: %s", s.Error)
+	}
+	return c, rec
+}
+
+// addTestAccount adds a to the core's ledger.
+func addTestAccount(t *testing.T, c *Core, a ledger.Account) {
+	t.Helper()
+	if err := c.led.AddAccount(c.reg, a); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ingestFixture prepares and commits the file at path into the core's ledger.
+func ingestFixture(t *testing.T, c *Core, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(filepath.Base(path), data, c.cfg.PDF))
+	if _, err := ingest.Commit(c.reg, c.led, p, c.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBootLeavesCategoriesEmpty(t *testing.T) {
+	c, _ := newTestCore(t)
+	got, err := c.led.Categories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Errorf("Categories() = %q, want none", got)
+	}
+}
+
+func TestBootReportsNewerSchema(t *testing.T) {
+	cfg := testConfig(t)
+	db, err := sql.Open("sqlite", filepath.Join(cfg.DataDir, "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("PRAGMA user_version = 99"); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+
+	c := New(func(string, any) {}, nil, parsers.Registry(), cfg)
+	defer c.Close()
+	s := c.Boot()
+	if s.Error == "" {
+		t.Fatal("Boot().Error is empty for a newer schema")
+	}
+	if err := c.SetDebugLog(true); err == nil || err.Error() != s.Error {
+		t.Errorf("SetDebugLog after a failed Boot = %v, want %q", err, s.Error)
+	}
+}
+
+func TestDebugLogSetting(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.Header = []string{"finex test"}
+	logDir := filepath.Join(cfg.DataDir, "logs")
+	c := New(func(string, any) {}, debuglog.New(logDir, false), parsers.Registry(), cfg)
+	if s := c.Boot(); s.Error != "" || s.DebugLog {
+		t.Fatalf("first Boot = %+v, want no error and DebugLog off", s)
+	}
+	if err := c.SetDebugLog(true); err != nil {
+		t.Fatal(err)
+	}
+	if !c.Log.Enabled() {
+		t.Error("SetDebugLog(true) left the log off")
+	}
+	if logs, _ := os.ReadDir(logDir); len(logs) == 0 {
+		t.Error("turning the log on wrote no header")
+	}
+	c.Close()
+
+	c2 := New(func(string, any) {}, debuglog.New(logDir, false), parsers.Registry(), cfg)
+	defer c2.Close()
+	if s := c2.Boot(); !s.DebugLog || !c2.Log.Enabled() {
+		t.Errorf("second Boot = %+v, enabled %v; want DebugLog on", s, c2.Log.Enabled())
+	}
+}
+
+func TestAmountText(t *testing.T) {
+	for _, tc := range []struct {
+		m    int64
+		cur  string
+		want string
+	}{{-1234, "CAD", "-12.34"}, {-1000, "JPY", "-1000"}} {
+		got, err := amountText(money.Minor(tc.m), tc.cur)
+		if err != nil || got != tc.want {
+			t.Errorf("amountText(%d, %s) = %q, %v; want %q", tc.m, tc.cur, got, err, tc.want)
+		}
+	}
+	if _, err := amountText(100, "XXX"); err == nil {
+		t.Error("amountText with an unknown currency: no error")
+	}
+}
+
+func TestAppendCategories(t *testing.T) {
+	c, _ := newTestCore(t)
+	if err := c.led.SetCategories([]string{"Salary"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.appendCategories(" Food ", "", "Food", "Salary"); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := c.led.Categories()
+	if want := []string{"Salary", "Food"}; !slices.Equal(got, want) {
+		t.Errorf("Categories() = %q, want %q", got, want)
+	}
+}
+
+// TestFixtureHelpersPDF checks the PDF fake feeds rbcvisa.
+func TestFixtureHelpersPDF(t *testing.T) {
+	c, _ := newTestCore(t)
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile("apr.pdf", []byte("%PDF-1.4"), c.cfg.PDF))
+	if p.ParserID != "rbc-visa-pdf" {
+		t.Errorf("ParserID = %q, Err %q, Unsupported %q; want rbc-visa-pdf", p.ParserID, p.Err, p.Unsupported)
+	}
+}
+
+func TestSentence(t *testing.T) {
+	got := sentence(errors.New("statement 1 has no account; pick one"))
+	if want := "Statement 1 has no account; pick one."; got.Error() != want {
+		t.Errorf("sentence = %q, want %q", got, want)
+	}
+}
+
+// TestFixtureHelpers checks addTestAccount and ingestFixture store rows.
+func TestFixtureHelpers(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, ledger.Account{ID: "wise-cad", Institution: "Wise", Kind: statement.Multicurrency,
+		Formats: []string{"wise-balance-csv"}, Currency: "CAD", Wallet: "wise-cad", Match: "11111111"})
+	ingestFixture(t, c, filepath.Join("..", "parsers", "wise", "testdata", "statement_11111111_CAD_2024-01-01_2024-01-31.csv"))
+	txns, err := c.led.Txns("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(txns) == 0 {
+		t.Error("ingestFixture stored no rows")
+	}
+}

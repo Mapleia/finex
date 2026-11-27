@@ -676,6 +676,8 @@ func (c *Core) AddCategory(name string) error // refuses a blank or repeated nam
 - [ ] Run `go test -race ./... && go vet ./... && node --test "cmd/finex/frontend/*.test.js" && go mod verify` on main after the merges. Expected: all PASS.
 - [ ] Do a whole-app smoke run for the user, with synthetic fixtures only. Agents can't drive the window, so this is the one place the GUI is checked. Build `dist/finex.exe` first, then work through the list:
   - Start it with `FINEX_PDFTOTEXT` unset and no `pdftotext` on PATH. Expected: four tabs and the PDF-reader banner. (Task 6)
+  - Tick "Debug log", restart, and click "Open log folder". Expected: the box is still ticked, and Explorer opens `%LOCALAPPDATA%\finex\logs` holding a log that starts with the version line. (Task 6)
+  - Start it against a copy of `finex.db` with `PRAGMA user_version = 99`. Expected: the error banner, and the tabs and debug-log box disabled. (Task 6)
   - Setup: add a made-up account, edit it, remove it. Expected: the table updates each time, and the categories step starts empty. (Task 7)
   - Files: drop the Wise fixtures and commit one. Expected: the card turns `committed`. Drop the same file again after removing and re-adding its account. Expected: it is accepted. (Task 8)
   - Wallets: accept a red statement with a note, then export a categorized wallet and save the file. Expected: the steps list and mapping are shown, and confirming clears the unexported count. (Task 9)

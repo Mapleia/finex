@@ -39,3 +39,11 @@ The setup screen's accounts (institution, kind, formats, currency, Spendee walle
 Only `internal/ledger` opens the database. A dropped file's statements and transactions are written in one SQL transaction. `export.Confirm` copies the database to `backups\` with `VACUUM INTO` (keeping the newest 20) before it records a batch. Schema changes are numbered migrations tracked with `PRAGMA user_version`, which is the pattern vid-to-gif's shelf uses.
 
 **Why:** silently dropping, merging or double-exporting a transaction is an anti-goal. Partial commits would allow the first. Losing the export record would allow the last, since Spendee doesn't dedupe imports.
+
+## The desktop shell, `appcore` and `categorize` are in the layer list
+
+*Where:* `docs/architecture.md` · *Updated:* 2026-11-27
+
+`cmd/finex`, `appcore` and `categorize` exist. `debuglog` is a foundation (layer 7), because `appcore` imports it. `cmd/finex` builds the parser registry and finds `pdftotext` with `pdftext`, then passes `appcore` the registry and an extract function, so `appcore` imports neither `parsers` nor `pdftext`. The ledger holds `rules` and `settings` tables (migration 3).
+
+**Why:** keeping the file system and program lookups in `cmd/finex` leaves `appcore` testable with a fake PDF reader and any registry.

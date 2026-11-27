@@ -17,15 +17,16 @@ internal/
     rbcvisa/  wise/  ...   one package per (institution, format); testdata/ beside each
   pdftext/                 runs the bundled pdftotext
   proc/                    hides child console windows (copied from vid-to-gif)
-  ledger/                  SQLite: accounts, categories, files, statements, txns, rules, batches; migrations; backups
+  debuglog/                the opt-in debug log; writes only values marked Safe
+  ledger/                  SQLite: accounts, categories, files, statements, txns, rules, settings, batches; migrations; backups
   reconcile/               balance proofs and chains (pure functions)
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
   pairing/                 transfer pairing and mirror rules            (plan 4)
-  categorize/              rules and the match search behind the panel  (plan 2)
+  categorize/              rules and the match search behind the panel
   backfill/                missing-statement checklist, next-to-fetch   (plan 5)
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
-  appcore/                 everything the page calls; no Wails import     (plan 2)
+  appcore/                 everything the page calls; no Wails import
 docs/
   architecture.md          this file
   changelog/  debugging/   per-area notes (see their READMEs)
@@ -42,7 +43,7 @@ Imports only point downward in this list. A package never imports one above it.
 4. `ledger`: the only package that talks to SQLite.
 5. `reconcile`: pure checks over `statement` values.
 6. `parsers` and `parsers/*`: turn file bytes into `statement` values. They never touch the ledger.
-7. `statement`, `money`, `pdftext`, `proc`: the foundations.
+7. `statement`, `money`, `pdftext`, `proc`, `debuglog`: the foundations.
 
 Only the packages under `internal/parsers/` name an institution. Everything else works from a parser's declared kind and proof level.
 
@@ -51,17 +52,17 @@ flowchart TD
     classDef planned stroke-dasharray: 5 5
 
     subgraph L1["1. app"]
-        cmd["cmd/finex (planned)"]:::planned
+        cmd["cmd/finex"]
     end
     subgraph L2["2. page API"]
-        appcore["appcore (planned)"]:::planned
+        appcore
     end
     subgraph L3["3. operations"]
         ingest
         export
         spendee["export/spendee"]
         pairing["pairing (planned)"]:::planned
-        categorize["categorize (planned)"]:::planned
+        categorize
         backfill["backfill (planned)"]:::planned
     end
     subgraph L4["4. storage"]
@@ -80,13 +81,15 @@ flowchart TD
         money
         pdftext
         proc
+        debuglog
     end
 
-    cmd -.-> appcore
-    appcore -.-> ingest & export & pairing & categorize & backfill
-    appcore -.->|"builds the Registry"| parsers
+    cmd --> appcore & pdftext & debuglog
+    cmd -->|"builds the Registry"| parsers
+    appcore --> ingest & export & categorize & ledger & debuglog
+    appcore -.-> pairing & backfill
     pairing -.-> ledger
-    categorize -.-> ledger
+    categorize --> ledger
     backfill -.-> ledger
     ingest --> ledger & reconcile & statement
     export --> ledger & reconcile & spendee
@@ -98,7 +101,7 @@ flowchart TD
     pdftext --> proc
 ```
 
-Solid arrows are imports that exist today, checked with `go list`. Dashed arrows and boxes are planned, and their arrows follow the rule above. Nearly everything also imports `money`; those arrows are left out. `ingest` doesn't import `parsers`: `appcore` passes it the `statement.Registry`. Nothing imports `pdftext` yet.
+Solid arrows are imports that exist once plan 2 lands, checked with `go list`. Dashed arrows and boxes are planned, and their arrows follow the rule above. Nearly everything also imports `money` and `statement`; those arrows are left out. `ingest` doesn't import `parsers`: `cmd/finex` builds the `statement.Registry` and `appcore` passes it on. `cmd/finex` finds `pdftotext` with `pdftext` and hands `appcore` the extract function, so `appcore` reads PDFs without importing `pdftext`.
 
 ## Data flow
 
@@ -112,7 +115,7 @@ flowchart TD
     pick --> commit["ingest.Commit<br/>one SQL transaction"]
     commit --> ledger[("ledger<br/>finex.db")]
 
-    ledger --> cat["categorize (planned)<br/>category, labels"]:::planned
+    ledger --> cat["categorize<br/>category, labels"]
     ledger --> pair["pairing (planned)<br/>pair id"]:::planned
     cat --> ledger
     pair --> ledger
@@ -129,7 +132,7 @@ flowchart TD
 
 ## State
 
-Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, settings (such as the debug-log switch) and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram
@@ -145,7 +148,7 @@ erDiagram
     }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. The `rules` table named above isn't in a migration yet.
+`categories` has no link: `txns.category` stores the category's name as text. `rules` and `settings` stand alone too.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
