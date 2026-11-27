@@ -87,13 +87,16 @@ func (l *Log) Dir() string {
 type safe struct{ v any }
 
 // Safe marks program-chosen text or a number (a step name, parser ID, index
-// or count) as fit for the log. Never wrap statement data, file names or
-// wallet names.
-func Safe(v any) any { return safe{v} }
+// or count) as fit for the log. Never wrap statement data, file names, wallet
+// names, error text or paths.
+//
+// The constraint admits only text and integers, so an error, struct, slice,
+// map or other composite fails to compile. That can't be unit-tested.
+func Safe[T ~string | ~int | ~int64](v T) any { return safe{v} }
 
 // Printf writes one timestamped line. The format string must be a program
 // constant and is kept as written. A Safe argument is written as is, an error
-// (Safe or not) as its Go type only, and anything else as "…". A write failure
+// as its Go type only, and anything else as "…". A write failure
 // drops the line.
 func (l *Log) Printf(format string, args ...any) {
 	if l == nil {
@@ -108,7 +111,7 @@ func (l *Log) Printf(format string, args ...any) {
 	for i, a := range args {
 		out[i] = "…"
 		if s, ok := a.(safe); ok {
-			out[i], a = s.v, s.v
+			out[i] = s.v
 		}
 		if _, ok := a.(error); ok {
 			out[i] = fmt.Sprintf("%T", a)

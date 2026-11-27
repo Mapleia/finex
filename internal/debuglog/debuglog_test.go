@@ -8,17 +8,29 @@ import (
 	"testing"
 )
 
-// TestPrintfAllowList: only Safe values are logged as written; an error,
-// even a Safe one, is logged as its type.
+// TestPrintfAllowList: only Safe values are logged as written; an error is
+// logged as its type.
 func TestPrintfAllowList(t *testing.T) {
 	dir := t.TempDir()
 	l := New(dir, true)
 	err := errors.New(`file "x.pdf" -5.00`)
-	l.Printf("commit %v: %d new, step %s, raw %d, wrapped %v", err, Safe(3), Safe("parse"), 7, Safe(err))
+	l.Printf("commit %v: %d new, step %s, raw %d", err, Safe(3), Safe("parse"), 7)
 	_, got, _ := strings.Cut(readLogs(t, dir), "msg=") // skip the timestamp
-	want := `"commit *errors.errorString: 3 new, step parse, raw %!d(string=…), wrapped *errors.errorString"`
+	want := `"commit *errors.errorString: 3 new, step parse, raw %!d(string=…)"`
 	if strings.TrimSpace(got) != want {
 		t.Errorf("got  %s\nwant %s", got, want)
+	}
+}
+
+// TestSafeKinds: ints, int64s and named strings pass through as written. Safe
+// rejects errors and composites at compile time, which a test can't show.
+func TestSafeKinds(t *testing.T) {
+	type step string
+	dir := t.TempDir()
+	l := New(dir, true)
+	l.Printf("%d %d %s %s", Safe(3), Safe(int64(4)), Safe("parse"), Safe(step("read")))
+	if got := readLogs(t, dir); !strings.Contains(got, `"3 4 parse read"`) {
+		t.Errorf("Safe values not written as is:\n%s", got)
 	}
 }
 
