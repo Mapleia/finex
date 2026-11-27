@@ -154,7 +154,10 @@ function accountForm() {
       ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
     field("Currency", select(options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
       locked.includes("currency") ? "Fixed: this account has been exported." : ""),
-    field("Match (identifier suffix, such as the last 4 digits)", el("input", { value: form.Match, oninput: (e) => set("Match", e.target.value) })),
+    field("Match (optional)", el("input", { value: form.Match, oninput: (e) => set("Match", e.target.value) }),
+      form.Institution === "Wise"
+        ? "The balance ID: the number in the statement's file name, statement_<ID>_CAD_….csv. Blank: you pick the account for each file."
+        : "The last digits of the card or account number. Blank: you pick the account for each file."),
     field("Start", el("input", { type: "date", value: form.Start, oninput: (e) => set("Start", e.target.value) }),
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
