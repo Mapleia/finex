@@ -25,8 +25,10 @@ var kinds = []struct {
 }
 
 var (
-	periodRe  = regexp.MustCompile(`(?i)statement period: ([A-Za-z]+ \d{1,2}, \d{4}) - ([A-Za-z]+ \d{1,2}, \d{4})`)
-	accountRe = regexp.MustCompile(`(?i)account number: (\d+)`)
+	periodRe = regexp.MustCompile(`(?i)statement period: ([A-Za-z]+ \d{1,2}, \d{4}) - ([A-Za-z]+ \d{1,2}, \d{4})`)
+	// accountRe takes only digits up to the end of the line, so a split
+	// number is refused instead of cut short.
+	accountRe = regexp.MustCompile(`(?im)account number: (\d+)\r?$`)
 	// openingRe may follow a row's dates (assumed).
 	openingRe = regexp.MustCompile(`^(?:[A-Za-z]{3} \d{1,2} ){0,2}BALANCE FORWARD (` + token + `)$`)
 	// closingRe is the label that ends the rows (assumed: case-insensitive).
