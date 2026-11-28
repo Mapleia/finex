@@ -1,4 +1,4 @@
-﻿# finex
+# finex
 
 finex is a Windows desktop app (Go, Wails v2, SQLite) that ingests bank statements, checks them against balance proofs, and exports a Spendee CSV. Design: `docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md`.
 
