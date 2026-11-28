@@ -19,7 +19,8 @@ import (
 const title = "Wealthsimple Cash monthly statement"
 
 var (
-	fileNameRe = regexp.MustCompile(`^Chequing-monthly-statement-([A-Za-z0-9]+)CAD-(\d{4})-(\d{2})-v_\d+\.pdf$`)
+	// fileNameRe captures the account id and the 3-letter currency that ends it.
+	fileNameRe = regexp.MustCompile(`^Chequing-monthly-statement-([A-Za-z0-9]+)([A-Z]{3})-(\d{4})-(\d{2})-v_\d+\.pdf$`)
 	// periodRe matches "Dec 15 - Jan 14, 2024"; only the closing date has a year.
 	periodRe = regexp.MustCompile(`([A-Z][a-z]{2}) (\d{1,2}) - ([A-Z][a-z]{2}) (\d{1,2}), (\d{4})`)
 	// balanceRe matches "JAN 1 BALANCE $100.00". The first is the opening, the last the closing.
@@ -63,6 +64,10 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	}
 	st := statement.Statement{Currency: "CAD", Kind: statement.Chequing}
 	if m := fileNameRe.FindStringSubmatch(f.Name); m != nil {
+		// The parser only knows CAD statements; another currency is a layout it hasn't seen.
+		if m[2] != "CAD" {
+			return nil, fmt.Errorf("wscash: unsupported currency %s in file name", m[2])
+		}
 		st.Account, st.IDMethod = m[1], "filename"
 	}
 

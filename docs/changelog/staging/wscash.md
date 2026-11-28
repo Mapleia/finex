@@ -10,7 +10,7 @@
 
 *Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
 
-The account id is read from the file name `Chequing-monthly-statement-<accountId>CAD-YYYY-MM-v_<n>.pdf`, with `IDMethod "filename"`. A file with any other name gets `Account ""` and `IDMethod ""`, and the user picks the account.
+The account id is read from the file name `Chequing-monthly-statement-<accountId>CAD-YYYY-MM-v_<n>.pdf`, with `IDMethod "filename"`. A file name naming a currency other than CAD is an error, since the parser knows only CAD statements. A file with any other name gets `Account ""` and `IDMethod ""`, and the user picks the account.
 
 **Why:** the statement text has no account id the parser relies on, and the download's file name carries it.
 

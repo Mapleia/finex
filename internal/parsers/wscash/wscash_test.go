@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,20 +120,28 @@ func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 func TestParseErrors(t *testing.T) {
 	head := "Wealthsimple Cash monthly statement\nJan 1 - Jan 31, 2024\n"
 	open, closing := "JAN 1 BALANCE $100.00\n", "JAN 31 BALANCE $100.00\n"
-	for name, text := range map[string]string{
-		"no BALANCE lines":        head + "2024-01-03 Sample deposit $5.00 $105.00\n",
-		"one BALANCE line":        head + open,
-		"no period":               "Wealthsimple Cash monthly statement\n" + open + closing,
-		"row never given amount":  head + open + "2024-01-03 Sample deposit\n" + closing,
-		"row at end of text":      head + open + closing + "2024-01-03 Sample deposit\n",
-		"row inside a row":        head + open + "2024-01-03 Sample deposit\n2024-01-04 Other deposit $5.00 $105.00\n" + closing,
-		"bad row date":            head + open + "2024-13-03 Sample deposit $5.00 $105.00\n" + closing,
-		"row with no description": head + open + "2024-01-03 � $5.00 $105.00\n" + closing,
-		"bad period month":        "Wealthsimple Cash monthly statement\nJan 1 - Foo 31, 2024\n" + open + closing,
+	for name, c := range map[string]struct{ text, reason string }{
+		"no BALANCE lines":        {head + "2024-01-03 Sample deposit $5.00 $105.00\n", "opening and a closing BALANCE"},
+		"one BALANCE line":        {head + open, "opening and a closing BALANCE"},
+		"no period":               {"Wealthsimple Cash monthly statement\n" + open + closing, "no statement period"},
+		"row never given amount":  {head + open + "2024-01-03 Sample deposit\n" + closing, "has no amount and balance"},
+		"row at end of text":      {head + open + closing + "2024-01-03 Sample deposit\n", "has no amount and balance"},
+		"row inside a row":        {head + open + "2024-01-03 Sample deposit\n2024-01-04 Other deposit $5.00 $105.00\n" + closing, "has no amount and balance"},
+		"bad row date":            {head + open + "2024-13-03 Sample deposit $5.00 $105.00\n" + closing, "bad row date"},
+		"row with no description": {head + open + "2024-01-03 � $5.00 $105.00\n" + closing, "has no description"},
+		"bad period month":        {"Wealthsimple Cash monthly statement\nJan 1 - Foo 31, 2024\n" + open + closing, "bad date"},
 	} {
-		if _, err := Parser().Parse(textFile("x.pdf", text)); err == nil {
-			t.Errorf("%s: want an error", name)
+		_, err := Parser().Parse(textFile("x.pdf", c.text))
+		if err == nil || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: err = %v, want one containing %q", name, err, c.reason)
 		}
+	}
+}
+
+func TestNonCADFileNameIsError(t *testing.T) {
+	_, err := Parser().Parse(fixture("Chequing-monthly-statement-WK0000TEST1USD-2024-01-v_0.pdf", "jan"))
+	if err == nil || !strings.Contains(err.Error(), "currency USD") {
+		t.Fatalf("err = %v, want one containing %q", err, "currency USD")
 	}
 }
 
@@ -172,6 +181,7 @@ func TestRealStatements(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
+	rows := 0
 	for _, path := range paths {
 		name := filepath.Base(path)
 		data, err := os.ReadFile(path)
@@ -193,7 +203,7 @@ func TestRealStatements(t *testing.T) {
 		}
 		for _, st := range sts {
 			running := *st.Opening
-			ok := len(st.Txns) > 0
+			ok := true
 			for _, tx := range st.Txns {
 				running += tx.Amount
 				if tx.Balance == nil || *tx.Balance != running {
@@ -204,7 +214,13 @@ func TestRealStatements(t *testing.T) {
 			if !ok || running != *st.Closing {
 				t.Errorf("%s: does not reconcile", name)
 			}
+			rows += len(st.Txns)
 		}
+	}
+	// A month may have no rows, but no rows across every sample means the
+	// parser is missing them.
+	if rows == 0 {
+		t.Error("no rows read from any sample")
 	}
 	if !t.Failed() {
 		t.Logf("%d statements reconciled", len(paths))
