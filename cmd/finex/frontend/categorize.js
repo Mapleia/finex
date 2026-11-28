@@ -5,7 +5,7 @@ import {
   emptyMatchesText,
 } from "./categorize-state.js";
 import { chipField } from "./chips.js";
-import { toast } from "./toast.js";
+import { toast, errorText } from "./toast.js";
 
 const SEARCH_DELAY_MS = 200;
 
@@ -204,7 +204,7 @@ async function addCategory() {
     await app.AddCategory(name);
   } catch (err) {
     ui.category.focus();
-    toast(String(err), { error: true });
+    toast(errorText(err), { error: true });
     return;
   }
   ui.category.value = name;
@@ -242,7 +242,7 @@ async function apply() {
     const res = await app.Apply(req);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
   } catch (err) {
-    toast(String(err), { error: true });
+    toast(errorText(err), { error: true });
   } finally {
     await Promise.all([loadQueue(), loadRules(), loadLabels(), search()]);
   }

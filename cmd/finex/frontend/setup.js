@@ -2,9 +2,9 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, fieldFor,
+  cleanCategories, onboardingStep,
 } from "./setup-state.js";
-import { toast } from "./toast.js";
+import { toast, errorText } from "./toast.js";
 
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
@@ -145,8 +145,7 @@ function accountForm() {
       } catch (err) {
         formError = "";
         render();
-        focusField(fieldFor(String(err)));
-        toast(String(err), { error: true });
+        toast(errorText(err), { error: true });
       }
     },
   },
@@ -169,16 +168,6 @@ function accountForm() {
       el("button", { type: "submit", className: "primary", text: form.ID ? "Save changes" : "Add account" }),
       form.ID ? el("button", { type: "button", text: "Cancel", onclick: () => { form = blankForm(); formError = ""; render(); } }) : ""),
   );
-}
-
-// focusField moves focus to the account-form field a save error is about:
-// the first format box for Formats (Institution before one is chosen), and
-// Wallet when the field is disabled.
-function focusField(key) {
-  const target = key === "Formats"
-    ? root.querySelector(".formats input") ?? root.querySelector('.account-form [name="Institution"]')
-    : root.querySelector(`.account-form [name="${key}"]`);
-  (target && !target.disabled ? target : root.querySelector('.account-form [name="Wallet"]'))?.focus();
 }
 
 // One text field per category; the rows live in the DOM until Save.
@@ -237,10 +226,7 @@ function categoriesStep() {
           status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
         } catch (err) {
           status.textContent = "";
-          const inputs = [...rows.querySelectorAll("input")];
-          const named = String(err).match(/"([^"]+)"/)?.[1];
-          (inputs.find((i) => named && i.value.trim() === named) ?? inputs.find((i) => !i.value.trim()) ?? inputs[0])?.focus();
-          toast(String(err), { error: true });
+          toast(errorText(err), { error: true });
         }
       },
     })),

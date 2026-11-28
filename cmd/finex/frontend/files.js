@@ -2,7 +2,7 @@
 // the page sends account picks and dates only.
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
 import { sumLines, sumsTable } from "./sums.js";
-import { toast } from "./toast.js";
+import { toast, errorText } from "./toast.js";
 
 let App;
 let list = [];
@@ -67,7 +67,7 @@ function card(view) {
         replace(view, await App.EditFile(view.SHA, edits));
       } catch (err) {
         e.target.focus(); // the field just changed is the one to fix
-        toast(String(err), { error: true });
+        toast(errorText(err), { error: true });
       }
     });
   }

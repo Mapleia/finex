@@ -3,6 +3,13 @@
 // Text goes in via textContent only.
 
 const SHOW_MS = 6000;
+
+// errorText is the error's own message, never a stack trace or "Error:" prefix.
+export function errorText(err) {
+  const text = typeof err === "string" ? err : err?.message ?? String(err);
+  return text.split("\n")[0];
+}
+
 let region;
 
 // toast shows text; error toasts are announced at once (role="alert").

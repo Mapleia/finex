@@ -89,11 +89,10 @@ A closing counts as proven only when `RowsSum` is present and equals `Closing`. 
 
 *Where:* `cmd/finex/frontend/toast.js` · *Updated:* 2026-11-27
 
-A problem the user can fix in a field shows as a toast in the bottom-right corner, and focus moves to the field to fix.
+A problem the user can fix shows as a toast in the bottom-right corner, with Go's own error message: the first line only, never a stack trace or an "Error:" prefix (`errorText`).
 
 - **Look:** toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors.
-- **Setup account form:** a save error focuses the field it names first (`fieldFor` in `setup-state.js`): the first format box for Formats, and Wallet when it names none.
-- **Setup categories:** a save error focuses the category it quotes, or the first blank one.
+- **Setup:** account-form and category save errors are toasted as-is. Focus stays where it was; the page doesn't guess a field from the message.
 - **Files:** a period or date error on a file card focuses the field just changed.
 - **Categorize:**
   - Apply is enabled whenever `canApply` allows.
@@ -102,7 +101,7 @@ A problem the user can fix in a field shows as a toast in the bottom-right corne
   - An Add to list or Apply error is toasted.
 - **Unchanged:** boot errors, the missing-pdftotext banner, and load failures stay inline.
 
-**Why:** a disabled button with no reason, or an error far from its field, leaves the user guessing. A toast says what to do, and focus puts them where to do it.
+**Why:** a disabled button with no reason leaves the user guessing. The original message is shown unedited, because rewording it, or guessing a field from its text, can point the user at the wrong thing.
 
 ## Label chips with suggestions
 
