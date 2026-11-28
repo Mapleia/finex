@@ -1,0 +1,8 @@
+Wealthsimple Cash monthly statement
+Jan 1 - Jan 31, 2024
+JAN 1 BALANCE $100.00
+2024-01-03 Interac e-Transfer� from SAMPLE PERSON $50.00 $150.00
+2024-01-10 Sample transfer to
+account 66 (executed at 2024-01-10)
+-$20.00 $130.00
+JAN 31 BALANCE $130.00
