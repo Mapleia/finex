@@ -3,20 +3,22 @@
 import { errorText } from "./toast.ts";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
+import type { GoApp } from "./api.ts";
+import type { WalletView } from "./models.ts";
 
-let App, root, list, panel, error;
+let App: GoApp, root: HTMLElement, list: HTMLTableElement, panel: HTMLDivElement, error: HTMLParagraphElement;
 
-function el(tag, props = {}, ...kids) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...kids);
   return n;
 }
 
-function fail(err) {
+function fail(err: unknown) {
   error.textContent = errorText(err);
 }
 
-async function call(fn) {
+async function call<T>(fn: () => Promise<T>): Promise<T | undefined> {
   error.textContent = "";
   try {
     return await fn();
@@ -27,7 +29,7 @@ async function call(fn) {
 }
 
 // done runs a call that returns nothing; on success it closes the panel and reloads.
-async function done(fn) {
+async function done(fn: () => Promise<void>) {
   error.textContent = "";
   try {
     await fn();
@@ -39,7 +41,7 @@ async function done(fn) {
   show();
 }
 
-export function mount(section, app) {
+export function mount(section: HTMLElement, app: GoApp) {
   App = app;
   root = section;
   error = el("p", { className: "wallets-error", role: "alert" });
@@ -61,7 +63,7 @@ export async function show() {
   list.append(body);
 }
 
-function walletRows(w) {
+function walletRows(w: WalletView) {
   const state = walletState(w);
   const exportBtn = el("button", { type: "button", textContent: "Export", disabled: !canExport(w) });
   exportBtn.addEventListener("click", () => openExport(w));
@@ -81,7 +83,7 @@ function walletRows(w) {
   return rows;
 }
 
-async function openDetail(w, id) {
+async function openDetail(w: WalletView, id: number) {
   const d = await call(() => App.StatementDetail(w.AccountID, id));
   if (!d) return;
   const rows = el("table", { className: "wallets-rows" },
@@ -106,24 +108,25 @@ async function openDetail(w, id) {
     accept);
 }
 
-async function openExport(w) {
+async function openExport(w: WalletView) {
   const v = await call(() => App.BuildExport(w.AccountID));
   if (!v) return;
   const save = el("button", { type: "button", className: "primary", textContent: "Save file…" });
   const confirm = el("button", { type: "button", className: "primary", textContent: "I imported it into Spendee", hidden: true });
-  const kids = [
+  const kids: HTMLElement[] = [
     el("h2", { textContent: `Export ${v.Wallet}` }),
     el("p", { textContent: `${v.Name}: ${v.Rows} rows${v.Opening ? `, including an opening balance of ${v.Opening}` : ""}.` }),
     el("ol", { className: "wallets-steps" }, ...exportSteps(v).map((s) => el("li", { textContent: s }))),
   ];
-  let ok;
+  let ok: HTMLInputElement | undefined;
   if ((v.NewCategories ?? []).length > 0) {
-    ok = el("input", { type: "checkbox" });
+    const tick = el("input", { type: "checkbox" });
+    ok = tick;
     save.disabled = true;
-    ok.addEventListener("change", () => { save.disabled = !ok.checked; });
+    tick.addEventListener("change", () => { save.disabled = !tick.checked; });
     kids.push(
-      el("p", { className: "wallets-warn", textContent: `Spendee will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` }),
-      el("label", {}, ok, " These names are right"));
+      el("p", { className: "wallets-warn", textContent: `Spendee will create these categories: ${(v.NewCategories ?? []).join(", ")}. Check for typos.` }),
+      el("label", {}, tick, " These names are right"));
   }
   save.addEventListener("click", async () => {
     const saved = await call(() => App.SaveExport(v.AccountID, ok ? ok.checked : false));

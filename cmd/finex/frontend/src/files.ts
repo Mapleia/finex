@@ -3,19 +3,21 @@
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { toast, errorText } from "./toast.ts";
+import type { GoApp, On } from "./api.ts";
+import type { FileView, StatementView } from "./models.ts";
 
-let App;
-let list = [];
-let cards;
+let App: GoApp;
+let list: FileView[] = [];
+let cards: HTMLDivElement;
 
-function el(tag, props = {}, ...children) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   Object.assign(e, props);
   e.append(...children);
   return e;
 }
 
-export function mount(section, app, on) {
+export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
   const pick = el("button", { type: "button", textContent: "or pick files" });
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
@@ -34,7 +36,7 @@ export async function show() {
   render();
 }
 
-function replace(old, view) {
+function replace(old: FileView, view: FileView) {
   list = list.map((v) => (v === old ? view : v));
   render();
 }
@@ -43,9 +45,9 @@ function render() {
   cards.replaceChildren(...list.map(card));
 }
 
-function card(view) {
+function card(view: FileView) {
   const error = el("p", { className: "error", role: "alert" });
-  const fail = (err) => (error.textContent = errorText(err));
+  const fail = (err: unknown) => (error.textContent = errorText(err));
   const form = el("form", { className: "file-card" });
   form.addEventListener("submit", (e) => e.preventDefault());
 
@@ -55,18 +57,19 @@ function card(view) {
       el("span", { className: "parser", textContent: view.Parser }),
       el("span", { className: "pill", textContent: statusText(view.Status) })),
   );
-  form.querySelector(".pill").dataset.status = view.Status;
+  form.querySelector<HTMLElement>(".pill")!.dataset.status = view.Status;
   if (view.Message) form.append(el("p", { className: "message", textContent: view.Message }));
 
   const editable = needsInput(view);
   for (const s of view.Statements ?? []) form.append(statement(s, editable));
   if (editable) {
     form.addEventListener("change", async (e) => {
-      const edits = editsFromForm(view, Object.fromEntries(new FormData(form)));
+      // The form has no file inputs, so every value is a string.
+      const edits = editsFromForm(view, Object.fromEntries(new FormData(form)) as Record<string, string>);
       try {
         replace(view, await App.EditFile(view.SHA, edits));
       } catch (err) {
-        e.target.focus(); // the field just changed is the one to fix
+        (e.target as HTMLElement).focus(); // the field just changed is the one to fix
         toast(errorText(err), { error: true });
       }
     });
@@ -96,7 +99,7 @@ function card(view) {
   return form;
 }
 
-function statement(s, editable) {
+function statement(s: StatementView, editable: boolean) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
   const cands = s.Candidates ?? [];

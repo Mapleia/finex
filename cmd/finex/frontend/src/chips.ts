@@ -3,7 +3,14 @@
 // Text goes in via textContent only.
 import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
 
-function el(tag, props = {}, ...kids) {
+/** What chipField needs: the input id, the known labels and a change hook. */
+export interface ChipOptions {
+  id: string;
+  known: () => string[];
+  onChange: () => void;
+}
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...kids);
   return n;
@@ -11,8 +18,8 @@ function el(tag, props = {}, ...kids) {
 
 // chipField builds the field. known() returns the labels used before;
 // onChange runs whenever the chips change.
-export function chipField({ id, known, onChange }) {
-  let chips = [], options = [], active = -1;
+export function chipField({ id, known, onChange }: ChipOptions) {
+  let chips: string[] = [], options: string[] = [], active = -1;
   const listID = `${id}-list`;
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: "Type a label, then Enter or a comma" });
   input.setAttribute("role", "combobox");
@@ -64,7 +71,7 @@ export function chipField({ id, known, onChange }) {
     else input.removeAttribute("aria-activedescendant");
   }
 
-  function add(label) {
+  function add(label: string) {
     if (!chips.some((c) => c.toLowerCase() === label.toLowerCase())) chips = [...chips, label];
     input.value = "";
     ask.hidden = true;
@@ -74,7 +81,7 @@ export function chipField({ id, known, onChange }) {
   }
 
   // commit turns text into a chip, or asks first when it nearly repeats a known label.
-  function commit(text) {
+  function commit(text: string) {
     const r = resolveLabel(text, known(), chips);
     if (r.kind === "skip") { input.value = ""; close(); return; }
     if (r.kind === "add") return add(r.label);
@@ -90,7 +97,7 @@ export function chipField({ id, known, onChange }) {
   input.addEventListener("input", () => {
     if (input.value.includes(",")) {
       const parts = input.value.split(",");
-      input.value = parts.pop();
+      input.value = parts.pop() ?? "";
       for (const p of parts) commit(p);
       if (!ask.hidden) return;
     }

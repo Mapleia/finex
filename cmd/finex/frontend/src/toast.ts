@@ -5,15 +5,16 @@
 const SHOW_MS = 6000;
 
 // errorText is the error's own message, never a stack trace or "Error:" prefix.
-export function errorText(err) {
-  const text = typeof err === "string" ? err : err?.message ?? String(err);
+// err is whatever a promise rejected with: Wails rejects with an Error.
+export function errorText(err: unknown): string {
+  const text = typeof err === "string" ? err : (err as { message?: string } | null | undefined)?.message ?? String(err);
   return text.split("\n")[0];
 }
 
-let region;
+let region: HTMLDivElement | undefined;
 
 // toast shows text; error toasts are announced at once (role="alert").
-export function toast(text, { error = false } = {}) {
+export function toast(text: string, { error = false }: { error?: boolean } = {}) {
   if (!region) {
     region = document.createElement("div");
     region.className = "toasts";

@@ -1,24 +1,28 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
+import type { ExportView, WalletView } from "./models.ts";
+
+/** A wallet's row state on the overview. */
+export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
 
 // blockersByStatement gives one entry per statement with its reasons in
 // order, so a statement that is both a problem and a chain break shows once.
-export function blockersByStatement(w) {
-  const byID = new Map();
+export function blockersByStatement(w: WalletView): { StatementID: number; Reasons: string[] }[] {
+  const byID = new Map<number, { StatementID: number; Reasons: string[] }>();
   for (const b of w.Blockers ?? []) {
     if (!byID.has(b.StatementID)) byID.set(b.StatementID, { StatementID: b.StatementID, Reasons: [] });
-    byID.get(b.StatementID).Reasons.push(b.Reason);
+    byID.get(b.StatementID)!.Reasons.push(b.Reason);
   }
   return [...byID.values()];
 }
 
-export function walletState(w) {
+export function walletState(w: WalletView): WalletState {
   if ((w.Blockers ?? []).length > 0) return "red";
   if (w.Uncategorized > 0) return "uncategorized";
   if (w.Unexported === 0) return "nothing new";
   return "ready";
 }
 
-const STATE_LABELS = {
+const STATE_LABELS: Record<WalletState, string> = {
   red: "Doesn't add up",
   ready: "Ready",
   uncategorized: "Uncategorized",
@@ -26,14 +30,14 @@ const STATE_LABELS = {
 };
 
 // stateLabel is the plain label for a walletState value.
-export const stateLabel = (state) => STATE_LABELS[state];
+export const stateLabel = (state: WalletState): string => STATE_LABELS[state];
 
-export const canExport = (w) => walletState(w) === "ready";
+export const canExport = (w: WalletView): boolean => walletState(w) === "ready";
 
-export const canAccept = (note) => (note ?? "").trim() !== "";
+export const canAccept = (note?: string): boolean => (note ?? "").trim() !== "";
 
 // exportSteps is what to do in Spendee with the built file, in order.
-export function exportSteps(view) {
+export function exportSteps(view: ExportView): string[] {
   const steps = [
     `In Spendee, import a file and upload "${view.Name}".`,
     `Pick the wallet "${view.Wallet}".`,

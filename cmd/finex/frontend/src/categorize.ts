@@ -6,44 +6,67 @@ import {
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { toast, errorText } from "./toast.ts";
+import type { GoApp } from "./api.ts";
+import type { ApplyRequest, MatchView } from "./models.ts";
 
 const SEARCH_DELAY_MS = 200;
 
-function el(tag, props = {}, ...children) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
   const node = Object.assign(document.createElement(tag), props);
   node.append(...children);
   return node;
 }
 
 // check is a checkbox with its label text after it.
-function check(text, input) {
+function check(text: string, input: HTMLInputElement) {
   return el("label", { className: "cz-check" }, input, " " + text);
 }
 
 // formRow is one row of the form grid: label, field, then an optional extra.
 // cell is what fills the field column when it wraps the input.
-function formRow(text, input, extra = el("span"), cell = input) {
+function formRow(text: string, input: HTMLElement, extra: HTMLElement = el("span"), cell: HTMLElement = input) {
   return [el("label", { htmlFor: input.id, textContent: text }), cell, extra];
 }
 
 // described renders Description with the matched part in a <mark>, from
 // Go's Before/Hit/After; without a hit it is the plain text.
-function described(m) {
+function described(m: MatchView): (Node | string)[] {
   if (!m.Hit) return [m.Description];
   return [m.Before ?? "", el("mark", { textContent: m.Hit }), m.After ?? ""];
 }
 
 // emptyRow is a muted one-line row spanning the table.
-function emptyRow(cols, text) {
+function emptyRow(cols: number, text: string) {
   return el("tr", {}, el("td", { className: "cz-empty", colSpan: cols, textContent: text }));
 }
 
-let app, section;
-let queue = [], matches = [], categories = [], knownLabels = [], selection = new Set();
-let searchSeq = 0, searchTimer = 0, picked = null;
-const ui = {};
+/** The screen's controls, made once by mount. */
+interface UI {
+  queueCount: HTMLHeadingElement;
+  queueList: HTMLUListElement;
+  category: HTMLInputElement;
+  datalist: HTMLDataListElement;
+  addCategory: HTMLButtonElement;
+  labels: ReturnType<typeof chipField>;
+  similar: HTMLInputElement;
+  mode: HTMLSelectElement;
+  only: HTMLInputElement;
+  summary: HTMLSpanElement;
+  all: HTMLInputElement;
+  rows: HTMLTableSectionElement;
+  remember: HTMLInputElement;
+  apply: HTMLButtonElement;
+  status: HTMLParagraphElement;
+  rules: HTMLTableSectionElement;
+  rulesCount: HTMLElement;
+}
 
-export function mount(sec, App) {
+let app: GoApp, section: HTMLElement;
+let queue: MatchView[] = [], matches: MatchView[] = [], categories: string[] = [], knownLabels: string[] = [], selection = new Set<number>();
+let searchSeq = 0, searchTimer = 0, picked: number | null = null;
+const ui = {} as UI; // filled by mount before anything reads it
+
+export function mount(sec: HTMLElement, App: GoApp) {
   app = App;
   section = sec;
   ui.queueCount = el("h2");
@@ -116,7 +139,7 @@ export function show() {
 }
 
 // run calls fn and shows any failure in the status line.
-async function run(fn) {
+async function run(fn: () => Promise<void>) {
   try {
     await fn();
   } catch (err) {
@@ -125,7 +148,7 @@ async function run(fn) {
 }
 
 // say shows text in the status line; isError colours it as an error.
-function say(text, isError = false) {
+function say(text: string, isError = false) {
   ui.status.textContent = text;
   ui.status.classList.toggle("error", isError);
 }
@@ -213,7 +236,7 @@ async function addCategory() {
 }
 
 // fixFirst sends the user to the field that stops Apply, with a toast saying why.
-function fixFirst(input, text) {
+function fixFirst(input: HTMLInputElement, text: string) {
   input.focus();
   toast(text, { error: true });
 }
@@ -227,7 +250,7 @@ async function apply() {
   }
   ui.labels.flush(); // leftover typed text becomes a label; a chip's × removes a mistake
   const shown = visible(matches, ui.only.checked);
-  const req = {
+  const req: ApplyRequest = {
     Text: ui.similar.value,
     Mode: ui.mode.value,
     IDs: selectedVisible(selection, shown).map((m) => m.ID),
@@ -275,7 +298,7 @@ function renderMatches() {
       el("td", {}, tick), el("td", { textContent: m.Date }), el("td", { textContent: m.Wallet }),
       el("td", {}, ...described(m)), el("td", { className: "num", textContent: m.Amount }),
       el("td", { textContent: current || "—" }));
-    if (m.Exported) row.lastChild.append(el("span", { className: "cz-exported", textContent: "In Spendee" }));
+    if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", textContent: "In Spendee" }));
     return row;
   }));
   renderControls();

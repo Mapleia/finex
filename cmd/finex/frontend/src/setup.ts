@@ -5,50 +5,61 @@ import {
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
 } from "./setup-state.ts";
 import { toast, errorText } from "./toast.ts";
+import type { GoApp } from "./api.ts";
+import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.ts";
+
+/** el's props: "text" sets textContent, on<event> adds a listener, an element property is set, anything else is an attribute. */
+interface Props {
+  [key: `on${string}`]: (e: Event) => void;
+  [key: string]: unknown;
+}
+
+type Step = "accounts" | "categories" | "labels" | "done";
 
 const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
-let app, root, options, accounts = [], categories = [], labelUsage = [];
-let step = "accounts";
+let app: GoApp, root: HTMLElement, pending: Promise<SetupOptions>, options: SetupOptions;
+let accounts: AccountView[] = [], categories: string[] = [], labelUsage: LabelView[] = [];
+let step: Step = "accounts";
 let form = blankForm();
 let formError = "";
 let confirmingRemove = "";
 let confirmingLabel = "";
 let deleting = false;
 
-function el(tag, props = {}, ...kids) {
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
-    if (k === "text") e.textContent = v;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v);
-    else if (k in e) e[k] = v;
-    else e.setAttribute(k, v);
+    if (k === "text") e.textContent = v as string;
+    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v as EventListener);
+    else if (k in e) (e as unknown as Record<string, unknown>)[k] = v;
+    else e.setAttribute(k, v as string);
   }
   e.append(...kids);
   return e;
 }
 
-function field(label, control, note) {
+function field(label: string, control: Node, note?: string) {
   return el("label", { className: "field" }, el("span", { text: label }), control, note ? el("small", { text: note }) : "");
 }
 
-function select(name, values, current, onchange, disabled = false) {
-  const s = el("select", { name, disabled, onchange: (e) => onchange(e.target.value) },
+function select(name: string, values: string[], current: string, onchange: (value: string) => void, disabled = false) {
+  const s = el("select", { name, disabled, onchange: (e) => onchange((e.target as HTMLSelectElement).value) },
     el("option", { value: "", text: "Choose…" }),
     ...values.map((v) => el("option", { value: v, text: v })));
   s.value = current;
   return s;
 }
 
-export function mount(section, a) {
+export function mount(section: HTMLElement, a: GoApp) {
   app = a;
   root = section;
-  options = app.SetupOptions();
+  pending = app.SetupOptions();
 }
 
 export async function show() {
-  options = await options;
+  options = await pending;
   try {
     [accounts, categories, labelUsage] = await Promise.all([app.Accounts(), app.Categories(), app.LabelUsage()]);
     accounts ??= [];
@@ -65,7 +76,7 @@ export async function show() {
 }
 
 function render() {
-  const tab = (name, text) => el("button", {
+  const tab = (name: Step, text: string) => el("button", {
     type: "button", text, "aria-current": step === name ? "step" : "false",
     onclick: async () => {
       step = name;
@@ -95,7 +106,7 @@ function accountsStep() {
   return el("div", { className: "accounts" }, table, accountForm());
 }
 
-function removeButton(a) {
+function removeButton(a: AccountView) {
   if (confirmingRemove === a.ID) {
     const msg = a.Statements
       ? `Remove ${a.Wallet}? Its ${a.Statements} ingested statement${a.Statements === 1 ? "" : "s"} and their rows will be deleted.`
@@ -111,7 +122,7 @@ function removeButton(a) {
   });
 }
 
-async function doRemove(id) {
+async function doRemove(id: string) {
   confirmingRemove = "";
   try {
     await app.RemoveAccount(id);
@@ -128,14 +139,14 @@ function accountForm() {
   const locked = lockedFields(accounts.find((a) => a.ID === form.ID) ?? {});
   const kinds = kindsFor(options, form.Institution);
   const formats = formatsFor(options, form.Institution, form.Kind);
-  const set = (key, value) => { form[key] = value; };
+  const set = <F extends keyof AccountForm>(key: F, value: AccountForm[F]) => { form[key] = value; };
   const redraw = () => render();
 
   const checks = formats.map((f) => el("label", { className: "check" },
     el("input", {
       type: "checkbox", checked: form.Formats.includes(f.ParserID),
       onchange: (e) => {
-        form.Formats = e.target.checked ? [...form.Formats, f.ParserID] : form.Formats.filter((x) => x !== f.ParserID);
+        form.Formats = (e.target as HTMLInputElement).checked ? [...form.Formats, f.ParserID] : form.Formats.filter((x) => x !== f.ParserID);
       },
     }),
     ` ${f.Format}`));
@@ -159,18 +170,18 @@ function accountForm() {
     },
   },
     el("h2", { text: form.ID ? "Edit account" : "Add account" }),
-    field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", e.target.value) })),
+    field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
     field("Institution", select("Institution", options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
     field("Kind", select("Kind", kinds, form.Kind, (v) => { set("Kind", v); set("Formats", []); redraw(); }, !form.Institution)),
     el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
       ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
     field("Currency", select("Currency", options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
       locked.includes("currency") ? "Fixed: this account has been exported." : ""),
-    field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", e.target.value) }),
+    field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
       form.Institution === "Wise"
         ? "The balance ID: the number in the statement's file name, statement_<ID>_CAD_….csv. Blank: you pick the account for each file."
         : "The last digits of the card or account number. Blank: you pick the account for each file."),
-    field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", e.target.value) }),
+    field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", (e.target as HTMLInputElement).value) }),
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
     el("div", { className: "buttons" },
@@ -180,16 +191,16 @@ function accountForm() {
 }
 
 // One text field per category; the rows live in the DOM until Save.
-function categoryRow(name = "") {
+function categoryRow(name = ""): HTMLDivElement {
   const row = el("div", { className: "category-row" },
     el("input", {
       type: "text", value: name, "aria-label": "Category name",
       onkeydown: (e) => {
-        if (e.key !== "Enter") return;
+        if ((e as KeyboardEvent).key !== "Enter") return;
         e.preventDefault();
         const next = categoryRow();
         row.after(next);
-        next.querySelector("input").focus();
+        next.querySelector("input")!.focus();
       },
     }),
     el("button", {
@@ -201,7 +212,7 @@ function categoryRow(name = "") {
 
 function categoriesStep() {
   const rows = el("div", { className: "category-rows" });
-  const fill = (list) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
+  const fill = (list: string[]) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
   fill(categories);
   const status = el("p", { role: "status" });
   const hint = el("p");
@@ -219,7 +230,7 @@ function categoriesStep() {
       onclick: () => {
         const row = categoryRow();
         rows.append(row);
-        row.querySelector("input").focus();
+        row.querySelector("input")!.focus();
       },
     }),
     el("div", { className: "buttons" }, el("button", {
@@ -278,11 +289,11 @@ function labelsStep() {
 }
 
 // deleteConfirm is the in-page confirm row under a label; Cancel has focus first.
-function deleteConfirm(u) {
+function deleteConfirm(u: LabelView) {
   const note = exportedNote(u);
   const close = () => { confirmingLabel = ""; render(); document.getElementById(`label-del-${u.Name}`)?.focus(); };
   return el("tr", { className: "label-confirm" }, el("td", { colSpan: 5 },
-    el("div", { role: "group", "aria-label": `Delete label ${u.Name}`, onkeydown: (e) => { if (e.key === "Escape") close(); } },
+    el("div", { role: "group", "aria-label": `Delete label ${u.Name}`, onkeydown: (e) => { if ((e as KeyboardEvent).key === "Escape") close(); } },
       el("p", { text: deleteLabelText(u) }),
       note ? el("p", { className: "note", text: note }) : "",
       el("div", { className: "buttons" },
@@ -290,7 +301,7 @@ function deleteConfirm(u) {
         el("button", { type: "button", id: "label-cancel", text: "Cancel", onclick: close })))));
 }
 
-async function doDelete(name) {
+async function doDelete(name: string) {
   if (!name.trim() || deleting) return;
   deleting = true;
   confirmingLabel = "";
