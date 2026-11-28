@@ -24,6 +24,7 @@ var (
 	refRe      = regexp.MustCompile(`^\d{23}$`)
 	fxRe       = regexp.MustCompile(`Foreign Currency-(\w{3}) ([\d,.]+) Exchange rate-([\d.]+)`)
 	amountRe   = regexp.MustCompile(`^-?\$[\d,]+\.\d{2}$`)
+	inlineRe   = regexp.MustCompile(`^(.+) (-?\$[\d,]+\.\d{2})$`)
 )
 
 // Parser returns the RBC Visa PDF parser.
@@ -97,17 +98,25 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 // rows reads the transaction rows. A row starts with a line holding the
 // transaction and posting dates, may hold a 23-digit reference and a foreign
-// currency line, and ends at its first amount line.
+// currency line, and ends at its first amount line. A dated line that ends in
+// an amount is a complete row; a reference or FX line right after it is its own.
 func rows(text string, to time.Time) ([]statement.Txn, error) {
 	var txns []statement.Txn
 	var cur *statement.Txn
+	done := -1 // index of the inline-amount row that may still take ref/FX lines
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
 		if cur == nil {
 			m := rowRe.FindStringSubmatch(line)
 			if m == nil {
+				if done >= 0 {
+					if err := extra(&txns[done], line); err != nil {
+						return nil, err
+					}
+				}
 				continue
 			}
+			done = -1
 			date, err := rowDate(to, m[1], m[2])
 			if err != nil {
 				return nil, err
@@ -117,39 +126,65 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 				return nil, err
 			}
 			cur = &statement.Txn{Date: date, Posted: posted, Description: m[5]}
+			if im := inlineRe.FindStringSubmatch(m[5]); im != nil {
+				if cur.Amount, err = rowAmount(im[2]); err != nil {
+					return nil, err
+				}
+				cur.Description = im[1]
+				txns = append(txns, *cur)
+				cur, done = nil, len(txns)-1
+			}
 			continue
 		}
 		switch {
 		case rowRe.MatchString(line):
 			// Two rows would merge into one, which reconcile could only flag.
 			return nil, fmt.Errorf("rbcvisa: row %q starts before row %q has an amount", line, cur.Description)
-		case refRe.MatchString(line):
-			cur.SourceID = line
-		case fxRe.MatchString(line):
-			m := fxRe.FindStringSubmatch(line)
-			amount, err := foreignAmount(m[2], m[1])
-			if err != nil {
-				return nil, err
-			}
-			cur.ForeignCurrency, cur.ForeignAmount = m[1], amount
-			cur.Rate = m[3]
-			if strings.HasPrefix(cur.Rate, ".") {
-				cur.Rate = "0" + cur.Rate
-			}
 		case amountRe.MatchString(line):
-			amount, err := money.Parse(line, 2)
+			amount, err := rowAmount(line)
 			if err != nil {
 				return nil, err
 			}
-			cur.Amount = -amount // the card prints a charge as positive
+			cur.Amount = amount
 			txns = append(txns, *cur)
 			cur = nil
+		default:
+			if err := extra(cur, line); err != nil {
+				return nil, err
+			}
 		}
 	}
 	if cur != nil {
 		return nil, fmt.Errorf("rbcvisa: row %q has no amount", cur.Description)
 	}
 	return txns, nil
+}
+
+// extra applies a reference or foreign currency line to tx and ignores others.
+func extra(tx *statement.Txn, line string) error {
+	switch {
+	case refRe.MatchString(line):
+		tx.SourceID = line
+	case fxRe.MatchString(line):
+		m := fxRe.FindStringSubmatch(line)
+		amount, err := foreignAmount(m[2], m[1])
+		if err != nil {
+			return err
+		}
+		tx.ForeignCurrency, tx.ForeignAmount = m[1], amount
+		tx.Rate = m[3]
+		if strings.HasPrefix(tx.Rate, ".") {
+			tx.Rate = "0" + tx.Rate
+		}
+	}
+	return nil
+}
+
+// rowAmount parses a printed row amount into wallet sign: the card prints a
+// charge as positive.
+func rowAmount(s string) (money.Minor, error) {
+	amount, err := money.Parse(s, 2)
+	return -amount, err
 }
 
 // balance finds the amount printed after label, negated into wallet sign: an
