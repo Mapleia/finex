@@ -54,7 +54,7 @@ export async function show() {
     if (step === "done") step = "accounts";
     formError = "";
   } catch (err) {
-    formError = String(err);
+    formError = errorText(err);
   }
   render();
 }
@@ -110,7 +110,7 @@ async function doRemove(id) {
     if (form.ID === id) form = blankForm();
     formError = "";
   } catch (err) {
-    formError = String(err);
+    formError = errorText(err);
   }
   render();
 }

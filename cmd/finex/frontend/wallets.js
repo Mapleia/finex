@@ -1,5 +1,6 @@
 // The wallets screen: one row per wallet, a statement detail with Accept, and
 // the export panel. Text from Go goes in via textContent only.
+import { errorText } from "./toast.js";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.js";
 import { sumLines, sumsTable } from "./sums.js";
 
@@ -12,7 +13,7 @@ function el(tag, props = {}, ...kids) {
 }
 
 function fail(err) {
-  error.textContent = String(err);
+  error.textContent = errorText(err);
 }
 
 async function call(fn) {

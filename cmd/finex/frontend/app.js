@@ -1,6 +1,7 @@
 // Wires the page to the Go side (window.go.main.App, internal/appcore).
 // Each screen module exports mount(section, app, on) and show().
 // Text from Go only ever goes in via textContent, never innerHTML.
+import { errorText } from "./toast.js";
 import * as setup from "./setup.js";
 import * as files from "./files.js";
 import * as wallets from "./wallets.js";
@@ -47,7 +48,7 @@ debug.addEventListener("change", async () => {
     await App.SetDebugLog(debug.checked);
   } catch (err) {
     debug.checked = !debug.checked;
-    banner(String(err));
+    banner(errorText(err));
   }
 });
 $("open-logs").addEventListener("click", () => App.OpenLogs());

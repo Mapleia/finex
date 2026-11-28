@@ -45,7 +45,7 @@ function render() {
 
 function card(view) {
   const error = el("p", { className: "error", role: "alert" });
-  const fail = (err) => (error.textContent = String(err));
+  const fail = (err) => (error.textContent = errorText(err));
   const form = el("form", { className: "file-card" });
   form.addEventListener("submit", (e) => e.preventDefault());
 

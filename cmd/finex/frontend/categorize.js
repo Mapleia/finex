@@ -120,7 +120,7 @@ async function run(fn) {
   try {
     await fn();
   } catch (err) {
-    say(String(err), true);
+    say(errorText(err), true);
   }
 }
 
