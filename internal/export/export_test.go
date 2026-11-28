@@ -497,6 +497,40 @@ func TestBlockersFinalBalanceAccepted(t *testing.T) {
 	}
 }
 
+// TestBlockersFinalBalanceBesideProblems: the latest statement has its own
+// problem and also a row stored twice. Both reasons are listed, so accepting
+// the problem can't hide the double count.
+func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	row := statement.Txn{Date: day(2024, 1, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "a1"}
+	store(t, led, acct, "stmt-a", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row)
+	dup := row
+	dup.SourceID = "x1"
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency,
+		From: day(2024, 1, 1), To: day(2024, 2, 29), Opening: minor(0), Closing: minor(15000),
+		Txns: []statement.Txn{dup, {Date: day(2024, 2, 10), Amount: 5000, Description: "Received money from Sample Payer", SourceID: "b2"}}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "stmt-b", Name: "stmt-b.csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st, Problems: []string{"synthetic problem"}}}); err != nil {
+		t.Fatal(err)
+	}
+	sts, _ := led.Statements(acct.ID)
+	var bID int64
+	for _, s := range sts {
+		if s.To.Equal(day(2024, 2, 29)) {
+			bID = s.ID
+		}
+	}
+
+	bs, err := Blockers(led, acct.ID)
+	want := []Blocker{
+		{bID, "the statement for 2024-01-01 to 2024-02-29 has problems that haven't been accepted"},
+		{bID, "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"},
+	}
+	if err != nil || bID == 0 || !slices.Equal(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v", bs, err, want)
+	}
+}
+
 func TestBuildInvestmentOpensAtZero(t *testing.T) {
 	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
 	if err != nil {
