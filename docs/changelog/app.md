@@ -142,8 +142,8 @@ The third Setup step lists every label in a table: Label, Rows, Rules, In Spende
 
 **Deleting:**
 - Delete opens an in-page confirm row under the label: "Delete '<name>' from <Rows> rows and <Rules> rules?", with Delete and Cancel. Cancel has focus first, and Esc cancels.
-- When In Spendee is above 0, the row adds "<n> rows are already in Spendee and keep it; change those in Spendee."
-- Delete calls `App.RemoveLabel(name)`, toasts "Deleted '<name>' from <Rows> rows and <Rules> rules." (naming any `SkippedExported` rows), and reloads the table. A failure is toasted as Go wrote it. An empty name does nothing, and Go checks the label again.
+- When In Spendee is above 0, the row adds "<n> rows are already in Spendee; change the label there too." Delete still removes it from those rows in finex, so it never comes back as a suggestion.
+- Delete calls `App.RemoveLabel(name)`, toasts "Deleted '<name>' from <Rows> rows and <Rules> rules.", naming any rules deleted for having nothing left (`RulesDeleted`) and the rows already in Spendee (`InSpendee`), and reloads the table. A failure is toasted as Go wrote it. An empty name does nothing, and Go checks the label again.
 - The step offers no merge.
 
 **Categorize:** `show()` reloads `App.Labels()` each time the screen opens, so a deleted label can't linger in suggestions.

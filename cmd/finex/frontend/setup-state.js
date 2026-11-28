@@ -48,9 +48,6 @@ export function onboardingStep(accounts, categories) {
   return categories?.length ? "done" : "categories";
 }
 
-const FIELDS = ["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start"];
-
-
 const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
 /** The delete confirmation's question for a LabelUsage row. */
@@ -60,16 +57,22 @@ export function deleteLabelText(u) {
 
 /** The note shown when some of the label's rows are already in Spendee; "" when none. */
 export function exportedNote(u) {
-  if (!u.Exported) return "";
-  return u.Exported === 1
-    ? "1 row is already in Spendee and keeps it; change that in Spendee."
-    : `${u.Exported} rows are already in Spendee and keep it; change those in Spendee.`;
+  return spendeeNote(u.Exported, "are");
 }
 
-/** The toast after RemoveLabel, from its {Rows, Rules, SkippedExported} result. */
+// spendeeNote reminds the user to change rows already exported in Spendee too.
+function spendeeNote(n, verb) {
+  if (!n) return "";
+  const rows = n === 1 ? "1 row" : `${n} rows`;
+  return `${rows} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
+}
+
+/** The toast after RemoveLabel, from its {Rows, InSpendee, Rules, RulesDeleted} result. */
 export function deletedText(name, r) {
-  const text = `Deleted '${name}' from ${count(r.Rows, "row", "rows")} and ${count(r.Rules, "rule", "rules")}.`;
-  if (!r.SkippedExported) return text;
-  const n = r.SkippedExported;
-  return `${text} ${n === 1 ? "1 row" : `${n} rows`} already in Spendee ${n === 1 ? "keeps" : "keep"} it.`;
+  const rules = (r.Rules ?? 0) + (r.RulesDeleted ?? 0);
+  const parts = [`Deleted '${name}' from ${count(r.Rows, "row", "rows")} and ${count(rules, "rule", "rules")}.`];
+  if (r.RulesDeleted) parts.push(`${count(r.RulesDeleted, "rule", "rules")} had nothing left and ${r.RulesDeleted === 1 ? "was" : "were"} deleted.`);
+  const note = spendeeNote(r.InSpendee, "are");
+  if (note) parts.push(`Of those rows, ${note.charAt(0).toLowerCase()}${note.slice(1)}`);
+  return parts.join(" ");
 }
