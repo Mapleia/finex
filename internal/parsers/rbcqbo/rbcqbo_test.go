@@ -3,6 +3,7 @@ package rbcqbo
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -97,26 +98,30 @@ func TestParseXMLStyle(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	base := sample(t)
-	cases := map[string]string{
-		"no LEDGERBAL":    strings.Replace(base, "<LEDGERBAL>\n<BALAMT>3000.00", "<OTHERBAL>\n<BALAMT>3000.00", 1),
-		"savings":         strings.Replace(base, "<ACCTTYPE>CHECKING", "<ACCTTYPE>SAVINGS", 1),
-		"empty FITID":     strings.Replace(base, "<FITID>90000000002", "<FITID>", 1),
-		"bad DTPOSTED":    strings.Replace(base, "<DTPOSTED>20240201120000", "<DTPOSTED>2024XX01120000", 1),
-		"bad TRNAMT":      strings.Replace(base, "<TRNAMT>-12.34", "<TRNAMT>12.345", 1),
-		"repeated FITID":  strings.Replace(base, "<FITID>90000000002", "<FITID>90000000001", 1),
-		"empty ACCTID":    strings.Replace(base, "<ACCTID>12345-5551234", "<ACCTID>", 1),
-		"unknown CURDEF":  strings.Replace(base, "<CURDEF>CAD", "<CURDEF>XYZ", 1),
-		"two statements":  strings.Replace(base, "</STMTRS>", "</STMTRS>\n<STMTRS>\n<CURDEF>CAD\n</STMTRS>", 1),
-		"missing NAME":    strings.Replace(base, "<NAME>Online transfer\n", "", 1),
-		"bad DTEND":       strings.Replace(base, "<DTEND>20240331", "<DTEND>2024-03-31", 1),
-		"STMTTRN outside": strings.Replace(base, "</BANKTRANLIST>", "</BANKTRANLIST>\n<STMTTRN>\n<FITID>90000000009\n</STMTTRN>", 1),
+	last := strings.LastIndex(base, "</STMTTRN>\n")
+	cases := []struct{ name, text, want string }{
+		{"no LEDGERBAL", strings.Replace(base, "<LEDGERBAL>\n<BALAMT>3000.00", "<OTHERBAL>\n<BALAMT>3000.00", 1), "<LEDGERBAL/BALAMT> not found"},
+		{"savings", strings.Replace(base, "<ACCTTYPE>CHECKING", "<ACCTTYPE>SAVINGS", 1), `account type "SAVINGS"`},
+		{"empty FITID", strings.Replace(base, "<FITID>90000000002", "<FITID>", 1), "empty <FITID>"},
+		{"bad DTPOSTED", strings.Replace(base, "<DTPOSTED>20240201120000", "<DTPOSTED>2024XX01120000", 1), `bad date "2024XX01`},
+		{"bad TRNAMT", strings.Replace(base, "<TRNAMT>-12.34", "<TRNAMT>12.345", 1), "more than 2 decimals"},
+		{"repeated FITID", strings.Replace(base, "<FITID>90000000002", "<FITID>90000000001", 1), "FITID repeats"},
+		{"empty ACCTID", strings.Replace(base, "<ACCTID>12345-5551234", "<ACCTID>", 1), "<BANKACCTFROM/ACCTID> is empty"},
+		{"unknown CURDEF", strings.Replace(base, "<CURDEF>CAD", "<CURDEF>XYZ", 1), `unsupported currency "XYZ"`},
+		{"two statements", strings.Replace(base, "</STMTRS>", "</STMTRS>\n<STMTRS>\n<CURDEF>CAD\n</STMTRS>", 1), "2 <STMTRS>"},
+		{"missing NAME", strings.Replace(base, "<NAME>Online transfer\n", "", 1), "<NAME> not found"},
+		{"bad DTEND", strings.Replace(base, "<DTEND>20240331", "<DTEND>2024-03-31", 1), `bad date "2024-03-31`},
+		{"STMTTRN outside", strings.Replace(base, "</BANKTRANLIST>", "</BANKTRANLIST>\n<STMTTRN>\n<FITID>90000000009\n</STMTTRN>", 1), "outside <BANKTRANLIST>"},
+		{"no STMTTRN closed", strings.ReplaceAll(base, "</STMTTRN>\n", ""), "unexpected <STMTTRN> in <BANKTRANLIST>"},
+		{"last STMTTRN unclosed", base[:last] + base[last+len("</STMTTRN>\n"):], "<STMTTRN> not closed"},
 	}
-	for name, text := range cases {
-		if text == base {
-			t.Fatalf("%s: replacement did not apply", name)
+	for _, c := range cases {
+		if c.text == base {
+			t.Fatalf("%s: replacement did not apply", c.name)
 		}
-		if _, err := Parser().Parse(qbo(text)); err == nil {
-			t.Errorf("%s: want an error", name)
+		_, err := Parser().Parse(qbo(c.text))
+		if err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: err = %v, want it to contain %q", c.name, err, c.want)
 		}
 	}
 }
@@ -140,6 +145,9 @@ func TestDetect(t *testing.T) {
 		}
 	}
 }
+
+// ledgerBal finds the amount in <LEDGERBAL><BALAMT>.
+var ledgerBal = regexp.MustCompile(`<LEDGERBAL>\s*<BALAMT>\s*([^<\s]+)`)
 
 // TestRealStatements checks every real file in FINEX_PRIVATE_SAMPLES/rbcqbo.
 // It reports file names only, never values.
@@ -167,17 +175,25 @@ func TestRealStatements(t *testing.T) {
 			t.Errorf("%s: parse failed", name) // the error text may quote file lines
 			continue
 		}
+		// Opening is derived from the rows, so the check that can fail is the
+		// closing against the file's <LEDGERBAL>, read here independently.
+		var want money.Minor
+		ok := false
+		if m := ledgerBal.FindSubmatch(data); m != nil {
+			decimals, _ := money.Decimals(sts[0].Currency)
+			var err error
+			want, err = money.Parse(strings.TrimPrefix(string(m[1]), "+"), decimals)
+			ok = err == nil
+		}
 		for _, s := range sts {
-			sum := *s.Opening
 			seen := map[string]bool{}
 			for _, tx := range s.Txns {
-				sum += tx.Amount
 				if tx.SourceID == "" || seen[tx.SourceID] {
 					t.Errorf("%s: empty or repeated FITID", name)
 				}
 				seen[tx.SourceID] = true
 			}
-			if sum != *s.Closing || len(s.Txns) == 0 {
+			if !ok || *s.Closing != want || len(s.Txns) == 0 {
 				t.Errorf("%s: does not reconcile", name)
 			}
 		}
