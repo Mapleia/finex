@@ -20,6 +20,11 @@ import (
 	"finex/internal/pdftext"
 )
 
+// The exe's icon and version info: rsrc_windows_amd64.syso holds icon.ico as
+// icon group 3 (Wails' window icon, winc.AppIconID) and 32512 (IDI_APPLICATION,
+// its window class icon); Explorer shows the first group, which is 3.
+//go:generate go run github.com/tc-hib/go-winres@v0.3.3 make --in winres.json --out rsrc --arch amd64
+
 // assets is only what the page loads. js/ is tsc's output: build it first
 // (docs/building.md); without it the embed pattern fails the Go build.
 // Wails serves from the folder that holds index.html.

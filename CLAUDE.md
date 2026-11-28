@@ -45,6 +45,7 @@ Only these are allowed:
 - `modernc.org/sqlite`
 - `github.com/wailsapp/wails/v2`
 - xpdf `pdftotext` 4.06, pinned by sha256
+- `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run` in `go generate`; not in go.mod)
 - `typescript` (npm, dev-only compiler, pinned in package-lock.json)
 
 Ask the user in chat before adding anything else. Put this list in every implementation agent's brief. The policy is recorded in `docs/changelog/build.md`.

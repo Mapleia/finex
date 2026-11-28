@@ -14,6 +14,14 @@ go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o di
 
 `go vet ./...` and `go test ./...` compile `cmd/finex` too, so they also need `js/`.
 
+The exe's icon comes from the committed `cmd/finex/rsrc_windows_amd64.syso`. After changing `icon.svg` or `icon-small.svg`, re-render the PNGs and the .ico, then run `go generate ./cmd/finex`:
+
+```powershell
+go generate ./cmd/finex
+```
+
+`go generate` runs go-winres v0.3.3 on `winres.json` (icon and version info) through `go run`, which downloads the tool on first use.
+
 ## Tests
 
 ```powershell
