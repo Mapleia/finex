@@ -21,6 +21,7 @@ Later plans add more banks, transfer pairing between your own wallets, a backfil
 
 - Windows
 - [Go](https://go.dev/dl/) 1.26 or newer
+- [Node.js](https://nodejs.org/) 24 or newer, to compile and test the page
 - xpdf `pdftotext` 4.06, from [xpdfreader.com](https://www.xpdfreader.com/download.html), for PDF statements
 
 finex looks for `pdftotext` in this order:
@@ -29,9 +30,24 @@ finex looks for `pdftotext` in this order:
 2. `bin\pdftotext.exe` next to the app
 3. your `PATH`
 
+## Building
+
+```powershell
+cd cmd/finex/frontend
+npm ci
+npm run build
+cd ../../..
+go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o dist/finex.exe ./cmd/finex
+```
+
+`npm run build` compiles the page's TypeScript into `cmd/finex/frontend/js/`, which the Go build embeds. See [docs/building.md](docs/building.md).
+
 ## Tests
 
 ```powershell
+cd cmd/finex/frontend
+npm test
+cd ../../..
 go test ./...
 ```
 

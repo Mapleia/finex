@@ -46,7 +46,7 @@ A statement is refused when the account already has a stored statement whose per
 
 ## The files screen keeps previews in Go
 
-*Where:* `internal/appcore/files.go`, `cmd/finex/frontend/files.js` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/files.go`, `cmd/finex/frontend/src/files.ts` · *Updated:* 2026-11-27
 
 Files enter by a drop anywhere in the window, which Wails delivers to `OnFileDrop`, or through "or pick files" (`*.pdf;*.csv;*.qbo;*.xlsx`). The drop zone's CSS property `--wails-drop-target: drop` only highlights the zone while a file is dragged over it. `AddFiles` reads each path and runs `ingest.Prepare` on at most 4 files at once (`maxExtract`), emitting `file:prepared` as each one is ready. The Preview stays in the Core, keyed by SHA, and never comes from the page. The page gets a `FileView` and sends back only an account pick and period dates per statement (`EditFile`). Go applies them to its stored copy and stores `ingest.Revise` of it. A period the parser read can't be edited. `PendingFiles`, which the page calls each time it shows the screen, runs `ingest.Revise` again on every file that isn't `committed`, `duplicate`, `unsupported` or `error`, so an account added on the Setup screen after the drop appears among the candidates. `CommitFile` calls `ingest.Commit` on the stored copy, then `categorize.ApplyRules`, and keeps the file in the list as `committed` with its row counts. The categorized count covers the whole ledger, since the rules also reach rows from earlier files.
 

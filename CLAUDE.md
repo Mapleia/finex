@@ -25,7 +25,7 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 ## Tests
 
 - Each agent runs its own package's tests.
-- The main session runs the full suite once per merge.
+- The main session runs the full suite once per merge: `go test ./...`, and `npm test` in `cmd/finex/frontend` for the page.
 - Private-sample tests run only at the final review. They read `FINEX_PRIVATE_SAMPLES` (the real statements folder) and `FINEX_PDFTOTEXT` (the `pdftotext` binary).
 
 ## Model per task
@@ -45,6 +45,7 @@ Only these are allowed:
 - `modernc.org/sqlite`
 - `github.com/wailsapp/wails/v2`
 - xpdf `pdftotext` 4.06, pinned by sha256
+- `typescript` (npm, dev-only compiler, pinned in package-lock.json)
 
 Ask the user in chat before adding anything else. Put this list in every implementation agent's brief. The policy is recorded in `docs/changelog/build.md`.
 

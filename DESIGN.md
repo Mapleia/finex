@@ -89,7 +89,7 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - **Warn** `#7A4A00` marks needs-input states, duplicates, uncategorized wallets and the banner.
 - **Control** `#767676` draws form-control borders and the dashed drop zone, and meets 3:1 on white.
 
-`contrast.test.js` checks every text and background pair in `styles.css` at 4.5:1, and control borders and the focus ring at 3:1. It fails on a pair below its minimum or on a missing token. The page is light only.
+`contrast.test.ts` checks every text and background pair in `styles.css` at 4.5:1, and control borders and the focus ring at 3:1. It fails on a pair below its minimum or on a missing token. The page is light only.
 
 ## Type
 
@@ -110,7 +110,7 @@ Rules are the main material, and each weight has one job.
 
 ## The arithmetic stack
 
-A statement's figures are a short schedule (`sums.js`, `.sums`). It appears on a Files card and in the Wallets statement detail. Go supplies every figure as text, and the page does no money maths. A line shows only when its value is non-empty.
+A statement's figures are a short schedule (`sums.ts`, `.sums`). It appears on a Files card and in the Wallets statement detail. Go supplies every figure as text, and the page does no money maths. A line shows only when its value is non-empty.
 
 1. Opening
 2. In, *n* rows
@@ -140,8 +140,8 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
 - **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Description; a one-line muted hint may sit under a field in the field column. A checkbox puts its box before its words.
 - **Empty lists:** an empty queue, table or rule list shows one muted line that says what the emptiness means or what to do next, never a bare header.
-- **Toasts:** a problem the user can fix shows as a toast (`toast.js`) with the error's own message, first line only. Focus moves to a field only when the page knows which one, such as the field just changed; it never guesses from the message text. Each toast is a white box with a 2px top rule (ink, or the error colour for errors) and a soft shadow, stacked bottom-right clear of the footer. A toast closes after 6 seconds or on its ×. Error toasts use `role="alert"`, and others are polite. Messages are shown as Go wrote them, never reworded. Failures that are not about a field, such as boot, a missing pdftotext or a load error, stay inline.
-- **Chip field:** a multi-value field (`chips.js`) where typed text becomes 1.5px ink-outlined chips in Bahnschrift. Each chip has an × named "Remove label <name>".
+- **Toasts:** a problem the user can fix shows as a toast (`toast.ts`) with the error's own message, first line only. Focus moves to a field only when the page knows which one, such as the field just changed; it never guesses from the message text. Each toast is a white box with a 2px top rule (ink, or the error colour for errors) and a soft shadow, stacked bottom-right clear of the footer. A toast closes after 6 seconds or on its ×. Error toasts use `role="alert"`, and others are polite. Messages are shown as Go wrote them, never reworded. Failures that are not about a field, such as boot, a missing pdftotext or a load error, stay inline.
+- **Chip field:** a multi-value field (`chips.ts`) where typed text becomes 1.5px ink-outlined chips in Bahnschrift. Each chip has an × named "Remove label <name>".
   - **Adding:** Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last chip. A blank or a repeat of an existing chip (ignoring case) adds nothing.
   - **Suggestions:** the list drops below the field as an ARIA combobox: arrow keys move, Enter picks and Esc closes. Suggestions come in order: prefix matches, then other matches, then near-duplicates.
   - **Near-duplicates:** text that nearly repeats a known value prompts "Use '<known>'?", with Use and Keep mine, in a warn-bordered box. Text equal to a known value ignoring case takes the known spelling.

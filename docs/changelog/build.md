@@ -10,10 +10,11 @@ The project uses only:
 - `modernc.org/sqlite`, the pure-Go SQLite driver
 - `github.com/wailsapp/wails/v2`, the desktop window
 - xpdf `pdftotext` 4.06, an external program
+- `typescript` from npm, a dev-only compiler, pinned exactly in `cmd/finex/frontend/package-lock.json`
 
-Adding anything else needs the user's approval first. Versions are pinned in `go.sum`, and `go mod verify` must pass. Excel files are read with `archive/zip` and `encoding/xml`.
+Adding anything else needs the user's approval first. Go versions are pinned in `go.sum`, and `go mod verify` must pass. Nothing from npm ships in the app: `typescript` is a devDependency, and the app embeds only its output. Excel files are read with `archive/zip` and `encoding/xml`.
 
-**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. These are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler.
+**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time.
 
 ## PDF text comes from xpdf `pdftotext` 4.06
 
@@ -37,4 +38,13 @@ PDFs are turned into text by xpdf's `pdftotext` 4.06. It is run as `pdftotext -e
 
 The window is `github.com/wailsapp/wails/v2` v2.17.0, the version vid-to-gif ships. The app is built with plain `go build -tags desktop,production -ldflags "-H windowsgui"` (full command in `docs/building.md`); the `wails` CLI isn't installed or used.
 
-**Why:** the page is plain HTML, CSS and JS with no build step, so the CLI would add a tool and nothing else. One version across both apps means one set of Wails behaviour to know.
+**Why:** the page's only build step is `tsc`, which npm runs, so the CLI would add a tool and nothing else. One version across both apps means one set of Wails behaviour to know.
+
+## The page is compiled with `tsc`; the app embeds only what it loads
+
+*Where:* `cmd/finex/frontend`, `cmd/finex/main.go` · *Updated:* 2026-11-27
+
+`npm ci` then `npm run build` in `cmd/finex/frontend` runs `tsc`, which compiles `src/*.ts` to `js/`. `js/` and `node_modules/` are git-ignored. `main.go` embeds `index.html`, `*.css` and `js/` only, never `src/`, `node_modules/` or the package files, so a Go build without `js/` fails at the embed pattern instead of shipping an empty page. `tsc` has `noEmitOnError`, so a type error leaves `js/` unchanged. `typescript` 7.0.2 installs its own native binary as an optional package for the platform (`@typescript/typescript-win32-x64` on Windows); `package-lock.json` lists one per platform.
+
+**Why:** a page that crashes on a renamed Go field or a null list only fails at run time; typed against `models.ts` it fails at `npm run check`. Embedding named paths keeps build tooling out of the exe. No bundler: the browser loads the ES modules as `tsc` writes them.
+

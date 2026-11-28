@@ -56,7 +56,7 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 ## The side panel sends a query, IDs and a change
 
-*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/categorize.js` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-11-27
 
 The categorize screen has a review queue on the left and, on the right, a Category field, a Labels field, a Similar search (contains or exact, about 200 ms after typing stops) and an "only uncategorized" box. Every match is listed. Categorized rows are dimmed and start unticked. Rows already exported carry an "in Spendee" mark.
 
@@ -74,7 +74,7 @@ Apply sends the search text and mode, the IDs of the ticked rows that are visibl
 
 ## A new category enters the list only through "Add to list"
 
-*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/categorize.js` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-11-27
 
 The Category field suggests the user's own list. A name that is not in the list disables Apply and shows an "Add to list" button. That button is the only way a new name gets in from this screen; `AddCategory` trims the name and refuses a blank or repeated one. Go refuses a category outside the list in `Apply` too.
 

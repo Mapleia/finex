@@ -34,7 +34,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 ## Setup screen: accounts and onboarding
 
-*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/setup.js`, `setup-state.js` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-27
 
 An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects only offer matching choices and Go checks it again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows, after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step, and the user can go to any step at any time.
 
@@ -47,7 +47,7 @@ An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then 
 The page looks like an audited financial statement. Every screen is a white sheet with a 2px black rule across its top, on a pale grey ground. The rules are set out in `DESIGN.md`.
 
 - **Tokens:** `styles.css` holds every colour as a `:root` token. The tokens are ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn. Screen stylesheets use the tokens and are scoped to their section id.
-- **Contrast:** `contrast.test.js` reads the tokens and checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1. A low pair fails the test, and so does a token that isn't there.
+- **Contrast:** `contrast.test.ts` reads the tokens and checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1. A low pair fails the test, and so does a token that isn't there.
 - **Type:**
   - Bahnschrift sets headings, tabs, table headers and status tags.
   - Segoe UI Variable Text sets everything else, with tabular lining figures.
@@ -69,7 +69,7 @@ The page looks like an audited financial statement. Every screen is a white shee
 
 ## Arithmetic stack on statements
 
-*Where:* `cmd/finex/frontend/sums.js`, `files.js`, `wallets.js` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/src/sums.ts`, `files.ts`, `wallets.ts` · *Updated:* 2026-11-27
 
 A Files card and the Wallets statement detail show a statement's figures as a short schedule:
 
@@ -87,7 +87,7 @@ A closing counts as proven only when `RowsSum` is present and equals `Closing`. 
 
 ## Toasts for errors the user can fix
 
-*Where:* `cmd/finex/frontend/toast.js` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/src/toast.ts` · *Updated:* 2026-11-27
 
 A problem the user can fix shows as a toast in the bottom-right corner, with Go's own error message: the first line only, never a stack trace or an "Error:" prefix (`errorText`).
 
@@ -105,7 +105,7 @@ A problem the user can fix shows as a toast in the bottom-right corner, with Go'
 
 ## Label chips with suggestions
 
-*Where:* `cmd/finex/frontend/chips.js`, `categorize-state.js` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/src/chips.ts`, `categorize-state.ts` · *Updated:* 2026-11-27
 
 Categorize's Labels field is a chip field. Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last one. Blanks are ignored, and so are repeats of a chip, ignoring case.
 
@@ -123,7 +123,7 @@ Apply still sends `Labels` as a list of strings. A page without `App.Labels` get
 
 ## Match highlighting in Categorize
 
-*Where:* `cmd/finex/frontend/categorize.js` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-11-27
 
 The search row reads "Description [contains | is exactly] [text]" (the mode values are still `contains` and `exact`), with the hint "Finds the rows to update. With Remember as rule, future imports that match get the same category."
 
@@ -136,7 +136,7 @@ The search row reads "Description [contains | is exactly] [text]" (the mode valu
 
 ## Labels step on Setup
 
-*Where:* `cmd/finex/frontend/setup.js`, `setup-state.js` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-27
 
 The third Setup step lists every label in a table: Label, Rows, Rules, In Spendee (rows already exported) and a Delete button, from `App.LabelUsage()`. With no labels it says "No labels yet. Labels you add on Categorize show here."
 
@@ -149,3 +149,12 @@ The third Setup step lists every label in a table: Label, Rows, Rules, In Spende
 **Categorize:** `show()` reloads `App.Labels()` each time the screen opens, so a deleted label can't linger in suggestions.
 
 **Why:** a mistyped label ("Homs") otherwise stays in the ledger and in suggestions forever. Counts and the confirm show what a delete touches before it happens, and exported rows can't be changed from here, so the note says so.
+
+## The page is TypeScript, typed from the Go structs
+
+*Where:* `cmd/finex/frontend/src`, `internal/appcore/tsmodels_test.go` · *Updated:* 2026-11-27
+
+The page's modules are strict TypeScript in `src/`, with no `any`. `models.ts` holds one interface per `appcore` type that crosses to the page, written by `TestTSModels`: it reflects over the types the bound methods take and return, fails when the committed file differs, and rewrites it with `-update`. Strings, numbers and booleans map directly, slices become `T[]`, and an embedded struct becomes `extends`. A slice is `T[] | null` only where Go can send nil (`StatementDetail.Problems`, `ExportView.NewCategories`, `InstitutionChoice.Kinds`); the generator stops on a type it can't map, a `json` tag, or a nullable entry that names no field. `api.ts` is written by hand from `cmd/finex/*.go`: the bound methods with their exact parameters and results, and `EventsOn` and `OnFileDrop` from `window.runtime`. Tests are `*.test.ts`, run by `npm test` with Node's type stripping and not type-checked, because the node types aren't a dependency.
+
+**Why:** the page reads Go's field names directly, so a rename or a new nil slice used to show up only as a broken screen. Generating the types from the structs keeps them from drifting, and the test makes a stale file fail `go test ./...`. The sources avoid enums, namespaces and parameter properties so Node can run them without compiling.
+

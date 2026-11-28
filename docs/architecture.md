@@ -9,7 +9,11 @@ One Go module, `finex`. It follows go.dev/doc/modules/layout's server-project sh
 ```
 go.mod
 cmd/finex/                 desktop app: Wails main, bound App struct, paths
-  frontend/                the page: plain HTML/CSS/JS, embedded, no build step
+  frontend/                the page: index.html and CSS here; tsc turns src/ into js/
+    src/                   TypeScript modules and their *.test.ts
+      models.ts            generated from appcore's types by internal/appcore/tsmodels_test.go
+      api.ts               the bound App methods and runtime functions, by hand
+    js/                    tsc output (generated, ignored); the app embeds it
 internal/
   money/                   integer minor units, parse/format per currency
   statement/               domain types (Statement, Txn, Kind, Proof) + Parser contract + Registry
@@ -166,8 +170,8 @@ Errors returned from `internal/` packages are wrapped with `%w` and say which fi
 
 - `_test.go` files sit beside the code. Fixtures are in each package's `testdata/` and are synthetic only.
 - Real statements are read from `FINEX_PRIVATE_SAMPLES`, with one subfolder per parser package (`rbcvisa/`, `wise/`, …). Tests that need them skip when it's unset. Nothing from those files is printed except file names.
-- The page's logic lives in small `.js` modules tested with `node --test`, as in vid-to-gif.
+- The page's logic lives in small TypeScript modules tested with `node --test` (`npm test`), which runs the `.ts` files directly.
 
 ## Building
 
-`go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif. The `wails` CLI isn't needed, because the page has no build step. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.
+`npm ci` and `npm run build` in `cmd/finex/frontend`, then `go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif (full commands in `docs/building.md`). The `wails` CLI isn't needed: the page's only build step is `tsc`. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.
