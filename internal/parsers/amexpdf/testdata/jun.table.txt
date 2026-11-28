@@ -1,0 +1,14 @@
+American Express Cobalt Card                               Account Number
+SAMPLE CARDMEMBER                                          XXXX XXXXXX 99999
+
+                         May 14, 2023 to Jun 13, 2023
+
+Previous Balance $61.28
+New Balance $10.00
+
+Transaction   Posting
+Date          Date      Details                                        Amount ($)
+May 20        May 20    PAYMENT RECEIVED - THANK YOU                     -61.28
+Jun 02        Jun 03    SAMPLE BAKERY                                     10.00
+
+Page 1 of 2

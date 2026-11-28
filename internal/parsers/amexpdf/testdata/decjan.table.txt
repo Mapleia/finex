@@ -1,0 +1,14 @@
+American Express Cobalt Card                               Account Number
+SAMPLE CARDMEMBER                                          XXXX XXXXXX 99999
+
+                         Dec 14, 2023 to Jan 13, 2024
+
+Previous Balance $10.00
+New Balance $30.00
+
+Transaction   Posting
+Date          Date      Details                                        Amount ($)
+Dec 20        Dec 21    SAMPLE GIFT SHOP                                  12.00
+Jan 05        Jan 06    SAMPLE GROCER                                      8.00
+
+Page 1 of 2
