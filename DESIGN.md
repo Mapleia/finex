@@ -125,7 +125,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 ## Status tags
 
 - **Shape:** a tag is rectangular, uses 12px Bahnschrift, and has a 1.5px border.
-- **Colour:** proof and warn tags are outlined in their colour. Error tags are filled, with white text. Balanced is proof, Doesn't add up is error, and Accepted (a statement that doesn't add up but the user accepted) is warn: it is not green, because the figures still disagree.
+- **Colour:** proof and warn tags are outlined in their colour. Error tags are filled, with white text. Balanced is proof, Doesn't add up is error, and Accepted (the user accepted the statement, whatever was wrong with it) is warn: it is not green, because the problem is still there.
 - **Words:** the tag's words always name the state.
 - **Files card position:** the tag sits in the card's top-right corner, in the same place on every card. The header is a grid of `minmax(0, 1fr) auto`, with the tag aligned to the start. A long file name or parser line wraps inside its own column and never moves the tag.
 - **Wallets position:** the state tag lives in a fixed-width State column.
@@ -152,7 +152,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
-- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Amount, Category · Labels, Spendee: the export date, or "Not yet" in muted text), then the arithmetic stack right-aligned under the Amount column. Every block shares one column grid. An accepted statement keeps its "Off by" total and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters."
+- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Amount, Category · Labels, Spendee: the export date, or "Not yet" in muted text), then the arithmetic stack right-aligned under the Amount column. Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters."
 
 ## Layout
 

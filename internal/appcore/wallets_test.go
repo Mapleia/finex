@@ -574,12 +574,36 @@ func TestWalletDetailRedStatement(t *testing.T) {
 	if got := v.Statements[0]; got.Status != "accepted" || got.OffBy != "17.99" || got.AcceptNote != "checked by hand" || v.State == "red" {
 		t.Errorf("after Accept: %+v, State %q", got, v.State)
 	}
-	// An acceptance on a statement that does add up changes nothing.
-	if err := c.AcceptStatement("a", v.Statements[1].ID, "just in case"); err != nil {
+}
+
+// A statement whose own arithmetic adds up but opens away from the previous
+// closing is a blocker until accepted; then it is tagged accepted, with no Off by.
+func TestWalletDetailAcceptedChainBreak(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	jan := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7500, nil, -2500)
+	feb := detailStatement("a", detailDay(2, 1), detailDay(2, 28), 8000, 7000, nil, -1000) // opens at 80.00, January closed at 75.00
+	for i, st := range []ledger.StatementRecord{jan, feb} {
+		f := ledger.FileRecord{SHA: fmt.Sprintf("sha%d", i), Name: fmt.Sprintf("stmt-%d.csv", i), ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}
+		if _, err := c.led.Ingest(f, []ledger.StatementRecord{st}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	v, err := c.WalletDetail("a")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if v, err = c.WalletDetail("a"); err != nil || v.Statements[1].Status != "balanced" {
-		t.Errorf("accepted January: Status %q, err %v; want balanced", v.Statements[1].Status, err)
+	if got := v.Statements[0]; got.Status != "red" || got.OffBy != "" || got.AcceptNote != "" {
+		t.Fatalf("February before Accept = %+v, want red with no Off by", got)
+	}
+	if err := c.AcceptStatement("a", v.Statements[0].ID, "opening carried over by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = c.WalletDetail("a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Statements[0]; got.Status != "accepted" || got.OffBy != "" || got.AcceptNote != "opening carried over by hand" {
+		t.Errorf("February after Accept = %+v, want accepted with its note and no Off by", got)
 	}
 }
 

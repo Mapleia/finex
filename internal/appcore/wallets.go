@@ -56,7 +56,7 @@ type WalletDetailView struct {
 type StatementBlock struct {
 	ID                               int64
 	From, To, File                   string
-	Status                           string // "balanced", "red" (doesn't add up, not accepted) or "accepted" (doesn't add up, accepted)
+	Status                           string // "red" (blocks its wallet, or is off and not accepted), "accepted" (has a note) or "balanced"
 	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
 	AcceptNote                       string // the user's note when accepted, else ""
 	Rows                             []TxnRow
@@ -316,23 +316,20 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			b.Rows = append(b.Rows, r)
 		}
 		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
-		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "" || len(s.Problems) > 0)
+		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "")
 		v.Statements = append(v.Statements, b)
 	}
 	return v, nil
 }
 
-// blockStatus is a statement's tag. A statement that adds up is "balanced"
-// whatever its note. One that doesn't is "accepted" with a note, else "red".
-// A blocker is red regardless: a chain break doesn't show in OffBy or Problems.
-func blockStatus(blocker, accepted, doesntAddUp bool) string {
+// blockStatus is a statement's tag: "red" for a blocker, or for a row sum that
+// is off with no note; else "accepted" when it has a note; else "balanced".
+func blockStatus(blocker, accepted, off bool) string {
 	switch {
-	case blocker:
+	case blocker, off && !accepted:
 		return "red"
-	case accepted && doesntAddUp:
+	case accepted:
 		return "accepted"
-	case doesntAddUp:
-		return "red"
 	}
 	return "balanced"
 }
