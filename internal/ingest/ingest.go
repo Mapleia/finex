@@ -99,8 +99,9 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 // itself ("" when the user must pick). An account fits when it takes the
 // parser's format, st's currency and, when st names one, st's kind, and st's
 // identifier ends with any item of its Match, ignoring case; an empty
-// identifier or Match fits every such account. Only a single account fitting by suffix is matched automatically,
-// so an account with no Match is never guessed.
+// identifier or Match fits every such account. Only a single account fitting
+// by suffix is matched automatically, so an account with no Match is never
+// guessed.
 func match(accounts []ledger.Account, parserID string, st statement.Statement) (ids []string, auto string) {
 	matched := 0
 	id := strings.ToLower(st.Account)
