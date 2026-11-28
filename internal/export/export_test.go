@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -283,7 +284,7 @@ func TestBuildOpeningWithOverlap(t *testing.T) {
 	t2 := statement.Txn{Date: day(2024, 1, 20), Amount: -3000, Description: "Card transaction of 30.00 CAD issued by Sample Shop", SourceID: "CARD-502/out"}
 	t3 := statement.Txn{Date: day(2024, 2, 10), Amount: -1000, Description: "Card transaction of 10.00 CAD issued by Sample Cafe", SourceID: "CARD-503/out"}
 	store(t, led, acct, "file-a", day(2024, 1, 1), day(2024, 1, 31), minor(5000), minor(12000), t1, t2)
-	store(t, led, acct, "file-b", day(2024, 1, 15), day(2024, 2, 28), minor(10000), minor(6000), t2, t3)
+	store(t, led, acct, "file-b", day(2024, 1, 15), day(2024, 2, 28), minor(15000), minor(11000), t2, t3)
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
@@ -436,6 +437,96 @@ func TestConfirmBacksUpFirst(t *testing.T) {
 	}
 	if a, ok, err := led.ExportAnchor(acct.ID); err != nil || !ok || !a.Equal(f.Anchor) || a.IsZero() {
 		t.Errorf("ExportAnchor = %v, %v, %v; want the file's anchor %v", a, ok, err, f.Anchor)
+	}
+}
+
+// finalBalanceSetup stores statement A (January, one row "a1") and statement
+// B (January to February, closing 150.00) whose first row has id bID and is
+// otherwise A's row. It returns B's statement ID.
+func finalBalanceSetup(t *testing.T, bID string) (*ledger.Ledger, ledger.Account, int64) {
+	t.Helper()
+	led, acct := setup(t, time.Time{})
+	row := statement.Txn{Date: day(2024, 1, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "a1"}
+	store(t, led, acct, "stmt-a", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row)
+	dup := row
+	dup.SourceID = bID
+	store(t, led, acct, "stmt-b", day(2024, 1, 1), day(2024, 2, 29), minor(0), minor(15000), dup,
+		statement.Txn{Date: day(2024, 2, 10), Amount: 5000, Description: "Received money from Sample Payer", SourceID: "b2"})
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sts {
+		if s.To.Equal(day(2024, 2, 29)) {
+			return led, acct, s.ID
+		}
+	}
+	t.Fatal("statement B not stored")
+	return nil, ledger.Account{}, 0
+}
+
+func TestBlockersFinalBalanceMatches(t *testing.T) {
+	led, acct, _ := finalBalanceSetup(t, "a1")
+	if txns, _ := led.Txns(acct.ID); len(txns) != 2 {
+		t.Fatalf("stored %d rows, want 2 (a1 once, b2)", len(txns))
+	}
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+func TestBlockersFinalBalanceDoubleCount(t *testing.T) {
+	led, acct, bID := finalBalanceSetup(t, "x1")
+	bs, err := Blockers(led, acct.ID)
+	want := "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"
+	if err != nil || len(bs) != 1 || bs[0].StatementID != bID || bs[0].Reason != want {
+		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, bID, want)
+	}
+}
+
+func TestBlockersFinalBalanceAccepted(t *testing.T) {
+	led, acct, bID := finalBalanceSetup(t, "x1")
+	if err := led.Accept(bID, "note"); err != nil {
+		t.Fatal(err)
+	}
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("after Accept: Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+func TestBuildInvestmentOpensAtZero(t *testing.T) {
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-invest", Institution: "Sample Broker", Kinds: []statement.Kind{statement.Investment}})
+	acct := ledger.Account{ID: "sample-tfsa", Institution: "Sample Broker", Kind: statement.Investment,
+		Formats: []string{"sample-invest"}, Currency: "CAD", Wallet: "Sample TFSA", Match: "TFSA-1"}
+	if err := led.AddAccount(reg, acct); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range []struct {
+		from, to time.Time
+		amount   money.Minor
+	}{
+		{day(2024, 3, 1), day(2024, 3, 31), 50000},
+		{day(2024, 1, 1), day(2024, 1, 31), 120000},
+	} {
+		st := statement.Statement{Account: "TFSA-1", Currency: "CAD", Kind: statement.Investment, From: r.from, To: r.to,
+			Txns: []statement.Txn{{Date: r.from.AddDate(0, 0, 4), Amount: r.amount, Description: "Contribution", SourceID: fmt.Sprintf("c%d", i)}}}
+		sha := fmt.Sprintf("invest-%d", i)
+		if _, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "sample-invest", IngestedAt: now},
+			[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	categorizeAll(t, led, acct)
+
+	f := mustBuild(t, led, acct)
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 1, 1)) || len(csvLines(f)) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, CSV\n%s; want nil, 2024-01-01 and 2 rows", show(f.Opening), f.Anchor, f.CSV)
 	}
 }
 

@@ -157,13 +157,34 @@ func TestProofTotalsMissingTotals(t *testing.T) {
 	}
 }
 
-func TestProofFinalAndNone(t *testing.T) {
+func TestProofNone(t *testing.T) {
 	st := statement.Statement{Opening: p(1), Closing: p(99), Txns: []statement.Txn{{Amount: 5}}}
-	if got := Check(st, statement.ProofFinal); got != nil {
-		t.Fatalf("final: %v", got)
-	}
 	if got := Check(st, statement.ProofNone); got != nil {
 		t.Fatalf("none: %v", got)
+	}
+}
+
+func TestCheckFinalNeedsBalances(t *testing.T) {
+	st := statement.Statement{Currency: "CAD", Opening: p(61234), Txns: []statement.Txn{{Amount: -1234}}}
+	got := Check(st, statement.ProofFinal)
+	if len(got) != 1 || !strings.Contains(got[0], "missing its opening or closing") {
+		t.Fatalf("got %v, want one problem about the missing balance", got)
+	}
+}
+
+func TestCheckFinalSums(t *testing.T) {
+	st := statement.Statement{
+		Currency: "CAD",
+		Opening:  p(61234),
+		Closing:  p(300000),
+		Txns:     []statement.Txn{{Amount: -1234}, {Amount: 250000}, {Amount: -10000}},
+	}
+	if got := Check(st, statement.ProofFinal); got != nil {
+		t.Fatalf("balanced: got %v", got)
+	}
+	st.Closing = p(300001)
+	if got := Check(st, statement.ProofFinal); len(got) != 1 {
+		t.Fatalf("one cent off: got %v, want one problem", got)
 	}
 }
 
