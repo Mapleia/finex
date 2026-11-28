@@ -50,3 +50,26 @@ export function onboardingStep(accounts, categories) {
 
 const FIELDS = ["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start"];
 
+
+const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+
+/** The delete confirmation's question for a LabelUsage row. */
+export function deleteLabelText(u) {
+  return `Delete '${u.Name}' from ${count(u.Rows, "row", "rows")} and ${count(u.Rules, "rule", "rules")}?`;
+}
+
+/** The note shown when some of the label's rows are already in Spendee; "" when none. */
+export function exportedNote(u) {
+  if (!u.Exported) return "";
+  return u.Exported === 1
+    ? "1 row is already in Spendee and keeps it; change that in Spendee."
+    : `${u.Exported} rows are already in Spendee and keep it; change those in Spendee.`;
+}
+
+/** The toast after RemoveLabel, from its {Rows, Rules, SkippedExported} result. */
+export function deletedText(name, r) {
+  const text = `Deleted '${name}' from ${count(r.Rows, "row", "rows")} and ${count(r.Rules, "rule", "rules")}.`;
+  if (!r.SkippedExported) return text;
+  const n = r.SkippedExported;
+  return `${text} ${n === 1 ? "1 row" : `${n} rows`} already in Spendee ${n === 1 ? "keeps" : "keep"} it.`;
+}

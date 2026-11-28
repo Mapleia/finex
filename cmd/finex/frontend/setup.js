@@ -1,18 +1,21 @@
-// The setup screen: accounts, then the user's category list.
+// The setup screen: accounts, the user's category list, then label cleanup.
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep,
+  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
 } from "./setup-state.js";
 import { toast, errorText } from "./toast.js";
 
+const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
-let app, root, options, accounts = [], categories = [];
+let app, root, options, accounts = [], categories = [], labelUsage = [];
 let step = "accounts";
 let form = blankForm();
 let formError = "";
 let confirmingRemove = "";
+let confirmingLabel = "";
+let deleting = false;
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -47,9 +50,11 @@ export function mount(section, a) {
 export async function show() {
   options = await options;
   try {
-    [accounts, categories] = await Promise.all([app.Accounts(), app.Categories()]);
+    [accounts, categories, labelUsage] = await Promise.all([app.Accounts(), app.Categories(), app.LabelUsage()]);
     accounts ??= [];
     categories ??= [];
+    labelUsage ??= [];
+    confirmingLabel = "";
     step = onboardingStep(accounts, categories);
     if (step === "done") step = "accounts";
     formError = "";
@@ -62,11 +67,15 @@ export async function show() {
 function render() {
   const tab = (name, text) => el("button", {
     type: "button", text, "aria-current": step === name ? "step" : "false",
-    onclick: () => { step = name; render(); },
+    onclick: async () => {
+      step = name;
+      if (name === "labels") await loadLabels();
+      render();
+    },
   });
   root.replaceChildren(
-    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("accounts", "1. Accounts"), tab("categories", "2. Categories")),
-    step === "accounts" ? accountsStep() : categoriesStep(),
+    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("accounts", "1. Accounts"), tab("categories", "2. Categories"), tab("labels", "3. Labels")),
+    step === "accounts" ? accountsStep() : step === "categories" ? categoriesStep() : labelsStep(),
   );
 }
 
@@ -232,4 +241,65 @@ function categoriesStep() {
     })),
     status,
   );
+}
+
+// loadLabels refreshes the usage table; a failure is toasted and the old table stays.
+async function loadLabels() {
+  try {
+    labelUsage = (await app.LabelUsage()) ?? [];
+  } catch (err) {
+    toast(errorText(err), { error: true });
+  }
+}
+
+function labelsStep() {
+  if (!labelUsage.length) {
+    return el("div", { className: "labels" }, el("h2", { text: "Labels" }), el("p", { className: "empty", text: EMPTY_LABELS }));
+  }
+  const rows = labelUsage.flatMap((u) => {
+    const row = el("tr", {},
+      el("td", { text: u.Name }),
+      el("td", { className: "num", text: String(u.Rows) }),
+      el("td", { className: "num", text: String(u.Rules) }),
+      el("td", { className: "num", text: String(u.Exported) }),
+      el("td", { className: "actions" }, el("button", {
+        type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}`, id: `label-del-${u.Name}`,
+        onclick: () => { confirmingLabel = u.Name; render(); document.getElementById(`label-cancel`)?.focus(); },
+      })));
+    return confirmingLabel === u.Name ? [row, deleteConfirm(u)] : [row];
+  });
+  return el("div", { className: "labels" },
+    el("h2", { text: "Labels" }),
+    el("table", {},
+      el("thead", {}, el("tr", {},
+        el("th", { text: "Label" }), el("th", { className: "num", text: "Rows" }), el("th", { className: "num", text: "Rules" }),
+        el("th", { className: "num", text: "In Spendee" }), el("th"))),
+      el("tbody", {}, ...rows)));
+}
+
+// deleteConfirm is the in-page confirm row under a label; Cancel has focus first.
+function deleteConfirm(u) {
+  const note = exportedNote(u);
+  const close = () => { confirmingLabel = ""; render(); document.getElementById(`label-del-${u.Name}`)?.focus(); };
+  return el("tr", { className: "label-confirm" }, el("td", { colSpan: 5 },
+    el("div", { role: "group", "aria-label": `Delete label ${u.Name}`, onkeydown: (e) => { if (e.key === "Escape") close(); } },
+      el("p", { text: deleteLabelText(u) }),
+      note ? el("p", { className: "note", text: note }) : "",
+      el("div", { className: "buttons" },
+        el("button", { type: "button", className: "primary", text: "Delete", onclick: () => doDelete(u.Name) }),
+        el("button", { type: "button", id: "label-cancel", text: "Cancel", onclick: close })))));
+}
+
+async function doDelete(name) {
+  if (!name.trim() || deleting) return;
+  deleting = true;
+  confirmingLabel = "";
+  try {
+    toast(deletedText(name, await app.RemoveLabel(name)));
+  } catch (err) {
+    toast(errorText(err), { error: true });
+  }
+  deleting = false;
+  await loadLabels();
+  render();
 }

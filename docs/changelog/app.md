@@ -36,7 +36,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/setup.js`, `setup-state.js` · *Updated:* 2026-11-27
 
-An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects only offer matching choices and Go checks it again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows, after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories. The screen opens on the first unfinished one, and the user can return to either at any time.
+An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects only offer matching choices and Go checks it again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows, after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step, and the user can go to any step at any time.
 
 **Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what exported amounts depend on (`Currency`) leaves the backfill hint editable.
 
@@ -133,3 +133,19 @@ The search row reads "Description [contains | is exactly] [text]" (the mode valu
 - The mark uses the `--mark` token, and ink and muted text on it are in the contrast test.
 
 **Why:** seeing exactly which part matched shows what a remembered rule will catch on future imports.
+
+## Labels step on Setup
+
+*Where:* `cmd/finex/frontend/setup.js`, `setup-state.js` · *Updated:* 2026-11-27
+
+The third Setup step lists every label in a table: Label, Rows, Rules, In Spendee (rows already exported) and a Delete button, from `App.LabelUsage()`. With no labels it says "No labels yet. Labels you add on Categorize show here."
+
+**Deleting:**
+- Delete opens an in-page confirm row under the label: "Delete '<name>' from <Rows> rows and <Rules> rules?", with Delete and Cancel. Cancel has focus first, and Esc cancels.
+- When In Spendee is above 0, the row adds "<n> rows are already in Spendee and keep it; change those in Spendee."
+- Delete calls `App.RemoveLabel(name)`, toasts "Deleted '<name>' from <Rows> rows and <Rules> rules." (naming any `SkippedExported` rows), and reloads the table. A failure is toasted as Go wrote it. An empty name does nothing, and Go checks the label again.
+- The step offers no merge.
+
+**Categorize:** `show()` reloads `App.Labels()` each time the screen opens, so a deleted label can't linger in suggestions.
+
+**Why:** a mistyped label ("Homs") otherwise stays in the ledger and in suggestions forever. Counts and the confirm show what a delete touches before it happens, and exported rows can't be changed from here, so the note says so.

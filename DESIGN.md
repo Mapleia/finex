@@ -145,6 +145,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - **Adding:** Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last chip. A blank or a repeat of an existing chip (ignoring case) adds nothing.
   - **Suggestions:** the list drops below the field as an ARIA combobox: arrow keys move, Enter picks and Esc closes. Suggestions come in order: prefix matches, then other matches, then near-duplicates.
   - **Near-duplicates:** text that nearly repeats a known value prompts "Use '<known>'?", with Use and Keep mine, in a warn-bordered box. Text equal to a known value ignoring case takes the known spelling.
+- **In-page confirm:** a destructive action asks in the page, never in `window.confirm`. A row opens under the item with the question, an optional muted note, then the primary action button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. The Labels step's Delete uses it.
 - **Match highlight:** the part of a description a search matched is a `<mark>` on the mark token (`#F3E2A9`), keeping the row's text colour.
 - **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.

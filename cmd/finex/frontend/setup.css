@@ -40,3 +40,11 @@
 #setup .category-row input { flex: 1; }
 #setup .category-row button, #setup .add-category { min-width: 32px; padding: 4px 8px; }
 #setup .add-category { justify-self: start; }
+
+#setup .labels > h2 { margin: 0 0 10px; }
+#setup .labels table { max-width: 640px; }
+#setup .labels th.num, #setup .labels td.num { padding-right: 18px; }
+#setup .label-confirm td { padding: 8px 10px 12px; }
+#setup .label-confirm p { margin: 0 0 6px; }
+#setup .label-confirm .note { color: var(--muted); }
+#setup .label-confirm .buttons { margin-top: 8px; }
