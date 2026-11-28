@@ -4,7 +4,7 @@
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
   LabelView, MatchView, RuleView, SetupOptions, StatementDetail, StatementEdit, WalletView,
-} from "./models.ts";
+} from "./models.d.ts";
 
 /** The bound methods of cmd/finex's App. */
 export interface GoApp {

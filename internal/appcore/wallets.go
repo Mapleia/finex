@@ -178,7 +178,7 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-		Problems: slices.Concat([]string{}, s.Problems), AcceptNote: s.AcceptNote, Rows: []RowView{}}
+		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
 	dec, ok := money.Decimals(a.Currency)
 	if !ok {
 		return d, fmt.Errorf("unknown currency %q", a.Currency)
@@ -264,7 +264,7 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
-		Mapping: slices.Clone(spendee.Mapping), NewCategories: slices.Concat([]string{}, f.NewCategories)}
+		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...)}
 	if f.Opening != nil {
 		v.Rows++
 		if v.Opening, err = amountText(*f.Opening, a.Currency); err != nil {

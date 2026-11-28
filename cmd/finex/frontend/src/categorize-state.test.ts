@@ -13,7 +13,6 @@ const matches = Array.from({ length: 23 }, (_, i) => ({
 
 test("counts", () => {
   assert.deepEqual(counts(matches), { total: 23, uncategorized: 20, categorized: 3 });
-  assert.deepEqual(counts(null), { total: 0, uncategorized: 0, categorized: 0 });
 });
 
 test("initialSelection ticks only uncategorized rows", () => {
@@ -25,7 +24,6 @@ test("initialSelection ticks only uncategorized rows", () => {
 test("visible hides categorized rows only when asked", () => {
   assert.equal(visible(matches, false).length, 23);
   assert.equal(visible(matches, true).length, 20);
-  assert.deepEqual(visible(null, true), []);
 });
 
 test("selectedVisible counts only visible ticked rows", () => {

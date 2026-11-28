@@ -1,7 +1,7 @@
 // The arithmetic stack on a statement: Opening, In, Out, then a total.
 // Go supplies every figure as text; the page does no money maths, it only
 // picks which lines to show.
-import type { StatementView } from "./models.ts";
+import type { StatementView } from "./models.d.ts";
 
 /** The figures sumLines reads. A StatementDetail has no In or Out. */
 export type Sums = Pick<StatementView, "Opening" | "Closing" | "RowsSum" | "OffBy">

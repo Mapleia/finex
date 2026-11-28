@@ -205,3 +205,19 @@ func TestSaveCategoriesTrimsAndDedupes(t *testing.T) {
 		t.Errorf("Categories() = %q after saving none", got)
 	}
 }
+
+// TestSetupOptionsKindsNotNil checks that an institution whose parser lists
+// no kinds still sends Kinds as [], not null.
+func TestSetupOptionsKindsNotNil(t *testing.T) {
+	c, _ := newTestCore(t)
+	c.reg.Add(statement.Parser{ID: "bare-csv", Institution: "Bare", Format: "CSV"})
+	for _, in := range c.SetupOptions().Institutions {
+		if in.Name == "Bare" {
+			if len(in.Kinds) != 0 || in.Kinds == nil {
+				t.Errorf("Kinds = %#v, want empty and non-nil", in.Kinds)
+			}
+			return
+		}
+	}
+	t.Fatal("Bare institution missing from SetupOptions")
+}

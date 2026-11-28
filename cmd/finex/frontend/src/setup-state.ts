@@ -1,5 +1,5 @@
 // Setup screen logic with no DOM and no Go calls.
-import type { AccountForm, AccountView, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.ts";
+import type { AccountForm, AccountView, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
 
 /** The step onboarding opens on. */
 export type OnboardingStep = "accounts" | "categories" | "done";
@@ -7,13 +7,13 @@ export type OnboardingStep = "accounts" | "categories" | "done";
 /** Kinds the institution has formats for. */
 export function kindsFor(options: SetupOptions, institution: string): string[] {
   const inst = (options?.Institutions ?? []).find((i) => i.Name === institution);
-  return (inst?.Kinds ?? []).map((k) => k.Kind);
+  return inst ? inst.Kinds.map((k) => k.Kind) : [];
 }
 
 /** Format choices for an institution and kind. */
 export function formatsFor(options: SetupOptions, institution: string, kind: string): FormatChoice[] {
   const inst = (options?.Institutions ?? []).find((i) => i.Name === institution);
-  return inst?.Kinds?.find((k) => k.Kind === kind)?.Formats ?? [];
+  return inst?.Kinds.find((k) => k.Kind === kind)?.Formats ?? [];
 }
 
 /** An empty form for a new account. */

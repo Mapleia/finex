@@ -3,8 +3,8 @@
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { toast, errorText } from "./toast.ts";
-import type { GoApp, On } from "./api.ts";
-import type { FileView, StatementView } from "./models.ts";
+import type { GoApp, On } from "./api.d.ts";
+import type { FileView, StatementView } from "./models.d.ts";
 
 let App: GoApp;
 let list: FileView[] = [];
@@ -61,7 +61,7 @@ function card(view: FileView) {
   if (view.Message) form.append(el("p", { className: "message", textContent: view.Message }));
 
   const editable = needsInput(view);
-  for (const s of view.Statements ?? []) form.append(statement(s, editable));
+  for (const s of view.Statements) form.append(statement(s, editable));
   if (editable) {
     form.addEventListener("change", async (e) => {
       // The form has no file inputs, so every value is a string.
@@ -102,7 +102,7 @@ function card(view: FileView) {
 function statement(s: StatementView, editable: boolean) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
-  const cands = s.Candidates ?? [];
+  const cands = s.Candidates;
 
   if (editable && (cands.length > 1 || !s.AccountID)) {
     const select = el("select", { name: `account-${i}` }, el("option", { value: "", textContent: "Pick an account" }));
@@ -125,7 +125,7 @@ function statement(s: StatementView, editable: boolean) {
     `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}` }));
   const lines = sumLines(s);
   if (lines.length) box.append(sumsTable(lines));
-  const problems = s.Problems ?? [];
+  const problems = s.Problems;
   if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { textContent: p }))));
   if (s.Refused) box.append(el("p", { className: "refused", textContent: s.Refused }));
   return box;

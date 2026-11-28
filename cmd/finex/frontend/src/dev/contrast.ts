@@ -1,4 +1,4 @@
-// WCAG contrast checks for the colour tokens in styles.css (see contrast.test.js).
+// WCAG contrast checks for the colour tokens in styles.css (see contrast.test.ts).
 
 function luminance(hex: string): number {
   const [r, g, b] = [1, 3, 5].map((i) => {

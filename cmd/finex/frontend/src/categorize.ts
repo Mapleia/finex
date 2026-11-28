@@ -6,8 +6,8 @@ import {
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { toast, errorText } from "./toast.ts";
-import type { GoApp } from "./api.ts";
-import type { ApplyRequest, MatchView } from "./models.ts";
+import type { GoApp } from "./api.d.ts";
+import type { ApplyRequest, MatchView } from "./models.d.ts";
 
 const SEARCH_DELAY_MS = 200;
 
@@ -162,11 +162,11 @@ async function loadCategories() {
 // loadLabels fetches the labels used before, for suggestions. An app without
 // App.Labels gives none.
 async function loadLabels() {
-  knownLabels = (typeof app.Labels === "function" ? await app.Labels() : []) ?? [];
+  knownLabels = typeof app.Labels === "function" ? await app.Labels() : [];
 }
 
 async function loadQueue() {
-  queue = (await app.Queue()) ?? [];
+  queue = await app.Queue();
   ui.queueCount.textContent = `Review queue · ${queue.length} left`;
   if (queue.length === 0) {
     ui.queueList.replaceChildren(el("li", { className: "cz-empty", textContent: "Nothing to review: every row has a category." }));
@@ -188,7 +188,7 @@ async function loadQueue() {
 }
 
 async function loadRules() {
-  const rules = (await app.Rules()) ?? [];
+  const rules = await app.Rules();
   ui.rulesCount.textContent = `Rules · ${rules.length}`;
   if (rules.length === 0) {
     ui.rules.replaceChildren(emptyRow(5, "No rules yet. Tick Remember as rule when you apply."));
@@ -201,7 +201,7 @@ async function loadRules() {
       await loadRules();
     }));
     return el("tr", {}, el("td", { textContent: r.Mode }), el("td", { textContent: r.Pattern }),
-      el("td", { textContent: r.Category }), el("td", { textContent: (r.Labels ?? []).join(", ") }), el("td", {}, remove));
+      el("td", { textContent: r.Category }), el("td", { textContent: r.Labels.join(", ") }), el("td", {}, remove));
   }));
 }
 
@@ -214,7 +214,7 @@ function scheduleSearch() {
 async function search() {
   const seq = ++searchSeq;
   const text = ui.similar.value;
-  const found = text.trim() ? (await app.Search(text, ui.mode.value)) ?? [] : [];
+  const found = text.trim() ? await app.Search(text, ui.mode.value) : [];
   if (seq !== searchSeq) return; // a newer search is on its way
   matches = found;
   selection = initialSelection(matches);
@@ -293,7 +293,7 @@ function renderMatches() {
       else selection.delete(m.ID);
       renderMatches();
     });
-    const current = [m.Category, ...(m.Labels ?? [])].filter(Boolean).join(" · ");
+    const current = [m.Category, ...m.Labels].filter(Boolean).join(" · ");
     const row = el("tr", { className: m.Category ? "cz-done" : "" },
       el("td", {}, tick), el("td", { textContent: m.Date }), el("td", { textContent: m.Wallet }),
       el("td", {}, ...described(m)), el("td", { className: "num", textContent: m.Amount }),

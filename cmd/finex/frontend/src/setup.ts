@@ -5,8 +5,8 @@ import {
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
 } from "./setup-state.ts";
 import { toast, errorText } from "./toast.ts";
-import type { GoApp } from "./api.ts";
-import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.ts";
+import type { GoApp } from "./api.d.ts";
+import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
 
 /** el's props: "text" sets textContent, on<event> adds a listener, an element property is set, anything else is an attribute. */
 interface Props {
@@ -126,7 +126,7 @@ async function doRemove(id: string) {
   confirmingRemove = "";
   try {
     await app.RemoveAccount(id);
-    accounts = (await app.Accounts()) ?? [];
+    accounts = await app.Accounts();
     if (form.ID === id) form = blankForm();
     formError = "";
   } catch (err) {
@@ -157,7 +157,7 @@ function accountForm() {
       e.preventDefault();
       try {
         await app.SaveAccount(form);
-        accounts = (await app.Accounts()) ?? [];
+        accounts = await app.Accounts();
         form = blankForm();
         formError = "";
         if (onboardingStep(accounts, categories) === "categories") step = "categories";
@@ -257,7 +257,7 @@ function categoriesStep() {
 // loadLabels refreshes the usage table; a failure is toasted and the old table stays.
 async function loadLabels() {
   try {
-    labelUsage = (await app.LabelUsage()) ?? [];
+    labelUsage = await app.LabelUsage();
   } catch (err) {
     toast(errorText(err), { error: true });
   }

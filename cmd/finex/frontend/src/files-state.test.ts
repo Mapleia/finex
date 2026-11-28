@@ -36,7 +36,6 @@ test("needsInput", () => {
   assert.equal(needsInput({ Status: "needs-account", Statements: [{ ...st, AccountID: "" }] }), true, "one candidate, not picked");
   assert.equal(needsInput({ Status: "needs-period", Statements: [{ ...st, NeedsPeriod: true }] }), true);
   assert.equal(needsInput({ Status: "committed", Statements: [{ ...st, NeedsPeriod: true }] }), false);
-  assert.equal(needsInput({ Status: "balanced", Statements: null }), false);
 });
 
 test("editsFromForm takes form values and keeps the rest", () => {

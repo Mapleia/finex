@@ -11,8 +11,9 @@ go.mod
 cmd/finex/                 desktop app: Wails main, bound App struct, paths
   frontend/                the page: index.html and CSS here; tsc turns src/ into js/
     src/                   TypeScript modules and their *.test.ts
-      models.ts            generated from appcore's types by internal/appcore/tsmodels_test.go
-      api.ts               the bound App methods and runtime functions, by hand
+      models.d.ts          generated from appcore's types by internal/appcore/tsmodels_test.go
+      api.d.ts             the bound App methods and runtime functions, by hand
+      dev/                 contrast check and its test; tsc skips it, so js/ never holds it
     js/                    tsc output (generated, ignored); the app embeds it
 internal/
   money/                   integer minor units, parse/format per currency

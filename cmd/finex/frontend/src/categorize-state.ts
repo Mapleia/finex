@@ -1,5 +1,5 @@
-// Pure logic for the categorize screen. Go sends null for an empty list.
-import type { MatchView } from "./models.ts";
+// Pure logic for the categorize screen.
+import type { MatchView } from "./models.d.ts";
 
 /** What committing typed text as a label does; see resolveLabel. */
 export type LabelPick =
@@ -8,18 +8,18 @@ export type LabelPick =
   | { kind: "ask"; label: string; suggest: string };
 
 /** The IDs of the uncategorized matches: those start ticked. */
-export function initialSelection(matches: MatchView[] | null): Set<number> {
-  return new Set((matches ?? []).filter((m) => m.Category === "").map((m) => m.ID));
+export function initialSelection(matches: MatchView[]): Set<number> {
+  return new Set(matches.filter((m) => m.Category === "").map((m) => m.ID));
 }
 
 /** The matches to show; categorized ones are hidden when onlyUncategorized is on. */
-export function visible(matches: MatchView[] | null, onlyUncategorized: boolean): MatchView[] {
-  return (matches ?? []).filter((m) => !onlyUncategorized || m.Category === "");
+export function visible(matches: MatchView[], onlyUncategorized: boolean): MatchView[] {
+  return matches.filter((m) => !onlyUncategorized || m.Category === "");
 }
 
-export function counts(matches: MatchView[] | null): { total: number; uncategorized: number; categorized: number } {
-  const total = (matches ?? []).length;
-  const uncategorized = (matches ?? []).filter((m) => m.Category === "").length;
+export function counts(matches: MatchView[]): { total: number; uncategorized: number; categorized: number } {
+  const total = matches.length;
+  const uncategorized = matches.filter((m) => m.Category === "").length;
   return { total, uncategorized, categorized: total - uncategorized };
 }
 

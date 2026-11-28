@@ -24,7 +24,7 @@ cd ../../..
 go test ./...
 ```
 
-`npm test` runs the page's `*.test.ts` files with `node --test`; Node strips the types, so there is no compile step. `npm run check` type-checks the page without writing `js/`. `models.ts` is generated from the Go types: after changing a type the page uses, run `go test ./internal/appcore -run TestTSModels -update`.
+`npm test` runs the page's `*.test.ts` files with `node --test`; Node strips the types, so there is no compile step. `npm run check` type-checks the page without writing `js/`. `models.d.ts` is generated from the Go types: after changing a type the page uses, run `go test ./internal/appcore -run TestTSModels -update`.
 
 On a dev machine, point `FINEX_PDFTOTEXT` at a `pdftotext.exe` (xpdf 4.06) before starting the app. Without it, and with no `bin\pdftotext.exe` next to the exe or on `PATH`, the app runs but can't read PDF statements.
 

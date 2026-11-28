@@ -3,8 +3,8 @@
 import { errorText } from "./toast.ts";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
-import type { GoApp } from "./api.ts";
-import type { WalletView } from "./models.ts";
+import type { GoApp } from "./api.d.ts";
+import type { WalletView } from "./models.d.ts";
 
 let App: GoApp, root: HTMLElement, list: HTMLTableElement, panel: HTMLDivElement, error: HTMLParagraphElement;
 
@@ -88,7 +88,7 @@ async function openDetail(w: WalletView, id: number) {
   if (!d) return;
   const rows = el("table", { className: "wallets-rows" },
     el("thead", {}, el("tr", {}, ...["Date", "Description", "Amount", "Category"].map((t) => el("th", { textContent: t, className: t === "Amount" ? "num" : "" })))),
-    el("tbody", {}, ...(d.Rows ?? []).map((r) => el("tr", {},
+    el("tbody", {}, ...d.Rows.map((r) => el("tr", {},
       el("td", { textContent: r.Date }), el("td", { textContent: r.Description }),
       el("td", { className: "num", textContent: r.Amount }), el("td", { textContent: r.Category })))));
   const note = el("textarea", { rows: 2, placeholder: "Why this statement is right as it is" });
@@ -101,7 +101,7 @@ async function openDetail(w: WalletView, id: number) {
     el("h2", { textContent: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
     sumsTable(sumLines(d)),
     d.RowsSum ? "" : el("p", { className: "wallets-hint", textContent: "No printed opening to add the rows to." }),
-    el("ul", { className: "wallets-problems" }, ...(d.Problems ?? []).map((p) => el("li", { textContent: p }))),
+    el("ul", { className: "wallets-problems" }, ...d.Problems.map((p) => el("li", { textContent: p }))),
     el("p", { className: "wallets-hint", textContent: "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above." }),
     rows,
     el("label", {}, "Note ", note),
@@ -119,13 +119,13 @@ async function openExport(w: WalletView) {
     el("ol", { className: "wallets-steps" }, ...exportSteps(v).map((s) => el("li", { textContent: s }))),
   ];
   let ok: HTMLInputElement | undefined;
-  if ((v.NewCategories ?? []).length > 0) {
+  if (v.NewCategories.length > 0) {
     const tick = el("input", { type: "checkbox" });
     ok = tick;
     save.disabled = true;
     tick.addEventListener("change", () => { save.disabled = !tick.checked; });
     kids.push(
-      el("p", { className: "wallets-warn", textContent: `Spendee will create these categories: ${(v.NewCategories ?? []).join(", ")}. Check for typos.` }),
+      el("p", { className: "wallets-warn", textContent: `Spendee will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` }),
       el("label", {}, tick, " These names are right"));
   }
   save.addEventListener("click", async () => {

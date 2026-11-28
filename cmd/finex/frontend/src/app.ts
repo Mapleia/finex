@@ -1,7 +1,7 @@
 // Wires the page to the Go side (window.go.main.App, internal/appcore).
 // Each screen module exports mount(section, app, on) and show().
 // Text from Go only ever goes in via textContent, never innerHTML.
-import type { GoApp, On, Runtime } from "./api.ts";
+import type { GoApp, On, Runtime } from "./api.d.ts";
 import { errorText } from "./toast.ts";
 import * as setup from "./setup.ts";
 import * as files from "./files.ts";

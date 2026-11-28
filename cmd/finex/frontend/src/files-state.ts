@@ -1,5 +1,5 @@
 // The files screen's logic, without the DOM.
-import type { FileView, StatementEdit } from "./models.ts";
+import type { FileView, StatementEdit } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
   duplicate: "Duplicate",
@@ -40,14 +40,14 @@ export function statusText(status: string): string {
 // picked) or date fields.
 export function needsInput(view: FileView): boolean {
   if (FIXED.includes(view.Status)) return false;
-  return (view.Statements ?? []).some((s) => (s.Candidates ?? []).length > 1 || !s.AccountID || s.NeedsPeriod);
+  return view.Statements.some((s) => s.Candidates.length > 1 || !s.AccountID || s.NeedsPeriod);
 }
 
 // editsFromForm turns form values named account-<i>, from-<i> and to-<i>
 // into StatementEdits; a missing field keeps the statement's current value.
 export function editsFromForm(view: FileView, values: Record<string, string>): StatementEdit[] {
   const get = (name: string, have: string) => (values[name] ?? have ?? "").trim();
-  return (view.Statements ?? []).map((s) => ({
+  return view.Statements.map((s) => ({
     Index: s.Index,
     AccountID: get(`account-${s.Index}`, s.AccountID),
     From: get(`from-${s.Index}`, s.From),

@@ -57,7 +57,7 @@ func (c *Core) SetupOptions() SetupOptions {
 	for _, p := range c.reg.All() {
 		i := slices.IndexFunc(o.Institutions, func(x InstitutionChoice) bool { return x.Name == p.Institution })
 		if i < 0 {
-			o.Institutions = append(o.Institutions, InstitutionChoice{Name: p.Institution})
+			o.Institutions = append(o.Institutions, InstitutionChoice{Name: p.Institution, Kinds: []KindChoice{}})
 			i = len(o.Institutions) - 1
 		}
 		in := &o.Institutions[i]

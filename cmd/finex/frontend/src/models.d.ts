@@ -123,7 +123,7 @@ export interface StatementDetail {
   Closing: string;
   RowsSum: string;
   OffBy: string;
-  Problems: string[] | null;
+  Problems: string[];
   AcceptNote: string;
   Rows: RowView[];
 }
@@ -135,7 +135,7 @@ export interface ExportView {
   Rows: number;
   Opening: string;
   Mapping: string[];
-  NewCategories: string[] | null;
+  NewCategories: string[];
   Saved: boolean;
 }
 
@@ -163,7 +163,7 @@ export interface StatementView {
 
 export interface InstitutionChoice {
   Name: string;
-  Kinds: KindChoice[] | null;
+  Kinds: KindChoice[];
 }
 
 export interface BlockerView {

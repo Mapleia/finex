@@ -1,5 +1,5 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { ExportView, WalletView } from "./models.ts";
+import type { ExportView, WalletView } from "./models.d.ts";
 
 /** A wallet's row state on the overview. */
 export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
@@ -44,7 +44,7 @@ export function exportSteps(view: ExportView): string[] {
     `Leave "Include first row" unticked: it is the header.`,
     ...(view.Mapping ?? []),
   ];
-  if ((view.NewCategories ?? []).length > 0) {
+  if (view.NewCategories.length > 0) {
     steps.push(`For the new categories, choose "Create a new Category".`);
   }
   steps.push(`Finish the import, then come back and click "I imported it into Spendee".`);

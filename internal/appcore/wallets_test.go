@@ -433,3 +433,28 @@ func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 		t.Errorf("exported opening and rows sum to %d, want February's closing %d", total, *last.Closing)
 	}
 }
+
+// TestEmptyListsAreNotNil checks that a statement without problems and an
+// export without new categories send [] to the page, not null.
+func TestEmptyListsAreNotNil(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	sts, err := c.led.Statements("a")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements = %d, %v", len(sts), err)
+	}
+	d, err := c.StatementDetail("a", sts[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(d.Problems) != 0 || d.Problems == nil {
+		t.Errorf("StatementDetail.Problems = %#v, want empty and non-nil", d.Problems)
+	}
+	v, err := c.BuildExport("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(v.NewCategories) != 0 || v.NewCategories == nil {
+		t.Errorf("ExportView.NewCategories = %#v, want empty and non-nil", v.NewCategories)
+	}
+}
