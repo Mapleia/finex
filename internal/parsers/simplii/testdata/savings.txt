@@ -1,0 +1,11 @@
+your high interest savings account estatement
+Simplii Financial
+statement period: January 1, 2024 - January 31, 2024
+account number: 555123456
+Trans. date Eff. date Description Funds out Funds in Balance
+BALANCE FORWARD 0.00
+Jan 15 Jan 15 TRANSFER IN 1,250.00 1,250.00
+Jan 31 Jan 31 INTEREST 1.04 1,251.04
+Total funds out 0.00
+Total funds in 1,251.04
+closing balance 1,251.04
