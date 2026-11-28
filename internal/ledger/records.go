@@ -38,14 +38,19 @@ var ErrConflict = errors.New("ledger: same transaction id with different details
 // Ingest stores a file and its statements in one SQL transaction. Any error,
 // including ErrConflict, leaves the ledger as it was.
 //
-// A row with a SourceID that the account already has is not stored again; it
-// counts as AlreadyKnown when its date, amount and description match the stored
-// row and gives ErrConflict otherwise. A SourceID that appears twice for one
-// account within this call is ErrConflict too, even with identical details,
-// because the statement's balance counted both rows. Rows without a SourceID
-// are always stored, keyed by their position in the statement.
+// A SourceID the account already has is not stored again: it is AlreadyKnown
+// when date, amount and description match, ErrConflict otherwise. A SourceID
+// repeated for one account within this call is ErrConflict, since the balance
+// counted both rows. Rows without a SourceID are always stored.
 func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, error) {
 	var res IngestResult
+	for i, rec := range sts {
+		switch rec.IDMethod {
+		case "content", "filename", "manual":
+		default:
+			return res, fmt.Errorf("statement %d: IDMethod %q is not content, filename or manual", i, rec.IDMethod)
+		}
+	}
 	tx, err := l.db.Begin()
 	if err != nil {
 		return res, err
@@ -75,7 +80,10 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 		if err != nil {
 			return res, err
 		}
-		stID, _ := r.LastInsertId()
+		stID, err := r.LastInsertId()
+		if err != nil {
+			return res, err
+		}
 		for pos, x := range st.Txns {
 			if x.SourceID != "" {
 				k := key{rec.AccountID, x.SourceID}
@@ -203,10 +211,7 @@ func (l *Ledger) Accept(statementID int64, note string) error {
 	if err != nil {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return fmt.Errorf("statement %d does not exist", statementID)
-	}
-	return nil
+	return mustAffect(res, fmt.Sprintf("statement %d does not exist", statementID))
 }
 
 // Txn is one stored transaction. Position is its index in its statement.
@@ -273,22 +278,59 @@ func (l *Ledger) SetCategory(ids []int64, category string, labels []string) erro
 		if err != nil {
 			return err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return fmt.Errorf("transaction %d does not exist", id)
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", id)); err != nil {
+			return err
 		}
 	}
 	return tx.Commit()
 }
 
-// FirstExportedDate returns the date of the account's earliest exported
-// transaction, and false if none has been exported.
-func (l *Ledger) FirstExportedDate(accountID string) (time.Time, bool, error) {
-	var date sql.NullString
-	err := l.db.QueryRow(`SELECT min(date) FROM txns WHERE account_id=? AND batch_id IS NOT NULL`, accountID).Scan(&date)
-	if err != nil || !date.Valid {
+// CategoryChange is the category and labels to write to one transaction.
+type CategoryChange struct {
+	ID       int64
+	Category string
+	Labels   []string
+}
+
+// SetCategoryEach writes each change's Category and Labels verbatim, like
+// SetCategory, in one SQL transaction. An empty list or an unknown id is an
+// error, and nothing is written.
+func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
+	if len(changes) == 0 {
+		return errors.New("no category changes given")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, c := range changes {
+		res, err := tx.Exec(`UPDATE txns SET category=?, labels=? WHERE id=?`, c.Category, jsonList(c.Labels), c.ID)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", c.ID)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ExportAnchor returns the anchor stored on the account's first batch, and
+// false if the account has never been exported.
+func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
+	var anchor string
+	err := l.db.QueryRow(`SELECT anchor FROM batches WHERE account_id=? ORDER BY id LIMIT 1`, accountID).Scan(&anchor)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
 		return time.Time{}, false, err
 	}
-	t, err := parseDate(date.String)
+	if anchor == "" {
+		return time.Time{}, false, fmt.Errorf("account %q was exported without an anchor date", accountID)
+	}
+	t, err := parseDate(anchor)
 	return t, err == nil, err
 }
 
@@ -301,10 +343,13 @@ func (l *Ledger) HasBatch(accountID string) (bool, error) {
 
 // ConfirmBatch records that the listed transactions were exported, with the
 // opening-balance amount exported alongside them (nil when there was none),
-// and returns the new batch id. Every id must be an unexported transaction of
-// the account, listed once, and the list must not be empty; otherwise nothing
-// is written.
-func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, at time.Time) (int64, error) {
+// and returns the new batch id. The account's first batch must carry anchor,
+// the From of the statement whose Opening it used; later batches ignore it.
+// Every id must be an unexported transaction of the account, listed once, and
+// the list must not be empty; otherwise nothing is written. The first batch
+// also takes every other unexported row of the account posted (or, with no
+// posting date, dated) before anchor, since the opening already counts it.
+func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, anchor, at time.Time) (int64, error) {
 	// An empty batch would make HasBatch true and suppress the opening row for good.
 	if len(txnIDs) == 0 {
 		return 0, errors.New("a batch needs at least one transaction")
@@ -321,25 +366,59 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.Exec(`INSERT INTO batches (account_id, opening, confirmed_at) VALUES (?, ?, ?)`,
-		accountID, nullMinor(opening), formatInstant(at))
+	var exported bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM batches WHERE account_id=?)`, accountID).Scan(&exported); err != nil {
+		return 0, err
+	}
+	stored := ""
+	if !exported {
+		if anchor.IsZero() {
+			return 0, errors.New("the first batch needs the anchor date of its opening balance")
+		}
+		stored = formatDate(anchor)
+	}
+	res, err := tx.Exec(`INSERT INTO batches (account_id, opening, anchor, confirmed_at) VALUES (?, ?, ?, ?)`,
+		accountID, nullMinor(opening), stored, formatInstant(at))
 	if err != nil {
 		return 0, err
 	}
-	batch, _ := res.LastInsertId()
+	batch, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
 	for _, id := range txnIDs {
 		res, err := tx.Exec(`UPDATE txns SET batch_id=? WHERE id=? AND account_id=? AND batch_id IS NULL`, batch, id, accountID)
 		if err != nil {
 			return 0, err
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			return 0, fmt.Errorf("transaction %d is not an unexported transaction of account %q", id, accountID)
+		if err := mustAffect(res, fmt.Sprintf("transaction %d is not an unexported transaction of account %q", id, accountID)); err != nil {
+			return 0, err
+		}
+	}
+	if !exported {
+		// The opening already counts rows posted before the anchor, including
+		// ones stored after the build; they must never be exported.
+		if _, err := tx.Exec(`UPDATE txns SET batch_id=? WHERE account_id=? AND batch_id IS NULL
+			AND COALESCE(NULLIF(posted, ''), date) < ?`, batch, accountID, stored); err != nil {
+			return 0, err
 		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
 	}
 	return batch, nil
+}
+
+// mustAffect returns an error with text msg when res changed no row.
+func mustAffect(res sql.Result, msg string) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return errors.New(msg)
+	}
+	return nil
 }
 
 // parseDate reads a stored YYYY-MM-DD date; "" is the zero time.
@@ -387,4 +466,46 @@ func parseList(s string) ([]string, error) {
 		return nil, nil
 	}
 	return list, nil
+}
+
+// StatementFiles maps each of the account's statement IDs to the name of the
+// file it came from.
+func (l *Ledger) StatementFiles(accountID string) (map[int64]string, error) {
+	rows, err := l.db.Query(`SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
+// BatchDates maps each of the account's export batch IDs to the moment it was
+// confirmed.
+func (l *Ledger) BatchDates(accountID string) (map[int64]time.Time, error) {
+	rows, err := l.db.Query(`SELECT id, confirmed_at FROM batches WHERE account_id=?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]time.Time{}
+	for rows.Next() {
+		var id int64
+		var at string
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		if out[id], err = time.Parse(time.RFC3339Nano, at); err != nil {
+			return nil, fmt.Errorf("batch %d confirmed_at: %w", id, err)
+		}
+	}
+	return out, rows.Err()
 }

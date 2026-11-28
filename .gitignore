@@ -1,2 +1,5 @@
 .superpowers/
 .claude/worktrees/
+dist/
+cmd/finex/frontend/js/
+node_modules/

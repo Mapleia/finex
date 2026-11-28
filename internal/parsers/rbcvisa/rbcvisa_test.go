@@ -210,3 +210,34 @@ func TestRealStatementsReconcileAndChain(t *testing.T) {
 		t.Logf("%d statements reconciled and chained", len(all))
 	}
 }
+
+// TestParseInlineAmount covers rows whose amount ends the dated line itself.
+func TestParseInlineAmount(t *testing.T) {
+	st := parseFixture(t, "inline.txt", "x.pdf")
+	if len(st.Txns) != 4 {
+		t.Fatal(len(st.Txns))
+	}
+	t0, t1, t2, t3 := st.Txns[0], st.Txns[1], st.Txns[2], st.Txns[3]
+	if t0.Amount != 10000 || t0.Description != "SAMPLE PAYMENT - THANK YOU" || !t0.Date.Equal(date(2024, 11, 6)) {
+		t.Fatalf("payment must be positive and lose its amount: %+v", t0)
+	}
+	if t1.Amount != -2000 || t1.Description != "SAMPLE STORE $5.00 OFF COUPON" || t1.SourceID != "55134220034000000000005" {
+		t.Fatalf("a mid-description amount must not split: %+v", t1)
+	}
+	if t2.Amount != -3000 || t2.Description != "SAMPLE CAFE SPRINGFIELD" {
+		t.Fatalf("%+v", t2)
+	}
+	if t2.SourceID != "55134220034000000000006" || t2.ForeignCurrency != "USD" || t2.ForeignAmount != 2400 || t2.Rate != "1.250000" {
+		t.Fatalf("ref and FX after an inline amount: %+v", t2)
+	}
+	if t3.Amount != -500 || t3.SourceID != "55134220034000000000007" {
+		t.Fatalf("%+v", t3)
+	}
+	sum := *st.Opening
+	for _, tx := range st.Txns {
+		sum += tx.Amount
+	}
+	if sum != *st.Closing {
+		t.Fatalf("opening + sum = %d, closing %d", sum, *st.Closing)
+	}
+}

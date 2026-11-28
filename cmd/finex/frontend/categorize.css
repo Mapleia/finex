@@ -1,0 +1,75 @@
+/* The categorize screen: review queue left, form and matches right. */
+.cz-layout { display: flex; gap: 20px; align-items: flex-start; }
+.cz-left { flex: 1; min-width: 0; container-type: inline-size; }
+.cz-right { flex: 2.4; min-width: 0; border-left: 1px solid var(--line); padding-left: 20px; }
+
+.cz-left h2 { margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); font-size: 15px; }
+.cz-queue { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow-y: auto; }
+.cz-queue li { border-bottom: 1px solid var(--line); }
+
+/* A queue row: date, description, amount on one grid. */
+.cz-pick {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  width: 100%;
+  min-height: 0;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  font-weight: 400;
+  text-align: left;
+}
+.cz-pick .cz-desc { overflow-wrap: anywhere; }
+/* A narrow queue puts the description under the date and amount. */
+@container (max-width: 300px) {
+  .cz-pick { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .cz-pick .cz-desc { grid-row: 2; grid-column: 1 / -1; }
+}
+.cz-pick:not(:disabled):hover { background: var(--hover); }
+.cz-pick[aria-current="true"] { background: var(--hover); font-weight: 600; }
+
+/* The form grid: labels in one column, fields on one width, row extras after. */
+.cz-form {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 22em) auto;
+  gap: 8px 12px;
+  align-items: center;
+  justify-items: start;
+}
+.cz-form > label { font-weight: 600; }
+.cz-form > :is(input, .chip-field, .cz-match) { width: 100%; }
+.cz-match { display: flex; gap: 8px; }
+.cz-match input { flex: 1; min-width: 0; }
+.cz-hint { margin: -2px 0 2px; color: var(--muted); font-size: var(--text-sm); }
+
+.cz-check { display: inline-flex; gap: 6px; align-items: center; }
+
+.cz-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 18px;
+  color: var(--muted);
+}
+
+.cz-scroll { max-height: 340px; overflow-y: auto; margin-top: 6px; }
+.cz-matches, .cz-rules table { width: 100%; }
+.cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding: 4px 6px; }
+.cz-matches thead th { position: sticky; top: 0; z-index: 1; background: var(--sheet); }
+.cz-matches :is(td, th):is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+.cz-matches :is(td, th):first-child { width: 2em; }
+.cz-done { color: var(--muted); }
+.cz-exported { display: block; color: var(--warn); font: 600 var(--text-sm) var(--head); white-space: nowrap; }
+.cz-empty { color: var(--muted); padding: 10px 6px; }
+
+.cz-apply { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 12px; }
+.cz-status { min-height: 1.45em; color: var(--muted); margin: 10px 0 0; }
+.cz-status.error { color: var(--error); border: 1.5px solid var(--error); padding: 8px 10px; }
+
+.cz-rules { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.cz-rules summary { font: 600 15px var(--head); cursor: pointer; }
+.cz-rules table { margin-top: 8px; }

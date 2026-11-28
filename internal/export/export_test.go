@@ -78,6 +78,19 @@ func fixture(t *testing.T, name string) []byte {
 	return data
 }
 
+// store ingests one synthetic statement for acct. A nil opening or closing is
+// a statement that prints none.
+func store(t *testing.T, led *ledger.Ledger, acct ledger.Account, sha string, from, to time.Time, opening, closing *money.Minor, txns ...statement.Txn) {
+	t.Helper()
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency,
+		From: from, To: to, Opening: opening, Closing: closing, Txns: txns}
+	_, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st}})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
 // categorizeAll gives every unexported transaction the category "Food".
 func categorizeAll(t *testing.T, led *ledger.Ledger, acct ledger.Account) {
 	t.Helper()
@@ -109,7 +122,9 @@ func mustBuild(t *testing.T, led *ledger.Ledger, acct ledger.Account) File {
 	return f
 }
 
-func TestBuildFirstExportHasOpening(t *testing.T) {
+// TestBuildFirstExportZeroOpening: the January fixture opens at 0, so there is
+// no opening row, and TRANSFER-1 is exported although it is dated before Start.
+func TestBuildFirstExportZeroOpening(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, fixture(t, janCSV))
 	categorizeAll(t, led, acct)
@@ -117,7 +132,7 @@ func TestBuildFirstExportHasOpening(t *testing.T) {
 	f := mustBuild(t, led, acct)
 	want := []string{
 		"Date,Type,Category,Amount,Labels,Note",
-		"2024/01/05,Income,Opening balance,100.00,,Opening balance",
+		"2024/01/01,Income,Food,100.00,,Received money from Sample Payer with reference TEST",
 		"2024/01/05,Expense,Food,-12.34,,Card transaction of 12.34 CAD issued by Sample Cafe",
 		"2024/01/05,Expense,Food,-0.50,,Wise Charges for: CARD-2",
 		"2024/01/10,Expense,Food,-50.00,,Sent money to Sample Person",
@@ -125,10 +140,10 @@ func TestBuildFirstExportHasOpening(t *testing.T) {
 	if got := csvLines(f); strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("CSV\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
-	if f.Opening == nil || *f.Opening != 10000 {
-		t.Fatalf("Opening = %v, want 10000", show(f.Opening))
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 1, 1)) {
+		t.Fatalf("Opening = %v, Anchor = %v; want nil and 2024-01-01", show(f.Opening), f.Anchor)
 	}
-	if len(f.TxnIDs) != 3 || f.AccountID != acct.ID || f.Wallet != "Wise CAD" || f.Name != "Wise CAD 2026-11-27.csv" {
+	if len(f.TxnIDs) != 4 || f.AccountID != acct.ID || f.Wallet != "Wise CAD" || f.Name != "Wise CAD 2026-11-27.csv" {
 		t.Fatalf("file = %+v", f)
 	}
 }
@@ -150,8 +165,8 @@ func TestBuildSecondExportOnlyNew(t *testing.T) {
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
-	if f.Opening != nil || len(f.TxnIDs) != 3 {
-		t.Fatalf("Opening = %v, TxnIDs = %v; want no opening and 3 rows", show(f.Opening), f.TxnIDs)
+	if f.Opening != nil || !f.Anchor.IsZero() || len(f.TxnIDs) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, TxnIDs = %v; want no opening, no anchor and 3 rows", show(f.Opening), f.Anchor, f.TxnIDs)
 	}
 	lines := csvLines(f)
 	if len(lines) != 4 || !strings.HasPrefix(lines[1], "2024/02/01,Income,Food,100.00,") {
@@ -178,6 +193,51 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 	mustBuild(t, led, acct)
 }
 
+func TestBuildExportsRowsBeforeStart(t *testing.T) {
+	led, acct := setup(t, day(2024, 2, 1))
+	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	categorizeAll(t, led, acct)
+
+	f := mustBuild(t, led, acct)
+	txns, err := led.Txns(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(txns) != 4 || len(f.TxnIDs) != len(txns) || len(csvLines(f)) != 1+len(txns) {
+		t.Fatalf("stored %d, TxnIDs %v, CSV\n%s", len(txns), f.TxnIDs, f.CSV)
+	}
+}
+
+func TestBlockersNameStatement(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	bad := strings.Replace(string(fixture(t, janCSV)), ",37.16,", ",37.15,", 1)
+	ingest(t, led, acct, janCSV, []byte(bad))
+	sts, _ := led.Statements(acct.ID)
+
+	bs, err := Blockers(led, acct.ID)
+	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[0].ID || !strings.Contains(bs[0].Reason, "2024-01-01 to 2024-01-31") {
+		t.Fatalf("Blockers = %+v, %v; want one on statement %d", bs, err, sts[0].ID)
+	}
+	if err := led.Accept(sts[0].ID, "checked by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("after Accept: Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+func TestBlockersChainBreak(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, febCSV, fixture(t, febCSV))
+	sts, _ := led.Statements(acct.ID)
+
+	bs, err := Blockers(led, acct.ID)
+	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[1].ID {
+		t.Fatalf("Blockers = %+v, %v; want one on the later statement %d", bs, err, sts[1].ID)
+	}
+}
+
 func TestBuildBlockedByChainBreak(t *testing.T) {
 	led, acct := setup(t, time.Time{})
 	ingest(t, led, acct, janCSV, fixture(t, janCSV))
@@ -195,8 +255,8 @@ func TestBuildUncategorized(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, fixture(t, janCSV))
 	_, err := Build(led, acct, today)
-	if !errors.Is(err, ErrUncategorized) || !strings.Contains(err.Error(), "3") {
-		t.Fatalf("err = %v, want ErrUncategorized with the count 3", err)
+	if !errors.Is(err, ErrUncategorized) || !strings.Contains(err.Error(), "4 of 4") {
+		t.Fatalf("err = %v, want ErrUncategorized with the count 4", err)
 	}
 }
 
@@ -216,35 +276,98 @@ func TestBuildNothingNew(t *testing.T) {
 }
 
 // TestBuildOpeningWithOverlap: file B overlaps file A, so T2 is stored once.
-// The opening must come from the earliest statement plus every stored row
-// before the first exported one, not from B's own opening.
+// The opening is A's (the earliest statement), not B's.
 func TestBuildOpeningWithOverlap(t *testing.T) {
 	led, acct := setup(t, day(2024, 2, 1))
 	t1 := statement.Txn{Date: day(2024, 1, 3), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "TRANSFER-501/in"}
 	t2 := statement.Txn{Date: day(2024, 1, 20), Amount: -3000, Description: "Card transaction of 30.00 CAD issued by Sample Shop", SourceID: "CARD-502/out"}
 	t3 := statement.Txn{Date: day(2024, 2, 10), Amount: -1000, Description: "Card transaction of 10.00 CAD issued by Sample Cafe", SourceID: "CARD-503/out"}
-	store := func(sha string, from, to time.Time, opening, closing money.Minor, txns ...statement.Txn) {
-		t.Helper()
-		st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency,
-			From: from, To: to, Opening: minor(opening), Closing: minor(closing), Txns: txns}
-		_, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "wise-balance-csv", IngestedAt: now},
-			[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st}})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	store("file-a", day(2024, 1, 1), day(2024, 1, 31), 0, 7000, t1, t2)
-	store("file-b", day(2024, 1, 15), day(2024, 2, 28), 10000, 6000, t2, t3)
+	store(t, led, acct, "file-a", day(2024, 1, 1), day(2024, 1, 31), minor(5000), minor(12000), t1, t2)
+	store(t, led, acct, "file-b", day(2024, 1, 15), day(2024, 2, 28), minor(10000), minor(6000), t2, t3)
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
-	if f.Opening == nil || *f.Opening != 7000 || len(f.TxnIDs) != 1 {
-		t.Fatalf("Opening = %v, TxnIDs = %v; want 7000 and only T3", show(f.Opening), f.TxnIDs)
+	if f.Opening == nil || *f.Opening != 5000 || len(f.TxnIDs) != 3 {
+		t.Fatalf("Opening = %v, TxnIDs = %v; want 5000 and T1, T2, T3", show(f.Opening), f.TxnIDs)
 	}
 	lines := csvLines(f)
-	if len(lines) != 3 || lines[1] != "2024/02/10,Income,Opening balance,70.00,,Opening balance" ||
-		!strings.Contains(lines[2], "Sample Cafe") {
+	if len(lines) != 5 || lines[1] != "2024/01/03,Income,Opening balance,50.00,,Opening balance" ||
+		!strings.Contains(lines[2], "Sample Payer") || !strings.Contains(lines[3], "Sample Shop") || !strings.Contains(lines[4], "Sample Cafe") {
 		t.Fatalf("CSV\n%s", f.CSV)
+	}
+}
+
+// TestBuildOpeningIsEarliestStatement: the opening comes from the earliest
+// statement by From, not the first one stored.
+func TestBuildOpeningIsEarliestStatement(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	store(t, led, acct, "feb", day(2024, 2, 1), day(2024, 2, 29), minor(2000), minor(1900),
+		statement.Txn{Date: day(2024, 2, 5), Amount: -100, Description: "Sample Cafe", SourceID: "CARD-801/out"})
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(500), minor(2000),
+		statement.Txn{Date: day(2024, 1, 5), Amount: 1500, Description: "Sample Payer", SourceID: "TRANSFER-802/in"})
+	categorizeAll(t, led, acct)
+
+	if f := mustBuild(t, led, acct); f.Opening == nil || *f.Opening != 500 {
+		t.Fatalf("Opening = %v, want 500", show(f.Opening))
+	}
+}
+
+// TestBuildOpeningBeforeEarliestPrinted: January prints no opening, so the
+// opening is February's less January's stored rows.
+func TestBuildOpeningBeforeEarliestPrinted(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), nil, nil,
+		statement.Txn{Date: day(2024, 1, 5), Amount: 5000, Description: "Sample Payer", SourceID: "TRANSFER-901/in"},
+		statement.Txn{Date: day(2024, 1, 20), Amount: -2000, Description: "Sample Shop", SourceID: "CARD-902/out"})
+	store(t, led, acct, "feb", day(2024, 2, 1), day(2024, 2, 29), minor(20000), minor(19000),
+		statement.Txn{Date: day(2024, 2, 5), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-903/out"})
+	categorizeAll(t, led, acct)
+
+	f := mustBuild(t, led, acct)
+	if f.Opening == nil || *f.Opening != 17000 || !f.Anchor.Equal(day(2024, 2, 1)) || len(f.TxnIDs) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, TxnIDs = %v; want 17000, 2024-02-01 and 3 rows", show(f.Opening), f.Anchor, f.TxnIDs)
+	}
+	if lines := csvLines(f); lines[1] != "2024/01/05,Income,Opening balance,170.00,,Opening balance" {
+		t.Fatalf("CSV\n%s", f.CSV)
+	}
+}
+
+// TestBuildOpeningUsesPostedDate: a card row bought before the period but
+// posted in it is in the printed Opening's statement, so it isn't subtracted.
+func TestBuildOpeningUsesPostedDate(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	store(t, led, acct, "feb", day(2024, 2, 1), day(2024, 2, 29), minor(20000), minor(19000),
+		statement.Txn{Date: day(2024, 1, 30), Posted: day(2024, 2, 1), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-904/out"})
+	categorizeAll(t, led, acct)
+
+	if f := mustBuild(t, led, acct); f.Opening == nil || *f.Opening != 20000 {
+		t.Fatalf("Opening = %v, want 20000", show(f.Opening))
+	}
+}
+
+func TestBuildNewCategories(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	if err := led.SetCategories([]string{"Food & Drink"}); err != nil {
+		t.Fatal(err)
+	}
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(1000), minor(5000),
+		statement.Txn{Date: day(2024, 1, 3), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-1001/out"},
+		statement.Txn{Date: day(2024, 1, 4), Amount: -1000, Description: "Sample Kedai", SourceID: "CARD-1002/out"},
+		statement.Txn{Date: day(2024, 1, 25), Amount: 6000, Description: "PAYROLL ACME", SourceID: "TRANSFER-1003/in"})
+	txns, err := led.Txns(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := led.SetCategory([]int64{txns[0].ID, txns[1].ID}, "Food & Drink", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := led.SetCategory([]int64{txns[2].ID}, "Salary", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	f := mustBuild(t, led, acct)
+	if got := strings.Join(f.NewCategories, "|"); got != "Opening balance|Salary" {
+		t.Fatalf("NewCategories = %q, want Opening balance|Salary", f.NewCategories)
 	}
 }
 
@@ -310,6 +433,9 @@ func TestConfirmBacksUpFirst(t *testing.T) {
 	entries, _ := os.ReadDir(dir)
 	if has, _ := led.HasBatch(acct.ID); !has || len(entries) != 1 {
 		t.Fatalf("HasBatch = %v, backups = %d; want true and 1", has, len(entries))
+	}
+	if a, ok, err := led.ExportAnchor(acct.ID); err != nil || !ok || !a.Equal(f.Anchor) || a.IsZero() {
+		t.Errorf("ExportAnchor = %v, %v, %v; want the file's anchor %v", a, ok, err, f.Anchor)
 	}
 }
 

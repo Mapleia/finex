@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/money"
 	"finex/internal/parsers"
 	"finex/internal/statement"
 )
@@ -238,7 +239,7 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 	for _, x := range txns {
 		ids = append(ids, x.ID)
 	}
-	if _, err := led.ConfirmBatch("wise-cad", ids, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-cad", ids, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -252,8 +253,8 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 		t.Fatalf("preview = %+v", p)
 	}
 	refused := p.Statements[0].Refused
-	if !strings.Contains(refused, "2 new rows") || !strings.Contains(refused, "2024-01-01") {
-		t.Errorf("Refused = %q, want the count 2 and the date 2024-01-01", refused)
+	if !strings.Contains(refused, "2 new rows are posted before 2024-01-01") {
+		t.Errorf("Refused = %q, want the count 2 and the anchor 2024-01-01", refused)
 	}
 	if _, err := Commit(parsers.Registry(), led, p, now); err == nil {
 		t.Error("Commit of a refused statement succeeded")
@@ -266,6 +267,47 @@ func TestPrepareRefusesRowsBeforeFirstExport(t *testing.T) {
 		t.Fatalf("later rows refused: %+v", p)
 	}
 	mustCommit(t, led, p)
+}
+
+// TestRefusalUsesPostedDate: the first export opened from a February statement
+// holding a row bought Jan 30 and posted Feb 1. Its opening includes every row
+// posted before Feb 1, whatever its transaction date.
+func TestRefusalUsesPostedDate(t *testing.T) {
+	led := testLedger(t)
+	d := func(m time.Month, day int) time.Time { return time.Date(2024, m, day, 0, 0, 0, 0, time.UTC) }
+	opening := money.Minor(20000)
+	feb := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency, From: d(2, 1), To: d(2, 29),
+		Opening: &opening, Txns: []statement.Txn{{Date: d(1, 30), Posted: d(2, 1), Amount: -1000, Description: "Sample Cafe", SourceID: "CARD-1"}}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "feb", Name: "feb.csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: "wise-cad", IDMethod: "content", St: feb}}); err != nil {
+		t.Fatal(err)
+	}
+	txns, err := led.Txns("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, d(2, 1), now); err != nil {
+		t.Fatal(err)
+	}
+
+	jan := func(x statement.Txn) statement.Statement {
+		return statement.Statement{Account: "11111111", Currency: "CAD", From: d(1, 1), To: d(2, 1), Txns: []statement.Txn{x}}
+	}
+	// Dated and posted the day before the anchor: inside the exported opening.
+	msg, err := refusal(led, "wise-cad", jan(statement.Txn{Date: d(1, 31), Posted: d(1, 31), Amount: -500, Description: "Sample Shop", SourceID: "CARD-2"}))
+	if err != nil || msg != "1 new row is posted before 2024-02-01, where this account's first export opened. "+
+		"The balance exported then already includes it, so adding it now would count it twice." {
+		t.Errorf("refusal = %q, %v; want the posted-before sentence", msg, err)
+	}
+	// Bought before the first exported row but posted on the anchor day: not in the opening.
+	for _, x := range []statement.Txn{
+		{Date: d(2, 1), Posted: d(2, 1), Amount: -700, Description: "Sample Bakery", SourceID: "CARD-3"},
+		{Date: d(1, 29), Posted: d(2, 1), Amount: -800, Description: "Sample Grocer", SourceID: "CARD-4"},
+	} {
+		if msg, err := refusal(led, "wise-cad", jan(x)); err != nil || msg != "" {
+			t.Errorf("refusal(%s posted %s) = %q, %v; want none", x.Date.Format(time.DateOnly), x.Posted.Format(time.DateOnly), msg, err)
+		}
+	}
 }
 
 func TestPrepareKeepsRedStatements(t *testing.T) {
@@ -333,7 +375,7 @@ func TestCommitIgnoresStaleRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, now); err != nil {
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -365,7 +407,8 @@ func TestPrepareRefusesReimportedRowsWithoutID(t *testing.T) {
 		t.Fatalf("preview = %+v", p)
 	}
 	refused := p.Statements[0].Refused
-	if !strings.Contains(refused, "1 row") || !strings.Contains(refused, janName) || !strings.Contains(refused, "already imported") {
+	if !strings.HasPrefix(refused, "1 row without") || !strings.HasSuffix(refused, "Adding it again would count it twice.") ||
+		!strings.Contains(refused, janName) || !strings.Contains(refused, "already imported") {
 		t.Errorf("Refused = %q, want the count 1 and the earlier file %q", refused, janName)
 	}
 	if _, err := Commit(reg, led, p, now); err == nil {
@@ -377,5 +420,155 @@ func TestPrepareRefusesReimportedRowsWithoutID(t *testing.T) {
 		",20-01-2024,-7.00,CAD,Sample Fee,93.00\n"), nil)
 	if p := Prepare(reg, led, other); len(p.Statements) != 1 || p.Statements[0].Refused != "" {
 		t.Errorf("statement with a new id-less row refused: %+v", p)
+	}
+}
+
+// exportedFeb commits and exports a February Wise CAD row, so rows dated
+// before 2024-02-01 are refused for wise-cad.
+func exportedFeb(t *testing.T, led *ledger.Ledger) {
+	t.Helper()
+	feb := statement.NewFile("statement_11111111_CAD_2024-02-01_2024-02-29.csv", []byte(wiseHeader+
+		"TRANSFER-8,01-02-2024,10.00,CAD,Received money from Sample Payer,10.00\n"), nil)
+	mustCommit(t, led, Prepare(parsers.Registry(), led, feb))
+	txns, err := led.Txns("wise-cad")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := led.ConfirmBatch("wise-cad", []int64{txns[0].ID}, nil, time.Date(2024, 2, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReviseAfterPickingAccount(t *testing.T) {
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-any", "CAD", ""))
+	exportedFeb(t, led)
+	reg := parsers.Registry()
+
+	p := Prepare(reg, led, cadFixture(t, "export.csv"))
+	if len(p.Statements) != 1 || p.Statements[0].AccountID != "" || len(p.Statements[0].Candidates) != 2 {
+		t.Fatalf("want one ambiguous statement, preview = %+v", p)
+	}
+	p.Statements[0].AccountID = "wise-cad"
+	got := Revise(reg, led, p)
+	if r := got.Statements[0].Refused; !strings.Contains(r, "new rows are posted before 2024-02-01") {
+		t.Errorf("Refused = %q, want the before-first-export sentence", r)
+	}
+	if p.Statements[0].Refused != "" {
+		t.Error("Revise changed its argument")
+	}
+
+	// The account that was never exported takes the same file.
+	p.Statements[0].AccountID = "wise-any"
+	if r := Revise(reg, led, p).Statements[0].Refused; r != "" {
+		t.Errorf("Refused = %q for an unexported account, want none", r)
+	}
+	// No account yet is the needs-account state, not a refusal.
+	p.Statements[0].AccountID = ""
+	if r := Revise(reg, led, p).Statements[0].Refused; r != "" {
+		t.Errorf("Refused = %q without an account, want none", r)
+	}
+}
+
+func TestReviseWrongAccount(t *testing.T) {
+	led := testLedger(t)
+	reg := parsers.Registry()
+	p := Prepare(reg, led, cadFixture(t, cadName))
+	p.Statements[0].AccountID = "wise-usd"
+	got := Revise(reg, led, p).Statements[0]
+	if !strings.Contains(got.Refused, "doesn't fit account") {
+		t.Errorf("Refused = %q, want doesn't fit account", got.Refused)
+	}
+	if got.AccountID != "wise-usd" {
+		t.Errorf("AccountID = %q, Revise must keep the user's pick", got.AccountID)
+	}
+	p.Statements[0].AccountID = "no-such-account"
+	if r := Revise(reg, led, p).Statements[0].Refused; !strings.Contains(r, "doesn't fit account") {
+		t.Errorf("Refused = %q for an unknown account", r)
+	}
+}
+
+func TestReviseRerunsProblems(t *testing.T) {
+	led := testLedger(t)
+	reg := parsers.Registry()
+	p := Prepare(reg, led, cadFixture(t, cadName))
+	if p.Statements[0].Problems != nil {
+		t.Fatalf("fixture has problems: %v", p.Statements[0].Problems)
+	}
+	bad := money.Minor(1)
+	p.Statements[0].St.Closing = &bad
+	p.Statements[0].Candidates = []string{"stale"}
+	got := Revise(reg, led, p).Statements[0]
+	if len(got.Problems) == 0 {
+		t.Error("Problems is empty after editing Closing")
+	}
+	if !reflect.DeepEqual(got.Candidates, []string{"wise-cad"}) {
+		t.Errorf("Candidates = %v, want them worked out again", got.Candidates)
+	}
+}
+
+func TestReviseLeavesUnusablePreviews(t *testing.T) {
+	led := testLedger(t)
+	reg := parsers.Registry()
+	for _, p := range []Preview{{Err: "boom"}, {Unsupported: "no parser"}, {Duplicate: &ledger.FileRecord{Name: "x"}}} {
+		p.Statements = []Planned{{AccountID: "wise-cad", Refused: "keep"}}
+		if got := Revise(reg, led, p); !reflect.DeepEqual(got, p) {
+			t.Errorf("Revise changed %+v into %+v", p, got)
+		}
+	}
+	if got := Revise(reg, led, Preview{ParserID: "nope", Statements: []Planned{{}}}); got.Err == "" {
+		t.Error("unknown parser: Err is empty")
+	}
+}
+
+func TestRefusalSingular(t *testing.T) {
+	led := testLedger(t)
+	exportedFeb(t, led)
+	one := statement.NewFile("statement_11111111_CAD_2024-01-01_2024-02-01.csv", []byte(wiseHeader+
+		"TRANSFER-8,01-02-2024,10.00,CAD,Received money from Sample Payer,10.00\n"+
+		"TRANSFER-0,15-01-2024,5.00,CAD,Received money from Sample Payer,5.00\n"), nil)
+	p := Prepare(parsers.Registry(), led, one)
+	if len(p.Statements) != 1 {
+		t.Fatalf("preview = %+v", p)
+	}
+	r := p.Statements[0].Refused
+	if !strings.HasPrefix(r, "1 new row is posted before 2024-02-01") || !strings.HasSuffix(r, "so adding it now would count it twice.") {
+		t.Errorf("Refused = %q, want the singular sentence", r)
+	}
+}
+
+func TestMatchListsSeveralIdentifiers(t *testing.T) {
+	reg := parsers.Registry()
+	oldName := "statement_99999999_CAD_2024-01-01_2024-01-31.csv"
+
+	// A replaced card: one account lists the old and the new identifier.
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "99999999, 11111111"))
+	for _, name := range []string{oldName, cadName} {
+		if s := Prepare(reg, led, cadFixture(t, name)).Statements[0]; s.AccountID != "wise-cad" {
+			t.Errorf("%s: AccountID %q, want wise-cad", name, s.AccountID)
+		}
+	}
+
+	// Two listing accounts: the one whose item fits is chosen.
+	led = openLedger(t, wiseAccount("wise-a", "CAD", "22222222, 99999999"), wiseAccount("wise-b", "CAD", "11111111"))
+	for name, want := range map[string]string{oldName: "wise-a", cadName: "wise-b"} {
+		s := Prepare(reg, led, cadFixture(t, name)).Statements[0]
+		if s.AccountID != want || !reflect.DeepEqual(s.Candidates, []string{want}) {
+			t.Errorf("%s: AccountID %q, Candidates %v; want %s alone", name, s.AccountID, s.Candidates, want)
+		}
+	}
+}
+
+func TestBlankMatchItemFitsNothing(t *testing.T) {
+	// An unnormalised Match of only separators must not fit by suffix.
+	a := wiseAccount("wise-cad", "CAD", " , ")
+	st := statement.Statement{Account: "11111111", Currency: "CAD"}
+	ids, auto := match([]ledger.Account{a}, "wise-balance-csv", st)
+	if auto != "" || !reflect.DeepEqual(ids, []string{"wise-cad"}) {
+		t.Errorf("ids %v, auto %q; want a candidate that is never automatic", ids, auto)
+	}
+	a.Match = "ABC"
+	st.Account = "x-abc"
+	if _, auto := match([]ledger.Account{a}, "wise-balance-csv", st); auto != "wise-cad" {
+		t.Errorf("auto %q, want a case-insensitive fit", auto)
 	}
 }

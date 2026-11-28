@@ -2,7 +2,7 @@
 
 ## Allowed dependencies
 
-*Where:* `go.mod` · *Updated:* 2026-11-26
+*Where:* `go.mod` · *Updated:* 2026-11-28
 
 The project uses only:
 
@@ -10,10 +10,12 @@ The project uses only:
 - `modernc.org/sqlite`, the pure-Go SQLite driver
 - `github.com/wailsapp/wails/v2`, the desktop window
 - xpdf `pdftotext` 4.06, an external program
+- `github.com/tc-hib/go-winres` v0.3.3, a build-time tool that embeds the icon (see "The exe's icon"); it is not in `go.mod`
+- `typescript` from npm, a dev-only compiler, pinned exactly in `cmd/finex/frontend/package-lock.json`
 
-Adding anything else needs the user's approval first. Versions are pinned in `go.sum`, and `go mod verify` must pass. Excel files are read with `archive/zip` and `encoding/xml`.
+Adding anything else needs the user's approval first. Go versions are pinned in `go.sum`, and `go mod verify` must pass. Nothing from npm ships in the app: `typescript` is a devDependency, and the app embeds only its output. Excel files are read with `archive/zip` and `encoding/xml`.
 
-**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. These are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler.
+**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time.
 
 ## PDF text comes from xpdf `pdftotext` 4.06
 
@@ -30,3 +32,27 @@ PDFs are turned into text by xpdf's `pdftotext` 4.06. It is run as `pdftotext -e
 `.gitattributes` sets `* text=auto eol=lf`, so files are stored and checked out with LF on Windows, whatever `core.autocrlf` says. Files under any `testdata/` folder are marked `-text` and are never converted.
 
 **Why:** Without it, Windows autocrlf rewrites line endings and makes diffs noisy. Fixtures must stay byte-exact because parsers are tested against the exact text of a statement, and a changed line ending could change what a test proves.
+
+## Wails v2.17.0, built without the CLI
+
+*Where:* `go.mod`, `cmd/finex` · *Updated:* 2026-11-27
+
+The window is `github.com/wailsapp/wails/v2` v2.17.0, the version vid-to-gif ships. The app is built with plain `go build -tags desktop,production -ldflags "-H windowsgui"` (full command in `docs/building.md`); the `wails` CLI isn't installed or used.
+
+**Why:** the page's only build step is `tsc`, which npm runs, so the CLI would add a tool and nothing else. One version across both apps means one set of Wails behaviour to know.
+
+## The page is compiled with `tsc`; the app embeds only what it loads
+
+*Where:* `cmd/finex/frontend`, `cmd/finex/main.go` · *Updated:* 2026-11-27
+
+`npm ci` then `npm run build` in `cmd/finex/frontend` runs `tsc`, which compiles `src/*.ts` to `js/`, except the `*.test.ts` files and `src/dev/` (the contrast check, used only by its test), and it emits nothing for the type-only `models.d.ts` and `api.d.ts`; `js/` holds only the modules the page loads. `js/` and `node_modules/` are git-ignored. `main.go` embeds `index.html`, `*.css` and `js/` only, never `src/`, `node_modules/` or the package files, so a Go build without `js/` fails at the embed pattern instead of shipping an empty page. `tsc` has `noEmitOnError`, so a type error leaves `js/` unchanged. `typescript` 7.0.2 installs its own native binary as an optional package for the platform (`@typescript/typescript-win32-x64` on Windows); `package-lock.json` lists one per platform.
+
+**Why:** a page that crashes on a renamed Go field or a null list only fails at run time; typed against `models.d.ts` it fails at `npm run check`. Embedding named paths keeps build tooling out of the exe. No bundler: the browser loads the ES modules as `tsc` writes them.
+
+## The exe's icon is embedded with go-winres
+
+*Where:* `cmd/finex/icon.svg`, `icon-small.svg`, `icon.ico`, `winres.json`, `rsrc_windows_amd64.syso`, `main.go` · *Updated:* 2026-11-28
+
+The icon is the "f over the rule" monogram. `icon.svg` is the full design (48, 64 and 256 px); `icon-small.svg` is the simplified one (16, 24 and 32 px). `icon.ico` packs all six sizes as PNG entries. `winres.json` embeds it as icon group 3, the group Wails loads for the window icon (`winc.AppIconID`), and as 32512 (`IDI_APPLICATION`, the window class icon); Explorer shows the first group, 3. It also sets the version info: product name `finex`, a plain description, version 0.1.0, no company. The `//go:generate` line in `main.go` runs `go-winres` v0.3.3 through `go run pkg@version`, so `go.mod` and `go.sum` don't change. The generated `rsrc_windows_amd64.syso` is committed, and the Go linker picks it up on a plain `go build`.
+
+**Why:** the exe and the window showed the default icon. go-winres is the tool vid-to-gif already uses for the same job, and it runs only at build time, so nothing from it ships. The user approved it on 2026-11-28.

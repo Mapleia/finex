@@ -1,0 +1,102 @@
+// Pure logic for the categorize screen.
+import type { MatchView } from "./models.d.ts";
+
+/** What committing typed text as a label does; see resolveLabel. */
+export type LabelPick =
+  | { kind: "skip" }
+  | { kind: "add"; label: string }
+  | { kind: "ask"; label: string; suggest: string };
+
+/** The IDs of the uncategorized matches: those start ticked. */
+export function initialSelection(matches: MatchView[]): Set<number> {
+  return new Set(matches.filter((m) => m.Category === "").map((m) => m.ID));
+}
+
+/** The matches to show; categorized ones are hidden when onlyUncategorized is on. */
+export function visible(matches: MatchView[], onlyUncategorized: boolean): MatchView[] {
+  return matches.filter((m) => !onlyUncategorized || m.Category === "");
+}
+
+export function counts(matches: MatchView[]): { total: number; uncategorized: number; categorized: number } {
+  const total = matches.length;
+  const uncategorized = matches.filter((m) => m.Category === "").length;
+  return { total, uncategorized, categorized: total - uncategorized };
+}
+
+/** Ticks or unticks every visible match in selection. */
+export function toggleAll(selection: Set<number>, visibleMatches: MatchView[], on: boolean): void {
+  for (const m of visibleMatches) {
+    if (on) selection.add(m.ID);
+    else selection.delete(m.ID);
+  }
+}
+
+/** The visible matches that are ticked. Hidden ticked rows don't count. */
+export function selectedVisible(selection: Set<number>, visibleMatches: MatchView[]): MatchView[] {
+  return visibleMatches.filter((m) => selection.has(m.ID));
+}
+
+/** The Apply button's text, e.g. Apply "Groceries" to 16 selected. */
+export function applyButtonText(category: string, labels: string[], n: number): string {
+  const parts: string[] = [];
+  if (category) parts.push(`"${category}"`);
+  if (labels.length) parts.push(`${category ? "and labels" : "labels"} "${labels.join(", ")}"`);
+  return ["Apply", ...parts, "to", n, "selected"].join(" ");
+}
+
+/** Whether Apply can run: something to add and at least one row. */
+export function canApply(category: string, labels: string[], n: number): boolean {
+  return n > 0 && (category !== "" || labels.length > 0);
+}
+
+/** The line an empty matches table shows. total counts matches before the filter. */
+export function emptyMatchesText(similar: string, total: number): string {
+  if (!similar.trim()) return "Pick a row from the queue, or type in Description.";
+  if (total === 0) return "No rows match.";
+  return "Every match already has a category. Untick only uncategorized to see them.";
+}
+
+const lower = (s: string) => s.trim().toLocaleLowerCase();
+
+// oneEdit says whether a and b differ by exactly one insert, delete or substitution.
+function oneEdit(a: string, b: string): boolean {
+  if (Math.abs(a.length - b.length) > 1 || a === b) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  let i = 0;
+  while (i < s.length && s[i] === l[i]) i++;
+  return s.length === l.length ? s.slice(i + 1) === l.slice(i + 1) : s.slice(i) === l.slice(i + 1);
+}
+
+/** Whether two labels look like one: a plural "s" apart, or one typo apart at 4+ letters. Equal is not near. */
+export function isNear(a: string, b: string): boolean {
+  const x = lower(a), y = lower(b);
+  if (!x || !y || x === y) return false;
+  if (x + "s" === y || y + "s" === x) return true;
+  return Math.min(x.length, y.length) >= 4 && oneEdit(x, y);
+}
+
+/** Known labels for typed text, minus chosen ones: prefix matches, then contains, then near-duplicates. */
+export function rankSuggestions(text: string, known: string[], chosen: string[]): string[] {
+  const t = lower(text);
+  if (!t) return [];
+  const pool = known.filter((k) => !chosen.some((c) => lower(c) === lower(k)));
+  const prefix = pool.filter((k) => lower(k).startsWith(t));
+  const contains = pool.filter((k) => !lower(k).startsWith(t) && lower(k).includes(t));
+  const near = pool.filter((k) => !lower(k).includes(t) && isNear(t, k));
+  return [...prefix, ...contains, ...near];
+}
+
+/**
+ * What committing typed text as a label does: skip (blank or already a chip),
+ * add (with an existing label's spelling when equal ignoring case), or ask
+ * when it is a near-duplicate of a known label.
+ */
+export function resolveLabel(text: string, known: string[], chips: string[]): LabelPick {
+  const t = text.trim();
+  if (!t || chips.some((c) => lower(c) === lower(t))) return { kind: "skip" };
+  const same = known.find((k) => lower(k) === lower(t));
+  if (same) return { kind: "add", label: same };
+  const near = known.find((k) => isNear(t, k));
+  if (near) return { kind: "ask", label: t, suggest: near };
+  return { kind: "add", label: t };
+}

@@ -1,0 +1,50 @@
+/* Setup screen: onboarding steps, accounts table, account form, category list. */
+#setup .steps { display: flex; gap: 22px; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
+#setup .steps button {
+  border: 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -1px;
+  border-radius: 0;
+  padding: 4px 0 6px;
+  background: none;
+  color: var(--muted);
+  font: 500 15px var(--head);
+}
+#setup .steps button:not(:disabled):hover { color: var(--ink); background: none; }
+#setup .steps button[aria-current="step"] { color: var(--ink); border-bottom-color: var(--ink); }
+
+#setup table { width: 100%; margin-bottom: 20px; }
+#setup td.actions { white-space: nowrap; }
+#setup td.actions > * + * { margin-left: 6px; }
+#setup .confirm { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+#setup .empty { color: var(--muted); }
+#setup .error { border: 1.5px solid var(--error); padding: 8px 10px; }
+#setup .error:empty { border: 0; padding: 0; }
+
+#setup .account-form { display: grid; gap: 12px; max-width: 480px; padding-top: 14px; border-top: var(--rule); }
+#setup .account-form h2 { margin: 0; }
+#setup .field { display: grid; gap: 4px; }
+#setup .field > span { font-weight: 600; }
+#setup .field small, #setup .formats small { color: var(--muted); }
+#setup .formats { border: 1px solid var(--control); border-radius: var(--radius); }
+#setup .formats legend { font-weight: 600; padding: 0 4px; }
+#setup .check { margin-right: 12px; }
+#setup .buttons { display: flex; gap: 8px; }
+
+#setup .categories { max-width: 480px; display: grid; gap: 10px; }
+#setup .categories > h2 { margin: 0; }
+#setup .categories > p { margin: 0; }
+#setup .category-rows { display: grid; gap: 6px; }
+#setup .category-row { display: flex; gap: 6px; }
+#setup .category-row input { flex: 1; }
+#setup .category-row button, #setup .add-category { min-width: 32px; padding: 4px 8px; }
+#setup .add-category { justify-self: start; }
+
+#setup .labels > h2 { margin: 0 0 10px; }
+#setup .labels table { max-width: 640px; }
+#setup .labels th.num, #setup .labels td.num { padding-right: 18px; }
+#setup .label-confirm td { padding: 8px 10px 12px; }
+#setup .label-confirm p { margin: 0 0 6px; }
+#setup .label-confirm .note { color: var(--muted); }
+#setup .label-confirm .buttons { margin-top: 8px; }

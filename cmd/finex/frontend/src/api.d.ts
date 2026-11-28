@@ -1,0 +1,68 @@
+// What Wails gives the page, written by hand from cmd/finex/*.go: the bound
+// App methods (window.go.main.App) and the runtime functions the page uses.
+// A Go error rejects the call's promise with an Error holding its text.
+import type {
+  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
+  LabelView, MatchView, RuleView, SetupOptions, StatementDetail, StatementEdit, WalletDetailView, WalletView,
+} from "./models.d.ts";
+
+/** The bound methods of cmd/finex's App. */
+export interface GoApp {
+  Boot(): Promise<BootState>;
+  SetDebugLog(on: boolean): Promise<void>;
+  OpenLogs(): Promise<void>;
+
+  Queue(): Promise<MatchView[]>;
+  Search(text: string, mode: string): Promise<MatchView[]>;
+  Apply(r: ApplyRequest): Promise<ApplyView>;
+  Rules(): Promise<RuleView[]>;
+  RemoveRule(id: number): Promise<void>;
+  AddCategory(name: string): Promise<void>;
+  Labels(): Promise<string[]>;
+  LabelUsage(): Promise<LabelView[]>;
+  RemoveLabel(name: string): Promise<LabelChange>;
+
+  PickFiles(): Promise<FileView[]>;
+  EditFile(sha: string, edits: StatementEdit[]): Promise<FileView>;
+  CommitFile(sha: string): Promise<FileView>;
+  DiscardFile(sha: string): Promise<void>;
+  PendingFiles(): Promise<FileView[]>;
+
+  SetupOptions(): Promise<SetupOptions>;
+  Accounts(): Promise<AccountView[]>;
+  SaveAccount(f: AccountForm): Promise<AccountView>;
+  RemoveAccount(id: string): Promise<void>;
+  Categories(): Promise<string[]>;
+  SaveCategories(names: string[]): Promise<void>;
+
+  Wallets(): Promise<WalletView[]>;
+  WalletDetail(accountID: string): Promise<WalletDetailView>;
+  StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
+  AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
+  BuildExport(accountID: string): Promise<ExportView>;
+  SaveExport(accountID: string, newCategoriesOK: boolean): Promise<boolean>;
+  ConfirmExport(accountID: string): Promise<void>;
+}
+
+/** The events Go emits, with their data. */
+export interface Events {
+  "file:prepared": FileView;
+}
+
+/** EventsOn subscribes to a Go event and returns the unsubscribe function. */
+export type On = <E extends keyof Events>(name: E, callback: (data: Events[E]) => void) => () => void;
+
+/** The parts of window.runtime the page uses. */
+export interface Runtime {
+  EventsOn: On;
+  // Paths go to Go's OnFileDrop handler; the page callback gets them too.
+  OnFileDrop(callback: (x: number, y: number, paths: string[]) => void, useDropTarget: boolean): void;
+}
+
+declare global {
+  interface Window {
+    // Wails sets these after the page's scripts may already be running.
+    go?: { main?: { App?: GoApp } };
+    runtime?: Runtime;
+  }
+}

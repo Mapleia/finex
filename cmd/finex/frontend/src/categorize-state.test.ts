@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
+  isNear, rankSuggestions, resolveLabel,
+} from "./categorize-state.ts";
+
+// 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
+const matches = Array.from({ length: 23 }, (_, i) => ({
+  ID: i + 1,
+  Category: [5, 12, 18].includes(i + 1) ? "Gifts" : "",
+}));
+
+test("counts", () => {
+  assert.deepEqual(counts(matches), { total: 23, uncategorized: 20, categorized: 3 });
+});
+
+test("initialSelection ticks only uncategorized rows", () => {
+  const sel = initialSelection(matches);
+  assert.equal(sel.size, 20);
+  assert.ok(!sel.has(5) && sel.has(1));
+});
+
+test("visible hides categorized rows only when asked", () => {
+  assert.equal(visible(matches, false).length, 23);
+  assert.equal(visible(matches, true).length, 20);
+});
+
+test("selectedVisible counts only visible ticked rows", () => {
+  const sel = initialSelection(matches);
+  sel.add(5); // ticked but hidden by "only uncategorized"
+  assert.equal(selectedVisible(sel, visible(matches, true)).length, 20);
+  assert.equal(selectedVisible(sel, visible(matches, false)).length, 21);
+});
+
+test("button text after unticking four rows", () => {
+  const sel = initialSelection(matches);
+  for (const id of [1, 2, 3, 4]) sel.delete(id);
+  const n = selectedVisible(sel, visible(matches, true)).length;
+  assert.equal(applyButtonText("Groceries", [], n), 'Apply "Groceries" to 16 selected');
+});
+
+test("button text for labels only, and with both", () => {
+  assert.equal(applyButtonText("", ["Acme"], 3), 'Apply labels "Acme" to 3 selected');
+  assert.equal(applyButtonText("", ["Acme", "Maple Life"], 3), 'Apply labels "Acme, Maple Life" to 3 selected');
+  assert.equal(applyButtonText("Salary", ["Acme"], 3), 'Apply "Salary" and labels "Acme" to 3 selected');
+});
+
+test("the button is disabled with no rows or nothing to apply", () => {
+  assert.equal(canApply("Groceries", [], 16), true);
+  assert.equal(canApply("", ["Acme"], 1), true);
+  assert.equal(canApply("Groceries", [], 0), false);
+  assert.equal(canApply("", [], 5), false);
+});
+
+test("toggleAll ticks and unticks the visible rows only", () => {
+  const vis = visible(matches, true);
+  const sel = new Set([5]);
+  toggleAll(sel, vis, true);
+  assert.equal(sel.size, 21);
+  toggleAll(sel, vis, false);
+  assert.deepEqual([...sel], [5]);
+});
+
+test("emptyMatchesText says what to do for each empty table", () => {
+  assert.equal(emptyMatchesText("", 0), "Pick a row from the queue, or type in Description.");
+  assert.equal(emptyMatchesText("  ", 3), "Pick a row from the queue, or type in Description.");
+  assert.equal(emptyMatchesText("ACME", 0), "No rows match.");
+  assert.equal(emptyMatchesText("ACME", 3), "Every match already has a category. Untick only uncategorized to see them.");
+});
+
+const known = ["Groceries", "Home", "Home office", "Shopping", "Gifts"];
+
+test("rankSuggestions: prefix first, then contains, then near-duplicates", () => {
+  assert.deepEqual(rankSuggestions("ho", known, []), ["Home", "Home office", "Shopping"]);
+  assert.deepEqual(rankSuggestions("HOME", known, ["home"]), ["Home office"]);
+  assert.deepEqual(rankSuggestions("Gift", known, []), ["Gifts"]);
+  assert.deepEqual(rankSuggestions("Homes", known, []), ["Home"]);
+  assert.deepEqual(rankSuggestions("Grocerise", known, []), []);
+  assert.deepEqual(rankSuggestions("Shoping", known, []), ["Shopping"]);
+  assert.deepEqual(rankSuggestions("zzz", known, []), []);
+  assert.deepEqual(rankSuggestions("  ", known, []), []);
+});
+
+test("isNear: plural and one typo on 4+ letters, never equal", () => {
+  assert.ok(isNear("Gift", "gifts"));
+  assert.ok(isNear("car", "Cars"));
+  assert.ok(isNear("Shoping", "Shopping"));
+  assert.ok(isNear("Hpme", "Home"));
+  assert.ok(!isNear("Hme", "Home"), "a typo needs 4+ letters");
+  assert.ok(!isNear("home", "HOME"), "equal is not near");
+  assert.ok(!isNear("Rent", "Gifts"));
+  assert.ok(!isNear("", "Home"));
+});
+
+test("resolveLabel: existing spelling, near-duplicate prompt, repeats and blanks", () => {
+  assert.deepEqual(resolveLabel("home", known, []), { kind: "add", label: "Home" });
+  assert.deepEqual(resolveLabel(" Homes ", known, []), { kind: "ask", label: "Homes", suggest: "Home" });
+  assert.deepEqual(resolveLabel("Travel", known, []), { kind: "add", label: "Travel" });
+  assert.deepEqual(resolveLabel("HOME", known, ["Home"]), { kind: "skip" });
+  assert.deepEqual(resolveLabel("   ", known, []), { kind: "skip" });
+});

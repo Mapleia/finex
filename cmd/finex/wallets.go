@@ -1,0 +1,50 @@
+//go:build windows
+
+package main
+
+import (
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"finex/internal/appcore"
+)
+
+// Wallets lists every wallet for the overview.
+func (a *App) Wallets() ([]appcore.WalletView, error) { return a.core.Wallets() }
+
+// WalletDetail returns the wallet's statements, newest first, with their rows.
+func (a *App) WalletDetail(accountID string) (appcore.WalletDetailView, error) {
+	return a.core.WalletDetail(accountID)
+}
+
+// StatementDetail returns one of the account's statements with its rows.
+func (a *App) StatementDetail(accountID string, id int64) (appcore.StatementDetail, error) {
+	return a.core.StatementDetail(accountID, id)
+}
+
+// AcceptStatement accepts one of the account's statements with a note.
+func (a *App) AcceptStatement(accountID string, id int64, note string) error {
+	return a.core.AcceptStatement(accountID, id, note)
+}
+
+// BuildExport builds the account's Spendee file.
+func (a *App) BuildExport(accountID string) (appcore.ExportView, error) {
+	return a.core.BuildExport(accountID)
+}
+
+// SaveExport asks where to save the built file and writes it there. false,
+// nil means the user cancelled; a dialog failure counts as a cancel.
+func (a *App) SaveExport(accountID string, newCategoriesOK bool) (bool, error) {
+	return a.core.SaveExport(accountID, newCategoriesOK, func(name string) string {
+		path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			DefaultFilename: name,
+			Filters:         []runtime.FileFilter{{DisplayName: "CSV file (*.csv)", Pattern: "*.csv"}},
+		})
+		if err != nil {
+			return ""
+		}
+		return path
+	})
+}
+
+// ConfirmExport records the saved file as imported into Spendee.
+func (a *App) ConfirmExport(accountID string) error { return a.core.ConfirmExport(accountID) }

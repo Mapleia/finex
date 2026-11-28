@@ -1,0 +1,47 @@
+/* The files screen: a drop zone, then one statement sheet per file on the ground.
+   Scoped to #files so its class names stay out of other screens. */
+#files .dropzone {
+  --wails-drop-target: drop; /* only highlights the zone; a drop anywhere in the window reaches OnFileDrop */
+  padding: 28px;
+  border: 1.5px dashed var(--control);
+  background: var(--sheet);
+  text-align: center;
+  color: var(--muted);
+}
+#files .dropzone.wails-drop-target-active { border: 1.5px solid var(--ink); color: var(--ink); }
+#files .dropzone p { margin: 0 0 10px; font: 500 16px var(--head); }
+
+#files .file-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+  gap: 16px;
+  align-items: start;
+  margin-top: 16px;
+}
+
+#files .file-card { padding: 14px 16px 16px; background: var(--sheet); border-top: var(--rule); }
+
+/* Title column wraps; the tag column stays pinned top-right on every card. */
+#files .file-card header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: start;
+}
+#files .name { font: 600 16px/1.3 var(--head); overflow-wrap: anywhere; }
+#files .parser { grid-column: 1; color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+#files .file-card .pill { grid-column: 2; grid-row: 1 / span 2; }
+
+#files .pill:is([data-status="balanced"], [data-status="committed"]) { --tone: var(--proof); }
+#files .pill:is([data-status="red"], [data-status="refused"], [data-status="error"]) { --tone: var(--error); background: var(--error); color: var(--on-ink); }
+#files .pill:is([data-status^="needs-"], [data-status="duplicate"]) { --tone: var(--warn); }
+
+#files .message { margin: 8px 0 0; }
+#files .statement { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+#files .statement p { margin: 2px 0; }
+#files .statement label { display: inline-flex; gap: 6px; align-items: center; margin: 2px 8px 2px 0; }
+#files .sums { margin-top: 8px; }
+#files .problems, #files .refused { color: var(--error); margin: 8px 0 0; padding-left: 18px; }
+#files .hint { color: var(--muted); }
+#files .actions { display: flex; gap: 8px; margin-top: 14px; }
+#files .actions + .error:not(:empty) { margin: 8px 0 0; }

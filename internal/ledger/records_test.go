@@ -256,12 +256,16 @@ func TestConfirmBatch(t *testing.T) {
 	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
 		t.Fatalf("HasBatch before = %v, %v", ok, err)
 	}
-	if _, ok, err := l.FirstExportedDate("stub-visa"); err != nil || ok {
-		t.Fatalf("FirstExportedDate before = %v, %v", ok, err)
+	if _, ok, err := l.ExportAnchor("stub-visa"); err != nil || ok {
+		t.Fatalf("ExportAnchor before = %v, %v", ok, err)
 	}
 
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
-	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID, txns[1].ID}, minor(-10000), at)
+	if _, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID}, minor(-10000), time.Time{}, at); err == nil {
+		t.Fatal("first batch without an anchor succeeded")
+	}
+	assertBatchCount(t, l, 0)
+	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID, txns[1].ID}, minor(-10000), day(2026, 2, 1), at)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -278,13 +282,13 @@ func TestConfirmBatch(t *testing.T) {
 	if ok, _ := l.HasBatch("other-visa"); ok {
 		t.Error("HasBatch(other-visa) is true")
 	}
-	first, ok, err := l.FirstExportedDate("stub-visa")
-	if err != nil || !ok || first.Format(time.DateOnly) != "2026-02-05" {
-		t.Errorf("FirstExportedDate = %v, %v, %v; want 2026-02-05", first, ok, err)
+	anchor, ok, err := l.ExportAnchor("stub-visa")
+	if err != nil || !ok || !anchor.Equal(day(2026, 2, 1)) {
+		t.Errorf("ExportAnchor = %v, %v, %v; want 2026-02-01", anchor, ok, err)
 	}
 
 	t.Run("same id again", func(t *testing.T) {
-		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID, txns[1].ID}, nil, at); err == nil {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID, txns[1].ID}, nil, time.Time{}, at); err == nil {
 			t.Fatal("confirming an exported row succeeded")
 		}
 		if got := mustTxns(t, l, "stub-visa"); got[0].BatchID != 0 {
@@ -293,13 +297,21 @@ func TestConfirmBatch(t *testing.T) {
 		assertBatchCount(t, l, 1)
 	})
 	t.Run("another account's id", func(t *testing.T) {
-		if _, err := l.ConfirmBatch("stub-visa", []int64{other[0].ID}, nil, at); err == nil {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{other[0].ID}, nil, time.Time{}, at); err == nil {
 			t.Fatal("confirming another account's row succeeded")
 		}
 		if got := mustTxns(t, l, "other-visa"); got[0].BatchID != 0 {
 			t.Error("the other account's row was written")
 		}
 		assertBatchCount(t, l, 1)
+	})
+	t.Run("later batch keeps the first anchor", func(t *testing.T) {
+		if _, err := l.ConfirmBatch("stub-visa", []int64{txns[0].ID}, nil, time.Time{}, at); err != nil {
+			t.Fatal(err)
+		}
+		if a, _, err := l.ExportAnchor("stub-visa"); err != nil || !a.Equal(day(2026, 2, 1)) {
+			t.Errorf("ExportAnchor = %v, %v; want 2026-02-01", a, err)
+		}
 	})
 }
 
@@ -340,7 +352,7 @@ func TestSetCategory(t *testing.T) {
 func TestConfirmBatchNeedsTransactions(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
-	if _, err := l.ConfirmBatch("stub-visa", nil, minor(-10000), at); err == nil {
+	if _, err := l.ConfirmBatch("stub-visa", nil, minor(-10000), day(2026, 2, 1), at); err == nil {
 		t.Fatal("ConfirmBatch with no transactions succeeded")
 	}
 	if ok, err := l.HasBatch("stub-visa"); err != nil || ok {
@@ -353,7 +365,7 @@ func TestConfirmBatchRepeatedID(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
 	id := mustTxns(t, l, "stub-visa")[0].ID
-	_, err := l.ConfirmBatch("stub-visa", []int64{id, id}, nil, time.Now())
+	_, err := l.ConfirmBatch("stub-visa", []int64{id, id}, nil, day(2026, 2, 1), time.Now())
 	if err == nil || !strings.Contains(err.Error(), "more than once") {
 		t.Fatalf("err = %v, want one saying the id is listed more than once", err)
 	}
@@ -390,5 +402,217 @@ func TestIngestAllAlreadyKnown(t *testing.T) {
 	}
 	if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
 		t.Errorf("%d txns stored, want 3", n)
+	}
+	sts, err := l.Statements("stub-visa")
+	if err != nil || len(sts) != 2 || sts[1].FileSHA != "f2" {
+		t.Errorf("statements = %+v, %v; want the second file's statement stored", sts, err)
+	}
+}
+
+func TestIngestRejectsBlankIDMethod(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	rec := record("stub-visa", threeTxns())
+	rec.IDMethod = ""
+	if _, err := l.Ingest(file("f1"), []StatementRecord{rec}); err == nil || !strings.Contains(err.Error(), "IDMethod") {
+		t.Fatalf("Ingest with blank IDMethod error = %v, want one naming IDMethod", err)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); ok {
+		t.Error("file stored after a refused ingest")
+	}
+}
+
+func TestSetCategoryEach(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	txns := mustTxns(t, l, "stub-visa")
+	if err := l.SetCategory([]int64{txns[2].ID}, "Income", nil); err != nil {
+		t.Fatal(err)
+	}
+	err := l.SetCategoryEach([]CategoryChange{
+		{ID: txns[0].ID, Category: "Food", Labels: []string{"Home"}},
+		{ID: txns[1].ID, Category: "Food", Labels: []string{"Trip"}},
+		{ID: txns[2].ID, Category: ""},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := mustTxns(t, l, "stub-visa")
+	if got[0].Category != "Food" || !reflect.DeepEqual(got[0].Labels, []string{"Home"}) ||
+		got[1].Category != "Food" || !reflect.DeepEqual(got[1].Labels, []string{"Trip"}) ||
+		got[2].Category != "" || got[2].Labels != nil {
+		t.Fatalf("after SetCategoryEach: %+v", got)
+	}
+	err = l.SetCategoryEach([]CategoryChange{
+		{ID: txns[0].ID, Category: "Rent"},
+		{ID: txns[2].ID + 100, Category: "Rent"},
+	})
+	if err == nil {
+		t.Error("SetCategoryEach with an unknown id succeeded")
+	}
+	if !reflect.DeepEqual(mustTxns(t, l, "stub-visa"), got) {
+		t.Error("a refused SetCategoryEach changed rows")
+	}
+	if err := l.SetCategoryEach(nil); err == nil {
+		t.Error("SetCategoryEach of an empty list succeeded")
+	}
+}
+
+func TestRemoveAccountFreesFiles(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	if err := l.RemoveAccount("stub-visa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := l.Account("stub-visa"); ok {
+		t.Error("account still stored")
+	}
+	if sts, err := l.Statements("stub-visa"); err != nil || len(sts) != 0 {
+		t.Errorf("statements = %v, %v", sts, err)
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 0 {
+		t.Errorf("%d txns left", n)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); ok {
+		t.Error("file record left with no statement")
+	}
+	if err := l.AddAccount(stubRegistry(), validAccount()); err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+}
+
+func TestRemoveAccountKeepsSharedFile(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()), record("other-visa", threeTxns()))
+	if err := l.RemoveAccount("stub-visa"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); !ok {
+		t.Error("shared file record deleted")
+	}
+	if n := len(mustTxns(t, l, "other-visa")); n != 3 {
+		t.Errorf("other-visa has %d txns, want 3", n)
+	}
+	if sts, _ := l.Statements("other-visa"); len(sts) != 1 {
+		t.Errorf("other-visa has %d statements, want 1", len(sts))
+	}
+}
+
+func TestRemoveAccountAfterExport(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	if _, err := l.ConfirmBatch("stub-visa", []int64{mustTxns(t, l, "stub-visa")[0].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveAccount("stub-visa"); err == nil || !strings.Contains(err.Error(), "exported") {
+		t.Fatalf("RemoveAccount after export error = %v, want a refusal", err)
+	}
+	if _, ok, _ := l.Account("stub-visa"); !ok {
+		t.Error("account deleted")
+	}
+	if n := len(mustTxns(t, l, "stub-visa")); n != 3 {
+		t.Errorf("%d txns left, want 3", n)
+	}
+	if _, ok, _ := l.FileBySHA("f1"); !ok {
+		t.Error("file deleted")
+	}
+	for _, id := range []string{"", "nope"} {
+		if err := l.RemoveAccount(id); err == nil {
+			t.Errorf("RemoveAccount(%q) succeeded", id)
+		}
+	}
+}
+
+// TestConfirmBatchSweepsRowsBeforeAnchor: rows stored after the first build
+// but posted (or, with no posting date, dated) before its anchor are already
+// inside the exported opening, so the first batch marks them exported too.
+func TestConfirmBatchSweepsRowsBeforeAnchor(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("feb"), record("stub-visa", threeTxns()))
+	feb := mustTxns(t, l, "stub-visa")
+	jan := record("stub-visa", []statement.Txn{
+		{Date: day(2026, 1, 28), Posted: day(2026, 1, 30), Amount: -700, Description: "POSTED BEFORE", SourceID: "J1"},
+		{Date: day(2026, 1, 29), Amount: -300, Description: "DATED BEFORE", SourceID: "J2"},
+		{Date: day(2026, 1, 31), Posted: day(2026, 2, 1), Amount: -100, Description: "POSTED ON ANCHOR", SourceID: "J3"},
+	})
+	jan.St.From, jan.St.To = day(2026, 1, 1), day(2026, 1, 31)
+	other := jan
+	other.AccountID = "other-visa"
+	mustIngest(t, l, file("jan"), jan, other)
+
+	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	ids := []int64{feb[0].ID, feb[1].ID, feb[2].ID}
+	batch, err := l.ConfirmBatch("stub-visa", ids, minor(-10000), day(2026, 2, 1), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]int64{"A1": batch, "A2": batch, "A3": batch, "J1": batch, "J2": batch, "J3": 0}
+	for _, x := range mustTxns(t, l, "stub-visa") {
+		if x.BatchID != want[x.SourceID] {
+			t.Errorf("%s batch = %d, want %d", x.SourceID, x.BatchID, want[x.SourceID])
+		}
+	}
+	for _, x := range mustTxns(t, l, "other-visa") {
+		if x.BatchID != 0 {
+			t.Errorf("other-visa %s was marked exported", x.SourceID)
+		}
+	}
+
+	t.Run("later batch sweeps nothing", func(t *testing.T) {
+		late := record("stub-visa", []statement.Txn{
+			{Date: day(2026, 1, 15), Amount: -50, Description: "LATE", SourceID: "J4"},
+		})
+		mustIngest(t, l, file("late"), late)
+		var j3 int64
+		for _, x := range mustTxns(t, l, "stub-visa") {
+			if x.SourceID == "J3" {
+				j3 = x.ID
+			}
+		}
+		if _, err := l.ConfirmBatch("stub-visa", []int64{j3}, nil, time.Time{}, at); err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range mustTxns(t, l, "stub-visa") {
+			if x.SourceID == "J4" && x.BatchID != 0 {
+				t.Error("a later batch marked a row before the anchor")
+			}
+		}
+	})
+}
+
+func TestStatementFilesAndBatchDates(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	sts, err := l.Statements("stub-visa")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements = %d, %v", len(sts), err)
+	}
+	files, err := l.StatementFiles("stub-visa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int64]string{sts[0].ID: "f1.pdf"}; !reflect.DeepEqual(files, want) {
+		t.Errorf("StatementFiles = %v, want %v", files, want)
+	}
+	if none, err := l.StatementFiles("nobody"); err != nil || len(none) != 0 {
+		t.Errorf("StatementFiles(nobody) = %v, %v; want empty", none, err)
+	}
+
+	txns := mustTxns(t, l, "stub-visa")
+	at := time.Date(2026, 3, 5, 23, 30, 0, 0, time.UTC)
+	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[1].ID}, nil, day(2026, 2, 1), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dates, err := l.BatchDates("stub-visa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := dates[batch]; len(dates) != 1 || !ok || !got.Equal(at) {
+		t.Errorf("BatchDates = %v, want {%d: %v}", dates, batch, at)
+	}
+	if other, err := l.BatchDates("other-visa"); err != nil || len(other) != 0 {
+		t.Errorf("BatchDates(other-visa) = %v, %v; want empty", other, err)
 	}
 }

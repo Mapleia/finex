@@ -1,0 +1,483 @@
+package appcore
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"time"
+
+	"finex/internal/export"
+	"finex/internal/export/spendee"
+	"finex/internal/ledger"
+	"finex/internal/money"
+)
+
+// BlockerView is one reason a statement stops its wallet's export.
+type BlockerView struct {
+	StatementID int64
+	Reason      string
+}
+
+// WalletView is one row of the wallets overview.
+type WalletView struct {
+	AccountID, Wallet, Institution, Currency string
+	Statements                               int
+	From, To                                 string // earliest From, latest To; "" when none
+	Blockers                                 []BlockerView
+	Unexported, Uncategorized                int // every row not yet exported, whatever its date
+	Exported                                 bool
+}
+
+// RowView is one stored row, with its amount as text.
+type RowView struct{ Date, Description, Amount, Category string }
+
+// StatementDetail is one statement with the rows stored under it.
+type StatementDetail struct {
+	ID                                  int64
+	From, To, Opening, Closing, RowsSum string // RowsSum: Opening + Σ rows, "" without Opening
+	OffBy                               string // |RowsSum - Closing|, "" when they agree or a balance is missing
+	Problems                            []string
+	AcceptNote                          string
+	Rows                                []RowView
+}
+
+// WalletDetailView is one wallet with every statement it holds, newest first.
+type WalletDetailView struct {
+	AccountID, Wallet, Currency string
+	State                       string // red, uncategorized, nothing new or ready, as in the wallets list
+	Statements                  []StatementBlock
+}
+
+// StatementBlock is one statement of a wallet with its rows in statement order.
+type StatementBlock struct {
+	ID                               int64
+	From, To, File                   string
+	Status                           string // "red" (blocks its wallet, or is off and not accepted), "accepted" (has a note) or "balanced"
+	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
+	AcceptNote                       string // the user's note when accepted, else ""
+	Rows                             []TxnRow
+}
+
+// TxnRow is one stored transaction. Exported is its export batch's date, or ""
+// when it is not in Spendee.
+type TxnRow struct {
+	ID                                  int64
+	Date, Description, Amount, Category string
+	Labels                              []string
+	Exported                            string
+}
+
+// ExportView is a built export as the page shows it.
+type ExportView struct {
+	AccountID, Wallet, Name string
+	Rows                    int // including the opening row
+	Opening                 string
+	Mapping                 []string // spendee.Mapping
+	NewCategories           []string
+	Saved                   bool
+}
+
+// walletsExport is the last build for one account, and whether it was saved.
+type walletsExport struct {
+	file  export.File
+	saved bool
+}
+
+var errExportChanged = errors.New("The ledger changed since this export was built. Build it again.")
+
+// Wallets lists every account with its coverage, blockers and row counts.
+func (c *Core) Wallets() ([]WalletView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return nil, err
+	}
+	accts, err := c.led.Accounts()
+	if err != nil {
+		return nil, c.fail("wallets", err)
+	}
+	out := []WalletView{}
+	for _, a := range accts {
+		w, err := c.walletView(a)
+		if err != nil {
+			return nil, c.fail("wallets", err)
+		}
+		out = append(out, w)
+	}
+	return out, nil
+}
+
+func (c *Core) walletView(a ledger.Account) (WalletView, error) {
+	w := WalletView{AccountID: a.ID, Wallet: a.Wallet, Institution: a.Institution, Currency: a.Currency, Blockers: []BlockerView{}}
+	sts, err := c.led.Statements(a.ID)
+	if err != nil {
+		return w, err
+	}
+	w.Statements = len(sts)
+	if len(sts) > 0 {
+		to := sts[0].To
+		for _, s := range sts {
+			if s.To.After(to) {
+				to = s.To
+			}
+		}
+		w.From, w.To = sts[0].From.Format(time.DateOnly), to.Format(time.DateOnly) // sts sorted by From
+	}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return w, err
+	}
+	for _, b := range bs {
+		w.Blockers = append(w.Blockers, BlockerView{b.StatementID, b.Reason})
+	}
+	txns, err := c.led.Txns(a.ID)
+	if err != nil {
+		return w, err
+	}
+	for _, x := range txns {
+		if x.BatchID == 0 {
+			w.Unexported++
+			if x.Category == "" {
+				w.Uncategorized++
+			}
+		}
+	}
+	w.Exported, err = c.led.HasBatch(a.ID)
+	return w, err
+}
+
+// walletsAccount looks up a non-blank account ID. The caller holds c.mu.
+func (c *Core) walletsAccount(id string) (ledger.Account, error) {
+	if strings.TrimSpace(id) == "" {
+		return ledger.Account{}, errors.New("Pick a wallet first.")
+	}
+	a, ok, err := c.led.Account(id)
+	if err != nil {
+		return a, c.fail("account", err)
+	}
+	if !ok {
+		return a, errors.New("That wallet doesn't exist any more.")
+	}
+	return a, nil
+}
+
+// walletsStatement returns the account's statement with the given ID.
+func (c *Core) walletsStatement(accountID string, id int64) (ledger.Account, ledger.Statement, error) {
+	a, err := c.walletsAccount(accountID)
+	if err != nil {
+		return a, ledger.Statement{}, err
+	}
+	sts, err := c.led.Statements(a.ID)
+	if err != nil {
+		return a, ledger.Statement{}, c.fail("statements", err)
+	}
+	for _, s := range sts {
+		if s.ID == id {
+			return a, s, nil
+		}
+	}
+	return a, ledger.Statement{}, errors.New("That statement isn't in this wallet.")
+}
+
+// StatementDetail returns one of the account's statements with its rows. The
+// id must belong to the account.
+func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return StatementDetail{}, err
+	}
+	a, s, err := c.walletsStatement(accountID, id)
+	if err != nil {
+		return StatementDetail{}, err
+	}
+	d, err := c.walletsDetail(a, s)
+	if err != nil {
+		return StatementDetail{}, c.fail("statement detail", err)
+	}
+	return d, nil
+}
+
+func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
+	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
+		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
+	dec, ok := money.Decimals(a.Currency)
+	if !ok {
+		return d, fmt.Errorf("unknown currency %q", a.Currency)
+	}
+	text := func(m money.Minor) string { return money.Format(m, dec) }
+	txns, err := c.led.Txns(a.ID)
+	if err != nil {
+		return d, err
+	}
+	var sum money.Minor
+	for _, x := range txns {
+		if x.StatementID != s.ID {
+			continue
+		}
+		sum += x.Amount
+		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
+	}
+	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s, sum, text)
+	return d, nil
+}
+
+// statementFigures formats a statement's printed balances with its row sum
+// and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
+func statementFigures(s ledger.Statement, rows money.Minor, text func(money.Minor) string) (opening, closing, rowsSum, offBy string) {
+	rs, ob := rowsSumOffBy(s.Opening, s.Closing, rows)
+	var out [4]string
+	for i, m := range []*money.Minor{s.Opening, s.Closing, rs, ob} {
+		if m != nil {
+			out[i] = text(*m)
+		}
+	}
+	return out[0], out[1], out[2], out[3]
+}
+
+// WalletDetail returns every statement of the account with its rows, newest
+// first. It reads only.
+func (c *Core) WalletDetail(accountID string) (WalletDetailView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return WalletDetailView{}, err
+	}
+	a, err := c.walletsAccount(accountID)
+	if err != nil {
+		return WalletDetailView{}, err
+	}
+	v, err := c.walletDetail(a)
+	if err != nil {
+		return WalletDetailView{}, c.fail("wallet detail", err)
+	}
+	return v, nil
+}
+
+func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
+	v := WalletDetailView{AccountID: a.ID, Wallet: a.Wallet, Currency: a.Currency, Statements: []StatementBlock{}}
+	dec, ok := money.Decimals(a.Currency)
+	if !ok {
+		return v, fmt.Errorf("unknown currency %q", a.Currency)
+	}
+	text := func(m money.Minor) string { return money.Format(m, dec) }
+	w, err := c.walletView(a)
+	if err != nil {
+		return v, err
+	}
+	v.State = walletState(w)
+	red := map[int64]bool{}
+	for _, b := range w.Blockers {
+		red[b.StatementID] = true
+	}
+	sts, err := c.led.Statements(a.ID)
+	if err != nil {
+		return v, err
+	}
+	files, err := c.led.StatementFiles(a.ID)
+	if err != nil {
+		return v, err
+	}
+	dates, err := c.led.BatchDates(a.ID)
+	if err != nil {
+		return v, err
+	}
+	txns, err := c.led.Txns(a.ID)
+	if err != nil {
+		return v, err
+	}
+	byStatement := map[int64][]ledger.Txn{}
+	for _, x := range txns {
+		byStatement[x.StatementID] = append(byStatement[x.StatementID], x)
+	}
+	for i := len(sts) - 1; i >= 0; i-- { // Statements sorts oldest first
+		s := sts[i]
+		b := StatementBlock{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
+			File: files[s.ID], Rows: []TxnRow{}}
+		b.AcceptNote = s.AcceptNote
+		xs := byStatement[s.ID]
+		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
+		var sum money.Minor
+		for _, x := range xs {
+			sum += x.Amount
+			r := TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
+				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...)}
+			if x.BatchID != 0 {
+				at, ok := dates[x.BatchID]
+				if !ok {
+					return v, fmt.Errorf("transaction %d is in unknown batch %d", x.ID, x.BatchID)
+				}
+				r.Exported = at.Format(time.DateOnly)
+			}
+			b.Rows = append(b.Rows, r)
+		}
+		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
+		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "")
+		v.Statements = append(v.Statements, b)
+	}
+	return v, nil
+}
+
+// blockStatus is a statement's tag: "red" for a blocker, or for a row sum that
+// is off with no note; else "accepted" when it has a note; else "balanced".
+func blockStatus(blocker, accepted, off bool) string {
+	switch {
+	case blocker, off && !accepted:
+		return "red"
+	case accepted:
+		return "accepted"
+	}
+	return "balanced"
+}
+
+// walletState is the wallets list's state for a wallet; the page's
+// walletState (wallets-state.ts) reads the same fields.
+func walletState(w WalletView) string {
+	switch {
+	case len(w.Blockers) > 0:
+		return "red"
+	case w.Uncategorized > 0:
+		return "uncategorized"
+	case w.Unexported == 0:
+		return "nothing new"
+	}
+	return "ready"
+}
+
+// AcceptStatement accepts one of the account's statements with a non-blank
+// note, clearing its blockers. A statement that is not a blocker is refused.
+func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	if strings.TrimSpace(note) == "" {
+		return errors.New("Write a note saying why this statement is accepted.")
+	}
+	a, s, err := c.walletsStatement(accountID, id)
+	if err != nil {
+		return err
+	}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return c.fail("accept statement", err)
+	}
+	if !slices.ContainsFunc(bs, func(b export.Blocker) bool { return b.StatementID == s.ID }) {
+		return fmt.Errorf("Statement %s to %s has nothing to accept.", s.From.Format(time.DateOnly), s.To.Format(time.DateOnly))
+	}
+	if err := c.led.Accept(id, note); err != nil {
+		return c.fail("accept statement", err)
+	}
+	return nil
+}
+
+// walletsBuild runs export.Build for the account. The caller holds c.mu.
+func (c *Core) walletsBuild(accountID string) (ledger.Account, export.File, error) {
+	a, err := c.walletsAccount(accountID)
+	if err != nil {
+		return a, export.File{}, err
+	}
+	f, err := export.Build(c.led, a, c.cfg.Now())
+	var blocked *export.BlockedError
+	if errors.As(err, &blocked) || errors.Is(err, export.ErrUncategorized) || errors.Is(err, export.ErrNothing) {
+		return a, f, sentence(errors.New(strings.TrimPrefix(err.Error(), "export: ")))
+	}
+	if err != nil {
+		return a, f, c.fail("build export", err)
+	}
+	return a, f, nil
+}
+
+// sameBuild reports whether two builds have the same CSV, rows and new categories.
+func sameBuild(a, b export.File) bool {
+	return bytes.Equal(a.CSV, b.CSV) && slices.Equal(a.TxnIDs, b.TxnIDs) && slices.Equal(a.NewCategories, b.NewCategories)
+}
+
+// BuildExport builds the account's Spendee file and keeps it for SaveExport
+// and ConfirmExport, replacing any earlier build.
+func (c *Core) BuildExport(accountID string) (ExportView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return ExportView{}, err
+	}
+	delete(c.exports, accountID)
+	a, f, err := c.walletsBuild(accountID)
+	if err != nil {
+		return ExportView{}, err
+	}
+	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
+		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...)}
+	if f.Opening != nil {
+		v.Rows++
+		if v.Opening, err = amountText(*f.Opening, a.Currency); err != nil {
+			return ExportView{}, c.fail("build export", err)
+		}
+	}
+	c.exports[accountID] = &walletsExport{file: f}
+	return v, nil
+}
+
+// SaveExport writes the kept build to the path pick returns, after checking
+// a fresh build still matches it. New categories need newCategoriesOK. pick
+// returning "" means the user cancelled: (false, nil).
+func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (bool, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return false, err
+	}
+	kept, ok := c.exports[accountID]
+	if !ok {
+		return false, errors.New("Build the export first.")
+	}
+	_, f, err := c.walletsBuild(accountID)
+	if err != nil {
+		return false, err
+	}
+	if !sameBuild(f, kept.file) {
+		return false, errExportChanged
+	}
+	if len(f.NewCategories) > 0 && !newCategoriesOK {
+		return false, errors.New(`Check the new category names and tick "These names are right".`)
+	}
+	path := pick(f.Name)
+	if path == "" {
+		return false, nil
+	}
+	if err := os.WriteFile(path, f.CSV, 0o644); err != nil {
+		return false, c.fail("save export", err)
+	}
+	kept.saved = true
+	return true, nil
+}
+
+// ConfirmExport records the saved build as imported and adds its new
+// categories to the list. The user has already imported that file, so it is
+// recorded as saved, not rebuilt; ConfirmBatch refuses ids that are gone or
+// already exported.
+func (c *Core) ConfirmExport(accountID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	kept, ok := c.exports[accountID]
+	if !ok || !kept.saved {
+		return errors.New("Save the file first, then import it into Spendee.")
+	}
+	f := kept.file
+	if err := export.Confirm(c.led, filepath.Join(c.cfg.DataDir, "backups"), f, c.cfg.Now()); err != nil {
+		return c.fail("confirm export", err)
+	}
+	delete(c.exports, accountID)
+	if err := c.appendCategories(f.NewCategories...); err != nil {
+		return c.fail("confirm export categories", err)
+	}
+	return nil
+}

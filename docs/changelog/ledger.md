@@ -12,7 +12,7 @@
 
 *Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-26
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`; migration 4 adds `batches.anchor`.
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data. The app never opens it for writing.
 
@@ -20,15 +20,43 @@ A file whose `user_version` is higher than the slice length is refused with an e
 
 ## Accounts
 
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-28
+
+An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, a `Kind` that is not one of the seven `statement` kinds, empty formats, a parser ID listed twice in `Formats`, and any format that the registry doesn't know, whose parser doesn't list the account's kind, or whose parser's `Institution` differs from the account's. Each error names the field. `money.Currencies()` lists the supported codes, sorted, for the setup screen to offer.
+
+`Match` is a comma-separated list of identifier suffixes, such as `1234, 5678` for a card and its replacement. `MatchItems` splits it: each item trimmed, blanks dropped, later case-insensitive repeats dropped. The account stores those items joined with `, ` in the `match` column, so a single value is a one-item list. Against every other account that shares a format and the currency, an item is refused when it equals one of that account's items ignoring case (`account Match: "1234" is already listed by wallet "Other Visa"`), or when one of the two ends with the other (`account Match: "234" and "1234" of wallet "Other Visa" end alike, so one statement would fit both`). Both refusals apply to `AddAccount` and `UpdateAccount`.
+
+**Why:** a replaced card is the same account with a new number. Two accounts that could both fit one identifier would leave the statement unmatched, so a new card number can't silently compete with an existing one.
+
+`Start` is an optional date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. It is only a backfill hint: it tells the backfill guide how far back statements are expected and never decides which rows are exported. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
+
+`UpdateAccount` finds the account by `ID`, so the ID never changes. Once the account has an export batch (`HasBatch`), only `Currency` is locked: a change to it is refused with an error naming the field and saying the account has been exported. `Start` can be set, changed or cleared after an export, like the other fields.
+
+**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. The institution check lets the setup screen offer only the formats of the chosen bank and still be refused if the page sends another. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite. Spendee holds amounts in the account's currency, so a currency with different decimals would rescale every amount already exported. `Start` changes no exported data, so editing it is always safe.
+
+## Account removal
+
 *Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
 
-An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, empty formats, and any format that the registry doesn't know or whose parser doesn't list the account's kind. Each error names the field.
+`RemoveAccount(id)` deletes an unexported account together with its ingested statements and transactions, in one SQL transaction. A file record is deleted too when none of its statements is left; a file that also holds another account's statement stays. An empty or unknown ID is an error, and an account with an export batch (`HasBatch`) is refused and nothing is deleted.
 
-`Start` is an optional date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. It only tells the backfill guide how far back statements are expected; it never decides which rows are exported. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
+**Why:** setup mistakes (wrong currency, wrong match) should be fixable by removing and re-adding the account, and freeing the file records lets the same files be dropped again. Once rows are in Spendee, deleting them here would let a re-ingest export them twice, so an exported account stays.
 
-`UpdateAccount` finds the account by `ID`, so the ID never changes. Once the account has an export batch (`HasBatch`), it also refuses a change to `Currency`, with an error naming the field and saying the account has been exported. To change it, the user removes and recreates the account. `Start` and the other fields can still be edited after an export.
+## Rules
 
-**Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to the one in Spendee. The registry is passed in by the caller because validating formats needs the parsers, and the ledger must not import them. Storing `Start` as text keeps a date from picking up a time zone on its way through SQLite. Spendee holds amounts in the account's currency, so a currency with different decimals would rescale every amount already exported. `Start` changes no exported data, so editing it is always safe.
+*Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-27
+
+The `rules` table stores each rule's mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority order. How rules are matched and applied belongs to `internal/categorize` (see `categorization.md`). `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error. `SetLabelsEach(txns, rules, drop)` writes the label lists of transactions and rules verbatim and deletes the rules in `drop`, in one SQL transaction. It writes only labels, so exported transactions are allowed and keep their `batch_id` and category. It refuses an empty call, an unknown id, and a blank label or one containing `,`, and then writes nothing.
+
+**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. `SetLabelsEach` is the one write that may touch an exported row, and only its labels: they are finex's own record and don't affect batching. Ordering by ID gives a stable priority without a separate priority field.
+
+## Settings
+
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
+
+`Setting(key)` and `SetSetting(key, value)` read and write the `settings` table, a key-value store; an unset key reads `""`. Its first use is whether the debug log is on.
+
+**Why:** the app has no JSON config file, and one setting doesn't justify adding one. Keeping it in the ledger means it travels with the backups and the one data file.
 
 ## Categories
 
@@ -52,9 +80,9 @@ Pruning orders files by name with the `.db` ending removed, so a suffixed backup
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
+`Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes a `files` row (keyed by the file's SHA), one `statements` row per statement and its `txns` rows, all in one SQL transaction. Any error rolls the whole file back, so a file is either fully in the ledger or not at all. Each statement keeps its account, how the account was matched (`IDMethod` from the `StatementRecord`, which overrides the parser's), its period, its opening and closing balances (NULL when not printed) and its reconciliation problems as a JSON array. A `StatementRecord` whose `IDMethod` is not `content`, `filename` or `manual` is refused before anything is written. A statement with problems is still stored; `Accept(id, note)` records the user's reason for accepting it and refuses a blank note.
 
-Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked by reconciliation before ingest; the ledger does not store it. `Txns` returns rows ordered by date, then statement and position.
+Dates are `YYYY-MM-DD` text, money is integer minor units, labels and problems are JSON arrays. The running balance a parser reads is checked by reconciliation before ingest; the ledger does not store it. `Txns` returns rows ordered by date, then statement and position. `SetCategory` writes one category and label list to many rows; `SetCategoryEach` writes each row its own, verbatim (`""` blanks the category). Both run in one SQL transaction, and an unknown id or an empty `SetCategoryEach` list writes nothing.
 
 **Why:** text dates can't pick up a time zone in SQLite. Storing red statements keeps the problem visible until the user accepts it, instead of silently dropping rows.
 
@@ -70,6 +98,10 @@ A row with a `SourceID` is unique per account (`UNIQUE INDEX txn_source ON txns(
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
 
-`ConfirmBatch(account, txnIDs, opening, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account and appear once, and the list must not be empty; otherwise the call errors and writes nothing. `HasBatch` says whether the account has been exported before, and `FirstExportedDate` gives the date of its earliest exported row.
+`ConfirmBatch(account, txnIDs, opening, anchor, at)` records one export: a `batches` row with the opening-balance amount that went out with it (NULL when none did), and that batch's id on every listed transaction. Every id must be an unexported transaction of that account and appear once, and the list must not be empty; otherwise the call errors and writes nothing. The account's first batch must carry an anchor date, the `From` of the statement whose `Opening` that export used, and stores it in `batches.anchor` (`YYYY-MM-DD`); later batches store `''` and ignore the argument. In the same SQL transaction, the first batch also marks every other unexported row of the account whose posting date (or, with none, its date) is before the anchor as exported in that batch. `HasBatch` says whether the account has been exported before, and `ExportAnchor` returns the first batch's anchor, or an error if that batch has none.
 
-**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. An empty batch is refused because it would make `HasBatch` true with nothing exported, and the opening-balance row would never be written. The first exported date is what lets ingest refuse older rows that the already-exported opening balance includes.
+**Why:** a row is exported at most once, so re-exporting can't duplicate it in Spendee. An empty batch is refused because it would make `HasBatch` true with nothing exported, and the opening-balance row would never be written. The anchor is what lets ingest refuse rows posted before it, which the exported opening balance already includes. A first batch without one would switch that guard off, so it is refused. The guard only starts at the first batch, so a statement committed between saving the first export and confirming it can store rows before the anchor; the opening already counts them, and the sweep keeps them out of later exports. It uses the same date rule as the ingest guard and the export's opening balance. No database with batches predates migration 4, so it doesn't backfill.
+
+## Reads for the wallet view
+
+`StatementFiles(accountID)` maps each of the account's statement IDs to the name of its file. `BatchDates(accountID)` maps each of its export batch IDs to the moment the batch was confirmed; a stored time that doesn't parse is an error. Both are read-only.

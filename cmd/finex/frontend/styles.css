@@ -1,0 +1,248 @@
+/* Page shell and the shared visual system: the audited statement. White sheets
+   with black rules on a light ground. See DESIGN.md. Each screen has its own
+   stylesheet, scoped to its section id. Colour pairs are checked by contrast.test.js. */
+:root {
+  --ground: #e9ebe8;
+  --sheet: #ffffff;
+  --ink: #111111;
+  --ink-hover: #333333;
+  --on-ink: #ffffff;
+  --muted: #575757;
+  --line: #cfcfcf;
+  --control: #767676;
+  --hover: #f1f2f0;
+  --selection: #d9dde3;
+  --mark: #f3e2a9;
+  --proof: #0b5d4b;
+  --error: #b00020;
+  --warn: #7a4a00;
+  --radius: 2px;
+  --text-sm: 12px;
+  --rule: 2px solid var(--ink);
+  --head: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+::selection { background: var(--selection); color: var(--ink); }
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--ground);
+  color: var(--ink);
+  accent-color: var(--ink);
+  scrollbar-color: var(--control) transparent;
+  font: 14px/1.45 var(--body);
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* One type scale: Bahnschrift for headings and labels that name things. */
+h1, h2, h3 { margin: 0 0 10px; line-height: 1.2; font-family: var(--head); font-weight: 600; }
+h1 { font-size: 22px; }
+h2 { font-size: 17px; margin-top: 20px; }
+h3 { font-size: 15px; }
+small { font-size: var(--text-sm); }
+
+/* Title bar: the name, then the screen tabs, over a 2px rule. */
+.titlebar {
+  display: flex;
+  align-items: stretch;
+  gap: 28px;
+  padding: 0 16px;
+  background: var(--sheet);
+  border-bottom: var(--rule);
+}
+.mark { align-self: center; font: 700 19px/1 var(--head); }
+
+.tabs { display: flex; gap: 22px; }
+.tabs button {
+  padding: 13px 0 10px;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  border-bottom: 3px solid transparent;
+  margin-bottom: -2px;
+  background: none;
+  color: var(--muted);
+  font: 500 15px var(--head);
+}
+.tabs button:not(:disabled):hover { color: var(--ink); background: none; }
+.tabs button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
+
+.banner {
+  margin: 12px 16px 0;
+  padding: 10px 12px;
+  background: var(--sheet);
+  border: 1.5px solid var(--warn);
+  color: var(--warn);
+}
+
+main { flex: 1; padding: 16px; }
+
+/* Every screen but Files is one sheet; Files lays its cards on the ground. */
+main > section:not(#files) {
+  background: var(--sheet);
+  border-top: var(--rule);
+  padding: 16px 18px 20px;
+}
+
+footer {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  padding: 8px 16px;
+  background: var(--sheet);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+footer label { display: inline-flex; gap: 6px; align-items: center; }
+
+/* Tables: an ink rule under the header, hairlines between rows. */
+table { border-collapse: collapse; }
+:where(th, td) { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+:where(th) { font: 600 13px var(--head); border-bottom: 1.5px solid var(--ink); }
+.num { text-align: right; white-space: nowrap; }
+
+/* The arithmetic stack (sums.js). Every total has one geometry: a single rule
+   above, a double rule below. Only the colour and label change with the state. */
+.sums { width: 100%; }
+.sums td { border: 0; padding: 3px 0; }
+.sums td:last-child { text-align: right; white-space: nowrap; padding-left: 16px; }
+.sums .muted { color: var(--muted); }
+.sums :is(.total, .off) td {
+  padding: 5px 0 4px;
+  font-weight: 700;
+  border-top: 1px solid currentColor;
+  border-bottom: 4px double currentColor;
+}
+.sums .off { color: var(--error); }
+
+/* Status tags: outlined in --tone, which a screen sets per state (error tags are filled).
+   The tag's words carry the state; the colour repeats it. */
+.pill {
+  display: inline-block;
+  padding: 1px 8px;
+  border: 1.5px solid var(--tone, var(--muted));
+  color: var(--tone, var(--muted));
+  background: var(--sheet);
+  font: 600 12px/1.4 var(--head);
+  white-space: nowrap;
+}
+
+/* Error text. An empty error line keeps its live region but takes no space. */
+.error { color: var(--error); }
+.error:empty { margin: 0; }
+
+/* One look for every form control. :where keeps it overridable by screen rules. */
+:where(select, textarea, button, input:not([type="checkbox"], [type="radio"])) {
+  font: inherit;
+  color: var(--ink);
+  background: var(--sheet);
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  padding: 4px 8px;
+}
+:where(select, button, input:not([type="checkbox"], [type="radio"])) { min-height: 30px; }
+:where(button) { border: 1.5px solid var(--ink); padding: 4px 14px; font-weight: 600; }
+:where(button:not(:disabled)) { cursor: pointer; }
+:where(button:not(:disabled)):hover { background: var(--hover); }
+:where(button:not(:disabled)):active { background: var(--line); }
+:where(select:not(:disabled)):hover { border-color: var(--ink); }
+:where(button, select, textarea, input):disabled { opacity: 0.45; }
+:where(input, textarea)::placeholder { color: var(--muted); }
+
+/* The one primary action in a panel: solid ink. */
+button.primary { background: var(--ink); color: var(--on-ink); }
+button.primary:not(:disabled):hover { background: var(--ink-hover); }
+button.primary:not(:disabled):active { background: var(--ink); }
+
+:where(select, textarea, button, input, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+
+/* Toasts (toast.js): stacked bottom-right, clear of the footer. */
+.toasts {
+  position: fixed;
+  right: 16px;
+  bottom: 60px;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(380px, calc(100vw - 32px));
+}
+.toast {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: start;
+  padding: 10px 10px 10px 14px;
+  background: var(--sheet);
+  border-top: var(--rule);
+  box-shadow: 0 4px 14px rgba(17, 17, 17, 0.18);
+}
+.toast.error-toast { border-top-color: var(--error); }
+.toast p { margin: 0; }
+.toast button { min-height: 0; padding: 0 8px; border: 0; font-size: 16px; line-height: 1.4; }
+
+/* A match highlight in a description (Categorize). */
+mark { background: var(--mark); color: inherit; padding: 0 1px; }
+
+/* Chip field (chips.js): chips and the input share one bordered box; the
+   suggestion list drops below it. */
+.chip-field { position: relative; width: 100%; }
+.chip-box {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  min-height: 30px;
+  padding: 2px 4px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius);
+  background: var(--sheet);
+  cursor: text;
+}
+.chip-box:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
+.chip-box input { flex: 1; min-width: 8em; min-height: 0; padding: 2px 4px; border: 0; }
+.chip-box input:focus-visible { outline: none; }
+.chip-chips { display: contents; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 0 0 8px;
+  border: 1.5px solid var(--ink);
+  font: 600 12px/1.6 var(--head);
+}
+.chip button { min-height: 0; padding: 0 6px; border: 0; background: none; font-size: 14px; line-height: 1; }
+.chip-options {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  right: 0;
+  z-index: 5;
+  max-height: 220px;
+  overflow-y: auto;
+  margin: 2px 0 0;
+  padding: 0;
+  list-style: none;
+  background: var(--sheet);
+  border: 1px solid var(--ink);
+  box-shadow: 0 4px 14px rgba(17, 17, 17, 0.18);
+}
+.chip-options li { padding: 5px 8px; cursor: pointer; }
+.chip-options li:hover, .chip-options li[aria-selected="true"] { background: var(--hover); }
+.chip-options li[aria-selected="true"] { font-weight: 600; }
+.chip-ask {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border: 1.5px solid var(--warn);
+}
+.chip-ask button { min-height: 26px; padding: 2px 10px; }

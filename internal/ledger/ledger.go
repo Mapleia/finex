@@ -1,6 +1,6 @@
-// Package ledger is the only package that talks to SQLite. It owns the
-// database file: opening it, migrating its schema, and storing accounts,
-// categories, ingested files, statements, transactions and export batches.
+// Package ledger is the only package that talks to SQLite. It opens and
+// migrates the database and stores accounts, categories, rules, settings,
+// ingested files, statements, transactions and export batches.
 package ledger
 
 import (
@@ -83,6 +83,24 @@ var migrations = []func(*sql.Tx) error{
 			);
 			CREATE UNIQUE INDEX txn_source ON txns(account_id, source_id) WHERE source_id <> '';
 			CREATE UNIQUE INDEX txn_pos ON txns(statement_id, position);`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			CREATE TABLE rules (
+				id       INTEGER PRIMARY KEY,
+				mode     TEXT NOT NULL CHECK (mode IN ('contains', 'exact')),
+				pattern  TEXT NOT NULL CHECK (pattern <> ''),
+				category TEXT NOT NULL,
+				labels   TEXT NOT NULL -- JSON array
+			);
+			CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		// The From of the statement whose Opening the account's first export
+		// used, on that account's first batch; '' on later batches.
+		_, err := tx.Exec(`ALTER TABLE batches ADD COLUMN anchor TEXT NOT NULL DEFAULT ''`)
 		return err
 	},
 }

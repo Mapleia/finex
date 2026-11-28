@@ -1,0 +1,133 @@
+// The files screen: a drop zone and one card per file. Go keeps each preview;
+// the page sends account picks and dates only.
+import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
+import { sumLines, sumsTable } from "./sums.ts";
+import { toast, errorText } from "./toast.ts";
+import type { GoApp, On } from "./api.d.ts";
+import type { FileView, StatementView } from "./models.d.ts";
+
+let App: GoApp;
+let list: FileView[] = [];
+let cards: HTMLDivElement;
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  Object.assign(e, props);
+  e.append(...children);
+  return e;
+}
+
+export function mount(section: HTMLElement, app: GoApp, on: On) {
+  App = app;
+  const pick = el("button", { type: "button", textContent: "or pick files" });
+  pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
+  const zone = el("div", { className: "dropzone" }, el("p", { textContent: "Drop statements here" }), pick);
+  cards = el("div", { className: "file-cards" });
+  section.append(zone, cards);
+  on("file:prepared", (view) => {
+    list = upsertFile(list, view);
+    render();
+  });
+}
+
+export async function show() {
+  const kept = (await App.PendingFiles()) ?? [];
+  list = [...kept, ...list.filter((v) => !v.SHA)];
+  render();
+}
+
+function replace(old: FileView, view: FileView) {
+  list = list.map((v) => (v === old ? view : v));
+  render();
+}
+
+function render() {
+  cards.replaceChildren(...list.map(card));
+}
+
+function card(view: FileView) {
+  const error = el("p", { className: "error", role: "alert" });
+  const fail = (err: unknown) => (error.textContent = errorText(err));
+  const form = el("form", { className: "file-card" });
+  form.addEventListener("submit", (e) => e.preventDefault());
+
+  form.append(
+    el("header", {},
+      el("strong", { className: "name", textContent: view.Name }),
+      el("span", { className: "parser", textContent: view.Parser }),
+      el("span", { className: "pill", textContent: statusText(view.Status) })),
+  );
+  form.querySelector<HTMLElement>(".pill")!.dataset.status = view.Status;
+  if (view.Message) form.append(el("p", { className: "message", textContent: view.Message }));
+
+  const editable = needsInput(view);
+  for (const s of view.Statements) form.append(statement(s, editable));
+  if (editable) {
+    form.addEventListener("change", async (e) => {
+      // The form has no file inputs, so every value is a string.
+      const edits = editsFromForm(view, Object.fromEntries(new FormData(form)) as Record<string, string>);
+      try {
+        replace(view, await App.EditFile(view.SHA, edits));
+      } catch (err) {
+        (e.target as HTMLElement).focus(); // the field just changed is the one to fix
+        toast(errorText(err), { error: true });
+      }
+    });
+  }
+
+  const commit = el("button", { type: "button", className: "primary", textContent: commitLabel(view), disabled: !canCommit(view) });
+  commit.addEventListener("click", async () => {
+    commit.disabled = true;
+    try {
+      replace(view, await App.CommitFile(view.SHA));
+    } catch (err) {
+      commit.disabled = false;
+      fail(err);
+    }
+  });
+  const discard = el("button", { type: "button", textContent: view.SHA ? "Discard" : "Dismiss" });
+  discard.addEventListener("click", async () => {
+    try {
+      if (view.SHA) await App.DiscardFile(view.SHA);
+      list = list.filter((v) => v !== view);
+      render();
+    } catch (err) {
+      fail(err);
+    }
+  });
+  form.append(el("div", { className: "actions" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), discard), error);
+  return form;
+}
+
+function statement(s: StatementView, editable: boolean) {
+  const box = el("div", { className: "statement" });
+  const i = s.Index;
+  const cands = s.Candidates;
+
+  if (editable && (cands.length > 1 || !s.AccountID)) {
+    const select = el("select", { name: `account-${i}` }, el("option", { value: "", textContent: "Pick an account" }));
+    for (const c of cands) select.append(el("option", { value: c.ID, textContent: c.Wallet, selected: c.ID === s.AccountID }));
+    box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
+    if (cands.length === 0) box.append(el("p", { className: "hint", textContent: "No account fits this statement. Add one on the Setup screen." }));
+  } else {
+    const wallet = cands.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;
+    box.append(el("p", { textContent: `Account: ${wallet}${s.Account ? ` (${s.Account})` : ""}` }));
+  }
+
+  if (editable && s.NeedsPeriod) {
+    box.append(el("label", {}, "From ", el("input", { type: "date", name: `from-${i}`, value: s.From })),
+      el("label", {}, " to ", el("input", { type: "date", name: `to-${i}`, value: s.To })));
+  } else {
+    box.append(el("p", { textContent: `Period: ${s.From || "?"} to ${s.To || "?"}` }));
+  }
+
+  box.append(el("p", { className: "hint", textContent:
+    `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}` }));
+  const lines = sumLines(s);
+  if (lines.length) box.append(sumsTable(lines));
+  const problems = s.Problems;
+  if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { textContent: p }))));
+  if (s.Refused) box.append(el("p", { className: "refused", textContent: s.Refused }));
+  return box;
+}
+
