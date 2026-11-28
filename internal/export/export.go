@@ -145,7 +145,8 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 // Blockers lists the account's statements with unaccepted problems, then
 // those that open away from the previous closing without a note (the later
 // statement of each break), then the latest statements with a closing balance
-// that the stored rows don't add up to, unless accepted or already listed.
+// that the stored rows don't add up to, unless accepted. A statement can be
+// listed more than once, once per reason.
 func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 	acct, ok, err := led.Account(accountID)
 	if err != nil {
@@ -179,14 +180,7 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s))})
 		}
 	}
-	for _, b := range finalBalance(sts, all, decimals) {
-		// A statement already blocked needs one Accept either way, and its own
-		// problem or break explains the mismatch.
-		if !slices.ContainsFunc(out, func(o Blocker) bool { return o.StatementID == b.StatementID }) {
-			out = append(out, b)
-		}
-	}
-	return out, nil
+	return append(out, finalBalance(sts, all, decimals)...), nil
 }
 
 // finalBalance checks the statements with the latest To that print a Closing:
