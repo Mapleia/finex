@@ -20,9 +20,13 @@ A file whose `user_version` is higher than the slice length is refused with an e
 
 ## Accounts
 
-*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-28
 
 An account says which parsers read its statements (`Formats`, a JSON array of parser IDs in the `accounts.formats` column), which currency it holds, and which Spendee wallet it exports to. `AddAccount` and `UpdateAccount` first trim surrounding spaces from `ID`, `Institution`, `Wallet` and `Match`, then reject an empty or duplicate ID, an empty wallet, a currency `money.Decimals` doesn't know, a `Kind` that is not one of the seven `statement` kinds, empty formats, a parser ID listed twice in `Formats`, and any format that the registry doesn't know, whose parser doesn't list the account's kind, or whose parser's `Institution` differs from the account's. Each error names the field. `money.Currencies()` lists the supported codes, sorted, for the setup screen to offer.
+
+`Match` is a comma-separated list of identifier suffixes, such as `1234, 5678` for a card and its replacement. `MatchItems` splits it: each item trimmed, blanks dropped, later case-insensitive repeats dropped. The account stores those items joined with `, ` in the `match` column, so a single value is a one-item list. Against every other account that shares a format and the currency, an item is refused when it equals one of that account's items ignoring case (`account Match: "1234" is already listed by wallet "Other Visa"`), or when one of the two ends with the other (`account Match: "234" and "1234" of wallet "Other Visa" end alike, so one statement would fit both`). Both refusals apply to `AddAccount` and `UpdateAccount`.
+
+**Why:** a replaced card is the same account with a new number. Two accounts that could both fit one identifier would leave the statement unmatched, so a new card number can't silently compete with an existing one.
 
 `Start` is an optional date, stored as `YYYY-MM-DD` text (empty when there is none) and read back as midnight UTC. It is only a backfill hint: it tells the backfill guide how far back statements are expected and never decides which rows are exported. Anything that compares a transaction date with `Start` must compare dates, not instants in another time zone.
 

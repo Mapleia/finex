@@ -12,9 +12,9 @@
 
 ## Matching a statement to an account
 
-*Where:* `internal/ingest` · *Updated:* 2026-11-27
+*Where:* `internal/ingest` · *Updated:* 2026-11-28
 
-An account fits a statement when its `Formats` include the parser, its `Currency` equals the statement's, and the identifier read from the file (card last four, Wise balance id) ends with the account's `Match`. A statement with no identifier, such as a Wise export renamed to `export.csv`, fits every account with that format and currency, and so does an account whose `Match` is empty. `AccountID` is filled in only when the statement has an identifier and exactly one account's non-empty `Match` is a suffix of it. Otherwise the user picks from `Candidates`. `Commit` works the candidates out again from the ledger and refuses an account outside them.
+An account fits a statement when its `Formats` include the parser, its `Currency` equals the statement's, and the identifier read from the file (card last four, Wise balance id) ends with any item of the account's comma-separated `Match`, ignoring case. One account can so take the statements of a replaced card under both numbers. A statement with no identifier, such as a Wise export renamed to `export.csv`, fits every account with that format and currency, and so does an account whose `Match` has no items. A blank item fits nothing by suffix. `AccountID` is filled in only when the statement has an identifier and exactly one account fits it by suffix. Otherwise the user picks from `Candidates`. `Commit` works the candidates out again from the ledger and refuses an account outside them.
 
 The stored `IDMethod` is the parser's (`content` or `filename`) when the account is that automatic match and the parser gave the period. A user-picked account, or a period the parser left empty (`NeedsPeriod`), makes it `manual`. `NeedsPeriod` is an exported field so a Preview keeps it through a JSON round trip to the page.
 

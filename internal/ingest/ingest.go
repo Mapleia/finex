@@ -97,18 +97,20 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 
 // match returns the IDs of the accounts st fits, and the one it identifies by
 // itself ("" when the user must pick). An account fits when it takes the
-// parser's format and st's currency and st's identifier ends with its Match;
-// an empty identifier or Match fits every such account. Only a single
-// non-empty Match suffix is matched automatically, so an account with no
-// Match is never guessed.
+// parser's format and st's currency and st's identifier ends with any item of
+// its Match, ignoring case; an empty identifier or Match fits every such
+// account. Only a single account fitting by suffix is matched automatically,
+// so an account with no Match is never guessed.
 func match(accounts []ledger.Account, parserID string, st statement.Statement) (ids []string, auto string) {
 	matched := 0
+	id := strings.ToLower(st.Account)
 	for _, a := range accounts {
 		if !slices.Contains(a.Formats, parserID) || a.Currency != st.Currency {
 			continue
 		}
-		suffix := st.Account != "" && a.Match != "" && strings.HasSuffix(st.Account, a.Match)
-		if st.Account == "" || a.Match == "" || suffix {
+		items := ledger.MatchItems(a.Match)
+		suffix := id != "" && slices.ContainsFunc(items, func(m string) bool { return strings.HasSuffix(id, strings.ToLower(m)) })
+		if id == "" || len(items) == 0 || suffix {
 			ids = append(ids, a.ID)
 		}
 		if suffix {

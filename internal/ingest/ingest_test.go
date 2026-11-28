@@ -535,3 +535,40 @@ func TestRefusalSingular(t *testing.T) {
 		t.Errorf("Refused = %q, want the singular sentence", r)
 	}
 }
+
+func TestMatchListsSeveralIdentifiers(t *testing.T) {
+	reg := parsers.Registry()
+	oldName := "statement_99999999_CAD_2024-01-01_2024-01-31.csv"
+
+	// A replaced card: one account lists the old and the new identifier.
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "99999999, 11111111"))
+	for _, name := range []string{oldName, cadName} {
+		if s := Prepare(reg, led, cadFixture(t, name)).Statements[0]; s.AccountID != "wise-cad" {
+			t.Errorf("%s: AccountID %q, want wise-cad", name, s.AccountID)
+		}
+	}
+
+	// Two listing accounts: the one whose item fits is chosen.
+	led = openLedger(t, wiseAccount("wise-a", "CAD", "22222222, 99999999"), wiseAccount("wise-b", "CAD", "11111111"))
+	for name, want := range map[string]string{oldName: "wise-a", cadName: "wise-b"} {
+		s := Prepare(reg, led, cadFixture(t, name)).Statements[0]
+		if s.AccountID != want || !reflect.DeepEqual(s.Candidates, []string{want}) {
+			t.Errorf("%s: AccountID %q, Candidates %v; want %s alone", name, s.AccountID, s.Candidates, want)
+		}
+	}
+}
+
+func TestBlankMatchItemFitsNothing(t *testing.T) {
+	// An unnormalised Match of only separators must not fit by suffix.
+	a := wiseAccount("wise-cad", "CAD", " , ")
+	st := statement.Statement{Account: "11111111", Currency: "CAD"}
+	ids, auto := match([]ledger.Account{a}, "wise-balance-csv", st)
+	if auto != "" || !reflect.DeepEqual(ids, []string{"wise-cad"}) {
+		t.Errorf("ids %v, auto %q; want a candidate that is never automatic", ids, auto)
+	}
+	a.Match = "ABC"
+	st.Account = "x-abc"
+	if _, auto := match([]ledger.Account{a}, "wise-balance-csv", st); auto != "wise-cad" {
+		t.Errorf("auto %q, want a case-insensitive fit", auto)
+	}
+}

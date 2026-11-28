@@ -22,18 +22,63 @@ type Account struct {
 	Formats     []string // parser IDs
 	Currency    string
 	Wallet      string    // Spendee wallet name
-	Match       string    // identifier suffix, e.g. "4321" or a Wise balance id
+	Match       string    // identifier suffixes, comma-separated, e.g. "4321, 8765" or a Wise balance id
 	Start       time.Time // backfill hint, zero = none; never decides what is exported
 }
 
 // trimmed returns a with surrounding spaces removed from its text fields, so
 // " rbc-visa" and "rbc-visa" are one account and a wallet name matches Spendee's.
+// Match becomes its items joined with ", ".
 func (a Account) trimmed() Account {
 	a.ID = strings.TrimSpace(a.ID)
 	a.Institution = strings.TrimSpace(a.Institution)
 	a.Wallet = strings.TrimSpace(a.Wallet)
-	a.Match = strings.TrimSpace(a.Match)
+	a.Match = strings.Join(MatchItems(a.Match), ", ")
 	return a
+}
+
+// MatchItems splits a comma-separated Match into its items: each trimmed,
+// blanks dropped, and later case-insensitive repeats dropped.
+func MatchItems(match string) []string {
+	var items []string
+	for _, s := range strings.Split(match, ",") {
+		s = strings.TrimSpace(s)
+		if s != "" && !slices.ContainsFunc(items, func(t string) bool { return strings.EqualFold(s, t) }) {
+			items = append(items, s)
+		}
+	}
+	return items
+}
+
+// matchConflict refuses a Match item that would fit the same statement as an
+// item of another account sharing a format and the currency: an equal item
+// (ignoring case), or one that ends with the other.
+func (l *Ledger) matchConflict(a Account) error {
+	items := MatchItems(a.Match)
+	if len(items) == 0 {
+		return nil
+	}
+	others, err := l.Accounts()
+	if err != nil {
+		return err
+	}
+	for _, o := range others {
+		if o.ID == a.ID || o.Currency != a.Currency || !slices.ContainsFunc(o.Formats, func(f string) bool { return slices.Contains(a.Formats, f) }) {
+			continue
+		}
+		for _, x := range items {
+			for _, y := range MatchItems(o.Match) {
+				lx, ly := strings.ToLower(x), strings.ToLower(y)
+				if lx == ly {
+					return fmt.Errorf("account Match: %q is already listed by wallet %q", x, o.Wallet)
+				}
+				if strings.HasSuffix(lx, ly) || strings.HasSuffix(ly, lx) {
+					return fmt.Errorf("account Match: %q and %q of wallet %q end alike, so one statement would fit both", x, y, o.Wallet)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // validate checks a (already trimmed) against the parser registry. Each error
@@ -89,6 +134,9 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 	} else if exists {
 		return fmt.Errorf("account ID %q already exists", a.ID)
 	}
+	if err := l.matchConflict(a); err != nil {
+		return err
+	}
 	formats, _ := json.Marshal(a.Formats)
 	_, err := l.db.Exec(`INSERT INTO accounts (id, institution, kind, formats, currency, wallet, match, start)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -117,6 +165,9 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	}
 	if exported && a.Currency != old.Currency {
 		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, old.Currency)
+	}
+	if err := l.matchConflict(a); err != nil {
+		return err
 	}
 	formats, _ := json.Marshal(a.Formats)
 	_, err = l.db.Exec(`UPDATE accounts SET institution=?, kind=?, formats=?, currency=?, wallet=?, match=?, start=?

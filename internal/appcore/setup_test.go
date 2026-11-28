@@ -66,7 +66,7 @@ func TestSaveAccountSlug(t *testing.T) {
 	if err != nil || a.ID != "rbc-visa" {
 		t.Fatalf("SaveAccount = %q, %v; want rbc-visa", a.ID, err)
 	}
-	f.Wallet = "RBC  Visa!"
+	f.Wallet, f.Match = "RBC  Visa!", "22222222"
 	if a, err = c.SaveAccount(f); err != nil || a.ID != "rbc-visa-2" {
 		t.Fatalf("second SaveAccount = %q, %v; want rbc-visa-2", a.ID, err)
 	}

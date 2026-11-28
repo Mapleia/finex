@@ -179,8 +179,8 @@ function accountForm() {
       locked.includes("currency") ? "Fixed: this account has been exported." : ""),
     field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
       form.Institution === "Wise"
-        ? "The balance ID: the number in the statement's file name, statement_<ID>_CAD_….csv. Blank: you pick the account for each file."
-        : "The last digits of the card or account number. Blank: you pick the account for each file."),
+        ? "Balance IDs: the number in each statement's file name, statement_<ID>_CAD_….csv. Separate several with commas. Blank: you pick the account for each file."
+        : "The last digits of the card or account number. Separate several with commas, e.g. a replaced card. Blank: you pick the account for each file."),
     field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", (e.target as HTMLInputElement).value) }),
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",

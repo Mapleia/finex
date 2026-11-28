@@ -152,7 +152,7 @@ func TestAccountsOrderedByID(t *testing.T) {
 	reg := stubRegistry()
 	for _, id := range []string{"b", "a", "c"} {
 		a := validAccount()
-		a.ID = id
+		a.ID, a.Match = id, ""
 		if err := l.AddAccount(reg, a); err != nil {
 			t.Fatal(err)
 		}
@@ -250,5 +250,88 @@ func TestSettings(t *testing.T) {
 		if v, err := l.Setting("debug_log"); err != nil || v != want {
 			t.Errorf("Setting = %q, %v; want %q", v, err, want)
 		}
+	}
+}
+
+func TestMatchIsNormalised(t *testing.T) {
+	l := openTemp(t)
+	a := validAccount()
+	a.Match = " 1234 ,, 5678, 1234 , ab, AB"
+	if err := l.AddAccount(stubRegistry(), a); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := l.Account(a.ID); got.Match != "1234, 5678, ab" {
+		t.Errorf("stored Match = %q, want %q", got.Match, "1234, 5678, ab")
+	}
+	if got := MatchItems(" 1234 ,, 5678, 1234 "); !reflect.DeepEqual(got, []string{"1234", "5678"}) {
+		t.Errorf("MatchItems = %q", got)
+	}
+	if got := MatchItems(" , "); got != nil {
+		t.Errorf("MatchItems of blanks = %q, want none", got)
+	}
+}
+
+func TestMatchConflictsAcrossAccounts(t *testing.T) {
+	reg := stubRegistry()
+	reg.Add(statement.Parser{ID: "other-pdf", Institution: "Stub", Format: "PDF", Kinds: []statement.Kind{statement.Credit}})
+	tests := []struct {
+		name    string
+		change  func(*Account)
+		wantErr string // "" means no refusal
+	}{
+		{"same item", func(a *Account) { a.Match = "9999, 4321" }, `"4321" is already listed by wallet "Stub Visa"`},
+		{"item is a suffix", func(a *Account) { a.Match = "321" }, `"321" and "4321" of wallet "Stub Visa"`},
+		{"item ends with one", func(a *Account) { a.Match = "54321" }, `"54321" and "4321" of wallet "Stub Visa"`},
+		{"other currency", func(a *Account) { a.Match = "4321"; a.Currency = "USD" }, ""},
+		{"other format", func(a *Account) { a.Match = "4321"; a.Formats = []string{"other-pdf"} }, ""},
+		{"unrelated item", func(a *Account) { a.Match = "8765" }, ""},
+		{"empty match", func(a *Account) { a.Match = "" }, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := openTemp(t)
+			if err := l.AddAccount(reg, validAccount()); err != nil {
+				t.Fatal(err)
+			}
+			b := validAccount()
+			b.ID, b.Wallet = "second", "Second"
+			tt.change(&b)
+			err := l.AddAccount(reg, b)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("AddAccount error = %v, want none", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("AddAccount error = %v, want one containing %q", err, tt.wantErr)
+			}
+			// Updating an existing account into the conflict is refused too.
+			b.Match = "8765"
+			if err := l.AddAccount(reg, b); err != nil {
+				t.Fatal(err)
+			}
+			tt.change(&b)
+			if err := l.UpdateAccount(reg, b); err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("UpdateAccount error = %v, want one containing %q", err, tt.wantErr)
+			}
+		})
+	}
+	// Case-insensitive: "ab12" against an account listing "AB12".
+	l := openTemp(t)
+	a := validAccount()
+	a.Match = "AB12"
+	if err := l.AddAccount(reg, a); err != nil {
+		t.Fatal(err)
+	}
+	b := validAccount()
+	b.ID, b.Wallet, b.Match = "second", "Second", "ab12"
+	if err := l.AddAccount(reg, b); err == nil || !strings.Contains(err.Error(), `"ab12" is already listed by wallet "Stub Visa"`) {
+		t.Fatalf("AddAccount error = %v, want a case-insensitive duplicate refusal", err)
+	}
+	// An account's own items never conflict with themselves on update.
+	a.Match = "AB12, 7777"
+	if err := l.UpdateAccount(reg, a); err != nil {
+		t.Fatal(err)
 	}
 }
