@@ -2,14 +2,14 @@
 
 ## A statement is checked by the proof its format supports
 
-*Where:* `internal/reconcile` · *Updated:* 2026-11-26
+*Where:* `internal/reconcile` · *Updated:* 2026-11-28
 
 `reconcile.Check(statement, proof)` returns one plain sentence per problem, or nil when the statement adds up. What it tests depends on the parser's `Proof` level:
 
-- `ProofStatement`: opening + the sum of all rows = closing. A missing opening or closing is itself a problem. The sentence names both figures, for example `opening 41.27 + rows -54.45 = -13.18, statement says -13.19`.
+- `ProofStatement` and `ProofFinal`: opening + the sum of all rows = closing. A `ProofFinal` format prints only the closing balance; its parser derives the opening, so inside one file the sum holds by construction, and the real test is the final-balance check across statements in `export.Blockers`. Both proofs still need both balances. A missing opening or closing is itself a problem. The sentence names both figures, for example `opening 41.27 + rows -54.45 = -13.18, statement says -13.19`.
 - `ProofRunning`: each row's printed balance equals the balance before it plus its amount, and the last balance equals `Closing` when there is one. A mismatch names the row's date and description. With no opening balance the first row's printed balance seeds the running balance. After a mismatch the printed balance is trusted again, so one bad row is reported once and not on every row after it. If nothing could be compared (no opening, no closing, and no row balances beyond the seed), that is reported as a problem.
 - `ProofTotals`: the rows' credits equal `TotalIn` and their debits equal `TotalOut`. A missing total is a problem ("wasn't found, so it can't be checked"), not a pass.
-- `ProofFinal` and `ProofNone`: nothing to test inside one statement, so the result is always nil.
+- `ProofNone`: nothing to test inside one statement, so the result is always nil.
 
 Amounts in the sentences use the statement currency's decimals, and 2 when the currency is empty or unknown.
 
@@ -30,3 +30,11 @@ Amounts in the sentences use the statement currency's decimals, and 2 when the c
 The overview lists each wallet's blockers from `export.Blockers`, grouped by statement, so a statement that has problems and also breaks the chain shows once and one Accept clears both. Clicking a reason opens the statement: its stored rows, the printed opening and closing, the opening plus the rows, and the problems. `AcceptStatement` takes the account ID, the statement ID and a note. It refuses a blank note and a statement that isn't the account's, then calls `ledger.Accept`. The detail says that rows already stored under an earlier statement are shown with that one, so the sum can differ from the printed problems.
 
 **Why:** the page is untrusted, so a statement ID is checked against the account it was opened under. The note is the record of why a statement that doesn't add up was exported anyway.
+
+## The latest closing balance must match the stored rows
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-28
+
+`export.Blockers` takes the account's statements with the latest `To` among those that print a `Closing` (all of them when several tie). For each it adds the account's opening balance (as Build computes it) and every stored row whose posting date, or date when it has none, is on or before that `To`. A mismatch without an accept note blocks that statement, for example `the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00`. Amounts use the account currency's decimals. The check is skipped when no opening balance is known (Build reports that itself), and left out for a statement that is already blocked, since one Accept clears it and its own problem explains the mismatch. It applies to every institution.
+
+**Why:** a statement can add up by itself and the chain skips overlapping periods, so a row stored twice across overlapping downloads passes both. That happens with range exports (Wise) and with RBC QBO files whose transaction ids change between downloads. QBO also prints only a closing balance, so this is its only real proof: the stored rows must reach the balance the institution shows today.

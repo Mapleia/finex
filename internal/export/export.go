@@ -15,6 +15,7 @@ import (
 	"finex/internal/ledger"
 	"finex/internal/money"
 	"finex/internal/reconcile"
+	"finex/internal/statement"
 )
 
 // File is one built export: a Spendee CSV for one wallet and the ledger rows in it.
@@ -99,6 +100,10 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 	}
 	if !hasBatch {
 		opening, anchor, err := openingBalance(sts, all)
+		if err != nil && acct.Kind == statement.Investment {
+			// An investment wallet counts net contributions, so it starts at 0.
+			opening, anchor, err = 0, sts[0].From, nil
+		}
 		if err != nil {
 			return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 		}
@@ -139,9 +144,25 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 
 // Blockers lists the account's statements with unaccepted problems, then
 // those that open away from the previous closing without a note (the later
-// statement of each break).
+// statement of each break), then the latest statements with a closing balance
+// that the stored rows don't add up to, unless accepted or already listed.
 func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
+	acct, ok, err := led.Account(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("export: no account %q", accountID)
+	}
+	decimals, ok := money.Decimals(acct.Currency)
+	if !ok {
+		return nil, fmt.Errorf("export %s: unsupported currency %q", acct.ID, acct.Currency)
+	}
 	sts, err := led.Statements(accountID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := led.Txns(accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +179,62 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s))})
 		}
 	}
+	for _, b := range finalBalance(sts, all, decimals) {
+		// A statement already blocked needs one Accept either way, and its own
+		// problem or break explains the mismatch.
+		if !slices.ContainsFunc(out, func(o Blocker) bool { return o.StatementID == b.StatementID }) {
+			out = append(out, b)
+		}
+	}
 	return out, nil
+}
+
+// finalBalance checks the statements with the latest To that print a Closing:
+// the opening balance plus the stored rows up to that To must equal it. This
+// catches a row stored twice across overlapping files, which the per-statement
+// and chain checks miss. With no known opening it checks nothing; Build reports
+// that itself.
+func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Blocker {
+	var latest []ledger.Statement
+	for _, s := range sts {
+		switch {
+		case s.Closing == nil:
+		case len(latest) == 0 || s.To.After(latest[0].To):
+			latest = []ledger.Statement{s}
+		case s.To.Equal(latest[0].To):
+			latest = append(latest, s)
+		}
+	}
+	if len(latest) == 0 {
+		return nil
+	}
+	opening, _, err := openingBalance(sts, all)
+	if err != nil {
+		return nil
+	}
+	bal, to := opening, latest[0].To
+	for _, x := range all {
+		if !txnDay(x).After(to) {
+			bal += x.Amount
+		}
+	}
+	var out []Blocker
+	for _, s := range latest {
+		if bal != *s.Closing && s.AcceptNote == "" {
+			out = append(out, Blocker{s.ID, fmt.Sprintf("the rows stored for this account add up to %s by %s, but the statement for %s closes at %s",
+				money.Format(bal, decimals), to.Format(time.DateOnly), period(s), money.Format(*s.Closing, decimals))})
+		}
+	}
+	return out
+}
+
+// txnDay is the row's posting date, or its date when it has none: the day
+// statement periods are counted in.
+func txnDay(x ledger.Txn) time.Time {
+	if x.Posted.IsZero() {
+		return x.Date
+	}
+	return x.Posted
 }
 
 // newCategories returns the rows' categories missing from the ledger's list,
@@ -195,11 +271,7 @@ func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, time
 		}
 		bal := *s.Opening
 		for _, x := range all {
-			d := x.Posted
-			if d.IsZero() {
-				d = x.Date
-			}
-			if d.Before(s.From) {
+			if txnDay(x).Before(s.From) {
 				bal -= x.Amount
 			}
 		}
