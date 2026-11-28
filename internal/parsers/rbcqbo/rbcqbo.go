@@ -133,6 +133,11 @@ func read(toks []token) (document, error) {
 			txn[t.tag] = t.value
 			continue
 		}
+		// Rows sit only in <STMTTRN>; any other leaf here (an unclosed
+		// <STMTTRN> or its fields) would lose rows.
+		if parent == "BANKTRANLIST" && t.tag != "DTSTART" && t.tag != "DTEND" {
+			return document{}, fmt.Errorf("rbcqbo: unexpected <%s> in <BANKTRANLIST>", t.tag)
+		}
 		key := parent + "/" + t.tag
 		doc.header[key] = append(doc.header[key], t.value)
 	}
