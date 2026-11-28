@@ -172,6 +172,32 @@ func TestAcceptStatementWrongAccount(t *testing.T) {
 	}
 }
 
+func TestAcceptStatementRefusesNonBlocker(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	feb, jan := v.Statements[0], v.Statements[1]
+	err = c.AcceptStatement("a", jan.ID, "just in case")
+	if err == nil || err.Error() != "Statement 2026-01-01 to 2026-01-31 has nothing to accept." {
+		t.Errorf("accepting balanced January: err = %v", err)
+	}
+	if v, err = c.WalletDetail("a"); err != nil || v.Statements[1].Status != "balanced" || v.Statements[1].AcceptNote != "" {
+		t.Errorf("January after the refused accept = %+v, err %v; want balanced with no note", v.Statements[1], err)
+	}
+	if err := c.AcceptStatement("a", feb.ID, "checked by hand"); err != nil {
+		t.Fatalf("accepting the blocker: %v", err)
+	}
+	if err := c.AcceptStatement("a", feb.ID, "again"); err == nil {
+		t.Error("accepting an already accepted statement: no error")
+	}
+	if v, err = c.WalletDetail("a"); err != nil || v.Statements[0].AcceptNote != "checked by hand" {
+		t.Errorf("the second accept replaced the note: %+v, err %v", v.Statements[0], err)
+	}
+}
+
 func TestExportRoundTrip(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)

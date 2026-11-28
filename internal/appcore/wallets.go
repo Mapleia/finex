@@ -349,7 +349,7 @@ func walletState(w WalletView) string {
 }
 
 // AcceptStatement accepts one of the account's statements with a non-blank
-// note, clearing its blockers.
+// note, clearing its blockers. A statement that is not a blocker is refused.
 func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -359,8 +359,16 @@ func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
 	if strings.TrimSpace(note) == "" {
 		return errors.New("Write a note saying why this statement is accepted.")
 	}
-	if _, _, err := c.walletsStatement(accountID, id); err != nil {
+	a, s, err := c.walletsStatement(accountID, id)
+	if err != nil {
 		return err
+	}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return c.fail("accept statement", err)
+	}
+	if !slices.ContainsFunc(bs, func(b export.Blocker) bool { return b.StatementID == s.ID }) {
+		return fmt.Errorf("Statement %s to %s has nothing to accept.", s.From.Format(time.DateOnly), s.To.Format(time.DateOnly))
 	}
 	if err := c.led.Accept(id, note); err != nil {
 		return c.fail("accept statement", err)
