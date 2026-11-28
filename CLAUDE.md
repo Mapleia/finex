@@ -1,4 +1,4 @@
-# finex
+﻿# finex
 
 finex is a Windows desktop app (Go, Wails v2, SQLite) that ingests bank statements, checks them against balance proofs, and exports a Spendee CSV. Design: `docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md`.
 
@@ -82,4 +82,4 @@ Put this checklist in every agent brief, and check it in every review.
 
 - Commit only on feature or worktree branches.
 - Merge to `main` only when the user agrees.
-- The repo has no remote.
+- The remote is `origin` (github.com/Mapleia/finex). Push only when the user asks.
