@@ -27,11 +27,23 @@ func TestSetLabelsEach(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
 	txns := mustTxns(t, l, "stub-visa")
+	if _, err := l.ConfirmBatch("stub-visa", []int64{txns[1].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetCategoryEach([]CategoryChange{{ID: txns[1].ID, Category: "Food", Labels: []string{"Trip"}}}); err != nil {
+		t.Fatal(err)
+	}
 	rule, err := l.AddRule(Rule{Mode: Contains, Pattern: "grocer", Labels: []string{"Home", "Trip"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := l.SetLabelsEach([]LabelEdit{{ID: txns[0].ID, Labels: []string{"Trip"}}}, []LabelEdit{{ID: rule}}); err != nil {
+	gone, err := l.AddRule(Rule{Mode: Contains, Pattern: "noodle", Labels: []string{"Trip"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = l.SetLabelsEach([]LabelEdit{{ID: txns[0].ID, Labels: []string{"Trip"}}, {ID: txns[1].ID}},
+		[]LabelEdit{{ID: rule, Labels: []string{"Home"}}}, []int64{gone})
+	if err != nil {
 		t.Fatal(err)
 	}
 	got := mustTxns(t, l, "stub-visa")
@@ -39,25 +51,27 @@ func TestSetLabelsEach(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(got[0].Labels, []string{"Trip"}) || len(rules[0].Labels) != 0 {
-		t.Fatalf("after SetLabelsEach: txn labels %v, rule labels %v", got[0].Labels, rules[0].Labels)
+	if !reflect.DeepEqual(got[0].Labels, []string{"Trip"}) || len(got[1].Labels) != 0 {
+		t.Errorf("txn labels = %v and %v; want [Trip] and none", got[0].Labels, got[1].Labels)
+	}
+	if got[1].BatchID == 0 || got[1].Category != "Food" {
+		t.Errorf("exported row = %+v; want only its labels changed", got[1])
+	}
+	if len(rules) != 1 || rules[0].ID != rule || !reflect.DeepEqual(rules[0].Labels, []string{"Home"}) {
+		t.Errorf("rules = %+v; want only rule %d, labelled [Home]", rules, rule)
 	}
 
 	// Each refused call writes nothing, even the edits listed before the bad one.
-	if _, err := l.ConfirmBatch("stub-visa", []int64{txns[1].ID}, nil, day(2026, 2, 1), day(2026, 3, 1)); err != nil {
-		t.Fatal(err)
-	}
-	got = mustTxns(t, l, "stub-visa")
 	ok := []LabelEdit{{ID: txns[0].ID, Labels: []string{"Changed"}}}
 	for name, call := range map[string]func() error{
-		"unknown rule": func() error { return l.SetLabelsEach(ok, []LabelEdit{{ID: rule + 100}}) },
-		"unknown txn":  func() error { return l.SetLabelsEach(append(ok, LabelEdit{ID: txns[2].ID + 100}), nil) },
-		"exported txn": func() error { return l.SetLabelsEach(append(ok, LabelEdit{ID: txns[1].ID}), nil) },
+		"unknown rule": func() error { return l.SetLabelsEach(ok, []LabelEdit{{ID: rule + 100}}, nil) },
+		"unknown txn":  func() error { return l.SetLabelsEach(append(ok, LabelEdit{ID: txns[2].ID + 100}), nil, nil) },
+		"unknown drop": func() error { return l.SetLabelsEach(ok, nil, []int64{rule, gone}) },
 		"blank label": func() error {
-			return l.SetLabelsEach(append(ok, LabelEdit{ID: txns[2].ID, Labels: []string{" "}}), nil)
+			return l.SetLabelsEach(append(ok, LabelEdit{ID: txns[2].ID, Labels: []string{" "}}), nil, nil)
 		},
-		"comma label":   func() error { return l.SetLabelsEach(ok, []LabelEdit{{ID: rule, Labels: []string{"a,b"}}}) },
-		"nothing given": func() error { return l.SetLabelsEach(nil, nil) },
+		"comma label":   func() error { return l.SetLabelsEach(ok, []LabelEdit{{ID: rule, Labels: []string{"a,b"}}}, nil) },
+		"nothing given": func() error { return l.SetLabelsEach(nil, nil, nil) },
 	} {
 		if err := call(); err == nil {
 			t.Errorf("SetLabelsEach with %s succeeded", name)
@@ -65,8 +79,8 @@ func TestSetLabelsEach(t *testing.T) {
 		if !reflect.DeepEqual(mustTxns(t, l, "stub-visa"), got) {
 			t.Fatalf("a refused SetLabelsEach (%s) changed rows", name)
 		}
-	}
-	if after, err := l.Rules(); err != nil || !reflect.DeepEqual(after, rules) {
-		t.Errorf("a refused SetLabelsEach changed rules: %v, %v", after, err)
+		if after, err := l.Rules(); err != nil || !reflect.DeepEqual(after, rules) {
+			t.Fatalf("a refused SetLabelsEach (%s) changed rules: %v, %v", name, after, err)
+		}
 	}
 }

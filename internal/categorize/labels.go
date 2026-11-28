@@ -92,8 +92,10 @@ func Usage(led *ledger.Ledger) ([]LabelUse, error) {
 
 // LabelChange counts what RemoveLabel did.
 type LabelChange struct {
-	Rows, Rules     int // rows and rules changed
-	SkippedExported int // exported rows holding the label, left as they are
+	Rows         int // rows changed, exported or not
+	InSpendee    int // rows counted in Rows that are already exported
+	Rules        int // rules that keep a category or other labels
+	RulesDeleted int // rules left with no category and no labels, deleted
 }
 
 // without returns labels minus every spelling of name, and whether any was dropped.
@@ -102,9 +104,10 @@ func without(labels []string, name string) ([]string, bool) {
 	return out, len(out) != len(labels)
 }
 
-// RemoveLabel takes every spelling of name off every unexported row and every
-// rule, in one SQL transaction. Exported rows keep it and are counted. A blank
-// name, one containing ',', or one nothing holds is an error.
+// RemoveLabel takes every spelling of name off every row, exported or not,
+// and every rule, in one SQL transaction. A rule left with no category and no
+// labels is deleted. A blank name, one containing ',', or one nothing holds
+// is an error.
 func RemoveLabel(led *ledger.Ledger, name string) (LabelChange, error) {
 	var res LabelChange
 	name = strings.TrimSpace(name)
@@ -123,29 +126,31 @@ func RemoveLabel(led *ledger.Ledger, name string) (LabelChange, error) {
 		return res, err
 	}
 	var txnEdits, ruleEdits []ledger.LabelEdit
+	var drop []int64
 	for _, m := range all {
-		kept, held := without(m.Txn.Labels, name)
-		switch {
-		case !held:
-		case m.Txn.BatchID != 0:
-			res.SkippedExported++
-		default:
+		if kept, held := without(m.Txn.Labels, name); held {
 			txnEdits = append(txnEdits, ledger.LabelEdit{ID: m.Txn.ID, Labels: kept})
+			if m.Txn.BatchID != 0 {
+				res.InSpendee++
+			}
 		}
 	}
 	for _, r := range rules {
-		if kept, held := without(r.Labels, name); held {
+		kept, held := without(r.Labels, name)
+		switch {
+		case !held:
+		case len(kept) == 0 && r.Category == "":
+			drop = append(drop, r.ID)
+		default:
 			ruleEdits = append(ruleEdits, ledger.LabelEdit{ID: r.ID, Labels: kept})
 		}
 	}
-	if len(txnEdits)+len(ruleEdits)+res.SkippedExported == 0 {
-		return res, fmt.Errorf("label %q is not in use", name)
+	if len(txnEdits)+len(ruleEdits)+len(drop) == 0 {
+		return LabelChange{}, fmt.Errorf("label %q is not in use", name)
 	}
-	if len(txnEdits)+len(ruleEdits) > 0 {
-		if err := led.SetLabelsEach(txnEdits, ruleEdits); err != nil {
-			return LabelChange{}, err
-		}
+	if err := led.SetLabelsEach(txnEdits, ruleEdits, drop); err != nil {
+		return LabelChange{}, err
 	}
-	res.Rows, res.Rules = len(txnEdits), len(ruleEdits)
+	res.Rows, res.Rules, res.RulesDeleted = len(txnEdits), len(ruleEdits), len(drop)
 	return res, nil
 }

@@ -112,30 +112,44 @@ func TestUsageCountsAcrossCase(t *testing.T) {
 
 func TestRemoveLabel(t *testing.T) {
 	led := setup(t, time.Time{})
+	setCategories(t, led, "Food")
 	labelled(t, led, "Sent money", "Home", "Trip")
 	labelled(t, led, "Refund from", "home")
 	labelled(t, led, "12.34 CAD", "HOME")
 	exportRow(t, led, "12.34 CAD")
-	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "x", Labels: []string{"hoME", "Trip"}}); err != nil {
-		t.Fatal(err)
+	for _, r := range []ledger.Rule{
+		{Mode: ledger.Contains, Pattern: "x", Labels: []string{"hoME", "Trip"}},
+		{Mode: ledger.Contains, Pattern: "y", Labels: []string{"Home"}},                   // left empty: deleted
+		{Mode: ledger.Contains, Pattern: "z", Category: "Food", Labels: []string{"home"}}, // keeps its category
+	} {
+		if _, err := led.AddRule(r); err != nil {
+			t.Fatal(err)
+		}
 	}
 	res, err := RemoveLabel(led, " home ")
-	if want := (LabelChange{Rows: 2, Rules: 1, SkippedExported: 1}); err != nil || res != want {
+	if want := (LabelChange{Rows: 3, InSpendee: 1, Rules: 2, RulesDeleted: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
 	if got := find(t, led, "Sent money").Labels; !slices.Equal(got, []string{"Trip"}) {
 		t.Errorf("Sent money labels = %v, want [Trip]", got)
 	}
-	if got := find(t, led, "Refund from").Labels; len(got) != 0 {
-		t.Errorf("Refund labels = %v, want none", got)
+	for _, text := range []string{"Refund from", "12.34 CAD"} {
+		if got := find(t, led, text); len(got.Labels) != 0 {
+			t.Errorf("%s labels = %v, want none", text, got.Labels)
+		}
 	}
-	if got := find(t, led, "12.34 CAD").Labels; !slices.Equal(got, []string{"HOME"}) {
-		t.Errorf("exported row labels = %v, want [HOME] untouched", got)
+	if x := find(t, led, "12.34 CAD"); x.BatchID == 0 {
+		t.Error("the exported row lost its batch")
 	}
-	if rules, err := led.Rules(); err != nil || !slices.Equal(rules[0].Labels, []string{"Trip"}) {
-		t.Errorf("rules = %v, %v; want labels [Trip]", rules, err)
+	rules, err := led.Rules()
+	if err != nil || len(rules) != 2 || rules[0].Pattern != "x" || !slices.Equal(rules[0].Labels, []string{"Trip"}) ||
+		rules[1].Pattern != "z" || rules[1].Category != "Food" || len(rules[1].Labels) != 0 {
+		t.Errorf("rules = %+v, %v; want x [Trip] and z Food with no labels", rules, err)
 	}
-	for _, name := range []string{"", "  ", "nothing-uses-this", "a,b"} {
+	if spell, err := Spellings(led); err != nil || spell["home"] != "" {
+		t.Errorf("Spellings after remove = %v, %v; want no home", spell, err)
+	}
+	for _, name := range []string{"", "  ", "home", "a,b"} {
 		if _, err := RemoveLabel(led, name); err == nil {
 			t.Errorf("RemoveLabel(%q) succeeded", name)
 		}

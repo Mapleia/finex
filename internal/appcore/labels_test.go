@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"finex/internal/ledger"
 )
@@ -74,8 +75,11 @@ func TestCoreRemoveLabelLeavesSuggestions(t *testing.T) {
 	if want := []LabelView{{Name: "Keep", Rows: 1, Rules: 1}, {Name: "Oops", Rows: 1, Rules: 1}}; err != nil || !slices.Equal(u, want) {
 		t.Fatalf("LabelUsage() = %+v, %v; want %+v", u, err, want)
 	}
+	if _, err := c.led.ConfirmBatch("wise-jan", []int64{m.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), c.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
 	res, err := c.RemoveLabel("oops")
-	if want := (LabelChange{Rows: 1, Rules: 1}); err != nil || res != want {
+	if want := (LabelChange{Rows: 1, InSpendee: 1, Rules: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
 	if got, err := c.Labels(); err != nil || !slices.Equal(got, []string{"Keep"}) {

@@ -91,11 +91,12 @@ type LabelEdit struct {
 }
 
 // SetLabelsEach writes the labels of each listed transaction and rule
-// verbatim, in one SQL transaction. It refuses an empty call, an unknown id,
-// an exported transaction, and a blank label or one containing ','. On a
-// refusal nothing is written.
-func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit) error {
-	if len(txns)+len(rules) == 0 {
+// verbatim and deletes the rules in drop, in one SQL transaction. It changes
+// only labels, so exported transactions are allowed and keep their batch. It
+// refuses an empty call, an unknown id, and a blank label or one containing
+// ','. On a refusal nothing is written.
+func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
+	if len(txns)+len(rules)+len(drop) == 0 {
 		return errors.New("no label edits given")
 	}
 	for _, e := range append(slices.Clone(txns), rules...) {
@@ -111,11 +112,11 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit) error {
 	}
 	defer tx.Rollback()
 	for _, e := range txns {
-		res, err := tx.Exec(`UPDATE txns SET labels=? WHERE id=? AND batch_id IS NULL`, jsonList(e.Labels), e.ID)
+		res, err := tx.Exec(`UPDATE txns SET labels=? WHERE id=?`, jsonList(e.Labels), e.ID)
 		if err != nil {
 			return err
 		}
-		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist or is exported", e.ID)); err != nil {
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", e.ID)); err != nil {
 			return err
 		}
 	}
@@ -125,6 +126,15 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit) error {
 			return err
 		}
 		if err := mustAffect(res, fmt.Sprintf("rule %d does not exist", e.ID)); err != nil {
+			return err
+		}
+	}
+	for _, id := range drop {
+		res, err := tx.Exec(`DELETE FROM rules WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("rule %d does not exist", id)); err != nil {
 			return err
 		}
 	}

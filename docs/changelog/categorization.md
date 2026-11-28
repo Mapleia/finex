@@ -30,11 +30,11 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 *Where:* `internal/categorize/labels.go`, `internal/appcore/categorize.go` · *Updated:* 2026-11-27
 
-`RemoveLabel(name)` takes every spelling of the label off every unexported row and every rule, in one `ledger.SetLabelsEach` call, so a failure changes nothing. Exported rows keep it and are counted in `SkippedExported`. A blank name, one containing `,`, and one nothing holds are errors. A rule left with no category and no labels is kept and does nothing. Suggestions come from live rows and rules, so a removed label stops being suggested unless an exported row still holds it.
+`RemoveLabel(name)` takes every spelling of the label off every row, exported or not, and every rule, in one `ledger.SetLabelsEach` call, so a failure changes nothing. A rule left with no category and no labels is deleted in the same transaction. The result counts the rows changed, those of them already exported (`InSpendee`), the rules edited and the rules deleted (`RulesDeleted`). A blank name, one containing `,`, and one nothing holds are errors. Suggestions come from live rows and rules, so a removed label is never suggested again.
 
 `Usage` (`Core.LabelUsage`) lists each label in its canonical spelling with the rows that hold it in any case, the rules that hold it, and how many of those rows are exported, sorted ignoring case. A row's case-duplicates count once.
 
-**Why:** a mistyped label must be removable. finex can't change rows already in Spendee, so those are left alone and the count tells the user to edit them there.
+**Why:** a mistyped label must be removable and must stop being suggested, so it goes from every row. Labels on an exported row are finex's own record and play no part in batching, so the row keeps its batch; finex can't change Spendee, so `InSpendee` tells the user how many rows to fix there. A rule with nothing left to set would match rows and do nothing.
 
 ## Apply refuses stale or empty requests
 

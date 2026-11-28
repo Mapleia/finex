@@ -226,13 +226,14 @@ func (c *Core) LabelUsage() ([]LabelView, error) {
 	return out, nil
 }
 
-// LabelChange counts what RemoveLabel did. SkippedExported rows are already
-// in Spendee and keep the label.
+// LabelChange counts what RemoveLabel did. InSpendee counts the changed rows
+// already exported, whose label must also be changed in Spendee. Rules counts
+// rules edited; RulesDeleted those left empty and deleted.
 type LabelChange struct {
-	Rows, Rules, SkippedExported int
+	Rows, InSpendee, Rules, RulesDeleted int
 }
 
-// RemoveLabel takes the label, in any case, off every unexported row and every rule.
+// RemoveLabel takes the label, in any case, off every row and every rule.
 func (c *Core) RemoveLabel(name string) (LabelChange, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
