@@ -17,10 +17,18 @@ import (
 )
 
 // Section headers. Each one is a whole line; the section decides a row's sign.
+// Any other line starting with sectionPrefix ends the current section, so a
+// row under an unknown header is an error rather than taking the last sign.
+// The prefix is assumed.
 const (
 	paymentsHeader = "Your payments"
 	chargesHeader  = "Your new charges and credits"
+	sectionPrefix  = "Your "
 )
+
+// simpliiMarker must appear in the text for Content. The card prefix 4500 is
+// shared with CIBC cards, so it alone does not name Simplii. Assumed wording.
+const simpliiMarker = "Simplii"
 
 var (
 	cardRe    = regexp.MustCompile(`4500 XXXX XXXX (\d{4})`)
@@ -54,7 +62,7 @@ func detect(f statement.File) statement.Confidence {
 		return statement.None
 	}
 	text, err := f.Text("-raw")
-	if err == nil && cardRe.MatchString(text) && periodRe.MatchString(text) {
+	if err == nil && strings.Contains(text, simpliiMarker) && cardRe.MatchString(text) && periodRe.MatchString(text) {
 		return statement.Content
 	}
 	return statement.None
@@ -98,15 +106,18 @@ func parse(f statement.File) ([]statement.Statement, error) {
 // section a row sits in gives its sign: payments in, charges out.
 func rows(text string, to time.Time) ([]statement.Txn, error) {
 	var txns []statement.Txn
-	var sign money.Minor // 0 until a section header is seen
+	var sign money.Minor // 0 outside a known section
 	for _, line := range strings.Split(text, "\n") {
 		line = strings.TrimSpace(line)
-		switch line {
-		case paymentsHeader:
+		switch {
+		case line == paymentsHeader:
 			sign = 1
 			continue
-		case chargesHeader:
+		case line == chargesHeader:
 			sign = -1
+			continue
+		case strings.HasPrefix(line, sectionPrefix):
+			sign = 0
 			continue
 		}
 		m := rowRe.FindStringSubmatch(line)
@@ -114,7 +125,7 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 			continue
 		}
 		if sign == 0 {
-			return nil, fmt.Errorf("simpliivisa: row %q comes before any section header", line)
+			return nil, fmt.Errorf("simpliivisa: row %q is outside a known section", line)
 		}
 		am := rowAmountRe.FindStringSubmatch(m[5])
 		if am == nil || strings.HasSuffix(am[1], " -") {

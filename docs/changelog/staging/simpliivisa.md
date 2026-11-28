@@ -2,9 +2,9 @@
 
 *Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
 
-The Simplii Visa PDF parser (`simplii-visa-pdf`) reads `pdftotext -raw` text. Both the `Your payments` and the `Your new charges and credits` sections print positive amounts, so a row in payments is money in (`+`) and a row in charges is money out (`−`). `Previous balance` and `New balance` are negated into wallet sign, as for every card. A row before either section header is an error. Rows have no transaction id, so `SourceID` stays empty. The account is the last four digits of `4500 XXXX XXXX <last4>`; the currency is CAD.
+The Simplii Visa PDF parser (`simplii-visa-pdf`) reads `pdftotext -raw` text. Both the `Your payments` and the `Your new charges and credits` sections print positive amounts, so a row in payments is money in (`+`) and a row in charges is money out (`−`). `Previous balance` and `New balance` are negated into wallet sign, as for every card. Any other line starting with `Your ` ends the current section, and a row outside a known section is an error, so a row under an unknown header never takes the previous section's sign. A `Your ` line with no rows after it, such as a summary label, is harmless. `Detect` claims a file as Content only when its text holds `Simplii` as well as the card number and period, since the `4500` prefix is shared with CIBC cards. Rows have no transaction id, so `SourceID` stays empty. The account is the last four digits of `4500 XXXX XXXX <last4>`; the currency is CAD.
 
-The closing label `New balance`, the row shape `Mon DD Mon DD <description> <amount>` and the whole-line section headers are assumed, not checked against a real file. Each one lives in a single named regexp or constant in `simpliivisa.go`.
+The closing label `New balance`, the row shape `Mon DD Mon DD <description> <amount>` the whole-line section headers, the `Your ` section prefix and the `Simplii` marker are assumed, not checked against a real file. Each one lives in a single named regexp or constant in `simpliivisa.go`.
 
 **Why:** The printed amounts carry no sign, and the section is the only thing on the page that tells a payment from a charge.
 

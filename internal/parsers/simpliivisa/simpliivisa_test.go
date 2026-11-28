@@ -117,16 +117,18 @@ func TestChargesCreditFailsLoudly(t *testing.T) {
 }
 
 func TestParseErrors(t *testing.T) {
-	for name, text := range map[string]string{
-		"no previous balance": "4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nNew balance $0.00\n",
-		"no new balance":      "4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance $0.00\n",
-		"no period":           "4500 XXXX XXXX 9876\nPrevious balance $0.00\nNew balance $0.00\n",
-		"row before section":  head + "Jan 20 Jan 21 SAMPLE GROCERY 45.10\n",
-		"bad month":           head + "Your payments\nFoo 15 Jan 15 PAYMENT THANK YOU 1.00\n",
-		"negative balance":    "4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance -$5.00\nNew balance $0.00\n",
+	for name, c := range map[string]struct{ text, reason string }{
+		"no previous balance": {"4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nNew balance $0.00\n", "no Previous balance line"},
+		"no new balance":      {"4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance $0.00\n", "no New balance line"},
+		"no period":           {"4500 XXXX XXXX 9876\nPrevious balance $0.00\nNew balance $0.00\n", "period line"},
+		"row before section":  {head + "Jan 20 Jan 21 SAMPLE GROCERY 45.10\n", "outside a known section"},
+		"unknown section":     {head + "Your payments\nYour sample adjustments\nJan 20 Jan 21 SAMPLE GROCERY 45.10\n", "outside a known section"},
+		"bad month":           {head + "Your payments\nFoo 15 Jan 15 PAYMENT THANK YOU 1.00\n", "bad date"},
+		"negative balance":    {"4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance -$5.00\nNew balance $0.00\n", "not in the $x.xx form"},
 	} {
-		if _, err := Parser().Parse(textFile(text)); err == nil {
-			t.Errorf("%s: want an error", name)
+		_, err := Parser().Parse(textFile(c.text))
+		if err == nil || !strings.Contains(err.Error(), c.reason) {
+			t.Errorf("%s: err = %v, want it to contain %q", name, err, c.reason)
 		}
 	}
 }
@@ -139,6 +141,10 @@ func TestDetect(t *testing.T) {
 	chequing := "Simplii Financial\nyour no fee chequing account\nstatement period: January 1, 2024 - January 31, 2024\naccount number: 0000000\n"
 	if c := p.Detect(textFile(chequing)); c != statement.None {
 		t.Errorf("chequing text: %v", c)
+	}
+	cibc := strings.ReplaceAll(fixture(t, "visa"), "Simplii Financial", "Sample Bank")
+	if c := p.Detect(textFile(cibc)); c != statement.None {
+		t.Errorf("same layout without the Simplii marker: %v", c)
 	}
 	called := false
 	csv := statement.NewFile("statement.csv", []byte("Date,Amount\n"), func([]byte, string) (string, error) {
