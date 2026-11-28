@@ -1,0 +1,17 @@
+your no fee chequing account
+Simplii Financial
+statement period: January 1, 2024 - January 31, 2024
+account number: 555123456
+Trans. date Eff. date Description Funds out Funds in Balance
+BALANCE FORWARD 500.00
+Jan 05 Jan 05 SAMPLE PAYROLL
+1,250.00
+1,750.00
+Page 1 of 2
+statement period: January 1, 2024 - January 31, 2024
+Trans. date Eff. date Description Funds out Funds in Balance
+Jan 10 Jan 10 SAMPLE HYDRO 80.25 1,669.75
+Total funds out 80.25
+Total funds in 1,250.00
+closing balance 1,669.75
+Page 2 of 2
