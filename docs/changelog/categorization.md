@@ -16,15 +16,25 @@ A search or rule compares its text with a transaction's description, ignoring ca
 
 **Why:** `Start` is only a backfill hint. Hiding rows dated before it would leave rows that are exported but never offered for categorizing.
 
-## Labels are only added
+## Labels ignore case, and Apply only adds them
 
-*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-11-27
+*Where:* `internal/categorize/categorize.go`, `internal/categorize/labels.go` · *Updated:* 2026-11-27
 
-`Apply` and the rules add labels to a row's existing labels, keeping the existing ones and their order. Added labels are trimmed, blanks are dropped, each appears once, and a label containing `,` is refused (the same rule as `ledger.AddRule`). Nothing replaces or removes a label, and v1 has no way to.
+Two labels that differ only in case are one label. A label's canonical spelling is the one used most on rows and rules, and on a tie the one that sorts first (`Spellings`); `Core.Labels()` suggests that spelling. `Apply` and the rules add labels to a row's existing labels, keeping the existing ones and their order. Added labels are trimmed, blanks are dropped, each appears once ignoring case, and a label containing `,` is refused (the same rule as `ledger.AddRule`). A label already in use under another spelling is stored, on the row and on a remembered rule, in its canonical spelling, and a row that already holds any spelling of it gets no second copy. Go decides the spelling; the page's spelling is not trusted. Rows that already hold case-duplicates keep them until a removal touches them.
 
 `ledger.SetCategoryEach` writes category and labels exactly as given. `Apply` and `ApplyRules` therefore pass each row's current category when the change or rule sets none, so a labels-only change never blanks a category.
 
-**Why:** a label may have been typed by hand. Replacing or removing labels risks losing that, and the user can edit a label in Spendee.
+**Why:** "home" and "Home" are one label to the user, and Spendee would show both. Choosing the most used spelling keeps the one the user has typed most.
+
+## Removing a label
+
+*Where:* `internal/categorize/labels.go`, `internal/appcore/categorize.go` · *Updated:* 2026-11-27
+
+`RemoveLabel(name)` takes every spelling of the label off every row, exported or not, and every rule, in one `ledger.SetLabelsEach` call, so a failure changes nothing. A rule left with no category and no labels is deleted in the same transaction. The result counts the rows changed, those of them already exported (`InSpendee`), the rules edited and the rules deleted (`RulesDeleted`). A blank name, one containing `,`, and one nothing holds are errors. Suggestions come from live rows and rules, so a removed label is never suggested again.
+
+`Usage` (`Core.LabelUsage`) lists each label in its canonical spelling with the rows that hold it in any case, the rules that hold it, and how many of those rows are exported, sorted ignoring case. A row's case-duplicates count once.
+
+**Why:** a mistyped label must be removable and must stop being suggested, so it goes from every row. Labels on an exported row are finex's own record and play no part in batching, so the row keeps its batch; finex can't change Spendee, so `InSpendee` tells the user how many rows to fix there. A rule with nothing left to set would match rows and do nothing.
 
 ## Apply refuses stale or empty requests
 

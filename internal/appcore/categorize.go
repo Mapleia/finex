@@ -189,16 +189,9 @@ func (c *Core) Labels() ([]string, error) {
 	if err := c.ready(); err != nil {
 		return nil, err
 	}
-	uses, err := c.led.Labels()
+	best, err := categorize.Spellings(c.led)
 	if err != nil {
 		return nil, c.fail("labels", err)
-	}
-	best := map[string]string{} // lower-case name -> kept spelling
-	for name, n := range uses {
-		k := strings.ToLower(name)
-		if cur, ok := best[k]; !ok || n > uses[cur] || (n == uses[cur] && name < cur) {
-			best[k] = name
-		}
 	}
 	out := make([]string, 0, len(best))
 	for _, name := range best {
@@ -206,4 +199,50 @@ func (c *Core) Labels() ([]string, error) {
 	}
 	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
 	return out, nil
+}
+
+// LabelView is one label in use and how much: Name is its canonical
+// spelling, and Exported counts the rows in Rows already sent to Spendee.
+type LabelView struct {
+	Name                  string
+	Rows, Rules, Exported int
+}
+
+// LabelUsage lists every label in use, sorted ignoring case.
+func (c *Core) LabelUsage() ([]LabelView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return nil, err
+	}
+	uses, err := categorize.Usage(c.led)
+	if err != nil {
+		return nil, c.fail("label usage", err)
+	}
+	out := make([]LabelView, 0, len(uses))
+	for _, u := range uses {
+		out = append(out, LabelView(u))
+	}
+	return out, nil
+}
+
+// LabelChange counts what RemoveLabel did. InSpendee counts the changed rows
+// already exported, whose label must also be changed in Spendee. Rules counts
+// rules edited; RulesDeleted those left empty and deleted.
+type LabelChange struct {
+	Rows, InSpendee, Rules, RulesDeleted int
+}
+
+// RemoveLabel takes the label, in any case, off every row and every rule.
+func (c *Core) RemoveLabel(name string) (LabelChange, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return LabelChange{}, err
+	}
+	res, err := categorize.RemoveLabel(c.led, name)
+	if err != nil {
+		return LabelChange{}, c.fail("remove label", err)
+	}
+	return LabelChange(res), nil
 }

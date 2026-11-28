@@ -1,5 +1,6 @@
 // Package categorize searches transactions by description and applies
-// categories and labels, directly or through saved rules. Labels are only added.
+// categories and labels, directly or through saved rules. Labels compare
+// ignoring case; Apply and ApplyRules only add them, RemoveLabel takes one off.
 package categorize
 
 import (
@@ -95,7 +96,7 @@ func Queue(led *ledger.Ledger) ([]Match, error) {
 // Change is what Apply writes to each selected row.
 type Change struct {
 	Category string   // "" keeps each row's category; else must be in the category list
-	Labels   []string // added to each row's labels; trimmed, blanks dropped, each once; ',' is an error
+	Labels   []string // added to each row's labels; trimmed, blanks dropped, each once ignoring case; ',' is an error
 }
 
 // Result counts what Apply did.
@@ -104,11 +105,11 @@ type Result struct {
 	RuleID            int64 // 0 unless the rule was remembered
 }
 
-// addLabels returns have followed by the labels of add that it lacks.
+// addLabels returns have followed by the labels of add that it lacks, ignoring case.
 func addLabels(have, add []string) []string {
 	out := slices.Clone(have)
 	for _, l := range add {
-		if !slices.Contains(out, l) {
+		if !slices.ContainsFunc(out, func(h string) bool { return strings.EqualFold(h, l) }) {
 			out = append(out, l)
 		}
 	}
@@ -140,6 +141,7 @@ func (c Change) clean(categories []string) (Change, error) {
 
 // Apply adds c to the rows ids. Each id must be in Search(led, q) now and
 // listed once, or nothing is written. With remember it then saves q and c as a rule.
+// A label already in use under another spelling is stored in its canonical one.
 func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (Result, error) {
 	var res Result
 	if err := q.check(); err != nil {
@@ -155,6 +157,11 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	if c, err = c.clean(categories); err != nil {
 		return res, err
 	}
+	spell, err := Spellings(led)
+	if err != nil {
+		return res, err
+	}
+	c.Labels = canonical(c.Labels, spell)
 	found, err := Search(led, q)
 	if err != nil {
 		return res, err
@@ -194,7 +201,7 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 // ApplyRules runs the saved rules over rows with no category and no batch and
 // returns how many rows changed. A row's category comes from the first
 // matching rule (by ID) whose category is still in the list; its labels come
-// from every matching rule.
+// from every matching rule, in their canonical spelling (see Spellings).
 func ApplyRules(led *ledger.Ledger) (int, error) {
 	rules, err := led.Rules()
 	if err != nil {
@@ -208,6 +215,10 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	spell, err := Spellings(led)
+	if err != nil {
+		return 0, err
+	}
 	var changes []ledger.CategoryChange
 	for _, m := range queue {
 		category, labels := "", m.Txn.Labels
@@ -218,7 +229,7 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 			if category == "" && slices.Contains(categories, r.Category) {
 				category = r.Category
 			}
-			labels = addLabels(labels, r.Labels)
+			labels = addLabels(labels, canonical(r.Labels, spell))
 		}
 		if category != "" || len(labels) != len(m.Txn.Labels) {
 			changes = append(changes, ledger.CategoryChange{ID: m.Txn.ID, Category: category, Labels: labels})

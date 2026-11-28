@@ -3,6 +3,7 @@ package ledger
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -81,6 +82,63 @@ func (l *Ledger) RemoveRule(id int64) error {
 		return err
 	}
 	return mustAffect(res, fmt.Sprintf("rule %d does not exist", id))
+}
+
+// LabelEdit is the full label list to write to one transaction or rule.
+type LabelEdit struct {
+	ID     int64
+	Labels []string
+}
+
+// SetLabelsEach writes the labels of each listed transaction and rule
+// verbatim and deletes the rules in drop, in one SQL transaction. It changes
+// only labels, so exported transactions are allowed and keep their batch. It
+// refuses an empty call, an unknown id, and a blank label or one containing
+// ','. On a refusal nothing is written.
+func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
+	if len(txns)+len(rules)+len(drop) == 0 {
+		return errors.New("no label edits given")
+	}
+	for _, e := range append(slices.Clone(txns), rules...) {
+		for _, lb := range e.Labels {
+			if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {
+				return fmt.Errorf("label %q is blank or contains ','", lb)
+			}
+		}
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, e := range txns {
+		res, err := tx.Exec(`UPDATE txns SET labels=? WHERE id=?`, jsonList(e.Labels), e.ID)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", e.ID)); err != nil {
+			return err
+		}
+	}
+	for _, e := range rules {
+		res, err := tx.Exec(`UPDATE rules SET labels=? WHERE id=?`, jsonList(e.Labels), e.ID)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("rule %d does not exist", e.ID)); err != nil {
+			return err
+		}
+	}
+	for _, id := range drop {
+		res, err := tx.Exec(`DELETE FROM rules WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("rule %d does not exist", id)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Labels returns every label spelling used on a transaction or a rule, with
