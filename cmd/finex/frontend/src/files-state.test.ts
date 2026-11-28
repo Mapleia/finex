@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
+import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 
 test("upsertFile replaces by SHA and appends new files", () => {
   const a = { SHA: "a", Status: "needs-account" };

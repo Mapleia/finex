@@ -1,8 +1,8 @@
 // The wallets screen: one row per wallet, a statement detail with Accept, and
 // the export panel. Text from Go goes in via textContent only.
-import { errorText } from "./toast.js";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.js";
-import { sumLines, sumsTable } from "./sums.js";
+import { errorText } from "./toast.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.ts";
+import { sumLines, sumsTable } from "./sums.ts";
 
 let App, root, list, panel, error;
 

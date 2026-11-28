@@ -1,8 +1,8 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.js";
-import { sumLines, sumsTable } from "./sums.js";
-import { toast, errorText } from "./toast.js";
+import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
+import { sumLines, sumsTable } from "./sums.ts";
+import { toast, errorText } from "./toast.ts";
 
 let App;
 let list = [];

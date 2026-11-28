@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
-} from "./setup-state.js";
+} from "./setup-state.ts";
 
 const options = {
   Institutions: [

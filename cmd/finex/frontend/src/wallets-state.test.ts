@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.js";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 

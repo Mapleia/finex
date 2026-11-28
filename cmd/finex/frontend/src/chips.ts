@@ -1,7 +1,7 @@
 // A chip field for labels: typed text becomes chips, with a suggestion list
 // (an ARIA combobox) and a prompt when a label nearly repeats a known one.
 // Text goes in via textContent only.
-import { rankSuggestions, resolveLabel } from "./categorize-state.js";
+import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
 
 function el(tag, props = {}, ...kids) {
   const n = Object.assign(document.createElement(tag), props);

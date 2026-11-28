@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { sumLines } from "./sums.js";
+import { sumLines } from "./sums.ts";
 
 const kinds = (lines) => lines.map((l) => `${l.kind}:${l.label}=${l.value}`);
 

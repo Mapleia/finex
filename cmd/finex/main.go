@@ -20,7 +20,11 @@ import (
 	"finex/internal/pdftext"
 )
 
-//go:embed all:frontend
+// assets is only what the page loads. js/ is tsc's output: build it first
+// (docs/building.md); without it the embed pattern fails the Go build.
+// Wails serves from the folder that holds index.html.
+//
+//go:embed frontend/index.html frontend/*.css frontend/js
 var assets embed.FS
 
 func main() {

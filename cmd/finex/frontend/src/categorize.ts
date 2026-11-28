@@ -3,9 +3,9 @@
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText,
-} from "./categorize-state.js";
-import { chipField } from "./chips.js";
-import { toast, errorText } from "./toast.js";
+} from "./categorize-state.ts";
+import { chipField } from "./chips.ts";
+import { toast, errorText } from "./toast.ts";
 
 const SEARCH_DELAY_MS = 200;
 

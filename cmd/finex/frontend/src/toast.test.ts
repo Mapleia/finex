@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { errorText } from "./toast.js";
+import { errorText } from "./toast.ts";
 
 test("errorText keeps only the message", () => {
   assert.equal(errorText("account Wallet is empty"), "account Wallet is empty");

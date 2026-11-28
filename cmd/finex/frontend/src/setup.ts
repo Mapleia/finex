@@ -3,8 +3,8 @@
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
-} from "./setup-state.js";
-import { toast, errorText } from "./toast.js";
+} from "./setup-state.ts";
+import { toast, errorText } from "./toast.ts";
 
 const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";

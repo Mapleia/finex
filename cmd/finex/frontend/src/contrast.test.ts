@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { ratio, tokens, failures } from "./contrast.js";
+import { ratio, tokens, failures } from "./contrast.ts";
 
-const css = readFileSync(new URL("./styles.css", import.meta.url), "utf8");
+const css = readFileSync(new URL("../styles.css", import.meta.url), "utf8");
 
 // Every text colour on every background it is drawn on. 3 is for non-text:
 // control borders and the focus ring.

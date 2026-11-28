@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
   isNear, rankSuggestions, resolveLabel,
-} from "./categorize-state.js";
+} from "./categorize-state.ts";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
 const matches = Array.from({ length: 23 }, (_, i) => ({
