@@ -97,7 +97,7 @@ A problem the user can fix shows as a toast in the bottom-right corner, with Go'
 - **Categorize:**
   - Apply is enabled whenever `canApply` allows.
   - If the Category isn't in the user's list, Apply clears the field, focuses it and toasts "'<name>' isn't one of your categories. Pick one from the list, or add it first."
-  - A label still being typed stops Apply with a toast.
+  - Text left in Labels becomes a label on Apply, as typed (an existing spelling wins on a case-only match); a chip's × removes a mistake.
   - An Add to list or Apply error is toasted.
 - **Unchanged:** boot errors, the missing-pdftotext banner, and load failures stay inline.
 

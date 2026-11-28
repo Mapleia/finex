@@ -97,6 +97,7 @@ export function chipField({ id, known, onChange }) {
     ask.hidden = true;
     active = -1;
     renderOptions();
+    onChange();
   });
   input.addEventListener("keydown", (e) => {
     if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -122,7 +123,18 @@ export function chipField({ id, known, onChange }) {
     root,
     input,
     values: () => [...chips],
-    // pending is typed text not yet a chip, or a near-duplicate question still open.
-    pending: () => input.value.trim() !== "" || !ask.hidden,
+    // withTyped is the chips plus any text not yet turned into one.
+    withTyped: () => {
+      const r = resolveLabel(input.value, known(), chips);
+      return r.kind === "skip" ? [...chips] : [...chips, r.label];
+    },
+    // flush turns leftover text into a chip as typed, closing any open question.
+    flush: () => {
+      const r = resolveLabel(input.value, known(), chips);
+      if (r.kind !== "skip") return add(r.label);
+      input.value = "";
+      ask.hidden = true;
+      close();
+    },
   };
 }

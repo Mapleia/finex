@@ -225,9 +225,7 @@ async function apply() {
     renderControls();
     return fixFirst(ui.category, `'${name}' isn't one of your categories. Pick one from the list, or add it first.`);
   }
-  if (ui.labels.pending()) {
-    return fixFirst(ui.labels.input, "Finish the label you started: press Enter to add it, or clear it.");
-  }
+  ui.labels.flush(); // leftover typed text becomes a label; a chip's × removes a mistake
   const shown = visible(matches, ui.only.checked);
   const req = {
     Text: ui.similar.value,
@@ -285,7 +283,7 @@ function renderMatches() {
 
 function renderControls() {
   const category = ui.category.value.trim();
-  const labels = ui.labels.values();
+  const labels = ui.labels.withTyped();
   const n = selectedVisible(selection, visible(matches, ui.only.checked)).length;
   const unknown = category !== "" && !categories.includes(category);
   ui.addCategory.hidden = !unknown;
