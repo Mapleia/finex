@@ -6,9 +6,7 @@ Everything runs on your machine. finex never touches the network, and it never t
 
 ## Status
 
-Early. Plan 1, the core engine, is done and tested: money, parsers, the ledger, ingest, reconciliation and the Spendee export.
-
-The desktop app is plan 2 and is in progress. There is no window to run yet, so for now you work with the Go packages and their tests.
+Plans 1 and 2 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export) and the desktop app. Build it as below and run `distinex.exe`; its data is in `%LOCALAPPDATA%inex`.
 
 Supported formats today:
 
@@ -51,14 +49,35 @@ cd ../../..
 go test ./...
 ```
 
-Some tests read real statements and are skipped unless you opt in. Put your own statements in a folder outside the repo, one subfolder per parser (`rbcvisa`, `wise`), and point `FINEX_PRIVATE_SAMPLES` at it:
+Run `npm run build` at least once before `go test ./...`, because the Go tests also compile the app, which embeds the compiled page.
 
-```powershell
-$env:FINEX_PRIVATE_SAMPLES = "D:\statements"
-go test ./...
-```
+## Testing against your own statements
 
-Real statements never go in the repo. Tests and docs use made-up values only, and the private-sample tests print file names, never amounts.
+Some tests read your real statements, to catch layouts the made-up fixtures don't cover. They are skipped unless `FINEX_PRIVATE_SAMPLES` points at a folder of statements.
+
+1. Make a folder **outside the repo**, with one subfolder per parser package:
+
+   ```
+   D:\statements\
+     rbcvisa\   RBC Visa PDFs (*.pdf)
+     wise\      Wise balance statement CSVs (*.csv)
+   ```
+
+   Each new parser package reads its own subfolder, named after the package under `internal/parsers/`.
+
+2. Set the variable once for your user account, then open a new terminal:
+
+   ```powershell
+   [Environment]::SetEnvironmentVariable("FINEX_PRIVATE_SAMPLES", "D:\statements", "User")
+   ```
+
+   For one session only, use `$env:FINEX_PRIVATE_SAMPLES = "D:\statements"`.
+
+3. PDF tests also need `pdftotext` (see Requirements). Set `FINEX_PDFTOTEXT` if it isn't next to the app or on your `PATH`.
+
+4. Run `go test ./internal/parsers/...`. Each parser checks that every sample parses and adds up against its printed balances; RBC Visa also checks that each statement continues the previous one. A missing or empty subfolder is skipped.
+
+These tests print file names only, never amounts, names, descriptions or account numbers. Real statements never go in the repo; fixtures, tests and docs use made-up values.
 
 ## Privacy
 
