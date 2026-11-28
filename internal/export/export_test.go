@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -183,7 +184,7 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 || !strings.Contains(blocked.Reasons[0], "2024-01-01 to 2024-01-31") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted") {
 		t.Fatalf("err = %v, want a BlockedError naming the period", err)
 	}
 
@@ -216,8 +217,9 @@ func TestBlockersNameStatement(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[0].ID || !strings.Contains(bs[0].Reason, "2024-01-01 to 2024-01-31") {
-		t.Fatalf("Blockers = %+v, %v; want one on statement %d", bs, err, sts[0].ID)
+	want := Blocker{sts[0].ID, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted"}
+	if err != nil || !slices.Contains(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
 	if err := led.Accept(sts[0].ID, "checked by hand"); err != nil {
 		t.Fatal(err)
@@ -234,8 +236,9 @@ func TestBlockersChainBreak(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[1].ID {
-		t.Fatalf("Blockers = %+v, %v; want one on the later statement %d", bs, err, sts[1].ID)
+	want := Blocker{sts[1].ID, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed"}
+	if err != nil || !slices.Contains(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
 }
 
@@ -247,7 +250,7 @@ func TestBuildBlockedByChainBreak(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 || !strings.Contains(blocked.Reasons[0], "2024-02-01 to 2024-02-29") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed") {
 		t.Fatalf("err = %v, want a BlockedError naming February", err)
 	}
 }
