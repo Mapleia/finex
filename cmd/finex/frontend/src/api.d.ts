@@ -3,7 +3,7 @@
 // A Go error rejects the call's promise with an Error holding its text.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
-  LabelView, MatchView, RuleView, SetupOptions, StatementDetail, StatementEdit, WalletView,
+  LabelView, MatchView, RuleView, SetupOptions, StatementDetail, StatementEdit, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
 /** The bound methods of cmd/finex's App. */
@@ -36,6 +36,7 @@ export interface GoApp {
   SaveCategories(names: string[]): Promise<void>;
 
   Wallets(): Promise<WalletView[]>;
+  WalletDetail(accountID: string): Promise<WalletDetailView>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;

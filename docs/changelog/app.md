@@ -160,3 +160,9 @@ The page's modules are strict TypeScript in `src/`, with no `any`. `models.d.ts`
 
 **Why:** the page reads Go's field names directly, so a rename or a nil slice would show up only as a broken screen. Generating the types from the structs keeps them from drifting, and the test makes a stale file fail `go test ./...`. The sources avoid enums, namespaces and parameter properties so Node can run them without compiling.
 
+
+## Wallet view: every statement of one wallet
+
+Clicking a wallet's name on the Wallets screen opens that wallet's view in place of the list (`WalletDetail`, read-only, bound in `cmd/finex/wallets.go`). Go returns `WalletDetailView`: the wallet, its currency, its `State` (the list's state: red, uncategorized, nothing new or ready, from one `walletState` that mirrors `wallets-state.ts`) and a `StatementBlock` per statement, newest first. A block has the file name, the period, `Status` ("red" when the statement is one of the wallet's export blockers, else "balanced"), the same figures as `StatementDetail` (both use `statementFigures`, which calls `rowsSumOffBy`) and its rows in statement order. A `TxnRow` has the category, labels and `Exported`, the export batch's date as `YYYY-MM-DD` or "" when the row is not in Spendee. A row whose batch is missing is an error, not a blank. Every slice is non-nil, and a blank or unknown account ID is refused like the other wallet methods.
+
+The page draws a block per statement with `sums.ts`. Two checkboxes ("Only not in Spendee", "Only uncategorized") hide rows through `filterRows`; they never change a figure, and a block whose rows are all hidden says "No rows match the filters." An accepted statement is not a blocker, so it shows Balanced even when its stack shows an Off by. Esc or "← Wallets" returns to the list. The export and blocker-detail flows are unchanged.

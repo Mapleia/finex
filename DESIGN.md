@@ -110,7 +110,7 @@ Rules are the main material, and each weight has one job.
 
 ## The arithmetic stack
 
-A statement's figures are a short schedule (`sums.ts`, `.sums`). It appears on a Files card and in the Wallets statement detail. Go supplies every figure as text, and the page does no money maths. A line shows only when its value is non-empty.
+A statement's figures are a short schedule (`sums.ts`, `.sums`). It appears on a Files card, in the Wallets statement detail and under each statement in the wallet view. Go supplies every figure as text, and the page does no money maths. A line shows only when its value is non-empty.
 
 1. Opening
 2. In, *n* rows
@@ -129,6 +129,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Words:** the tag's words always name the state.
 - **Files card position:** the tag sits in the card's top-right corner, in the same place on every card. The header is a grid of `minmax(0, 1fr) auto`, with the tag aligned to the start. A long file name or parser line wraps inside its own column and never moves the tag.
 - **Wallets position:** the state tag lives in a fixed-width State column.
+- **Wallet view position:** the wallet's state tag and each statement's Balanced or Doesn't add up tag sit top-right in a `minmax(0, 1fr) auto` header grid, like a Files card.
 
 ## Components
 
@@ -151,6 +152,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
+- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Amount, Category · Labels, Spendee: the export date, or "Not yet" in muted text), then the arithmetic stack right-aligned under the Amount column. Every block shares one column grid. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters."
 
 ## Layout
 

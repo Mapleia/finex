@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -73,4 +73,38 @@ test("stateLabel gives plain words for every state walletState returns", () => {
 
 test("stateLabel has no label for an unknown state", () => {
   assert.equal(stateLabel("bogus"), undefined);
+});
+
+const txn = (over) => ({ ID: 1, Date: "2026-01-02", Description: "x", Amount: "-1.00", Category: "Food", Labels: [], Exported: "2026-03-05", ...over });
+const mixed = [
+  txn({ ID: 1 }),
+  txn({ ID: 2, Exported: "" }),
+  txn({ ID: 3, Category: "" }),
+  txn({ ID: 4, Category: " ", Exported: "" }),
+];
+const ids = (rows) => rows.map((r) => r.ID);
+
+test("filterRows with no filter keeps every row, in order", () => {
+  assert.deepEqual(ids(filterRows(mixed, { notInSpendee: false, uncategorized: false })), [1, 2, 3, 4]);
+});
+
+test("filterRows hides rows only, per filter", () => {
+  assert.deepEqual(ids(filterRows(mixed, { notInSpendee: true, uncategorized: false })), [2, 4]);
+  assert.deepEqual(ids(filterRows(mixed, { notInSpendee: false, uncategorized: true })), [3, 4]);
+});
+
+test("filterRows with both filters keeps rows that match both", () => {
+  assert.deepEqual(ids(filterRows(mixed, { notInSpendee: true, uncategorized: true })), [4]);
+});
+
+test("filterRows does not change its input and can return nothing", () => {
+  const before = JSON.stringify(mixed);
+  assert.deepEqual(filterRows([txn({})], { notInSpendee: true, uncategorized: false }), []);
+  filterRows(mixed, { notInSpendee: true, uncategorized: true });
+  assert.equal(JSON.stringify(mixed), before);
+});
+
+test("coverage spans the earliest From to the latest To", () => {
+  assert.equal(coverage([{ From: "2026-02-01", To: "2026-02-28" }, { From: "2026-01-01", To: "2026-01-31" }]), "2026-01-01 to 2026-02-28");
+  assert.equal(coverage([]), "");
 });

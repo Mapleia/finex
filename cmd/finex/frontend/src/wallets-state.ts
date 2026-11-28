@@ -1,5 +1,5 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { ExportView, WalletView } from "./models.d.ts";
+import type { ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
 
 /** A wallet's row state on the overview. */
 export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
@@ -49,4 +49,24 @@ export function exportSteps(view: ExportView): string[] {
   }
   steps.push(`Finish the import, then come back and click "I imported it into Spendee".`);
   return steps;
+}
+
+/** The wallet view's two checkboxes. */
+export interface RowFilter {
+  notInSpendee: boolean;
+  uncategorized: boolean;
+}
+
+// filterRows keeps the rows every ticked filter accepts, in order. It hides
+// rows only; the statement's figures stay as Go sent them.
+export function filterRows(rows: TxnRow[], f: RowFilter): TxnRow[] {
+  return rows.filter((r) => (!f.notInSpendee || r.Exported === "") && (!f.uncategorized || r.Category.trim() === ""));
+}
+
+// coverage is the earliest From to the latest To of the statements, or "".
+export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
+  if (sts.length === 0) return "";
+  const from = sts.map((s) => s.From).reduce((a, b) => (b < a ? b : a));
+  const to = sts.map((s) => s.To).reduce((a, b) => (b > a ? b : a));
+  return `${from} to ${to}`;
 }
