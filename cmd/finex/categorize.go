@@ -26,3 +26,9 @@ func (a *App) AddCategory(name string) error { return a.core.AddCategory(name) }
 
 // Labels lists every label used so far, sorted ignoring case.
 func (a *App) Labels() ([]string, error) { return a.core.Labels() }
+
+// LabelUsage lists every label in use with its row and rule counts.
+func (a *App) LabelUsage() ([]appcore.LabelView, error) { return a.core.LabelUsage() }
+
+// RemoveLabel takes a label off every unexported row and every rule.
+func (a *App) RemoveLabel(name string) (appcore.LabelChange, error) { return a.core.RemoveLabel(name) }

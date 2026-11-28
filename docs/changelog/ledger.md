@@ -42,9 +42,9 @@ An account says which parsers read its statements (`Formats`, a JSON array of pa
 
 *Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-27
 
-The `rules` table stores each rule's mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority order. How rules are matched and applied belongs to `internal/categorize` (see `categorization.md`). `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error.
+The `rules` table stores each rule's mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority order. How rules are matched and applied belongs to `internal/categorize` (see `categorization.md`). `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error. `SetLabelsEach(txns, rules)` writes the label lists of transactions and rules verbatim in one SQL transaction; it refuses an empty call, an unknown id, an exported transaction (`batch_id` set), and a blank label or one containing `,`, and then writes nothing.
 
-**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. Ordering by ID gives a stable priority without a separate priority field.
+**Why:** an empty pattern would match every transaction, so it is refused twice: in Go with a clear error, and by the schema if anything ever bypasses Go. Spendee's CSV separates labels with commas, so a label holding one would split on export. `SetLabelsEach` refuses exported rows itself, so no caller can change a label Spendee already has. Ordering by ID gives a stable priority without a separate priority field.
 
 ## Settings
 
