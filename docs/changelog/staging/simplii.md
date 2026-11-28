@@ -2,7 +2,7 @@
 
 *Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
 
-`simplii.Parser()` (ID `simplii-bank-pdf`, kinds chequing and savings, proof running balance) reads the `-raw` text. The account kind comes from the first non-empty line, compared case-insensitively by prefix: `your no fee chequing account` is chequing, `your high interest savings account` is savings, and any other first line is a parse error. Detect says `Content` only for a file whose data starts with `%PDF-`, whose first line names one of those kinds and whose text has a `statement period:` line; it never calls `pdftotext` for a non-PDF. The account is the digits after `account number:` (`IDMethod "content"`), the period is `statement period: January 1, 2024 - January 31, 2024`, and currency is always CAD. Ingest matches the statement to an account by its kind.
+`simplii.Parser()` (ID `simplii-bank-pdf`, kinds chequing and savings, proof running balance) reads the `-raw` text. The account kind comes from the first non-empty line, compared case-insensitively by prefix: `your no fee chequing account` is chequing, `your high interest savings account` is savings, and any other first line is a parse error. Detect says `Content` only for a file whose data starts with `%PDF-`, whose first line names one of those kinds and whose text has a `statement period:` line; it never calls `pdftotext` for a non-PDF. The account is the digits after `account number:`, up to the end of the line (`IDMethod "content"`; anything else on that line is a parse error), the period is `statement period: January 1, 2024 - January 31, 2024`, and currency is always CAD. Ingest matches the statement to an account by its kind.
 
 **Why:** Both statements share one layout, so one parser covers them; the first line is the only place they differ.
 
@@ -26,6 +26,6 @@ Simplii prints no transaction id, so every row's `SourceID` is empty and the led
 
 *Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
 
-Lines between `BALANCE FORWARD` and `closing balance` that are neither a dated row start nor token-only lines after a row are skipped: page headers, `Page 1 of 2`, a repeated period line, column titles and labelled totals.
+Lines between `BALANCE FORWARD` and `closing balance` that are neither a dated row start nor token-only lines after a row are skipped: page headers, `Page 1 of 2`, a repeated period line, column titles and labelled totals. If a description wraps, its second line is dropped too, so the description is only the text on the dated line.
 
-**Why:** A multi-page statement repeats its header between rows. Skipping unknown lines is safe because a dropped row breaks the running-balance chain and fails the parse.
+**Why:** A multi-page statement repeats its header between rows. Skipping unknown lines is safe because a dropped row breaks the running-balance chain and fails the parse. A wrapped line can't be told apart from a page header, so pulling wrapped lines into the description would pull headers in as well.

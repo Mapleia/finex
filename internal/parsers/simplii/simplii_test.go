@@ -187,6 +187,7 @@ func TestParseErrors(t *testing.T) {
 	for name, c := range map[string]struct{ old, new, want string }{
 		"no period":       {"statement period:", "period:", "statement period"},
 		"no account":      {"account number: 555123456", "account number:", "account number"},
+		"split account":   {"account number: 555123456", "account number: 12 345678", "account number"},
 		"no opening":      {"BALANCE FORWARD 500.00", "BALANCE FORWARD", "BALANCE FORWARD"},
 		"no closing":      {"closing balance 1,669.75", "closing balance", "closing balance"},
 		"one token":       {"1,250.00\n1,750.00", "1,750.00", "2 money"},
