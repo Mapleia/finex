@@ -1,7 +1,7 @@
 // The wallets screen: one row per wallet, a wallet view with every statement,
 // a statement detail with Accept, and the export panel. Text from Go goes in via textContent only.
 import { errorText } from "./toast.ts";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
@@ -196,7 +196,6 @@ async function openWallet(w: WalletView) {
 // blockView draws one statement: its header and tag, the rows the filter
 // keeps, and the arithmetic stack.
 function blockView(b: StatementBlock, filter: RowFilter): HTMLElement {
-  const red = b.Status === "red";
   const rows = filterRows(b.Rows, filter);
   const none = (text: string) => el("p", { className: "wallets-hint", textContent: text });
   let table: HTMLElement;
@@ -213,9 +212,10 @@ function blockView(b: StatementBlock, filter: RowFilter): HTMLElement {
   } else {
     table = none(b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement.");
   }
-  const tag = el("span", { className: "pill", textContent: red ? "Doesn't add up" : "Balanced" });
-  tag.dataset.status = red ? "red" : "balanced";
+  const tag = el("span", { className: "pill", textContent: statusLabel(b.Status) });
+  tag.dataset.status = b.Status;
   return el("section", { className: "wallet-block" },
     el("header", {}, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file", textContent: ` · ${b.File}` })), tag),
-    table, sumsTable(sumLines(b)));
+    table, sumsTable(sumLines(b)),
+    ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note", textContent: b.AcceptNote })] : []));
 }

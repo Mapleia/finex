@@ -72,6 +72,8 @@
 .wallet-file { color: var(--muted); font-weight: 400; font-family: var(--body); }
 .wallet-block .pill[data-status="balanced"] { --tone: var(--proof); }
 .wallet-block .pill[data-status="red"] { --tone: var(--error); background: var(--error); color: var(--on-ink); }
+.wallet-block .pill[data-status="accepted"] { --tone: var(--warn); }
+.wallet-note { margin: 6px 0 0 auto; width: min(100%, 360px); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #wallets .wallet-rows { margin-bottom: 4px; }
 .wallet-date, .wallet-not-yet { white-space: nowrap; }
 .wallet-not-yet { color: var(--muted); }

@@ -56,8 +56,9 @@ type WalletDetailView struct {
 type StatementBlock struct {
 	ID                               int64
 	From, To, File                   string
-	Status                           string // "red" when the statement blocks its wallet's export, else "balanced"
+	Status                           string // "balanced", "red" (doesn't add up, not accepted) or "accepted" (doesn't add up, accepted)
 	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
+	AcceptNote                       string // the user's note when accepted, else ""
 	Rows                             []TxnRow
 }
 
@@ -296,10 +297,8 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	for i := len(sts) - 1; i >= 0; i-- { // Statements sorts oldest first
 		s := sts[i]
 		b := StatementBlock{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-			File: files[s.ID], Status: "balanced", Rows: []TxnRow{}}
-		if red[s.ID] {
-			b.Status = "red"
-		}
+			File: files[s.ID], Rows: []TxnRow{}}
+		b.AcceptNote = s.AcceptNote
 		xs := byStatement[s.ID]
 		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
 		var sum money.Minor
@@ -317,9 +316,25 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			b.Rows = append(b.Rows, r)
 		}
 		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
+		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "" || len(s.Problems) > 0)
 		v.Statements = append(v.Statements, b)
 	}
 	return v, nil
+}
+
+// blockStatus is a statement's tag. A statement that adds up is "balanced"
+// whatever its note. One that doesn't is "accepted" with a note, else "red".
+// A blocker is red regardless: a chain break doesn't show in OffBy or Problems.
+func blockStatus(blocker, accepted, doesntAddUp bool) string {
+	switch {
+	case blocker:
+		return "red"
+	case accepted && doesntAddUp:
+		return "accepted"
+	case doesntAddUp:
+		return "red"
+	}
+	return "balanced"
 }
 
 // walletState is the wallets list's state for a wallet; the page's

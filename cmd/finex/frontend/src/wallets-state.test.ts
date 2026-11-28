@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -107,4 +107,10 @@ test("filterRows does not change its input and can return nothing", () => {
 test("coverage spans the earliest From to the latest To", () => {
   assert.equal(coverage([{ From: "2026-02-01", To: "2026-02-28" }, { From: "2026-01-01", To: "2026-01-31" }]), "2026-01-01 to 2026-02-28");
   assert.equal(coverage([]), "");
+});
+
+test("statusLabel names each statement status", () => {
+  assert.equal(statusLabel("balanced"), "Balanced");
+  assert.equal(statusLabel("red"), "Doesn't add up");
+  assert.equal(statusLabel("accepted"), "Accepted");
 });

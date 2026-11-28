@@ -560,12 +560,26 @@ func TestWalletDetailRedStatement(t *testing.T) {
 	if v.Statements[1].Status != "balanced" {
 		t.Errorf("January Status = %q, want balanced", v.Statements[1].Status)
 	}
-	// An accepted statement is no longer a blocker, so it reads balanced.
+	if feb.AcceptNote != "" {
+		t.Errorf("February AcceptNote = %q before accepting, want empty", feb.AcceptNote)
+	}
+	// Accepted: no longer a blocker, but it still doesn't add up.
 	if err := c.AcceptStatement("a", feb.ID, "checked by hand"); err != nil {
 		t.Fatal(err)
 	}
-	if v, err = c.WalletDetail("a"); err != nil || v.Statements[0].Status != "balanced" || v.State == "red" {
-		t.Errorf("after Accept: Status %q, State %q, err %v", v.Statements[0].Status, v.State, err)
+	v, err = c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := v.Statements[0]; got.Status != "accepted" || got.OffBy != "17.99" || got.AcceptNote != "checked by hand" || v.State == "red" {
+		t.Errorf("after Accept: %+v, State %q", got, v.State)
+	}
+	// An acceptance on a statement that does add up changes nothing.
+	if err := c.AcceptStatement("a", v.Statements[1].ID, "just in case"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = c.WalletDetail("a"); err != nil || v.Statements[1].Status != "balanced" {
+		t.Errorf("accepted January: Status %q, err %v; want balanced", v.Statements[1].Status, err)
 	}
 }
 

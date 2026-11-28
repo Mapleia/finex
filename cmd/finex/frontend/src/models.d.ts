@@ -196,6 +196,7 @@ export interface StatementBlock {
   Closing: string;
   RowsSum: string;
   OffBy: string;
+  AcceptNote: string;
   Rows: TxnRow[];
 }
 

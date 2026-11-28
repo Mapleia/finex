@@ -32,6 +32,15 @@ const STATE_LABELS: Record<WalletState, string> = {
 // stateLabel is the plain label for a walletState value.
 export const stateLabel = (state: WalletState): string => STATE_LABELS[state];
 
+const STATUS_LABELS: Record<string, string> = {
+  balanced: "Balanced",
+  red: "Doesn't add up",
+  accepted: "Accepted",
+};
+
+// statusLabel is the tag text for a StatementBlock.Status.
+export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? "Doesn't add up";
+
 export const canExport = (w: WalletView): boolean => walletState(w) === "ready";
 
 export const canAccept = (note?: string): boolean => (note ?? "").trim() !== "";
