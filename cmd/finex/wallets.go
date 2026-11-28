@@ -11,6 +11,11 @@ import (
 // Wallets lists every wallet for the overview.
 func (a *App) Wallets() ([]appcore.WalletView, error) { return a.core.Wallets() }
 
+// WalletDetail returns the wallet's statements, newest first, with their rows.
+func (a *App) WalletDetail(accountID string) (appcore.WalletDetailView, error) {
+	return a.core.WalletDetail(accountID)
+}
+
 // StatementDetail returns one of the account's statements with its rows.
 func (a *App) StatementDetail(accountID string, id int64) (appcore.StatementDetail, error) {
 	return a.core.StatementDetail(accountID, id)

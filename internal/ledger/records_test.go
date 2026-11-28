@@ -579,3 +579,40 @@ func TestConfirmBatchSweepsRowsBeforeAnchor(t *testing.T) {
 		}
 	})
 }
+
+func TestStatementFilesAndBatchDates(t *testing.T) {
+	l := ledgerWithAccounts(t)
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
+	mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	sts, err := l.Statements("stub-visa")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements = %d, %v", len(sts), err)
+	}
+	files, err := l.StatementFiles("stub-visa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int64]string{sts[0].ID: "f1.pdf"}; !reflect.DeepEqual(files, want) {
+		t.Errorf("StatementFiles = %v, want %v", files, want)
+	}
+	if none, err := l.StatementFiles("nobody"); err != nil || len(none) != 0 {
+		t.Errorf("StatementFiles(nobody) = %v, %v; want empty", none, err)
+	}
+
+	txns := mustTxns(t, l, "stub-visa")
+	at := time.Date(2026, 3, 5, 23, 30, 0, 0, time.UTC)
+	batch, err := l.ConfirmBatch("stub-visa", []int64{txns[1].ID}, nil, day(2026, 2, 1), at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dates, err := l.BatchDates("stub-visa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := dates[batch]; len(dates) != 1 || !ok || !got.Equal(at) {
+		t.Errorf("BatchDates = %v, want {%d: %v}", dates, batch, at)
+	}
+	if other, err := l.BatchDates("other-visa"); err != nil || len(other) != 0 {
+		t.Errorf("BatchDates(other-visa) = %v, %v; want empty", other, err)
+	}
+}

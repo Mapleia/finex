@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -456,5 +457,136 @@ func TestEmptyListsAreNotNil(t *testing.T) {
 	}
 	if len(v.NewCategories) != 0 || v.NewCategories == nil {
 		t.Errorf("ExportView.NewCategories = %#v, want empty and non-nil", v.NewCategories)
+	}
+}
+
+// detailStatement is a synthetic CAD statement for account id with rows
+// amounts; opening and closing are the printed balances.
+func detailStatement(id string, from, to time.Time, opening, closing money.Minor, problems []string, amounts ...money.Minor) ledger.StatementRecord {
+	var txns []statement.Txn
+	for i, a := range amounts {
+		d := from.AddDate(0, 0, i)
+		txns = append(txns, statement.Txn{Date: d, Amount: a, Description: fmt.Sprintf("ROW %s %d", from.Format("0102"), i), SourceID: fmt.Sprintf("%s-%d", from.Format("0102"), i)})
+	}
+	return ledger.StatementRecord{AccountID: id, IDMethod: "content", Problems: problems,
+		St: statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency, From: from, To: to,
+			Opening: &opening, Closing: &closing, Txns: txns}}
+}
+
+func detailDay(m time.Month, d int) time.Time { return time.Date(2026, m, d, 0, 0, 0, 0, time.UTC) }
+
+// detailTwo stores a balanced January and a red February for account "a".
+func detailTwo(t *testing.T, c *Core) {
+	t.Helper()
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	jan := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7500, nil, -2000, -500)
+	feb := detailStatement("a", detailDay(2, 1), detailDay(2, 28), 7500, 9999, []string{"closing doesn't match"}, -1000, 2000, -300)
+	for i, st := range []ledger.StatementRecord{jan, feb} {
+		f := ledger.FileRecord{SHA: fmt.Sprintf("sha%d", i), Name: fmt.Sprintf("stmt-%d.csv", i), ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}
+		if _, err := c.led.Ingest(f, []ledger.StatementRecord{st}); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestWalletDetailNewestFirst(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	txns, _ := c.led.Txns("a")
+	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"weekly", "cash"}); err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.AccountID != "a" || v.Wallet != "Wise a" || v.Currency != "CAD" || v.State != "red" {
+		t.Errorf("header = %+v", v)
+	}
+	if len(v.Statements) != 2 || v.Statements[0].From != "2026-02-01" || v.Statements[1].From != "2026-01-01" {
+		t.Fatalf("statements = %+v, want February then January", v.Statements)
+	}
+	jan := v.Statements[1]
+	if jan.File != "stmt-0.csv" || jan.To != "2026-01-31" || jan.Status != "balanced" ||
+		jan.Opening != "100.00" || jan.Closing != "75.00" || jan.RowsSum != "75.00" || jan.OffBy != "" {
+		t.Errorf("January = %+v", jan)
+	}
+	if len(jan.Rows) != 2 || jan.Rows[0].Amount != "-20.00" || jan.Rows[0].Description != "ROW 0101 0" || jan.Rows[1].Amount != "-5.00" {
+		t.Fatalf("January rows = %+v", jan.Rows)
+	}
+	if r := jan.Rows[0]; r.Category != "Food" || !slices.Equal(r.Labels, []string{"weekly", "cash"}) || r.Date != "2026-01-01" || r.ID == 0 {
+		t.Errorf("January row 0 = %+v", r)
+	}
+	if r := jan.Rows[1]; r.Labels == nil || len(r.Labels) != 0 {
+		t.Errorf("an unlabelled row's Labels = %#v, want empty and non-nil", r.Labels)
+	}
+}
+
+func TestWalletDetailExported(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	txns, _ := c.led.Txns("a")
+	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
+	if _, err := c.led.ConfirmBatch("a", []int64{txns[0].ID}, nil, detailDay(1, 1), at); err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jan := v.Statements[1]
+	if jan.Rows[0].Exported != "2026-03-05" || jan.Rows[1].Exported != "" {
+		t.Errorf("January Exported = %q, %q; want 2026-03-05 and empty", jan.Rows[0].Exported, jan.Rows[1].Exported)
+	}
+	for _, r := range v.Statements[0].Rows {
+		if r.Exported != "" {
+			t.Errorf("February row %d Exported = %q, want empty", r.ID, r.Exported)
+		}
+	}
+}
+
+func TestWalletDetailRedStatement(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	feb := v.Statements[0]
+	// 75.00 - 10.00 + 20.00 - 3.00 = 82.00 against a printed 99.99.
+	if feb.Status != "red" || feb.RowsSum != "82.00" || feb.Closing != "99.99" || feb.OffBy != "17.99" {
+		t.Errorf("February = %+v", feb)
+	}
+	if v.Statements[1].Status != "balanced" {
+		t.Errorf("January Status = %q, want balanced", v.Statements[1].Status)
+	}
+	// An accepted statement is no longer a blocker, so it reads balanced.
+	if err := c.AcceptStatement("a", feb.ID, "checked by hand"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err = c.WalletDetail("a"); err != nil || v.Statements[0].Status != "balanced" || v.State == "red" {
+		t.Errorf("after Accept: Status %q, State %q, err %v", v.Statements[0].Status, v.State, err)
+	}
+}
+
+func TestWalletDetailEmptyAccount(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Statements == nil || len(v.Statements) != 0 || v.State != "nothing new" {
+		t.Errorf("WalletDetail = %#v, want empty non-nil Statements and state nothing new", v)
+	}
+}
+
+func TestWalletDetailRefusesBadID(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	for _, id := range []string{"", "  ", "nobody"} {
+		if v, err := c.WalletDetail(id); err == nil {
+			t.Errorf("WalletDetail(%q) = %+v, want an error", id, v)
+		}
 	}
 }

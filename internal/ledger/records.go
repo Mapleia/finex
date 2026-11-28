@@ -467,3 +467,45 @@ func parseList(s string) ([]string, error) {
 	}
 	return list, nil
 }
+
+// StatementFiles maps each of the account's statement IDs to the name of the
+// file it came from.
+func (l *Ledger) StatementFiles(accountID string) (map[int64]string, error) {
+	rows, err := l.db.Query(`SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var name string
+		if err := rows.Scan(&id, &name); err != nil {
+			return nil, err
+		}
+		out[id] = name
+	}
+	return out, rows.Err()
+}
+
+// BatchDates maps each of the account's export batch IDs to the moment it was
+// confirmed.
+func (l *Ledger) BatchDates(accountID string) (map[int64]time.Time, error) {
+	rows, err := l.db.Query(`SELECT id, confirmed_at FROM batches WHERE account_id=?`, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]time.Time{}
+	for rows.Next() {
+		var id int64
+		var at string
+		if err := rows.Scan(&id, &at); err != nil {
+			return nil, err
+		}
+		if out[id], err = time.Parse(time.RFC3339Nano, at); err != nil {
+			return nil, fmt.Errorf("batch %d confirmed_at: %w", id, err)
+		}
+	}
+	return out, rows.Err()
+}

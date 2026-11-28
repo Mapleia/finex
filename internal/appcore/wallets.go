@@ -45,6 +45,31 @@ type StatementDetail struct {
 	Rows                                []RowView
 }
 
+// WalletDetailView is one wallet with every statement it holds, newest first.
+type WalletDetailView struct {
+	AccountID, Wallet, Currency string
+	State                       string // red, uncategorized, nothing new or ready, as in the wallets list
+	Statements                  []StatementBlock
+}
+
+// StatementBlock is one statement of a wallet with its rows in statement order.
+type StatementBlock struct {
+	ID                               int64
+	From, To, File                   string
+	Status                           string // "red" when the statement blocks its wallet's export, else "balanced"
+	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
+	Rows                             []TxnRow
+}
+
+// TxnRow is one stored transaction. Exported is its export batch's date, or ""
+// when it is not in Spendee.
+type TxnRow struct {
+	ID                                  int64
+	Date, Description, Amount, Category string
+	Labels                              []string
+	Exported                            string
+}
+
 // ExportView is a built export as the page shows it.
 type ExportView struct {
 	AccountID, Wallet, Name string
@@ -196,16 +221,119 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 		sum += x.Amount
 		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
 	}
-	rowsSum, offBy := rowsSumOffBy(s.Opening, s.Closing, sum)
-	for _, f := range []struct {
-		dst *string
-		m   *money.Minor
-	}{{&d.Opening, s.Opening}, {&d.Closing, s.Closing}, {&d.RowsSum, rowsSum}, {&d.OffBy, offBy}} {
-		if f.m != nil {
-			*f.dst = text(*f.m)
+	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s, sum, text)
+	return d, nil
+}
+
+// statementFigures formats a statement's printed balances with its row sum
+// and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
+func statementFigures(s ledger.Statement, rows money.Minor, text func(money.Minor) string) (opening, closing, rowsSum, offBy string) {
+	rs, ob := rowsSumOffBy(s.Opening, s.Closing, rows)
+	var out [4]string
+	for i, m := range []*money.Minor{s.Opening, s.Closing, rs, ob} {
+		if m != nil {
+			out[i] = text(*m)
 		}
 	}
-	return d, nil
+	return out[0], out[1], out[2], out[3]
+}
+
+// WalletDetail returns every statement of the account with its rows, newest
+// first. It reads only.
+func (c *Core) WalletDetail(accountID string) (WalletDetailView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return WalletDetailView{}, err
+	}
+	a, err := c.walletsAccount(accountID)
+	if err != nil {
+		return WalletDetailView{}, err
+	}
+	v, err := c.walletDetail(a)
+	if err != nil {
+		return WalletDetailView{}, c.fail("wallet detail", err)
+	}
+	return v, nil
+}
+
+func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
+	v := WalletDetailView{AccountID: a.ID, Wallet: a.Wallet, Currency: a.Currency, Statements: []StatementBlock{}}
+	dec, ok := money.Decimals(a.Currency)
+	if !ok {
+		return v, fmt.Errorf("unknown currency %q", a.Currency)
+	}
+	text := func(m money.Minor) string { return money.Format(m, dec) }
+	w, err := c.walletView(a)
+	if err != nil {
+		return v, err
+	}
+	v.State = walletState(w)
+	red := map[int64]bool{}
+	for _, b := range w.Blockers {
+		red[b.StatementID] = true
+	}
+	sts, err := c.led.Statements(a.ID)
+	if err != nil {
+		return v, err
+	}
+	files, err := c.led.StatementFiles(a.ID)
+	if err != nil {
+		return v, err
+	}
+	dates, err := c.led.BatchDates(a.ID)
+	if err != nil {
+		return v, err
+	}
+	txns, err := c.led.Txns(a.ID)
+	if err != nil {
+		return v, err
+	}
+	byStatement := map[int64][]ledger.Txn{}
+	for _, x := range txns {
+		byStatement[x.StatementID] = append(byStatement[x.StatementID], x)
+	}
+	for i := len(sts) - 1; i >= 0; i-- { // Statements sorts oldest first
+		s := sts[i]
+		b := StatementBlock{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
+			File: files[s.ID], Status: "balanced", Rows: []TxnRow{}}
+		if red[s.ID] {
+			b.Status = "red"
+		}
+		xs := byStatement[s.ID]
+		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
+		var sum money.Minor
+		for _, x := range xs {
+			sum += x.Amount
+			r := TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
+				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...)}
+			if x.BatchID != 0 {
+				at, ok := dates[x.BatchID]
+				if !ok {
+					return v, fmt.Errorf("transaction %d is in unknown batch %d", x.ID, x.BatchID)
+				}
+				r.Exported = at.Format(time.DateOnly)
+			}
+			b.Rows = append(b.Rows, r)
+		}
+		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
+		v.Statements = append(v.Statements, b)
+	}
+	return v, nil
+}
+
+// walletState is the wallets list's state for a wallet; the page's
+// walletState (wallets-state.ts) reads the same fields.
+func walletState(w WalletView) string {
+	switch {
+	case len(w.Blockers) > 0:
+		return "red"
+	case w.Uncategorized > 0:
+		return "uncategorized"
+	case w.Unexported == 0:
+		return "nothing new"
+	}
+	return "ready"
 }
 
 // AcceptStatement accepts one of the account's statements with a non-blank

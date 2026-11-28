@@ -128,6 +128,14 @@ export interface StatementDetail {
   Rows: RowView[];
 }
 
+export interface WalletDetailView {
+  AccountID: string;
+  Wallet: string;
+  Currency: string;
+  State: string;
+  Statements: StatementBlock[];
+}
+
 export interface ExportView {
   AccountID: string;
   Wallet: string;
@@ -178,6 +186,19 @@ export interface RowView {
   Category: string;
 }
 
+export interface StatementBlock {
+  ID: number;
+  From: string;
+  To: string;
+  File: string;
+  Status: string;
+  Opening: string;
+  Closing: string;
+  RowsSum: string;
+  OffBy: string;
+  Rows: TxnRow[];
+}
+
 export interface Choice {
   ID: string;
   Wallet: string;
@@ -186,6 +207,16 @@ export interface Choice {
 export interface KindChoice {
   Kind: string;
   Formats: FormatChoice[];
+}
+
+export interface TxnRow {
+  ID: number;
+  Date: string;
+  Description: string;
+  Amount: string;
+  Category: string;
+  Labels: string[];
+  Exported: string;
 }
 
 export interface FormatChoice {
