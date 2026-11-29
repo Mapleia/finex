@@ -85,7 +85,7 @@ func TestParseXMLStyle(t *testing.T) {
 		`<BANKACCTFROM><ACCTID>12345-5551234</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>` +
 		`<BANKTRANLIST><DTSTART>20240101</DTSTART><DTEND>20240131</DTEND>` +
 		`<STMTTRN><DTPOSTED>20240110</DTPOSTED><TRNAMT>+5.00</TRNAMT><FITID>1</FITID><NAME>Sample &amp; Co</NAME><MEMO></MEMO></STMTTRN>` +
-		`</BANKTRANLIST><LEDGERBAL><BALAMT>10.00</BALAMT></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`
+		`</BANKTRANLIST><LEDGERBAL><BALAMT>10.00</BALAMT><DTASOF>20240131</DTASOF></LEDGERBAL></STMTRS></STMTTRNRS></BANKMSGSRSV1></OFX>`
 	sts, err := Parser().Parse(qbo(text))
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +93,23 @@ func TestParseXMLStyle(t *testing.T) {
 	s := sts[0]
 	if len(s.Txns) != 1 || s.Txns[0].Amount != 500 || s.Txns[0].Description != "Sample & Co" || *s.Opening != 500 {
 		t.Errorf("%+v", s)
+	}
+}
+
+// TestSameDayOrder checks that same-day rows, listed newest first by RBC,
+// come out oldest first.
+func TestSameDayOrder(t *testing.T) {
+	text := strings.Replace(sample(t), "<DTPOSTED>20240315", "<DTPOSTED>20240201", 1)
+	sts, err := Parser().Parse(qbo(text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, tx := range sts[0].Txns {
+		ids = append(ids, tx.SourceID)
+	}
+	if want := []string{"90000000001", "90000000002", "90000000003"}; !slices.Equal(ids, want) {
+		t.Errorf("order = %v, want %v", ids, want)
 	}
 }
 
@@ -114,6 +131,11 @@ func TestParseErrors(t *testing.T) {
 		{"STMTTRN outside", strings.Replace(base, "</BANKTRANLIST>", "</BANKTRANLIST>\n<STMTTRN>\n<FITID>90000000009\n</STMTTRN>", 1), "outside <BANKTRANLIST>"},
 		{"no STMTTRN closed", strings.ReplaceAll(base, "</STMTTRN>\n", ""), "unexpected <STMTTRN> in <BANKTRANLIST>"},
 		{"last STMTTRN unclosed", base[:last] + base[last+len("</STMTTRN>\n"):], "<STMTTRN> not closed"},
+		{"no DTASOF", strings.Replace(base, "<DTASOF>20240331120000.000[-5:EST]\n</LEDGERBAL>", "</LEDGERBAL>", 1), "<LEDGERBAL/DTASOF> not found"},
+		{"past range", strings.Replace(base, "<DTASOF>20240331120000.000[-5:EST]\n</LEDGERBAL>", "<DTASOF>20240615120000.000[-5:EST]\n</LEDGERBAL>", 1), "download through today"},
+		{"row before DTSTART", strings.Replace(base, "<DTPOSTED>20240105", "<DTPOSTED>20231231", 1), "outside the period"},
+		{"row after DTEND", strings.Replace(base, "<DTPOSTED>20240315", "<DTPOSTED>20240401", 1), "outside the period"},
+		{"short date", strings.Replace(base, "<DTPOSTED>20240201120000.000[-5:EST]", "<DTPOSTED>2024020", 1), `bad date "2024020"`},
 	}
 	for _, c := range cases {
 		if c.text == base {

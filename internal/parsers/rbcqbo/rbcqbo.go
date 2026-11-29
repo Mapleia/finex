@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -22,10 +21,6 @@ const rbcMarker = "RBC"
 
 // chequingType is the <ACCTTYPE> of a chequing account.
 const chequingType = "CHECKING"
-
-// ofxDate captures the YYYYMMDD that starts an OFX date; the time and zone
-// that may follow are ignored.
-var ofxDate = regexp.MustCompile(`^(\d{8})`)
 
 // Parser returns the RBC chequing QBO parser.
 func Parser() statement.Parser {
@@ -75,9 +70,9 @@ func tokenize(text string) ([]token, error) {
 
 // document is what parse needs from an OFX file.
 type document struct {
-	header     map[string][]string // "PARENT/TAG" -> every value seen
-	aggregates map[string]int      // aggregate name -> times opened
-	txns       []map[string]string // leaves of each <STMTTRN>, in file order
+	header map[string][]string // "PARENT/TAG" -> every value seen
+	stmtrs int                 // times <STMTRS> was opened
+	txns   []map[string]string // leaves of each <STMTTRN>, in file order
 }
 
 // read walks the tokens. An empty-valued tag opens an aggregate when the file
@@ -91,7 +86,7 @@ func read(toks []token) (document, error) {
 			closed[t.tag] = true
 		}
 	}
-	doc := document{header: map[string][]string{}, aggregates: map[string]int{}}
+	doc := document{header: map[string][]string{}}
 	var stack []string
 	var txn map[string]string
 	for i, t := range toks {
@@ -122,7 +117,9 @@ func read(toks []token) (document, error) {
 				}
 				txn = map[string]string{}
 			}
-			doc.aggregates[t.tag]++
+			if t.tag == "STMTRS" {
+				doc.stmtrs++
+			}
 			stack = append(stack, t.tag)
 			continue
 		}
@@ -181,7 +178,7 @@ func detect(f statement.File) statement.Confidence {
 		return statement.None
 	}
 	org, err := doc.one("FI/ORG")
-	if err != nil || !strings.Contains(org, rbcMarker) || doc.aggregates["STMTRS"] == 0 {
+	if err != nil || !strings.Contains(org, rbcMarker) || doc.stmtrs == 0 {
 		return statement.None
 	}
 	return statement.Content
@@ -193,12 +190,12 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
-	if n := doc.aggregates["STMTRS"]; n != 1 {
+	if n := doc.stmtrs; n != 1 {
 		return nil, fmt.Errorf("rbcqbo: %d <STMTRS> in the file, want 1", n)
 	}
 	get := map[string]string{}
 	for _, key := range []string{"STMTRS/CURDEF", "BANKACCTFROM/ACCTID", "BANKACCTFROM/ACCTTYPE",
-		"BANKTRANLIST/DTSTART", "BANKTRANLIST/DTEND", "LEDGERBAL/BALAMT"} {
+		"BANKTRANLIST/DTSTART", "BANKTRANLIST/DTEND", "LEDGERBAL/BALAMT", "LEDGERBAL/DTASOF"} {
 		if get[key], err = doc.one(key); err != nil {
 			return nil, err
 		}
@@ -224,6 +221,16 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if s.To, err = parseDate(get["BANKTRANLIST/DTEND"]); err != nil {
 		return nil, err
 	}
+	// The ledger balance is as of DTASOF, so it is the closing at To only when
+	// the file runs through the download date.
+	asOf, err := parseDate(get["LEDGERBAL/DTASOF"])
+	if err != nil {
+		return nil, err
+	}
+	if !asOf.Equal(s.To) {
+		return nil, fmt.Errorf("rbcqbo: the balance is as of %s but the file ends %s; download through today",
+			asOf.Format(time.DateOnly), s.To.Format(time.DateOnly))
+	}
 	closing, err := parseAmount(get["LEDGERBAL/BALAMT"], decimals)
 	if err != nil {
 		return nil, err
@@ -236,6 +243,9 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		if err != nil {
 			return nil, fmt.Errorf("rbcqbo: transaction %d: %w", i+1, err)
 		}
+		if tx.Date.Before(s.From) || tx.Date.After(s.To) {
+			return nil, fmt.Errorf("rbcqbo: transaction %d: dated outside the period", i+1)
+		}
 		// A repeated FITID would make the ledger drop one of the rows.
 		if seen[tx.SourceID] {
 			return nil, fmt.Errorf("rbcqbo: transaction %d: FITID repeats an earlier one", i+1)
@@ -244,7 +254,9 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		sum += tx.Amount
 		s.Txns = append(s.Txns, tx)
 	}
-	// RBC lists the newest row first; statements are oldest first.
+	// RBC lists the newest row first, within a day too; statements are oldest
+	// first. Reversing before the stable sort keeps same-day rows oldest first.
+	slices.Reverse(s.Txns)
 	slices.SortStableFunc(s.Txns, func(a, b statement.Txn) int { return a.Date.Compare(b.Date) })
 
 	opening := closing - sum
@@ -279,11 +291,10 @@ func parseTxn(leaves map[string]string, decimals int) (statement.Txn, error) {
 
 // parseDate reads an OFX date such as 20240331 or 20240331120000.000[-5:EST].
 func parseDate(s string) (time.Time, error) {
-	m := ofxDate.FindStringSubmatch(s)
-	if m == nil {
+	if len(s) < 8 {
 		return time.Time{}, fmt.Errorf("rbcqbo: bad date %q", s)
 	}
-	t, err := time.Parse("20060102", m[1])
+	t, err := time.Parse("20060102", s[:8])
 	if err != nil {
 		return time.Time{}, fmt.Errorf("rbcqbo: bad date %q: %w", s, err)
 	}

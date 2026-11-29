@@ -1,5 +1,14 @@
 # Parsers debugging notes
 
+## RBC QBO refused: "the balance is as of ... download through today"
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+
+**Symptom:** dropping an RBC chequing `.qbo` fails with `rbcqbo: the balance is as of <date> but the file ends <date>; download through today`.
+**Cause:** the file covers a past range. `<LEDGERBAL><BALAMT>` is the balance on the download date (`DTASOF`), not at `DTEND`, so it cannot serve as that range's closing balance.
+**Fix:** download a range that ends today. Guarded by the `past range` case in `TestParseErrors`.
+**If it comes back on a file that does end today:** compare the first eight digits of `DTEND` and `LEDGERBAL/DTASOF`. RBC may stamp one in a different time zone or a day later.
+
 ## RBC Visa import fails with "row ... starts before row ... has an amount"
 
 *Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-11-28
