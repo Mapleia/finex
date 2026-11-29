@@ -28,6 +28,8 @@ var (
 	rowRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$`)
 	// amountsRe matches a line that ends in the amount and the balance after it.
 	amountsRe = regexp.MustCompile(`^(?:(.*?)\s+)?(-?\$[\d,]+\.\d{2}) (-?\$[\d,]+\.\d{2})$`)
+	// pageRe matches the page footer, such as "Page 1 of 2" (assumed).
+	pageRe = regexp.MustCompile(`^Page \d+ of \d+$`)
 )
 
 // Parser returns the Wealthsimple Cash PDF parser.
@@ -108,7 +110,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 // rows reads the transaction rows. A row starts with a dated line and ends at
 // the first line that ends in an amount and a balance; lines in between are
-// its wrapped description. Lines outside a row are ignored.
+// its wrapped description. Inside a row the page footer and the next page's
+// title and period lines are skipped. Lines outside a row are ignored.
 func rows(lines []string) ([]statement.Txn, error) {
 	var txns []statement.Txn
 	var cur *statement.Txn
@@ -126,6 +129,8 @@ func rows(lines []string) ([]statement.Txn, error) {
 			cur, desc, line = &statement.Txn{Date: d}, nil, m[2]
 		} else if rowRe.MatchString(line) || balanceRe.MatchString(line) {
 			return nil, fmt.Errorf("wscash: row %q has no amount and balance", strings.Join(desc, " "))
+		} else if pageRe.MatchString(line) || line == title || periodRe.FindString(line) == line {
+			continue
 		}
 
 		am := amountsRe.FindStringSubmatch(line)

@@ -234,9 +234,9 @@ The account id is read from the file name `Chequing-monthly-statement-<accountId
 
 *Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
 
-A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. A new dated row or a BALANCE line before the row's amount and balance is an error.
+A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. When a row runs across a page break, the lines that are exactly the footer `Page N of M`, the title `Wealthsimple Cash monthly statement` or a period line are skipped, so they stay out of the description; the footer shape is assumed (`pageRe`). A new dated row or a BALANCE line before the row's amount and balance is an error.
 
-**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Erroring on an unclosed row stops two rows from merging into one.
+**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Only whole-line matches are skipped, so description text that merely contains a date range is kept. Erroring on an unclosed row stops two rows from merging into one.
 
 ## Wealthsimple Cash drops U+FFFD from descriptions
 
