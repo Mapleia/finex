@@ -79,7 +79,13 @@ flowchart TD
     subgraph L6["6. formats"]
         parsers
         rbcvisa["parsers/rbcvisa"]
+        rbcqbo["parsers/rbcqbo"]
         wise["parsers/wise"]
+        simplii["parsers/simplii"]
+        simpliivisa["parsers/simpliivisa"]
+        amexpdf["parsers/amexpdf"]
+        wscash["parsers/wscash"]
+        wsactivities["parsers/wsactivities"]
     end
     subgraph L7["7. foundations"]
         statement
@@ -100,9 +106,8 @@ flowchart TD
     export --> ledger & reconcile & spendee
     ledger --> statement
     reconcile --> statement
-    parsers --> rbcvisa & wise & statement
-    rbcvisa --> statement
-    wise --> statement
+    parsers --> rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement
+    rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities --> statement
     pdftext --> proc
 ```
 

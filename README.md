@@ -11,7 +11,13 @@ Plans 1 and 2 are done: the core engine (money, parsers, the ledger, ingest, rec
 Supported formats today:
 
 - RBC Visa statements (PDF)
+- RBC chequing downloads (QBO)
 - Wise balance statements (CSV)
+- Simplii chequing and savings statements (PDF)
+- Simplii Visa statements (PDF)
+- American Express card statements (PDF)
+- Wealthsimple Cash monthly statements (PDF)
+- Wealthsimple activities exports (CSV), for the TFSA and RRSP wallets
 
 Later plans add more banks, transfer pairing between your own wallets, a backfill guide for missing statements, and the installer.
 
@@ -59,8 +65,14 @@ Some tests read your real statements, to catch layouts the made-up fixtures don'
 
    ```
    D:\statements\
-     rbcvisa\   RBC Visa PDFs (*.pdf)
-     wise\      Wise balance statement CSVs (*.csv)
+     rbcvisa\       RBC Visa PDFs (*.pdf)
+     rbcqbo\        RBC chequing downloads (*.qbo)
+     wise\          Wise balance statement CSVs (*.csv)
+     simplii\       Simplii chequing and savings PDFs (*.pdf)
+     simpliivisa\   Simplii Visa PDFs (*.pdf)
+     amexpdf\       American Express PDFs (*.pdf)
+     wscash\        Wealthsimple Cash PDFs (*.pdf)
+     wsactivities\  Wealthsimple activities exports (*.csv)
    ```
 
    Each new parser package reads its own subfolder, named after the package under `internal/parsers/`.
@@ -75,7 +87,7 @@ Some tests read your real statements, to catch layouts the made-up fixtures don'
 
 3. PDF tests also need `pdftotext` (see Requirements). Set `FINEX_PDFTOTEXT` if it isn't next to the app or on your `PATH`.
 
-4. Run `go test ./internal/parsers/...`. Each parser checks that every sample parses and adds up against its printed balances; RBC Visa also checks that each statement continues the previous one. A missing or empty subfolder is skipped.
+4. Run `go test ./internal/parsers/...`. Each parser checks that every sample parses and adds up against its printed balances; RBC Visa also checks that each statement continues the previous one. Wealthsimple activities prints no balances, so it only checks that each file parses. A missing or empty subfolder is skipped.
 
 These tests print file names only, never amounts, names, descriptions or account numbers. Real statements never go in the repo; fixtures, tests and docs use made-up values.
 

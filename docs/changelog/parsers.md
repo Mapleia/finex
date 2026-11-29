@@ -75,3 +75,189 @@ The card prints a charge as positive and a payment as negative, and prints the o
 Rows print `MMM DD` without a year. A row gets the year of the statement's `TO` date, minus one when its month is after the closing month, so in `STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021` a `DEC 20` row is 2020-12-20 and a `JAN 02` row is 2021-01-02. The `FROM` date uses its own printed year, or the same rule when it has none.
 
 **Why:** A statement spans at most about a month, so any month later than the closing month must be from the previous year. Deciding the year before building the date also keeps a Feb 29 row valid.
+
+## `parsers.Registry` lists eight parsers, and no fixture is claimed by two
+
+*Where:* `internal/parsers` · *Updated:* 2026-11-28
+
+`parsers.Registry()` adds, in order: `rbcvisa`, `rbcqbo`, `wise`, `simplii` (chequing and savings), `simpliivisa`, `amexpdf`, `wscash` and `wsactivities`. `TestEachFixtureHasOneParser` walks every `testdata` folder under `internal/parsers`, wraps each file as the drop would (extracted-text fixtures as a `%PDF-` file whose `-raw` and `-table` text come from the fixture, other files as their bytes) and requires that the folder's own parser returns `Content` and every other parser returns `None`. Wise's transaction-history file must be claimed by no parser and refused as unsupported. A `testdata` folder missing from the test's folder-to-ID map fails the test.
+
+**Why:** Two parsers tied at `Content` give `ErrAmbiguous`, and a parser that claims another format's file would misread it. A new parser gets caught here before a real drop does.
+
+## RBC chequing QBO is read with a small tokenizer
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+
+The parser splits the file on `<`. `TAG>value` gives the trimmed, HTML-unescaped value up to the next `<`, and `</TAG>` closes an aggregate. An empty-valued tag opens an aggregate when the file closes that tag somewhere and the next token is not its own close; otherwise it is an empty leaf. The same code reads SGML files (leaf tags never closed) and XML-style ones (every tag closed). It reads `<STMTRS>` with `CURDEF`, `BANKACCTFROM` (`ACCTID`, `ACCTTYPE`), `BANKTRANLIST` (`DTSTART`, `DTEND`, each `STMTTRN`) and `LEDGERBAL/BALAMT`. Dates keep the first eight digits (`YYYYMMDD`); time and zone are ignored. `TRNAMT` may carry a leading `+`. Detect requires the OFX header, `<FI><ORG>` containing `RBC` (assumed; constant `rbcMarker`) and a `<STMTRS>`, so card files (`<CCSTMTRS>`) are not claimed. Parse refuses a missing, repeated or empty header value, an `ACCTTYPE` other than `CHECKING`, a currency `money` does not know, more than one `<STMTRS>`, a `STMTTRN` outside `BANKTRANLIST` or left unclosed, any leaf directly in `BANKTRANLIST` other than `DTSTART` and `DTEND`, and a row with a missing tag, an empty `FITID` or an unreadable date or amount.
+
+**Why:** OFX 1.x SGML leaves leaf tags unclosed, so `encoding/xml` cannot read it, and a third-party OFX library is outside the dependency policy. The tags finex needs fit in a short walk.
+
+## RBC QBO rows are keyed by FITID
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+
+Each row's `SourceID` is its `FITID`. Later QBO downloads overlap earlier ones, and the ledger's source-id dedupe drops the repeated rows. A file that repeats a `FITID` is refused, since the ledger would otherwise drop a real row.
+
+**Why:** `FITID` dedupe is best-effort. It removes overlap without comparing dates and amounts, but a bank can issue new `FITID`s for the same rows in a later download, and those rows then count twice. The account-level final-balance check catches that: export stays blocked until the rows add up to the latest closing balance.
+
+## RBC QBO opening balance is derived; the account-level final check is the proof
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+
+A QBO file carries only the ledger balance as of the download (`<LEDGERBAL><BALAMT>`). `Closing` is that balance, and `Opening` is `Closing` minus the sum of the file's rows, so each statement adds up by construction. The parser's proof is `ProofFinal`: the real check is the account-level one, which blocks export until the account's rows add up to the closing balance of its latest statement. One file gives one statement, even when it spans years. `From` and `To` are the `DTSTART` and `DTEND` dates, and rows are sorted oldest first (stable, since RBC lists newest first).
+
+**Why:** RBC's QBO has no opening balance, so a per-statement check proves nothing; only the account's running total against what RBC shows today can catch a missing or doubled row.
+
+## RBC QBO description is NAME / MEMO
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+
+A row's `Description` is `NAME`, or `NAME + " / " + MEMO` when `MEMO` is non-empty, for example `Interac purchase - 0005 / SAMPLE BOOKSTORE`.
+
+**Why:** RBC puts the transaction type in `NAME` and the merchant in `MEMO`; either alone is too vague for categorization.
+
+## One Simplii parser reads chequing and savings statements
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+`simplii.Parser()` (ID `simplii-bank-pdf`, kinds chequing and savings, proof running balance) reads the `-raw` text. The account kind comes from the first non-empty line, compared case-insensitively by prefix: `your no fee chequing account` is chequing, `your high interest savings account` is savings, and any other first line is a parse error. Detect says `Content` only for a file whose data starts with `%PDF-`, whose first line names one of those kinds and whose text has a `statement period:` line; it never calls `pdftotext` for a non-PDF. The account is the digits after `account number:`, up to the end of the line (`IDMethod "content"`; anything else on that line is a parse error), the period is `statement period: January 1, 2024 - January 31, 2024`, and currency is always CAD. Ingest matches the statement to an account by its kind.
+
+**Why:** Both statements share one layout, so one parser covers them; the first line is the only place they differ.
+
+## Simplii rows take their direction from the running balance
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+The rows run from `BALANCE FORWARD <amount>` (the opening) to `closing balance <amount>` (the closing). A row starts at a line `Mon DD Mon DD description` (transaction date, effective date) and holds exactly two money tokens such as `1,250.00`, at the end of that line or on token-only lines after it; any other count is a parse error. The parser tries each row as amount ±a with balance b or ±b with balance a, keeps only readings where the previous balance plus the amount gives the balance, and follows every surviving reading at once, keyed by balance. At the end only the reading that reaches the closing balance counts. None gives "rows don't follow the balances"; two readings that reach the same balance with different amounts give "rows read more than one way". Each row's `Balance` is set. A dated row before `BALANCE FORWARD` is an error. The row-date shape, the `BALANCE FORWARD` line and the `closing balance` label are assumed, and each sits in one regexp (`rowRe`, `openingRe`, `closingRe`) for checking against real files.
+
+**Why:** `-raw` prints the amount and the balance in either order, so token order cannot give the sign. The running balance does, and it checks every row. A row can read two ways on its own (opening 300.00 with tokens 100.00 and 200.00), so later rows and the closing balance decide; a statement that still reads two ways is refused rather than guessed.
+
+## Simplii rows have no SourceID
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+Simplii prints no transaction id, so every row's `SourceID` is empty and the ledger keys rows by (statement, position).
+
+**Why:** Simplii statements do not overlap, so position within the file is a stable key.
+
+## Simplii page headers are skipped
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+Lines between `BALANCE FORWARD` and `closing balance` that are neither a dated row start nor token-only lines after a row are skipped: page headers, `Page 1 of 2`, a repeated period line, column titles and labelled totals. If a description wraps, its second line is dropped too, so the description is only the text on the dated line.
+
+**Why:** A multi-page statement repeats its header between rows. Skipping unknown lines is safe because a dropped row breaks the running-balance chain and fails the parse. A wrapped line can't be told apart from a page header, so pulling wrapped lines into the description would pull headers in as well.
+
+## Simplii Visa rows take their sign from their section
+
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
+
+The Simplii Visa PDF parser (`simplii-visa-pdf`) reads `pdftotext -raw` text. Both the `Your payments` and the `Your new charges and credits` sections print positive amounts, so a row in payments is money in (`+`) and a row in charges is money out (`−`). `Previous balance` and `New balance` are negated into wallet sign, as for every card. Any other line starting with `Your ` ends the current section, and a row outside a known section is an error, so a row under an unknown header never takes the previous section's sign. A `Your ` line with no rows after it, such as a summary label, is harmless. `Detect` claims a file as Content only when its text holds `Simplii` as well as the card number and period, since the `4500` prefix is shared with CIBC cards. Rows have no transaction id, so `SourceID` stays empty. The account is the last four digits of `4500 XXXX XXXX <last4>`; the currency is CAD.
+
+The closing label `New balance`, the row shape `Mon DD Mon DD <description> <amount>` the whole-line section headers, the `Your ` section prefix and the `Simplii` marker are assumed, not checked against a real file. Each one lives in a single named regexp or constant in `simpliivisa.go`.
+
+**Why:** The printed amounts carry no sign, and the section is the only thing on the page that tells a payment from a charge.
+
+## Simplii Visa credits in a section are refused
+
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
+
+A row amount that is not plain `\d[\d,]*\.\d\d` (a leading `-` or `- `, a trailing `CR`, parentheses) is a parse error that names the line and says credits in this section have not been seen. A balance that is not `$x.xx` is also an error.
+
+**Why:** No sample statement holds a refund or credit, so its printed form and its sign are unknown. Refusing keeps a guessed sign out of the ledger; the debugging note `Simplii Visa row refused: credits in this section have not been seen` says what to do when one turns up.
+
+## Simplii Visa marker glyphs are dropped from descriptions
+
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
+
+A charge's description may start with a cash-back marker glyph. When the description's first token holds no letter or digit, the parser drops it. The spend-category text stays in the description.
+
+**Why:** The glyph means nothing in Spendee and would break description rules. Splitting off the category column would need its layout, which is not pinned, and v1 does not use bank categories.
+
+## Simplii Visa dates without a year take the closing year
+
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
+
+Row dates and the period's start print no year. Each takes the closing date's year, minus one when its month is after the closing month, so `December 6 to January 5, 2024` starts on 2023-12-06 and its December rows fall in 2023.
+
+**Why:** The period line prints the year only once, at its end.
+
+## Amex PDF reads pdftotext's -table text
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-11-28
+
+The Amex PDF parser (`amex-pdf`) reads only `f.Text("-table")`. Each row is one line: transaction date, posted date, description and amount, separated by two or more spaces (`Apr 20  Apr 21  SAMPLE COFFEE  4.50`). Detect returns Content when the file starts with `%PDF-` and its text has `American Express`, `Previous Balance $x` and `New Balance $x`; it never claims a file by name, since the name is only the closing date (`2023-05-13.pdf`). The period (`Apr 14, 2023 to May 13, 2023`) gives From and To; a row's year is the closing year, minus one when its month is after the closing month. The account is the digits after the masked number (`XXXX XXXXXX 99999`), read as `IDMethod "content"`, or `""` when none is printed. The labels, the period shape, the account mask and the foreign line are assumed until checked against real files; each is one regexp at the top of `amexpdf.go`.
+
+**Why:** `-raw` prints descriptions and amounts as separate blocks, so rows can't be paired back up. `-table` keeps each row on one line.
+
+## Amex PDF signs, rows and foreign amounts
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-11-28
+
+Amex prints charges positive and payments negative, so the parser negates every row and both balances into wallet sign (an owed balance is negative). A line that starts with two dates must end in a readable amount (`-?1,234.56`), or the statement is an error. Every other line is skipped; a row hidden that way fails the statement proof. A balance, period or masked account number printed twice with different values is an error; spacing differences between pages don't count. A line `[-]<amount> <CUR> @ <rate>` right after a row fills that row's ForeignAmount (the magnitude; a refund's minus is dropped), ForeignCurrency and Rate; rows without one leave them empty. A currency `money` doesn't know is an error.
+
+**Why:** the PDF prints no reference, so rows have no SourceID and the ledger keys them by (statement, position). Amex statements don't overlap, and every Amex PDF month is read from this parser, so statements chain month to month from the oldest (Apr 14 – May 13, 2023, opening $0.00).
+
+## Wealthsimple Cash PDF parser
+
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+
+`wscash.Parser()` (ID `wealthsimple-cash-pdf`) reads Wealthsimple Cash monthly statements from `pdftotext -raw` text as one CAD chequing statement with a running balance on every row (`ProofRunning`). The period is `Mon D - Mon D, YYYY`; the start takes the closing year, minus one when its month is after the closing month, so `Dec 15 - Jan 14, 2024` starts on 2023-12-15. The first `<MON D> BALANCE $x` line is the opening balance and the last is the closing. Rows are `YYYY-MM-DD <description> [-]$amount $balance`, signed as printed. Rows carry no SourceID. Detect returns None for data that does not start with `%PDF-`, without running `pdftotext`.
+
+**Why:** the format prints no transaction ids, so the ledger keys rows by position. A missing period, fewer than two BALANCE lines or a row with no amount and balance is an error, so an unknown layout is refused, not guessed.
+
+## Wealthsimple Cash account comes from the file name only
+
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+
+The account id is read from the file name `Chequing-monthly-statement-<accountId>CAD-YYYY-MM-v_<n>.pdf`, with `IDMethod "filename"`. A file name naming a currency other than CAD is an error, since the parser knows only CAD statements. A file with any other name gets `Account ""` and `IDMethod ""`, and the user picks the account.
+
+**Why:** the statement text has no account id the parser relies on, and the download's file name carries it.
+
+## Wealthsimple Cash wrapped descriptions
+
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+
+A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. A new dated row or a BALANCE line before the row's amount and balance is an error.
+
+**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Erroring on an unclosed row stops two rows from merging into one.
+
+## Wealthsimple Cash drops U+FFFD from descriptions
+
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+
+pdftotext prints some glyphs, such as the ® in `Interac e-Transfer®`, as U+FFFD. The parser removes every U+FFFD from descriptions and collapses runs of spaces. Other non-ASCII text is kept, and the regexps never assume ASCII in descriptions. A row whose description is empty after cleaning is an error.
+
+**Why:** category rules and the Spendee note match on description text. A stray replacement character would make `Interac e-Transfer` rules miss and would show up in Spendee.
+
+## Wealthsimple activities CSV keeps money movements only
+
+*Where:* `internal/parsers/wsactivities` · *Updated:* 2026-11-28
+
+The parser reads Wealthsimple's `activities-export-YYYY-MM-DD.csv`, finding columns by header name (a UTF-8 BOM is allowed). It keeps rows whose `activity_type` is `MoneyMovement` and ignores trades, dividends and interest. `net_cash_amount` is taken as signed, positive into the account (assumed until checked against a real withdrawal). Detect gives Content when the header has `account_type`, `activity_type` and `net_cash_amount`, and Name on the file name alone.
+
+**Why:** the TFSA and RRSP wallets track net contributions, so only cash moving in or out of an account matters. Trades and income stay inside the account.
+
+## One Wealthsimple activities file gives one statement per account and currency
+
+*Where:* `internal/parsers/wsactivities` · *Updated:* 2026-11-28
+
+One export covers every account. Each (`account_type`, `currency`) pair becomes its own statement, sorted by account then currency, with `Account` = `account_type`, `IDMethod "content"` and `Kind Investment`. `From`/`To` are the first and last kept row dates; rows are sorted oldest first. An empty `account_type` or an unsupported currency on a kept row is a parse error. A file with no money movements gives no statements and no error.
+
+**Why:** ingest matches each statement to its own wallet by `Account`, so a single drop fills the TFSA and RRSP wallets.
+
+## Wealthsimple activities rows get a content SourceID with a counter
+
+*Where:* `internal/parsers/wsactivities` · *Updated:* 2026-11-28
+
+Each kept row's SourceID is `account|currency|date|amountMinor|description#n`, for example `TFSA|CAD|2025-02-15|50000|Deposit from SAMPLE BANK#2`. `n` counts identical keys within the file, from 1, in file order, so it runs per (account, currency). `activity_type`, `account_type` and `currency` are trimmed, and the description has its whitespace collapsed to single spaces.
+
+**Why:** the export is cumulative and prints no row ids. Content keys let the ledger store a row from a re-dropped, longer export once (AlreadyKnown). The counter keeps two identical deposits on one day as two rows, and gives them the same ids again in the next export. Currency is in the key, so moving a USD row ahead of a CAD row with the same date, amount and description doesn't change either id. Collapsing whitespace means re-spacing a description keeps its id. A reworded description still gets a new id (see `docs/debugging/parsers.md`). If the real export has a time column, it should join the key.
+
+## Wealthsimple activities statements carry no proof
+
+*Where:* `internal/parsers/wsactivities` · *Updated:* 2026-11-28
+
+The parser declares `ProofNone` and leaves Opening and Closing nil. The TFSA and RRSP wallets open at 0, since the export starts with the accounts.
+
+**Why:** the export prints no balances, and the wallets hold net contributed cash rather than market value, so there is nothing to reconcile against.
