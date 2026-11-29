@@ -1,6 +1,8 @@
 package wsactivities
 
 import (
+	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -88,9 +90,9 @@ func TestParseMarch(t *testing.T) {
 func TestRepeatedRowsGetDistinctSourceIDs(t *testing.T) {
 	stmts := mustParse(t, "testdata/activities-export-2025-03-01.csv")
 	want := []string{
-		"TFSA|2025-01-15|50000|Deposit from SAMPLE BANK#1",
-		"TFSA|2025-02-15|50000|Deposit from SAMPLE BANK#1",
-		"TFSA|2025-02-15|50000|Deposit from SAMPLE BANK#2",
+		"TFSA|CAD|2025-01-15|50000|Deposit from SAMPLE BANK#1",
+		"TFSA|CAD|2025-02-15|50000|Deposit from SAMPLE BANK#1",
+		"TFSA|CAD|2025-02-15|50000|Deposit from SAMPLE BANK#2",
 	}
 	if got := sourceIDs(stmts[1]); !slices.Equal(got, want) {
 		t.Errorf("TFSA SourceIDs = %q, want %q", got, want)
@@ -124,6 +126,50 @@ func TestNoMoneyMovementGivesNoStatements(t *testing.T) {
 	stmts, err := Parser().Parse(f)
 	if stmts != nil || err != nil {
 		t.Errorf("Parse = %v, %v; want nil, nil", stmts, err)
+	}
+}
+
+// ids returns every SourceID in a file built from rows, keyed by account and
+// currency.
+func ids(t *testing.T, rows string) map[string]string {
+	t.Helper()
+	stmts, err := Parser().Parse(statement.NewFile("activities-export-2025-03-01.csv", []byte(csvHeader+rows), nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, s := range stmts {
+		for i, tx := range s.Txns {
+			got[fmt.Sprintf("%s/%s/%d", s.Account, s.Currency, i)] = tx.SourceID
+		}
+	}
+	return got
+}
+
+func TestCurrencySwapKeepsSourceIDs(t *testing.T) {
+	cad := "2025-01-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,CAD,500.00\n"
+	usd := "2025-01-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,USD,500.00\n"
+	first, second := ids(t, cad+usd), ids(t, usd+cad)
+	if len(first) != 2 || !maps.Equal(first, second) {
+		t.Errorf("SourceIDs %q then %q; want the same two", first, second)
+	}
+	if first["TFSA/CAD/0"] == first["TFSA/USD/0"] {
+		t.Errorf("CAD and USD rows share SourceID %q", first["TFSA/CAD/0"])
+	}
+}
+
+func TestPaddedFieldsAreTrimmed(t *testing.T) {
+	got := ids(t, "2025-01-15, TFSA , MoneyMovement ,EFT,Deposit from SAMPLE BANK, CAD ,500.00\n")
+	if want := "TFSA|CAD|2025-01-15|50000|Deposit from SAMPLE BANK#1"; got["TFSA/CAD/0"] != want {
+		t.Errorf("SourceIDs = %q, want TFSA/CAD/0 = %q", got, want)
+	}
+}
+
+func TestRespacedDescriptionKeepsSourceID(t *testing.T) {
+	plain := ids(t, "2025-01-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,CAD,500.00\n")
+	spaced := ids(t, "2025-01-15,TFSA,MoneyMovement,EFT,  Deposit  from SAMPLE BANK ,CAD,500.00\n")
+	if len(plain) != 1 || !maps.Equal(plain, spaced) {
+		t.Errorf("SourceIDs %q and %q; want the same one", plain, spaced)
 	}
 }
 
@@ -181,26 +227,33 @@ func TestRealStatements(t *testing.T) {
 	for _, path := range paths {
 		name := filepath.Base(path)
 		f := load(t, path)
+		failed := false
+		fail := func(msg string) {
+			t.Errorf("%s: %s", name, msg)
+			failed = true
+		}
 		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
+			fail("detect is not Content")
 		}
 		stmts, err := Parser().Parse(f)
 		if err != nil {
-			t.Errorf("%s: parse failed", name) // the error text may quote rows
+			fail("parse failed") // the error text may quote rows
 			continue
 		}
 		if len(stmts) == 0 {
-			t.Errorf("%s: no statements", name)
+			fail("no statements")
 		}
 		seen := map[string]bool{}
 		for _, s := range stmts {
 			for _, tx := range s.Txns {
 				if tx.SourceID == "" || seen[s.Account+"\x00"+tx.SourceID] {
-					t.Errorf("%s: a SourceID is empty or repeated", name)
+					fail("a SourceID is empty or repeated")
 				}
 				seen[s.Account+"\x00"+tx.SourceID] = true
 			}
 		}
-		t.Logf("%s: ok", name)
+		if !failed {
+			t.Logf("%s: ok", name)
+		}
 	}
 }
