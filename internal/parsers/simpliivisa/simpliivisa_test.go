@@ -102,6 +102,39 @@ func TestParseDecJan(t *testing.T) { // December 6 to January 5, 2024
 
 const head = "4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance $0.00\nNew balance $0.00\n"
 
+// TestParseRealShape covers the layout seen on a real statement: a summary
+// "New balance = $x", a card mask not starting 4500, and charge rows whose
+// dates sit on their own line above the description and amount.
+func TestParseRealShape(t *testing.T) {
+	f := textFile(fixture(t, "real-shape"))
+	if c := Parser().Detect(f); c != statement.Content {
+		t.Fatalf("detect %v", c)
+	}
+	st := parseFixture(t, "real-shape")
+	if st.Account != "9876" || st.IDMethod != "content" {
+		t.Fatalf("%+v", st)
+	}
+	if !st.From.Equal(date(2025, 3, 3)) || !st.To.Equal(date(2025, 4, 2)) {
+		t.Fatalf("period %v %v", st.From, st.To)
+	}
+	if *st.Opening != -30000 || *st.Closing != -3250 {
+		t.Fatalf("balances %d %d", *st.Opening, *st.Closing)
+	}
+	wantAmt := []int64{30000, -1240, -2010}
+	wantDesc := []string{"SAMPLE PAYMENT - THANK YOU", "SAMPLE CAFE SPRINGFIELD Restaurants", "SAMPLE BOOKS ONLINE Retail and Grocery"}
+	if len(st.Txns) != len(wantAmt) {
+		t.Fatalf("%d txns", len(st.Txns))
+	}
+	for i, tx := range st.Txns {
+		if int64(tx.Amount) != wantAmt[i] || tx.Description != wantDesc[i] {
+			t.Errorf("txn %d: %+v", i, tx)
+		}
+	}
+	if !st.Txns[1].Date.Equal(date(2025, 3, 14)) || !st.Txns[1].Posted.Equal(date(2025, 3, 15)) {
+		t.Fatalf("two-line row dates: %+v", st.Txns[1])
+	}
+}
+
 func TestChargesCreditFailsLoudly(t *testing.T) {
 	for _, amount := range []string{"-12.00", "12.00 CR", "(12.00)", "- 12.00"} {
 		text := head + "Your new charges and credits\nJan 20 Jan 21 SAMPLE REFUND " + amount + "\n"
@@ -125,6 +158,10 @@ func TestParseErrors(t *testing.T) {
 		"unknown section":     {head + "Your payments\nYour sample adjustments\nJan 20 Jan 21 SAMPLE GROCERY 45.10\n", "outside a known section"},
 		"bad month":           {head + "Your payments\nFoo 15 Jan 15 PAYMENT THANK YOU 1.00\n", "bad date"},
 		"negative balance":    {"4500 XXXX XXXX 9876\nJanuary 6 to February 5, 2024\nPrevious balance -$5.00\nNew balance $0.00\n", "not in the $x.xx form"},
+		"balances disagree":   {head + "New balance = $1.00\n", "New balance lines disagree"},
+		"dates line at end":   {head + "Your new charges and credits\nJan 20 Jan 21\n", "no description line"},
+		"dates line twice":    {head + "Your new charges and credits\nJan 20 Jan 21\nJan 22 Jan 23 SAMPLE SHOP 1.00\n", "no description line"},
+		"dates then header":   {head + "Your new charges and credits\nJan 20 Jan 21\nYour payments\n", "no description line"},
 	} {
 		_, err := Parser().Parse(textFile(c.text))
 		if err == nil || !strings.Contains(err.Error(), c.reason) {

@@ -166,13 +166,15 @@ Lines between `BALANCE FORWARD` and `closing balance` that are neither a dated r
 
 ## Simplii Visa rows take their sign from their section
 
-*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-29
 
-The Simplii Visa PDF parser (`simplii-visa-pdf`) reads `pdftotext -raw` text. Both the `Your payments` and the `Your new charges and credits` sections print positive amounts, so a row in payments is money in (`+`) and a row in charges is money out (`−`). `Previous balance` and `New balance` are negated into wallet sign, as for every card. Any other line starting with `Your ` ends the current section, and a row outside a known section is an error, so a row under an unknown header never takes the previous section's sign. A `Your ` line with no rows after it, such as a summary label, is harmless. `Detect` claims a file as Content only when its text holds `Simplii` as well as the card number and period, since the `4500` prefix is shared with CIBC cards. Rows have no transaction id, so `SourceID` stays empty. The account is the last four digits of `4500 XXXX XXXX <last4>`; the currency is CAD.
+The Simplii Visa PDF parser (`simplii-visa-pdf`) reads `pdftotext -raw` text. Both the `Your payments` and the `Your new charges and credits` sections print positive amounts, so a row in payments is money in (`+`) and a row in charges is money out (`−`). `Previous balance $x` and `New balance $x` are negated into wallet sign, as for every card. The summary prints `New balance = $x` and the payment slip prints `New balance $x`; both are read, and a mismatch between them is an error. Any other line starting with `Your ` ends the current section, and a row outside a known section is an error, so a row under an unknown header never takes the previous section's sign. A `Your ` line with no rows after it, such as a summary heading, is harmless. `Detect` claims a file as Content only when its text holds `Simplii` as well as the masked card number `dddd XXXX XXXX <last4>` and the `<Month> D to <Month> D, YYYY` period. The card mask alone does not name Simplii, because CIBC issues the cards. Rows have no transaction id, so `SourceID` stays empty. The account is the card's last four digits, and the currency is CAD.
 
-The closing label `New balance`, the row shape `Mon DD Mon DD <description> <amount>` the whole-line section headers, the `Your ` section prefix and the `Simplii` marker are assumed, not checked against a real file. Each one lives in a single named regexp or constant in `simpliivisa.go`.
+A row is `Mon DD Mon DD <description> <amount>` on one line. A charge may also print its two dates alone on a line, with the description and amount on the next line. A dates-only line followed by nothing, by another dated line or by a `Your ` heading is an error.
 
-**Why:** The printed amounts carry no sign, and the section is the only thing on the page that tells a payment from a charge.
+All of these patterns were verified on one real file. Each one lives in a single named regexp or constant in `simpliivisa.go`.
+
+**Why:** The printed amounts carry no sign, and the section is the only thing on the page that tells a payment from a charge. A dates-only line that was skipped would drop a row silently, so it is joined with the line after it, or refused.
 
 ## Simplii Visa credits in a section are refused
 

@@ -15,28 +15,38 @@ import (
 	"finex/internal/statement"
 )
 
-// Section headers. Each one is a whole line; the section decides a row's sign.
-// Any other line starting with sectionPrefix ends the current section, so a
-// row under an unknown header is an error rather than taking the last sign.
-// The prefix is assumed.
+// Section headers, verified on one real file. Each one is a whole line; the
+// section decides a row's sign. Any other line starting with sectionPrefix
+// ends the current section, so a row under an unknown header is an error
+// rather than taking the last sign. On the real file every other "Your " line
+// is a summary or message heading outside the transaction sections.
 const (
 	paymentsHeader = "Your payments"
 	chargesHeader  = "Your new charges and credits"
 	sectionPrefix  = "Your "
 )
 
-// simpliiMarker must appear in the text for Content. The card prefix 4500 is
-// shared with CIBC cards, so it alone does not name Simplii. Assumed wording.
+// simpliiMarker must appear in the text for Content, since the card mask
+// alone does not name Simplii (Simplii cards are issued by CIBC). Verified on
+// one real file.
 const simpliiMarker = "Simplii"
 
 var (
-	cardRe    = regexp.MustCompile(`4500 XXXX XXXX (\d{4})`)
-	periodRe  = regexp.MustCompile(`([A-Z][a-z]+) (\d{1,2}) to ([A-Z][a-z]+) (\d{1,2}), (\d{4})`)
+	// cardRe is the masked card number. Verified on one real file; the first
+	// four digits are not fixed.
+	cardRe = regexp.MustCompile(`\d{4} XXXX XXXX (\d{4})`)
+	// periodRe is "<Month> D to <Month> D, YYYY". Verified on one real file.
+	periodRe = regexp.MustCompile(`([A-Z][a-z]+) (\d{1,2}) to ([A-Z][a-z]+) (\d{1,2}), (\d{4})`)
+	// openingRe and closingRe are the balance labels. Verified on one real
+	// file: the summary prints "New balance = $x" and the payment slip
+	// repeats "New balance $x".
 	openingRe = regexp.MustCompile(`(?m)^Previous balance (.+)$`)
-	closingRe = regexp.MustCompile(`(?m)^New balance (.+)$`) // label assumed
-	// rowRe matches "Mon DD Mon DD <rest>": transaction date, posting date,
-	// then the description and amount. The shape is assumed.
-	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) ([A-Z][a-z]{2}) (\d{1,2}) (.+)$`)
+	closingRe = regexp.MustCompile(`(?m)^New balance (?:= )?(.+)$`)
+	// rowRe matches "Mon DD Mon DD[ <rest>]": transaction date, posting date,
+	// then the description and amount. Verified on one real file: a charge
+	// may print its dates alone, with the description and amount on the next
+	// line.
+	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) ([A-Z][a-z]{2}) (\d{1,2})(?: (.+))?$`)
 	// rowAmountRe splits a row's description from its amount. The only
 	// amount form seen is plain and positive: no sign, CR or parentheses.
 	rowAmountRe = regexp.MustCompile(`^(.+) (\d[\d,]*\.\d\d)$`)
@@ -94,19 +104,28 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if st.Closing, err = balance(text, closingRe, "New balance"); err != nil {
 		return nil, err
 	}
+	// The summary and the payment slip both print New balance; they must agree.
+	all := closingRe.FindAllStringSubmatch(text, -1)
+	for _, c := range all[1:] {
+		if strings.TrimSpace(c[1]) != strings.TrimSpace(all[0][1]) {
+			return nil, errors.New("simpliivisa: New balance lines disagree")
+		}
+	}
 	if st.Txns, err = rows(text, st.To); err != nil {
 		return nil, err
 	}
 	return []statement.Statement{st}, nil
 }
 
-// rows reads the one-line rows. Both sections print positive amounts, so the
-// section a row sits in gives its sign: payments in, charges out.
+// rows reads the rows. Both sections print positive amounts, so the section a
+// row sits in gives its sign: payments in, charges out. A row whose dates are
+// alone on their line takes the next line as its description and amount.
 func rows(text string, to time.Time) ([]statement.Txn, error) {
 	var txns []statement.Txn
 	var sign money.Minor // 0 outside a known section
-	for _, line := range strings.Split(text, "\n") {
-		line = strings.TrimSpace(line)
+	lines := strings.Split(text, "\n")
+	for i := 0; i < len(lines); i++ {
+		line := strings.TrimSpace(lines[i])
 		switch {
 		case line == paymentsHeader:
 			sign = 1
@@ -125,7 +144,19 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if sign == 0 {
 			return nil, fmt.Errorf("simpliivisa: row %q is outside a known section", line)
 		}
-		am := rowAmountRe.FindStringSubmatch(m[5])
+		rest := m[5]
+		if rest == "" {
+			next := ""
+			if i+1 < len(lines) {
+				next = strings.TrimSpace(lines[i+1])
+			}
+			if next == "" || rowRe.MatchString(next) || strings.HasPrefix(next, sectionPrefix) {
+				return nil, fmt.Errorf("simpliivisa: row %q has no description line", line)
+			}
+			rest, line = next, line+" "+next
+			i++
+		}
+		am := rowAmountRe.FindStringSubmatch(rest)
 		if am == nil || strings.HasSuffix(am[1], " -") {
 			// A credit's printed form (-, CR, parentheses) has not been
 			// seen, so refuse rather than pick a sign.

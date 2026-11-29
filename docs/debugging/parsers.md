@@ -42,6 +42,15 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Fix:** none yet. Read the file's `-raw` text locally and note the printed form (shape only, no values). Ask the user before accepting it. Then extend `rowAmountRe` in `simpliivisa.go` to read that form with the sign it means, and add a synthetic fixture row in that form.
 **If it comes back:** compare the row against `rowAmountRe`; a statement whose `Previous balance` + rows misses `New balance` after the change means the sign is wrong.
 
+## A real Simplii Visa PDF is not detected and does not parse
+
+*Where:* `internal/parsers/simpliivisa` · *Updated:* 2026-11-29
+
+**Symptom:** `TestRealStatements` reports `detect 0, want Content` and `parse failed` for a real Simplii Visa statement.
+**Cause:** three of the layout details assumed before any real file was seen were wrong. The masked card number does not start with `4500`, so `cardRe` found no account and `Detect` refused the file. The summary prints the closing balance as `New balance = $x`, which the `$x.xx` check refused. Some charges print their two dates alone on a line and put the description and amount on the next line, and those rows would have been skipped.
+**Fix:** `cardRe` takes any four leading digits. `closingRe` allows `= ` after the label and checks that every `New balance` line agrees. `rowRe` accepts a dates-only line, and `rows` joins it with the next line. Guarded by `TestParseRealShape` (`testdata/real-shape.txt`, synthetic values in the real layout) and by the new `TestParseErrors` cases.
+**If it comes back:** run pdftotext `-raw` on the statement and compare its card line, balance lines and charge rows against `cardRe`, `closingRe` and `rowRe`.
+
 
 ## A reworded Wealthsimple activities row is stored twice
 
