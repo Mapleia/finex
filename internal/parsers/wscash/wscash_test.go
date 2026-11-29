@@ -82,7 +82,8 @@ func TestParseJan(t *testing.T) {
 	wantAmounts := []money.Minor{5000, -2000}
 	wantBalances := []money.Minor{15000, 13000}
 	wantDates := []time.Time{date(2024, 1, 3), date(2024, 1, 10)}
-	wantDescs := []string{"Interac e-Transfer from SAMPLE PERSON", "Sample transfer to account 66 (executed at 2024-01-10)"}
+	// The ® is dropped; the en dash before the second amount is its minus sign.
+	wantDescs := []string{"Interac e-Transfer from SAMPLE PERSON", "Sample transfer to account ∙∙∙∙12 (executed at 2024-01-10)"}
 	if len(st.Txns) != len(wantAmounts) {
 		t.Fatalf("got %d rows, want %d", len(st.Txns), len(wantAmounts))
 	}
@@ -104,6 +105,9 @@ func TestPeriodAcrossYearEnd(t *testing.T) {
 	if len(st.Txns) != 1 || !st.Txns[0].Date.Equal(date(2023, 12, 20)) {
 		t.Fatalf("%+v", st.Txns)
 	}
+	if d := st.Txns[0].Description; d != "Sample deposit" {
+		t.Errorf("description %q: U+FFFD must be dropped", d)
+	}
 }
 
 // A row split by a page break keeps the page footer and the next page's
@@ -111,16 +115,17 @@ func TestPeriodAcrossYearEnd(t *testing.T) {
 func TestRowAcrossPageBreak(t *testing.T) {
 	text := "Wealthsimple Cash monthly statement\n" +
 		"Jan 1 - Jan 31, 2024\n" +
-		"JAN 1 BALANCE $100.00\n" +
+		"JAN 1 BALANCE\n$100.00\n" +
+		"JAN 31 BALANCE\n$80.00\n" +
 		"2024-01-10 Sample transfer to\n" +
+		"Wealthsimple Payments Inc., 1 Sample St, Sampletown\n" +
 		"Page 1 of 2\n" +
 		"Wealthsimple Cash monthly statement\n" +
 		"Jan 1 - Jan 31, 2024\n" +
-		"account 66\n" +
-		"-$20.00 $80.00\n" +
-		"JAN 31 BALANCE $80.00\n"
+		"account 12\n" +
+		"-$20.00 $80.00\n"
 	st := parseOne(t, textFile("x.pdf", text))
-	if len(st.Txns) != 1 || st.Txns[0].Description != "Sample transfer to account 66" {
+	if len(st.Txns) != 1 || st.Txns[0].Description != "Sample transfer to account 12" {
 		t.Fatalf("%+v", st.Txns)
 	}
 }
@@ -138,17 +143,20 @@ func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 
 func TestParseErrors(t *testing.T) {
 	head := "Wealthsimple Cash monthly statement\nJan 1 - Jan 31, 2024\n"
-	open, closing := "JAN 1 BALANCE $100.00\n", "JAN 31 BALANCE $100.00\n"
+	open, closing := "JAN 1 BALANCE\n$100.00\n", "JAN 31 BALANCE\n$100.00\n"
 	for name, c := range map[string]struct{ text, reason string }{
-		"no BALANCE lines":        {head + "2024-01-03 Sample deposit $5.00 $105.00\n", "opening and a closing BALANCE"},
-		"one BALANCE line":        {head + open, "opening and a closing BALANCE"},
-		"no period":               {"Wealthsimple Cash monthly statement\n" + open + closing, "no statement period"},
-		"row never given amount":  {head + open + "2024-01-03 Sample deposit\n" + closing, "has no amount and balance"},
-		"row at end of text":      {head + open + closing + "2024-01-03 Sample deposit\n", "has no amount and balance"},
-		"row inside a row":        {head + open + "2024-01-03 Sample deposit\n2024-01-04 Other deposit $5.00 $105.00\n" + closing, "has no amount and balance"},
-		"bad row date":            {head + open + "2024-13-03 Sample deposit $5.00 $105.00\n" + closing, "bad row date"},
-		"row with no description": {head + open + "2024-01-03 � $5.00 $105.00\n" + closing, "has no description"},
-		"bad period month":        {"Wealthsimple Cash monthly statement\nJan 1 - Foo 31, 2024\n" + open + closing, "bad date"},
+		"BALANCE amount on the same line": {head + "JAN 1 BALANCE $100.00\nJAN 31 BALANCE $100.00\n", "opening and a closing BALANCE"},
+		"BALANCE with no amount":          {head + "JAN 1 BALANCE\nActivity\n" + closing, "BALANCE line not followed by an amount"},
+		"BALANCE at end of text":          {head + open + "JAN 31 BALANCE\n", "BALANCE line not followed by an amount"},
+		"no BALANCE lines":                {head + "2024-01-03 Sample deposit $5.00 $105.00\n", "opening and a closing BALANCE"},
+		"one BALANCE line":                {head + open, "opening and a closing BALANCE"},
+		"no period":                       {"Wealthsimple Cash monthly statement\n" + open + closing, "no statement period"},
+		"row never given amount":          {head + open + "2024-01-03 Sample deposit\n" + closing, "has no amount and balance"},
+		"row at end of text":              {head + open + closing + "2024-01-03 Sample deposit\n", "has no amount and balance"},
+		"row inside a row":                {head + open + "2024-01-03 Sample deposit\n2024-01-04 Other deposit $5.00 $105.00\n" + closing, "has no amount and balance"},
+		"bad row date":                    {head + open + "2024-13-03 Sample deposit $5.00 $105.00\n" + closing, "bad row date"},
+		"row with no description":         {head + open + "2024-01-03 � $5.00 $105.00\n" + closing, "has no description"},
+		"bad period month":                {"Wealthsimple Cash monthly statement\nJan 1 - Foo 31, 2024\n" + open + closing, "bad date"},
 	} {
 		_, err := Parser().Parse(textFile("x.pdf", c.text))
 		if err == nil || !strings.Contains(err.Error(), c.reason) {

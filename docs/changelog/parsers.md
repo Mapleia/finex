@@ -216,11 +216,11 @@ Amex prints charges positive and payments negative, so the parser negates every 
 
 ## Wealthsimple Cash PDF parser
 
-*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
 
-`wscash.Parser()` (ID `wealthsimple-cash-pdf`) reads Wealthsimple Cash monthly statements from `pdftotext -raw` text as one CAD chequing statement with a running balance on every row (`ProofRunning`). The period is `Mon D - Mon D, YYYY`; the start takes the closing year, minus one when its month is after the closing month, so `Dec 15 - Jan 14, 2024` starts on 2023-12-15. The first `<MON D> BALANCE $x` line is the opening balance and the last is the closing. Rows are `YYYY-MM-DD <description> [-]$amount $balance`, signed as printed. Rows carry no SourceID. Detect returns None for data that does not start with `%PDF-`, without running `pdftotext`.
+`wscash.Parser()` (ID `wealthsimple-cash-pdf`) reads Wealthsimple Cash monthly statements from `pdftotext -raw` text as one CAD chequing statement with a running balance on every row (`ProofRunning`). The period is `Mon D - Mon D, YYYY`; the start takes the closing year, minus one when its month is after the closing month, so `Dec 15 - Jan 14, 2024` starts on 2023-12-15. The summary prints each balance as a `<MON D> BALANCE` label line with its `$x` on the next line; the first is the opening balance and the last is the closing. Rows are `YYYY-MM-DD <description> [–]$amount $balance`, signed as printed. The minus prints as an en dash (`–`); a hyphen is also read. Rows carry no SourceID. Detect returns None for data that does not start with `%PDF-`, without running `pdftotext`. The period, BALANCE, row and footer shapes are verified on one real file.
 
-**Why:** the format prints no transaction ids, so the ledger keys rows by position. A missing period, fewer than two BALANCE lines or a row with no amount and balance is an error, so an unknown layout is refused, not guessed.
+**Why:** the format prints no transaction ids, so the ledger keys rows by position. A missing period, fewer than two BALANCE labels, a BALANCE label not followed by an amount line, or a row with no amount and balance is an error, so an unknown layout is refused, not guessed. A label with its amount on the same line is not read, because no real file prints it that way.
 
 ## Wealthsimple Cash account comes from the file name only
 
@@ -232,19 +232,19 @@ The account id is read from the file name `Chequing-monthly-statement-<accountId
 
 ## Wealthsimple Cash wrapped descriptions
 
-*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
 
-A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. When a row runs across a page break, the lines that are exactly the footer `Page N of M`, the title `Wealthsimple Cash monthly statement` or a period line are skipped, so they stay out of the description; the footer shape is assumed (`pageRe`). A new dated row or a BALANCE line before the row's amount and balance is an error.
+A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. When a row runs across a page break, the page footer (the issuer's address line starting `Wealthsimple Payments Inc.,` and `Page N of M`), the title `Wealthsimple Cash monthly statement` and a period line are skipped, so they stay out of the description. Both footer lines are verified on one real file (`footerRe`, `pageRe`); a row split by a real page break has not been seen. A new dated row or a BALANCE label before the row's amount and balance is an error.
 
-**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Only whole-line matches are skipped, so description text that merely contains a date range is kept. Erroring on an unclosed row stops two rows from merging into one.
+**Why:** joining keeps descriptions such as `Sample transfer to account ∙∙∙∙12 (executed at 2024-01-10)` whole; the masked account prints as `∙` (U+2219) marks, which are kept. Only whole-line matches are skipped, so description text that merely contains a date range is kept. Erroring on an unclosed row stops two rows from merging into one.
 
-## Wealthsimple Cash drops U+FFFD from descriptions
+## Wealthsimple Cash drops ® and U+FFFD from descriptions
 
-*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
 
-pdftotext prints some glyphs, such as the ® in `Interac e-Transfer®`, as U+FFFD. The parser removes every U+FFFD from descriptions and collapses runs of spaces. Other non-ASCII text is kept, and the regexps never assume ASCII in descriptions. A row whose description is empty after cleaning is an error.
+With `-enc UTF-8`, pdftotext prints `Interac e-Transfer®` with a real ® (verified on one real file). The parser removes every ® and every U+FFFD (what pdftotext prints for a glyph it cannot map) from descriptions and collapses runs of spaces. Other non-ASCII text is kept, and the regexps never assume ASCII in descriptions. A row whose description is empty after cleaning is an error.
 
-**Why:** category rules and the Spendee note match on description text. A stray replacement character would make `Interac e-Transfer` rules miss and would show up in Spendee.
+**Why:** category rules and the Spendee note match on description text. A trailing ® or a stray replacement character would make `Interac e-Transfer` rules miss and would show up in Spendee.
 
 ## Wealthsimple activities CSV keeps money movements only
 
