@@ -70,3 +70,12 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Cause:** the real layout differs from the one the spec described. The summary prints `<MON D> BALANCE` on its own line with the amount on the next line, and a negative row amount starts with an en dash (`–$N`), not a hyphen. With `-enc UTF-8` the ® after `Interac e-Transfer` prints as a real ®, not U+FFFD, and the page footer has an address line above `Page N of M`.
 **Fix:** `balanceRe` matches the label alone and the amount is read from the next line (`amountRe`). The amount regexps accept `–` or `-`, and `parseAmount` reads `–` as a minus. `clean` drops ®. `footerRe` keeps the address line out of a row split by a page break. Guarded by `testdata/jan.txt` (rebuilt to the real shape with synthetic values), `TestRowAcrossPageBreak` and the BALANCE cases in `TestParseErrors`.
 **If it comes back:** run `pdftotext -raw -enc UTF-8` on the file and compare the shapes of the BALANCE lines and of a negative row's amount (never copy values).
+
+## Amex PDF real statement: "parse failed"
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-11-29
+
+**Symptom:** `TestRealStatements` reports `<file>: parse failed` on a real Amex PDF, while Detect still returns Content.
+**Cause:** the real `-table` text has no `<date> to <date>` period line. The period is the `Opening Date` and `Closing Date` pair, printed side by side in every page header. The masked account reads `XXXX XXXXX1 99999` (one visible digit, and a wider gap after `XXXX` on some pages). The foreign line spells the currency name before the amount (`UNITED STATES DOLLAR 115.00 @ 1.3633`) instead of a code after it.
+**Fix:** `periodRe`, `accountRe` and `fxRe` match those shapes, and `currencyNames` maps the name to a code. Guarded by the fixtures in `testdata/`, `TestParseMay`, and the `period with to` and `unknown currency` cases in `TestParseErrors`.
+**If it comes back:** run pdftotext 4.06 `-table` on the file locally. Compare only the shapes of the page header and of the line under a foreign row.

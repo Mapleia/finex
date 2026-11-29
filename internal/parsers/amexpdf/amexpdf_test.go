@@ -96,7 +96,7 @@ func TestParseMay(t *testing.T) {
 		t.Fatalf("balances %v/%v, want 0/-6128", st.Opening, st.Closing)
 	}
 	want := []money.Minor{-450, -15678, 10000}
-	descs := []string{"SAMPLE COFFEE", "SAMPLE US STORE", "PAYMENT RECEIVED - THANK YOU"}
+	descs := []string{"SAMPLE COFFEE", "SAMPLE US STORE SPRINGFIELD", "PAYMENT RECEIVED - THANK YOU"}
 	if len(st.Txns) != len(want) {
 		t.Fatalf("got %d txns, want %d", len(st.Txns), len(want))
 	}
@@ -114,6 +114,9 @@ func TestParseMay(t *testing.T) {
 	}
 	if t1.ForeignAmount != 11500 || t1.ForeignCurrency != "USD" || t1.Rate != "1.3633" {
 		t.Errorf("foreign row: %+v", t1)
+	}
+	if t2 := st.Txns[2]; !t2.Date.Equal(date(2023, 5, 1)) || !t2.Posted.Equal(date(2023, 5, 1)) {
+		t.Errorf("unpadded day: %v %v", t2.Date, t2.Posted)
 	}
 	if sum(st) != *st.Closing {
 		t.Errorf("opening + rows = %d, closing %d", sum(st), *st.Closing)
@@ -148,7 +151,7 @@ func TestParseDecJan(t *testing.T) {
 }
 
 func TestParseNoAccount(t *testing.T) {
-	text := "American Express\nApr 14, 2023 to May 13, 2023\nPrevious Balance $0.00\nNew Balance $0.00\n"
+	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $0.00\n"
 	st := parseOne(t, tableFile(text))
 	if st.Account != "" || st.IDMethod != "" {
 		t.Fatalf("account %q method %q, want both empty", st.Account, st.IDMethod)
@@ -156,7 +159,7 @@ func TestParseNoAccount(t *testing.T) {
 }
 
 func TestParseRepeatedBalanceSpacing(t *testing.T) {
-	text := "American Express\nApr 14, 2023 to May 13, 2023\nPrevious Balance $0.00\nNew Balance $4.50\n" +
+	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $4.50\n" +
 		"Previous Balance    $0.00\nNew Balance\t\t$4.50\nApr 20  Apr 21  SAMPLE COFFEE  4.50\n"
 	st := parseOne(t, tableFile(text))
 	if *st.Opening != 0 || *st.Closing != -450 {
@@ -165,8 +168,8 @@ func TestParseRepeatedBalanceSpacing(t *testing.T) {
 }
 
 func TestParseForeignRefund(t *testing.T) {
-	text := "American Express\nApr 14, 2023 to May 13, 2023\nPrevious Balance $0.00\nNew Balance -$156.78\n" +
-		"Apr 25  Apr 26  SAMPLE US STORE  -156.78\n  -115.00 USD @ 1.3633\n"
+	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance -$156.78\n" +
+		"Apr 25  Apr 26  SAMPLE US STORE  -156.78\n  UNITED STATES DOLLAR -115.00 @ 1.3633\n"
 	st := parseOne(t, tableFile(text))
 	tx := st.Txns[0]
 	if tx.Amount != 15678 || tx.ForeignAmount != 11500 || tx.ForeignCurrency != "USD" || tx.Rate != "1.3633" {
@@ -175,10 +178,10 @@ func TestParseForeignRefund(t *testing.T) {
 }
 
 func TestParseErrors(t *testing.T) {
-	period := "Apr 14, 2023 to May 13, 2023\n"
+	period := "Apr 14, 2023  May 13, 2023\n"
 	prev := "Previous Balance $0.00\n"
 	next := "New Balance $4.50\n"
-	head := "American Express\nXXXX XXXXXX 99999\n"
+	head := "American Express\nXXXX XXXXX1 99999\n"
 	for name, text := range map[string]string{
 		"no Previous Balance": head + period + next,
 		"no New Balance":      head + period + prev,
@@ -187,8 +190,10 @@ func TestParseErrors(t *testing.T) {
 		"no amount":           head + period + prev + next + "Apr 20  Apr 21  SAMPLE COFFEE\n",
 		"bad day":             head + period + prev + next + "Apr 31  Apr 21  SAMPLE COFFEE  4.50\n",
 		"two balances":        head + period + prev + "Previous Balance $1.00\n" + next,
-		"two accounts":        head + "XXXX XXXXXX 88888\n" + period + prev + next,
-		"unknown currency":    head + period + prev + next + "Apr 20  Apr 21  SAMPLE COFFEE  4.50\n  1.00 XYZ @ 1.0\n",
+		"two accounts":        head + "XXXX XXXXX1 88888\n" + period + prev + next,
+		"two periods":         head + period + "Apr 15, 2023  May 14, 2023\n" + prev + next,
+		"period with to":      head + "Apr 14, 2023 to May 13, 2023\n" + prev + next,
+		"unknown currency":    head + period + prev + next + "Apr 20  Apr 21  SAMPLE COFFEE  4.50\n  SAMPLE DOLLAR 1.00 @ 1.0\n",
 	} {
 		if _, err := Parser().Parse(tableFile(text)); err == nil {
 			t.Errorf("%s: want an error", name)

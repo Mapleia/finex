@@ -15,23 +15,35 @@ import (
 	"finex/internal/statement"
 )
 
-// Patterns marked "assumed" are not yet checked against a real statement.
+// Patterns are verified on one real file unless marked "assumed".
 var (
-	// accountRe reads the digits after the masked account number (assumed).
-	accountRe = regexp.MustCompile(`(?m)X{4} X{6} (\d+)\s*$`)
-	// periodRe reads "Apr 14, 2023 to May 13, 2023" (assumed).
-	periodRe = regexp.MustCompile(`([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) to ([A-Z][a-z]{2}) (\d{1,2}), (\d{4})`)
-	// openingRe and closingRe read the header balances (assumed labels).
+	// accountRe reads the five digits after the masked account number
+	// "XXXX XXXXX1 99999"; the gap after the first group can be wider.
+	accountRe = regexp.MustCompile(`X{4} +X{5}\d (\d{5})\b`)
+	// periodRe reads the opening and closing dates printed side by side
+	// under "Opening Date  Closing Date": "Apr 14, 2023  May 13, 2023".
+	periodRe = regexp.MustCompile(`(?m)([A-Z][a-z]{2}) (\d{1,2}), (\d{4}) {2,}([A-Z][a-z]{2}) (\d{1,2}), (\d{4})[ \t]*$`)
+	// openingRe and closingRe read the summary balances; more columns may
+	// follow on the same line.
 	openingRe = regexp.MustCompile(`Previous Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	closingRe = regexp.MustCompile(`New Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
-	// rowRe matches a line starting with the transaction and posted dates.
+	// rowRe matches a line starting with the transaction and posted dates;
+	// days are not zero-padded.
 	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) {2,}([A-Z][a-z]{2}) (\d{1,2}) {2,}(.*)$`)
-	// restRe splits the rest of a row into description and amount.
+	// restRe splits the rest of a row into description and amount. A
+	// negative amount (payment, credit) is assumed; the real file had none.
 	restRe = regexp.MustCompile(`^(.+?) {2,}(-?\d{1,3}(?:,\d{3})*\.\d{2})$`)
-	// fxRe reads a foreign detail line such as "115.00 USD @ 1.3633" (assumed).
-	// A refund may print a minus; the group keeps the magnitude only.
-	fxRe = regexp.MustCompile(`^-?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) ([A-Z]{3}) @ (\d*\.?\d+)$`)
+	// fxRe reads a foreign detail line such as
+	// "UNITED STATES DOLLAR 115.00 @ 1.3633": currency name, amount, rate.
+	// A refund's minus is assumed; the group keeps the magnitude only.
+	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) -?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
 )
+
+// currencyNames maps the currency names the foreign line prints to codes.
+// A name not listed here is an error.
+var currencyNames = map[string]string{
+	"UNITED STATES DOLLAR": "USD",
+}
 
 // Parser returns the Amex PDF parser.
 func Parser() statement.Parser {
@@ -137,24 +149,29 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 			return nil, err
 		}
 		// Amex prints charges positive; in wallet sign they are money out.
-		txns = append(txns, statement.Txn{Date: date, Posted: posted, Amount: -amount, Description: strings.TrimSpace(rest[1])})
+		txns = append(txns, statement.Txn{Date: date, Posted: posted, Amount: -amount, Description: strings.Join(strings.Fields(rest[1]), " ")})
 		last = len(txns) - 1
 	}
 	return txns, nil
 }
 
-// foreign fills tx's foreign fields from a foreign detail line match. A
-// currency money does not know is an error, since its decimals would be a guess.
+// foreign fills tx's foreign fields from a foreign detail line match. An
+// unlisted currency name, or a code money does not know, is an error, since
+// the currency or its decimals would be a guess.
 func foreign(tx *statement.Txn, m []string) error {
-	decimals, ok := money.Decimals(m[2])
+	code, ok := currencyNames[m[1]]
 	if !ok {
-		return fmt.Errorf("amexpdf: unsupported foreign currency %s", m[2])
+		return fmt.Errorf("amexpdf: unknown foreign currency %q", m[1])
 	}
-	amount, err := money.Parse(m[1], decimals)
+	decimals, ok := money.Decimals(code)
+	if !ok {
+		return fmt.Errorf("amexpdf: unsupported foreign currency %s", code)
+	}
+	amount, err := money.Parse(m[2], decimals)
 	if err != nil {
 		return err
 	}
-	tx.ForeignAmount, tx.ForeignCurrency, tx.Rate = amount, m[2], m[3]
+	tx.ForeignAmount, tx.ForeignCurrency, tx.Rate = amount, code, m[3]
 	if strings.HasPrefix(tx.Rate, ".") {
 		tx.Rate = "0" + tx.Rate
 	}
