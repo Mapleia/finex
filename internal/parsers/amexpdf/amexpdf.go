@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +29,8 @@ var (
 	// restRe splits the rest of a row into description and amount.
 	restRe = regexp.MustCompile(`^(.+?) {2,}(-?\d{1,3}(?:,\d{3})*\.\d{2})$`)
 	// fxRe reads a foreign detail line such as "115.00 USD @ 1.3633" (assumed).
-	fxRe = regexp.MustCompile(`^(\d{1,3}(?:,\d{3})*(?:\.\d+)?) ([A-Z]{3}) @ (\d*\.?\d+)$`)
+	// A refund may print a minus; the group keeps the magnitude only.
+	fxRe = regexp.MustCompile(`^-?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) ([A-Z]{3}) @ (\d*\.?\d+)$`)
 )
 
 // Parser returns the Amex PDF parser.
@@ -64,7 +66,11 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, err
 	}
 	st := statement.Statement{Currency: "CAD", Kind: statement.Credit}
-	if m := accountRe.FindStringSubmatch(text); m != nil {
+	if accountRe.MatchString(text) {
+		m, err := only(text, accountRe, "account number")
+		if err != nil {
+			return nil, err
+		}
 		st.Account, st.IDMethod = m[1], "content"
 	}
 
@@ -155,15 +161,16 @@ func foreign(tx *statement.Txn, m []string) error {
 	return nil
 }
 
-// only returns re's match in text. No match, or matches that disagree, is an
-// error: the statement would read more than one way.
+// only returns re's match in text. No match, or matches whose captured
+// groups disagree, is an error: the statement would read more than one way.
+// Spacing outside the groups may differ between pages.
 func only(text string, re *regexp.Regexp, label string) ([]string, error) {
 	all := re.FindAllStringSubmatch(text, -1)
 	if len(all) == 0 {
 		return nil, fmt.Errorf("amexpdf: no %s", label)
 	}
 	for _, m := range all[1:] {
-		if m[0] != all[0][0] {
+		if !slices.Equal(m[1:], all[0][1:]) {
 			return nil, fmt.Errorf("amexpdf: %s printed as both %q and %q", label, all[0][0], m[0])
 		}
 	}
