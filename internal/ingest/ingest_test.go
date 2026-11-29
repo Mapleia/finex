@@ -561,7 +561,7 @@ func TestMatchListsSeveralIdentifiers(t *testing.T) {
 func TestBlankMatchItemFitsNothing(t *testing.T) {
 	// An unnormalised Match of only separators must not fit by suffix.
 	a := wiseAccount("wise-cad", "CAD", " , ")
-	st := statement.Statement{Account: "11111111", Currency: "CAD"}
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency}
 	ids, auto := match([]ledger.Account{a}, "wise-balance-csv", st)
 	if auto != "" || !reflect.DeepEqual(ids, []string{"wise-cad"}) {
 		t.Errorf("ids %v, auto %q; want a candidate that is never automatic", ids, auto)
@@ -613,9 +613,30 @@ func TestMatchFiltersByKind(t *testing.T) {
 	if ids, auto := match(accounts, "test-bank", st); auto != "sav" || !reflect.DeepEqual(ids, []string{"sav"}) {
 		t.Errorf("ids %v, auto %q; want sav alone", ids, auto)
 	}
-	// A statement with no kind keeps fitting both.
+	// A statement with no kind fits nothing.
 	st.Kind = ""
-	if ids, auto := match(accounts, "test-bank", st); auto != "" || len(ids) != 2 {
-		t.Errorf("ids %v, auto %q; want both candidates and no automatic account", ids, auto)
+	if ids, auto := match(accounts, "test-bank", st); auto != "" || len(ids) != 0 {
+		t.Errorf("ids %v, auto %q; want no candidates", ids, auto)
+	}
+}
+
+func TestPrepareRefusesEmptyKind(t *testing.T) {
+	var reg statement.Registry
+	reg.Add(statement.Parser{
+		ID: "test-bank", Institution: "Test", Kinds: []statement.Kind{statement.Chequing}, Proof: statement.ProofNone,
+		Detect: func(statement.File) statement.Confidence { return statement.Content },
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Currency: "CAD", IDMethod: "content",
+				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
+		},
+	})
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	p := Prepare(&reg, led, statement.NewFile("s.csv", []byte("x"), nil))
+	if want := `parser "test-bank" gave statement 1 no account kind`; p.Err != want {
+		t.Fatalf("Err = %q, want %q", p.Err, want)
 	}
 }
