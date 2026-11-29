@@ -122,7 +122,7 @@ func rows(lines []string) ([]statement.Txn, error) {
 			if m == nil {
 				continue
 			}
-			d, err := time.Parse("2006-01-02", m[1])
+			d, err := time.Parse(time.DateOnly, m[1])
 			if err != nil {
 				return nil, fmt.Errorf("wscash: bad row date %q: %w", m[1], err)
 			}
@@ -150,7 +150,7 @@ func rows(lines []string) ([]statement.Txn, error) {
 		cur.Amount, cur.Balance = amount, &bal
 		cur.Description = clean(strings.Join(desc, " "))
 		if cur.Description == "" {
-			return nil, fmt.Errorf("wscash: row on %s has no description", cur.Date.Format("2006-01-02"))
+			return nil, fmt.Errorf("wscash: row on %s has no description", cur.Date.Format(time.DateOnly))
 		}
 		txns = append(txns, *cur)
 		cur = nil

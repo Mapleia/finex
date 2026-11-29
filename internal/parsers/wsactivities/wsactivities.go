@@ -33,7 +33,6 @@ const (
 	colCurrency    = "currency"
 	colAmount      = "net_cash_amount"
 	moneyMovement  = "MoneyMovement" // the only activity_type kept
-	rowDateLayout  = time.DateOnly   // effective_date shape (assumed)
 	utf8BOM        = "\xef\xbb\xbf"
 )
 
@@ -149,7 +148,7 @@ func parseRow(rec []string, col map[string]int, w wallet) (statement.Txn, error)
 	if !ok {
 		return statement.Txn{}, fmt.Errorf("unsupported currency %q", w.currency)
 	}
-	date, err := time.Parse(rowDateLayout, rec[col[colDate]])
+	date, err := time.Parse(time.DateOnly, rec[col[colDate]]) // shape assumed
 	if err != nil {
 		return statement.Txn{}, err
 	}

@@ -66,15 +66,15 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, err
 	}
 	st := statement.Statement{Currency: "CAD", Kind: statement.Credit}
-	if accountRe.MatchString(text) {
-		m, err := only(text, accountRe, "account number")
-		if err != nil {
-			return nil, err
-		}
+	m, err := agreed(text, accountRe, "account number")
+	if err != nil {
+		return nil, err
+	}
+	if m != nil {
 		st.Account, st.IDMethod = m[1], "content"
 	}
 
-	m, err := only(text, periodRe, "statement period")
+	m, err = only(text, periodRe, "statement period")
 	if err != nil {
 		return nil, err
 	}
@@ -161,13 +161,22 @@ func foreign(tx *statement.Txn, m []string) error {
 	return nil
 }
 
-// only returns re's match in text. No match, or matches whose captured
-// groups disagree, is an error: the statement would read more than one way.
-// Spacing outside the groups may differ between pages.
+// only returns re's match in text, like agreed, and fails when there is none.
 func only(text string, re *regexp.Regexp, label string) ([]string, error) {
+	m, err := agreed(text, re, label)
+	if err == nil && m == nil {
+		err = fmt.Errorf("amexpdf: no %s", label)
+	}
+	return m, err
+}
+
+// agreed returns re's match in text, or nil when there is none. Matches
+// whose captured groups disagree are an error: the statement would read more
+// than one way. Spacing outside the groups may differ between pages.
+func agreed(text string, re *regexp.Regexp, label string) ([]string, error) {
 	all := re.FindAllStringSubmatch(text, -1)
 	if len(all) == 0 {
-		return nil, fmt.Errorf("amexpdf: no %s", label)
+		return nil, nil
 	}
 	for _, m := range all[1:] {
 		if !slices.Equal(m[1:], all[0][1:]) {
