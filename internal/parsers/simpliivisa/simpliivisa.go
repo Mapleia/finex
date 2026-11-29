@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -82,12 +81,11 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("simpliivisa: no \"<Month> D to <Month> D, YYYY\" period line")
 	}
-	year, _ := strconv.Atoi(m[5])
-	if st.To, err = civil("January 2 2006", year, m[3], m[4]); err != nil {
-		return nil, err
+	if st.To, err = time.Parse("January 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
+		return nil, fmt.Errorf("simpliivisa: bad date in statement period: %w", err)
 	}
-	if st.From, err = dated("January 2 2006", st.To, m[1], m[2]); err != nil {
-		return nil, err
+	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
+		return nil, fmt.Errorf("simpliivisa: %w", err)
 	}
 
 	if st.Opening, err = balance(text, openingRe, "Previous balance"); err != nil {
@@ -137,13 +135,13 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if err != nil {
 			return nil, err
 		}
-		date, err := dated("Jan 2 2006", to, m[1], m[2])
+		date, err := statement.YearlessDate(to, m[1], m[2])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("simpliivisa: %w", err)
 		}
-		posted, err := dated("Jan 2 2006", to, m[3], m[4])
+		posted, err := statement.YearlessDate(to, m[3], m[4])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("simpliivisa: %w", err)
 		}
 		txns = append(txns, statement.Txn{
 			Date: date, Posted: posted, Amount: sign * amount, Description: description(am[1]),
@@ -180,25 +178,4 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	}
 	v = -v
 	return &v, nil
-}
-
-// dated dates a month and day with no year inside a statement ending on to.
-// Months after the closing month belong to the year before, so a December to
-// January statement puts its December dates in the previous year.
-func dated(layout string, to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse(strings.Fields(layout)[0], month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(layout, year, month, day)
-}
-
-// civil turns a year, month name and day into a date at UTC midnight. layout
-// is "Jan 2 2006" or "January 2 2006".
-func civil(layout string, year int, month, day string) (time.Time, error) {
-	t, err := time.Parse(layout, fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("simpliivisa: bad date %s %s: %w", month, day, err)
-	}
-	return t, nil
 }

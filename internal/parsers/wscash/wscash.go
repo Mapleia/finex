@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -75,12 +74,11 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("wscash: no statement period line")
 	}
-	year, _ := strconv.Atoi(m[5])
-	if st.To, err = civil(year, m[3], m[4]); err != nil {
-		return nil, err
+	if st.To, err = time.Parse("Jan 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
+		return nil, fmt.Errorf("wscash: bad date in statement period: %w", err)
 	}
-	if st.From, err = periodStart(st.To, m[1], m[2]); err != nil {
-		return nil, err
+	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
+		return nil, fmt.Errorf("wscash: %w", err)
 	}
 
 	lines := strings.Split(text, "\n")
@@ -163,24 +161,4 @@ func rows(lines []string) ([]statement.Txn, error) {
 // text.
 func clean(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "�", "")), " ")
-}
-
-// periodStart dates the period's "Mon D" start. A month after the closing
-// month belongs to the year before, so a December to January period starts
-// in December of the previous year.
-func periodStart(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(year, month, day)
-}
-
-// civil turns a year, "Mon" and "D" into a date at UTC midnight.
-func civil(year int, month, day string) (time.Time, error) {
-	t, err := time.Parse("Jan 2 2006", fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("wscash: bad date %s %s: %w", month, day, err)
-	}
-	return t, nil
 }

@@ -26,6 +26,14 @@ A parser may set `Reject`. When no parser claims a file, the registry calls each
 
 **Why:** Every parser's `Detect` reads the file's text, and then `Parse` reads it again. Running `pdftotext` once per parser would make dropping a file several times slower. Failures are left out of the cache so a retry runs the tool again. The extractor is passed in so `statement` stays free of `pdftext` and tests can supply fake text.
 
+## `YearlessDate` dates a month and day printed without a year
+
+*Where:* `internal/statement` · *Updated:* 2026-11-28
+
+`statement.YearlessDate(to, month, day)` takes a month name, short or full and in any case (`Dec`, `DEC`, `December`), and a day, and returns the date at UTC midnight in the year of the statement's `To` date, minus one when the month is after `To`'s month. A day the month does not have, Feb 29 in a common year included, or an unknown month is an error with no package prefix; callers wrap it. The amexpdf, rbcvisa, simplii, simpliivisa and wscash parsers use it for every date printed without a year.
+
+**Why:** Five parsers need the same rule, and one copy keeps the Dec→Jan rollover and the leap-day check the same everywhere. The year is chosen before the date is built, so a Feb 29 row in a January statement lands in the leap year before.
+
 ## Wise balance statements are read one currency per file
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-26
@@ -72,7 +80,7 @@ The card prints a charge as positive and a payment as negative, and prints the o
 
 *Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-11-26
 
-Rows print `MMM DD` without a year. A row gets the year of the statement's `TO` date, minus one when its month is after the closing month, so in `STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021` a `DEC 20` row is 2020-12-20 and a `JAN 02` row is 2021-01-02. The `FROM` date uses its own printed year, or the same rule when it has none.
+Rows print `MMM DD` without a year. A row gets the year of the statement's `TO` date, minus one when its month is after the closing month, so in `STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021` a `DEC 20` row is 2020-12-20 and a `JAN 02` row is 2021-01-02. The `FROM` date uses its own printed year, or the same rule when it has none. The rule is `statement.YearlessDate`.
 
 **Why:** A statement spans at most about a month, so any month later than the closing month must be from the previous year. Deciding the year before building the date also keeps a Feb 29 row valid.
 

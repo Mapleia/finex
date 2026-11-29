@@ -124,13 +124,13 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if rest == nil {
 			return nil, fmt.Errorf("amexpdf: row %q has no readable amount", line)
 		}
-		date, err := rowDate(to, m[1], m[2])
+		date, err := statement.YearlessDate(to, m[1], m[2])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("amexpdf: %w", err)
 		}
-		posted, err := rowDate(to, m[3], m[4])
+		posted, err := statement.YearlessDate(to, m[3], m[4])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("amexpdf: %w", err)
 		}
 		amount, err := money.Parse(rest[2], 2)
 		if err != nil {
@@ -190,17 +190,6 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	}
 	v = -v
 	return &v, nil
-}
-
-// rowDate dates a "Mon D" inside a statement ending on to. Months after the
-// closing month belong to the year before, so a statement from December to
-// January puts its December rows in the previous year.
-func rowDate(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(year, month, day)
 }
 
 // civil turns a year, "Mon" and "D" into a date at UTC midnight.

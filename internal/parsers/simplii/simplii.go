@@ -193,13 +193,13 @@ func scan(text string, to time.Time) (opening, closing money.Minor, rows []row, 
 
 // startRow builds a row from a dated line, taking money tokens off its end.
 func startRow(m []string, to time.Time) (row, error) {
-	date, err := rowDate(to, m[1], m[2])
+	date, err := statement.YearlessDate(to, m[1], m[2])
 	if err != nil {
-		return row{}, err
+		return row{}, fmt.Errorf("simplii: %w", err)
 	}
-	posted, err := rowDate(to, m[3], m[4])
+	posted, err := statement.YearlessDate(to, m[3], m[4])
 	if err != nil {
-		return row{}, err
+		return row{}, fmt.Errorf("simplii: %w", err)
 	}
 	words := strings.Fields(m[5])
 	n := len(words)
@@ -293,19 +293,4 @@ func read(opening, closing money.Minor, rows []row) ([]statement.Txn, error) {
 		txns[i].Amount, txns[i].Balance = p.amounts[i], &v
 	}
 	return txns, nil
-}
-
-// rowDate dates a "Mon DD" inside a statement ending on to. Months after the
-// closing month belong to the year before, so a December row in a statement
-// closing in January lands in the earlier year.
-func rowDate(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	t, err := time.Parse("Jan 2 2006", fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("simplii: bad row date %s %s: %w", month, day, err)
-	}
-	return t, nil
 }
