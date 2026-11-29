@@ -9,14 +9,20 @@
 **Fix:** Detect matches `SONRS/INTU.BID` against `rbcBankID`. Guarded by the `other bank`, `no bank id` and `bank id elsewhere` cases in `TestDetect`.
 **If it comes back:** list the file's tag names (never values) and check where the bank id sits now.
 
-## RBC QBO refused: "the balance is as of ... download through today" (open)
+## RBC QBO refused: "the balance is as of ... download through today"
 
 *Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29
 
 **Symptom:** dropping an RBC chequing `.qbo` fails with `rbcqbo: the balance is as of <date> but the file ends <date>; download through today`.
-**Cause:** `<LEDGERBAL><BALAMT>` is the balance on `DTASOF`, not at `DTEND`, so the parser refuses a file whose two dates differ. The one real file seen has `DTASOF` two days after `DTEND` (`DTEND` carries a time and zone, `DTASOF` is a bare date), and every other check passes on it. In that file `DTEND` is the newest `DTPOSTED` and `DTSTART` the oldest, so RBC sets the period from the rows, not from the download date.
-**Fix:** none yet; the rule waits on a decision. Guarded by the `past range` case in `TestParseErrors`.
-**If it comes back:** compare the first eight digits of `DTEND` and `LEDGERBAL/DTASOF`, and the newest `DTPOSTED`.
+**Cause:** `<LEDGERBAL><BALAMT>` is the balance on `DTASOF`, the download date. RBC sets `DTEND` to the newest row's date (seen on one real file, where `DTASOF` was two days later), so the parser accepts a `DTASOF` up to `maxAsOfGap` days after `DTEND`. A `DTASOF` before `DTEND` or later than that means a past-range download, whose balance does not match its rows.
+**Fix:** download a range that ends today. Guarded by `TestBalanceAfterEnd` and the `past range` case in `TestParseErrors`.
+**If it comes back on a fresh download:** compare the first eight digits of `DTEND`, `LEDGERBAL/DTASOF` and the newest `DTPOSTED`.
+
+## RBC QBO text is UTF-8 despite CHARSET 1252
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29
+
+The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in one `MEMO`) are valid UTF-8, so the parser passes text through undecoded.
 
 ## RBC Visa import fails with "row ... starts before row ... has an amount"
 

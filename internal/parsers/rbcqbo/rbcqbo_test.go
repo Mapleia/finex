@@ -96,6 +96,26 @@ func TestParseXMLStyle(t *testing.T) {
 	}
 }
 
+// TestBalanceAfterEnd checks a ledger balance dated after DTEND: up to
+// maxAsOfGap days later it moves To to that date; otherwise it is refused.
+func TestBalanceAfterEnd(t *testing.T) {
+	asOf := func(d string) string {
+		return strings.Replace(sample(t), "<DTASOF>20240331120000.000[-5:EST]\n</LEDGERBAL>", "<DTASOF>"+d+"\n</LEDGERBAL>", 1)
+	}
+	sts, err := Parser().Parse(qbo(asOf("20240402")))
+	if err != nil {
+		t.Fatalf("2-day gap: %v", err)
+	}
+	if s := sts[0]; !s.To.Equal(date(2024, 4, 2)) || *s.Closing != 300000 {
+		t.Errorf("2-day gap: To %v, closing %d; want 2024-04-02, 300000", s.To, *s.Closing)
+	}
+	for _, d := range []string{"20240408", "20240330"} {
+		if _, err := Parser().Parse(qbo(asOf(d))); err == nil || !strings.Contains(err.Error(), "download through today") {
+			t.Errorf("DTASOF %s: err = %v, want download through today", d, err)
+		}
+	}
+}
+
 // TestSameDayOrder checks that same-day rows, listed newest first by RBC,
 // come out oldest first.
 func TestSameDayOrder(t *testing.T) {

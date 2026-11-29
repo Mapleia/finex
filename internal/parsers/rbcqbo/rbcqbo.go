@@ -23,6 +23,11 @@ const rbcBankID = "00015"
 // chequingType is the <ACCTTYPE> of a chequing account.
 const chequingType = "CHECKING"
 
+// maxAsOfGap is how many days LEDGERBAL's DTASOF may fall after DTEND.
+// ponytail: a quiet week between the last row and the download; a longer gap
+// looks like a past-range download, whose balance belongs to a later date.
+const maxAsOfGap = 7
+
 // Parser returns the RBC chequing QBO parser.
 func Parser() statement.Parser {
 	return statement.Parser{
@@ -222,16 +227,18 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if s.To, err = parseDate(get["BANKTRANLIST/DTEND"]); err != nil {
 		return nil, err
 	}
-	// The ledger balance is as of DTASOF, so it is the closing at To only when
-	// the file runs through the download date.
+	// The ledger balance is as of DTASOF, the download date, and covers every
+	// row up to then. RBC sets DTEND to the newest row's date, so a DTASOF a
+	// few days later becomes To.
 	asOf, err := parseDate(get["LEDGERBAL/DTASOF"])
 	if err != nil {
 		return nil, err
 	}
-	if !asOf.Equal(s.To) {
+	if asOf.Before(s.To) || asOf.After(s.To.AddDate(0, 0, maxAsOfGap)) {
 		return nil, fmt.Errorf("rbcqbo: the balance is as of %s but the file ends %s; download through today",
 			asOf.Format(time.DateOnly), s.To.Format(time.DateOnly))
 	}
+	s.To = asOf
 	closing, err := parseAmount(get["LEDGERBAL/BALAMT"], decimals)
 	if err != nil {
 		return nil, err
