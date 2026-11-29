@@ -80,7 +80,7 @@ func TestParseSample(t *testing.T) {
 
 // TestParseXMLStyle reads a file whose leaf tags are closed, with a "+" amount.
 func TestParseXMLStyle(t *testing.T) {
-	text := `<?xml version="1.0"?><OFX><SIGNONMSGSRSV1><SONRS><FI><ORG>RBC</ORG></FI></SONRS></SIGNONMSGSRSV1>` +
+	text := `<?xml version="1.0"?><OFX><SIGNONMSGSRSV1><SONRS><INTU.BID>00015</INTU.BID></SONRS></SIGNONMSGSRSV1>` +
 		`<BANKMSGSRSV1><STMTTRNRS><STMTRS><CURDEF>CAD</CURDEF>` +
 		`<BANKACCTFROM><ACCTID>12345-5551234</ACCTID><ACCTTYPE>CHECKING</ACCTTYPE></BANKACCTFROM>` +
 		`<BANKTRANLIST><DTSTART>20240101</DTSTART><DTEND>20240131</DTEND>` +
@@ -156,7 +156,9 @@ func TestDetect(t *testing.T) {
 		want statement.Confidence
 	}{
 		{"sample", base, statement.Content},
-		{"other bank", strings.Replace(base, "<ORG>RBC", "<ORG>OTHERBANK", 1), statement.None},
+		{"other bank", strings.Replace(base, "<INTU.BID>00015", "<INTU.BID>00099", 1), statement.None},
+		{"no bank id", strings.Replace(base, "<INTU.BID>00015\n", "", 1), statement.None},
+		{"bank id elsewhere", strings.Replace(base, "<INTU.BID>00015\n</SONRS>", "</SONRS>\n<INTU.BID>00015", 1), statement.None},
 		{"card file", strings.ReplaceAll(base, "STMTRS>", "CCSTMTRS>"), statement.None},
 		{"csv", "Date,Amount,Description\n2024-01-05,-12.34,Sample\n", statement.None},
 		{"pdf", "%PDF-1.4 synthetic", statement.None},

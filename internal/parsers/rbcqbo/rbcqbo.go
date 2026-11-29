@@ -16,8 +16,9 @@ import (
 	"finex/internal/statement"
 )
 
-// rbcMarker is the text RBC files carry in <FI><ORG> (assumed).
-const rbcMarker = "RBC"
+// rbcBankID is the <SONRS><INTU.BID> RBC files carry; they have no <FI>.
+// Verified on one real file.
+const rbcBankID = "00015"
 
 // chequingType is the <ACCTTYPE> of a chequing account.
 const chequingType = "CHECKING"
@@ -177,8 +178,8 @@ func detect(f statement.File) statement.Confidence {
 	if err != nil {
 		return statement.None
 	}
-	org, err := doc.one("FI/ORG")
-	if err != nil || !strings.Contains(org, rbcMarker) || doc.stmtrs == 0 {
+	bid, err := doc.one("SONRS/INTU.BID")
+	if err != nil || bid != rbcBankID || doc.stmtrs == 0 {
 		return statement.None
 	}
 	return statement.Content

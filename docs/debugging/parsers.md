@@ -1,13 +1,22 @@
 # Parsers debugging notes
 
-## RBC QBO refused: "the balance is as of ... download through today"
+## RBC QBO not detected: no `<FI><ORG>`
 
-*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29
+
+**Symptom:** a real RBC chequing `.qbo` drop is unsupported; `TestRealStatements` reports `detect 0, want Content`.
+**Cause:** real RBC files carry no `<FI>` block. They name the bank only as `<SONRS><INTU.BID>00015`.
+**Fix:** Detect matches `SONRS/INTU.BID` against `rbcBankID`. Guarded by the `other bank`, `no bank id` and `bank id elsewhere` cases in `TestDetect`.
+**If it comes back:** list the file's tag names (never values) and check where the bank id sits now.
+
+## RBC QBO refused: "the balance is as of ... download through today" (open)
+
+*Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29
 
 **Symptom:** dropping an RBC chequing `.qbo` fails with `rbcqbo: the balance is as of <date> but the file ends <date>; download through today`.
-**Cause:** the file covers a past range. `<LEDGERBAL><BALAMT>` is the balance on the download date (`DTASOF`), not at `DTEND`, so it cannot serve as that range's closing balance.
-**Fix:** download a range that ends today. Guarded by the `past range` case in `TestParseErrors`.
-**If it comes back on a file that does end today:** compare the first eight digits of `DTEND` and `LEDGERBAL/DTASOF`. RBC may stamp one in a different time zone or a day later.
+**Cause:** `<LEDGERBAL><BALAMT>` is the balance on `DTASOF`, not at `DTEND`, so the parser refuses a file whose two dates differ. The one real file seen has `DTASOF` two days after `DTEND` (`DTEND` carries a time and zone, `DTASOF` is a bare date), and every other check passes on it. In that file `DTEND` is the newest `DTPOSTED` and `DTSTART` the oldest, so RBC sets the period from the rows, not from the download date.
+**Fix:** none yet; the rule waits on a decision. Guarded by the `past range` case in `TestParseErrors`.
+**If it comes back:** compare the first eight digits of `DTEND` and `LEDGERBAL/DTASOF`, and the newest `DTPOSTED`.
 
 ## RBC Visa import fails with "row ... starts before row ... has an amount"
 
