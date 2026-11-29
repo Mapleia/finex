@@ -52,3 +52,12 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Cause:** the export has no row ids, so the SourceID is built from the row's content: `account|currency|date|amountMinor|description#n`. If Wealthsimple rewords an old row's description, the re-drop gives it a new SourceID and the ledger stores it as a new row. The parser collapses runs of whitespace and trims the description first, so re-spacing alone keeps the id. The format is `ProofNone`, so no balance check catches the extra row.
 
 **Check:** compare two real exports taken some time apart. Confirm that old rows keep their description text, and see whether the file has a time or id column that should join or replace the key.
+
+## Amex PDF real statement: "parse failed"
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-11-29
+
+**Symptom:** `TestRealStatements` reports `<file>: parse failed` on a real Amex PDF, while Detect still returns Content.
+**Cause:** the real `-table` text has no `<date> to <date>` period line. The period is the `Opening Date` and `Closing Date` pair, printed side by side in every page header. The masked account reads `XXXX XXXXX1 99999` (one visible digit, and a wider gap after `XXXX` on some pages). The foreign line spells the currency name before the amount (`UNITED STATES DOLLAR 115.00 @ 1.3633`) instead of a code after it.
+**Fix:** `periodRe`, `accountRe` and `fxRe` match those shapes, and `currencyNames` maps the name to a code. Guarded by the fixtures in `testdata/`, `TestParseMay`, and the `period with to` and `unknown currency` cases in `TestParseErrors`.
+**If it comes back:** run pdftotext 4.06 `-table` on the file locally. Compare only the shapes of the page header and of the line under a foreign row.
