@@ -61,3 +61,12 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Cause:** the export has no row ids, so the SourceID is built from the row's content: `account|currency|date|amountMinor|description#n`. If Wealthsimple rewords an old row's description, the re-drop gives it a new SourceID and the ledger stores it as a new row. The parser collapses runs of whitespace and trims the description first, so re-spacing alone keeps the id. The format is `ProofNone`, so no balance check catches the extra row.
 
 **Check:** compare two real exports taken some time apart. Confirm that old rows keep their description text, and see whether the file has a time or id column that should join or replace the key.
+
+## Wealthsimple Cash PDF: "want an opening and a closing BALANCE line"
+
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
+
+**Symptom:** a real Wealthsimple Cash PDF fails to parse; `TestRealStatements` reports `parse failed` and `no rows read from any sample`.
+**Cause:** the real layout differs from the one the spec described. The summary prints `<MON D> BALANCE` on its own line with the amount on the next line, and a negative row amount starts with an en dash (`–$N`), not a hyphen. With `-enc UTF-8` the ® after `Interac e-Transfer` prints as a real ®, not U+FFFD, and the page footer has an address line above `Page N of M`.
+**Fix:** `balanceRe` matches the label alone and the amount is read from the next line (`amountRe`). The amount regexps accept `–` or `-`, and `parseAmount` reads `–` as a minus. `clean` drops ®. `footerRe` keeps the address line out of a row split by a page break. Guarded by `testdata/jan.txt` (rebuilt to the real shape with synthetic values), `TestRowAcrossPageBreak` and the BALANCE cases in `TestParseErrors`.
+**If it comes back:** run `pdftotext -raw -enc UTF-8` on the file and compare the shapes of the BALANCE lines and of a negative row's amount (never copy values).

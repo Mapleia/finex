@@ -20,16 +20,28 @@ const title = "Wealthsimple Cash monthly statement"
 var (
 	// fileNameRe captures the account id and the 3-letter currency that ends it.
 	fileNameRe = regexp.MustCompile(`^Chequing-monthly-statement-([A-Za-z0-9]+)([A-Z]{3})-(\d{4})-(\d{2})-v_\d+\.pdf$`)
-	// periodRe matches "Dec 15 - Jan 14, 2024"; only the closing date has a year.
+	// periodRe matches "Dec 15 - Jan 14, 2024"; only the closing date has a
+	// year. Verified on one real file.
 	periodRe = regexp.MustCompile(`([A-Z][a-z]{2}) (\d{1,2}) - ([A-Z][a-z]{2}) (\d{1,2}), (\d{4})`)
-	// balanceRe matches "JAN 1 BALANCE $100.00". The first is the opening, the last the closing.
-	balanceRe = regexp.MustCompile(`^[A-Z]{3} \d{1,2} BALANCE (-?\$[\d,]+\.\d{2})$`)
-	// rowRe matches a row start: a date, then the description and maybe the amounts.
+	// balanceRe matches the summary label "JAN 1 BALANCE"; its amount is the
+	// next line. The first is the opening, the last the closing. Verified on
+	// one real file.
+	balanceRe = regexp.MustCompile(`^[A-Z]{3} \d{1,2} BALANCE$`)
+	// amountRe matches one amount. A minus may print as "-" or as an en dash
+	// (the en dash verified on one real file).
+	amountRe = regexp.MustCompile(`^[-–]?\$[\d,]+\.\d{2}$`)
+	// rowRe matches a row start: a date, then the description and maybe the
+	// amounts. Verified on one real file.
 	rowRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$`)
-	// amountsRe matches a line that ends in the amount and the balance after it.
-	amountsRe = regexp.MustCompile(`^(?:(.*?)\s+)?(-?\$[\d,]+\.\d{2}) (-?\$[\d,]+\.\d{2})$`)
-	// pageRe matches the page footer, such as "Page 1 of 2" (assumed).
+	// amountsRe matches a line that ends in the amount and the balance after
+	// it. Verified on one real file, inline and on a line of its own.
+	amountsRe = regexp.MustCompile(`^(?:(.*?)\s+)?([-–]?\$[\d,]+\.\d{2}) ([-–]?\$[\d,]+\.\d{2})$`)
+	// pageRe matches the page footer, such as "Page 1 of 2". Verified on one
+	// real file.
 	pageRe = regexp.MustCompile(`^Page \d+ of \d+$`)
+	// footerRe matches the issuer's address line printed above the page
+	// footer. Verified on one real file.
+	footerRe = regexp.MustCompile(`^Wealthsimple Payments Inc\.,`)
 )
 
 // Parser returns the Wealthsimple Cash PDF parser.
@@ -88,14 +100,18 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		lines[i] = strings.TrimSpace(lines[i])
 	}
 	var balances []money.Minor
-	for _, line := range lines {
-		if bm := balanceRe.FindStringSubmatch(line); bm != nil {
-			v, err := money.Parse(bm[1], 2)
-			if err != nil {
-				return nil, err
-			}
-			balances = append(balances, v)
+	for i, line := range lines {
+		if !balanceRe.MatchString(line) {
+			continue
 		}
+		if i+1 == len(lines) || !amountRe.MatchString(lines[i+1]) {
+			return nil, fmt.Errorf("wscash: %s: BALANCE line not followed by an amount", line)
+		}
+		v, err := parseAmount(lines[i+1])
+		if err != nil {
+			return nil, err
+		}
+		balances = append(balances, v)
 	}
 	if len(balances) < 2 {
 		return nil, errors.New("wscash: want an opening and a closing BALANCE line")
@@ -129,7 +145,7 @@ func rows(lines []string) ([]statement.Txn, error) {
 			cur, desc, line = &statement.Txn{Date: d}, nil, m[2]
 		} else if rowRe.MatchString(line) || balanceRe.MatchString(line) {
 			return nil, fmt.Errorf("wscash: row %q has no amount and balance", strings.Join(desc, " "))
-		} else if pageRe.MatchString(line) || line == title || periodRe.FindString(line) == line {
+		} else if pageRe.MatchString(line) || footerRe.MatchString(line) || line == title || periodRe.FindString(line) == line {
 			continue
 		}
 
@@ -139,11 +155,11 @@ func rows(lines []string) ([]statement.Txn, error) {
 			continue
 		}
 		desc = append(desc, am[1])
-		amount, err := money.Parse(am[2], 2)
+		amount, err := parseAmount(am[2])
 		if err != nil {
 			return nil, err
 		}
-		bal, err := money.Parse(am[3], 2)
+		bal, err := parseAmount(am[3])
 		if err != nil {
 			return nil, err
 		}
@@ -161,9 +177,17 @@ func rows(lines []string) ([]statement.Txn, error) {
 	return txns, nil
 }
 
-// clean drops the U+FFFD that pdftotext prints for glyphs it cannot map (such
-// as Interac's ®) and collapses runs of spaces, so rules and notes see plain
-// text.
+// parseAmount parses a printed amount, reading an en dash as a minus sign.
+func parseAmount(s string) (money.Minor, error) {
+	return money.Parse(strings.Replace(s, "–", "-", 1), 2)
+}
+
+// glyphs drops the ® that follows "Interac e-Transfer" and the U+FFFD that
+// pdftotext prints for glyphs it cannot map.
+var glyphs = strings.NewReplacer("®", "", "�", "")
+
+// clean removes glyphs and collapses runs of spaces, so rules and notes see
+// plain text.
 func clean(s string) string {
-	return strings.Join(strings.Fields(strings.ReplaceAll(s, "�", "")), " ")
+	return strings.Join(strings.Fields(glyphs.Replace(s)), " ")
 }

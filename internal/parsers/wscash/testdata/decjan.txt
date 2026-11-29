@@ -1,5 +1,7 @@
 Wealthsimple Cash monthly statement
 Dec 15 - Jan 14, 2024
-DEC 15 BALANCE $10.00
-2023-12-20 Sample deposit $5.00 $15.00
-JAN 14 BALANCE $15.00
+DEC 15 BALANCE
+$10.00
+JAN 14 BALANCE
+$15.00
+2023-12-20 Sample� deposit $5.00 $15.00
