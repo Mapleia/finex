@@ -26,6 +26,14 @@ A parser may set `Reject`. When no parser claims a file, the registry calls each
 
 **Why:** Every parser's `Detect` reads the file's text, and then `Parse` reads it again. Running `pdftotext` once per parser would make dropping a file several times slower. Failures are left out of the cache so a retry runs the tool again. The extractor is passed in so `statement` stays free of `pdftext` and tests can supply fake text.
 
+## `YearlessDate` dates a month and day printed without a year
+
+*Where:* `internal/statement` · *Updated:* 2026-11-28
+
+`statement.YearlessDate(to, month, day)` takes a month name, short or full and in any case (`Dec`, `DEC`, `December`), and a day, and returns the date at UTC midnight in the year of the statement's `To` date, minus one when the month is after `To`'s month. A day the month does not have, Feb 29 in a common year included, or an unknown month is an error with no package prefix; callers wrap it. The amexpdf, rbcvisa, simplii, simpliivisa and wscash parsers use it for every date printed without a year.
+
+**Why:** Five parsers need the same rule, and one copy keeps the Dec→Jan rollover and the leap-day check the same everywhere. The year is chosen before the date is built, so a Feb 29 row in a January statement lands in the leap year before.
+
 ## Wise balance statements are read one currency per file
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-26
@@ -72,7 +80,7 @@ The card prints a charge as positive and a payment as negative, and prints the o
 
 *Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-11-26
 
-Rows print `MMM DD` without a year. A row gets the year of the statement's `TO` date, minus one when its month is after the closing month, so in `STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021` a `DEC 20` row is 2020-12-20 and a `JAN 02` row is 2021-01-02. The `FROM` date uses its own printed year, or the same rule when it has none.
+Rows print `MMM DD` without a year. A row gets the year of the statement's `TO` date, minus one when its month is after the closing month, so in `STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021` a `DEC 20` row is 2020-12-20 and a `JAN 02` row is 2021-01-02. The `FROM` date uses its own printed year, or the same rule when it has none. The rule is `statement.YearlessDate`.
 
 **Why:** A statement spans at most about a month, so any month later than the closing month must be from the previous year. Deciding the year before building the date also keeps a Feb 29 row valid.
 
@@ -131,6 +139,14 @@ A row's `Description` is `NAME`, or `NAME + " / " + MEMO` when `MEMO` is non-emp
 The rows run from `BALANCE FORWARD <amount>` (the opening) to `closing balance <amount>` (the closing). A row starts at a line `Mon DD Mon DD description` (transaction date, effective date) and holds exactly two money tokens such as `1,250.00`, at the end of that line or on token-only lines after it; any other count is a parse error. The parser tries each row as amount ±a with balance b or ±b with balance a, keeps only readings where the previous balance plus the amount gives the balance, and follows every surviving reading at once, keyed by balance. At the end only the reading that reaches the closing balance counts. None gives "rows don't follow the balances"; two readings that reach the same balance with different amounts give "rows read more than one way". Each row's `Balance` is set. A dated row before `BALANCE FORWARD` is an error. The row-date shape, the `BALANCE FORWARD` line and the `closing balance` label are assumed, and each sits in one regexp (`rowRe`, `openingRe`, `closingRe`) for checking against real files.
 
 **Why:** `-raw` prints the amount and the balance in either order, so token order cannot give the sign. The running balance does, and it checks every row. A row can read two ways on its own (opening 300.00 with tokens 100.00 and 200.00), so later rows and the closing balance decide; a statement that still reads two ways is refused rather than guessed.
+
+## Simplii Posted is the effective date only inside the period
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+A row's `Date` is its transaction date and `Posted` its effective date, both dated with `statement.YearlessDate`. When the effective date falls outside the statement's From..To, `Posted` is left empty, so the row is counted on its transaction date. On a January 1–31 statement, `Jan 31 Feb 01 ...` gives `Date` 2024-01-31 and no `Posted`. To be checked against real statements: whether Simplii prints effective dates outside the period at all, and whether they should instead be refused.
+
+**Why:** Export counts a row in the period of its `Posted` date, falling back to `Date`. A Feb 1 effective date on a January statement would drop the row out of the final-balance sum and block export with a false mismatch; with no year printed it would even be dated a year early. Refusing the row would block a statement whose balances chain, so the row is kept on its in-period date.
 
 ## Simplii rows have no SourceID
 
@@ -218,9 +234,9 @@ The account id is read from the file name `Chequing-monthly-statement-<accountId
 
 *Where:* `internal/parsers/wscash` · *Updated:* 2026-11-28
 
-A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. A new dated row or a BALANCE line before the row's amount and balance is an error.
+A description can wrap onto following lines; the amount and balance then end the last of them, usually on a line of their own. The parser joins the lines with one space. When a row runs across a page break, the lines that are exactly the footer `Page N of M`, the title `Wealthsimple Cash monthly statement` or a period line are skipped, so they stay out of the description; the footer shape is assumed (`pageRe`). A new dated row or a BALANCE line before the row's amount and balance is an error.
 
-**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Erroring on an unclosed row stops two rows from merging into one.
+**Why:** joining keeps descriptions such as `Sample transfer to account 66 (executed at 2024-01-10)` whole. Only whole-line matches are skipped, so description text that merely contains a date range is kept. Erroring on an unclosed row stops two rows from merging into one.
 
 ## Wealthsimple Cash drops U+FFFD from descriptions
 

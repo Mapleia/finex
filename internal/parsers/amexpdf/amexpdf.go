@@ -66,15 +66,15 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, err
 	}
 	st := statement.Statement{Currency: "CAD", Kind: statement.Credit}
-	if accountRe.MatchString(text) {
-		m, err := only(text, accountRe, "account number")
-		if err != nil {
-			return nil, err
-		}
+	m, err := agreed(text, accountRe, "account number")
+	if err != nil {
+		return nil, err
+	}
+	if m != nil {
 		st.Account, st.IDMethod = m[1], "content"
 	}
 
-	m, err := only(text, periodRe, "statement period")
+	m, err = only(text, periodRe, "statement period")
 	if err != nil {
 		return nil, err
 	}
@@ -124,13 +124,13 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if rest == nil {
 			return nil, fmt.Errorf("amexpdf: row %q has no readable amount", line)
 		}
-		date, err := rowDate(to, m[1], m[2])
+		date, err := statement.YearlessDate(to, m[1], m[2])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("amexpdf: %w", err)
 		}
-		posted, err := rowDate(to, m[3], m[4])
+		posted, err := statement.YearlessDate(to, m[3], m[4])
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("amexpdf: %w", err)
 		}
 		amount, err := money.Parse(rest[2], 2)
 		if err != nil {
@@ -161,13 +161,22 @@ func foreign(tx *statement.Txn, m []string) error {
 	return nil
 }
 
-// only returns re's match in text. No match, or matches whose captured
-// groups disagree, is an error: the statement would read more than one way.
-// Spacing outside the groups may differ between pages.
+// only returns re's match in text, like agreed, and fails when there is none.
 func only(text string, re *regexp.Regexp, label string) ([]string, error) {
+	m, err := agreed(text, re, label)
+	if err == nil && m == nil {
+		err = fmt.Errorf("amexpdf: no %s", label)
+	}
+	return m, err
+}
+
+// agreed returns re's match in text, or nil when there is none. Matches
+// whose captured groups disagree are an error: the statement would read more
+// than one way. Spacing outside the groups may differ between pages.
+func agreed(text string, re *regexp.Regexp, label string) ([]string, error) {
 	all := re.FindAllStringSubmatch(text, -1)
 	if len(all) == 0 {
-		return nil, fmt.Errorf("amexpdf: no %s", label)
+		return nil, nil
 	}
 	for _, m := range all[1:] {
 		if !slices.Equal(m[1:], all[0][1:]) {
@@ -190,17 +199,6 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	}
 	v = -v
 	return &v, nil
-}
-
-// rowDate dates a "Mon D" inside a statement ending on to. Months after the
-// closing month belong to the year before, so a statement from December to
-// January puts its December rows in the previous year.
-func rowDate(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(year, month, day)
 }
 
 // civil turns a year, "Mon" and "D" into a date at UTC midnight.

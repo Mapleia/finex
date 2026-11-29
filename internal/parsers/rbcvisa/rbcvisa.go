@@ -76,8 +76,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m[3] != "" {
 		fromYear, _ := strconv.Atoi(m[3])
 		st.From, err = civil(fromYear, m[1], m[2])
-	} else {
-		st.From, err = rowDate(st.To, m[1], m[2])
+	} else if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
+		return nil, fmt.Errorf("rbcvisa: %w", err)
 	}
 	if err != nil {
 		return nil, err
@@ -117,13 +117,13 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 				continue
 			}
 			done = -1
-			date, err := rowDate(to, m[1], m[2])
+			date, err := statement.YearlessDate(to, m[1], m[2])
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("rbcvisa: %w", err)
 			}
-			posted, err := rowDate(to, m[3], m[4])
+			posted, err := statement.YearlessDate(to, m[3], m[4])
 			if err != nil {
-				return nil, err
+				return nil, fmt.Errorf("rbcvisa: %w", err)
 			}
 			cur = &statement.Txn{Date: date, Posted: posted, Description: m[5]}
 			if im := inlineRe.FindStringSubmatch(m[5]); im != nil {
@@ -210,17 +210,6 @@ func foreignAmount(s, currency string) (money.Minor, error) {
 		return 0, fmt.Errorf("rbcvisa: unsupported foreign currency %s", currency)
 	}
 	return money.Parse(s, decimals)
-}
-
-// rowDate dates a "MMM DD" inside a statement ending on to. Months after the
-// closing month belong to the year before, so a statement from December to
-// January puts its December rows in the previous year.
-func rowDate(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(year, month, day)
 }
 
 // civil turns a year, "MMM" and "DD" into a date at UTC midnight.

@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +28,8 @@ var (
 	rowRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$`)
 	// amountsRe matches a line that ends in the amount and the balance after it.
 	amountsRe = regexp.MustCompile(`^(?:(.*?)\s+)?(-?\$[\d,]+\.\d{2}) (-?\$[\d,]+\.\d{2})$`)
+	// pageRe matches the page footer, such as "Page 1 of 2" (assumed).
+	pageRe = regexp.MustCompile(`^Page \d+ of \d+$`)
 )
 
 // Parser returns the Wealthsimple Cash PDF parser.
@@ -75,12 +76,11 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("wscash: no statement period line")
 	}
-	year, _ := strconv.Atoi(m[5])
-	if st.To, err = civil(year, m[3], m[4]); err != nil {
-		return nil, err
+	if st.To, err = time.Parse("Jan 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
+		return nil, fmt.Errorf("wscash: bad date in statement period: %w", err)
 	}
-	if st.From, err = periodStart(st.To, m[1], m[2]); err != nil {
-		return nil, err
+	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
+		return nil, fmt.Errorf("wscash: %w", err)
 	}
 
 	lines := strings.Split(text, "\n")
@@ -110,7 +110,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 // rows reads the transaction rows. A row starts with a dated line and ends at
 // the first line that ends in an amount and a balance; lines in between are
-// its wrapped description. Lines outside a row are ignored.
+// its wrapped description. Inside a row the page footer and the next page's
+// title and period lines are skipped. Lines outside a row are ignored.
 func rows(lines []string) ([]statement.Txn, error) {
 	var txns []statement.Txn
 	var cur *statement.Txn
@@ -121,13 +122,15 @@ func rows(lines []string) ([]statement.Txn, error) {
 			if m == nil {
 				continue
 			}
-			d, err := time.Parse("2006-01-02", m[1])
+			d, err := time.Parse(time.DateOnly, m[1])
 			if err != nil {
 				return nil, fmt.Errorf("wscash: bad row date %q: %w", m[1], err)
 			}
 			cur, desc, line = &statement.Txn{Date: d}, nil, m[2]
 		} else if rowRe.MatchString(line) || balanceRe.MatchString(line) {
 			return nil, fmt.Errorf("wscash: row %q has no amount and balance", strings.Join(desc, " "))
+		} else if pageRe.MatchString(line) || line == title || periodRe.FindString(line) == line {
+			continue
 		}
 
 		am := amountsRe.FindStringSubmatch(line)
@@ -147,7 +150,7 @@ func rows(lines []string) ([]statement.Txn, error) {
 		cur.Amount, cur.Balance = amount, &bal
 		cur.Description = clean(strings.Join(desc, " "))
 		if cur.Description == "" {
-			return nil, fmt.Errorf("wscash: row on %s has no description", cur.Date.Format("2006-01-02"))
+			return nil, fmt.Errorf("wscash: row on %s has no description", cur.Date.Format(time.DateOnly))
 		}
 		txns = append(txns, *cur)
 		cur = nil
@@ -163,24 +166,4 @@ func rows(lines []string) ([]statement.Txn, error) {
 // text.
 func clean(s string) string {
 	return strings.Join(strings.Fields(strings.ReplaceAll(s, "�", "")), " ")
-}
-
-// periodStart dates the period's "Mon D" start. A month after the closing
-// month belongs to the year before, so a December to January period starts
-// in December of the previous year.
-func periodStart(to time.Time, month, day string) (time.Time, error) {
-	year := to.Year()
-	if m, err := time.Parse("Jan", month); err == nil && m.Month() > to.Month() {
-		year--
-	}
-	return civil(year, month, day)
-}
-
-// civil turns a year, "Mon" and "D" into a date at UTC midnight.
-func civil(year int, month, day string) (time.Time, error) {
-	t, err := time.Parse("Jan 2 2006", fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("wscash: bad date %s %s: %w", month, day, err)
-	}
-	return t, nil
 }

@@ -106,6 +106,25 @@ func TestPeriodAcrossYearEnd(t *testing.T) {
 	}
 }
 
+// A row split by a page break keeps the page footer and the next page's
+// header out of its description.
+func TestRowAcrossPageBreak(t *testing.T) {
+	text := "Wealthsimple Cash monthly statement\n" +
+		"Jan 1 - Jan 31, 2024\n" +
+		"JAN 1 BALANCE $100.00\n" +
+		"2024-01-10 Sample transfer to\n" +
+		"Page 1 of 2\n" +
+		"Wealthsimple Cash monthly statement\n" +
+		"Jan 1 - Jan 31, 2024\n" +
+		"account 66\n" +
+		"-$20.00 $80.00\n" +
+		"JAN 31 BALANCE $80.00\n"
+	st := parseOne(t, textFile("x.pdf", text))
+	if len(st.Txns) != 1 || st.Txns[0].Description != "Sample transfer to account 66" {
+		t.Fatalf("%+v", st.Txns)
+	}
+}
+
 func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 	f := fixture("statement.pdf", "jan")
 	if c := Parser().Detect(f); c != statement.Content {
