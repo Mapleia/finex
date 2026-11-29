@@ -574,3 +574,56 @@ func show(m *money.Minor) any {
 	}
 	return *m
 }
+
+// gapSetup stores January, March (opening away from January's closing, so a
+// chain break) and April, and accepts March. extra rows go in a second April
+// file. It returns April's statement ID.
+func gapSetup(t *testing.T, extra ...statement.Txn) (*ledger.Ledger, ledger.Account, int64) {
+	t.Helper()
+	led, acct := setup(t, time.Time{})
+	row := func(m time.Month, id string) statement.Txn {
+		return statement.Txn{Date: day(2024, m, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: id}
+	}
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row(1, "j1"))
+	store(t, led, acct, "mar", day(2024, 3, 1), day(2024, 3, 31), minor(50000), minor(60000), row(3, "m1"))
+	store(t, led, acct, "apr", day(2024, 4, 1), day(2024, 4, 30), minor(60000), minor(70000), row(4, "a1"))
+	if len(extra) > 0 {
+		store(t, led, acct, "apr-extra", day(2024, 4, 1), day(2024, 4, 30), nil, nil, extra...)
+	}
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aprID int64
+	for _, s := range sts {
+		if s.From.Equal(day(2024, 3, 1)) {
+			if err := led.Accept(s.ID, "February statement missing"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s.Closing != nil && s.To.Equal(day(2024, 4, 30)) {
+			aprID = s.ID
+		}
+	}
+	return led, acct, aprID
+}
+
+// TestBlockersAcceptedGapResetsBaseline: once March's break is accepted, April
+// is checked from March's closing, so it isn't blocked.
+func TestBlockersAcceptedGapResetsBaseline(t *testing.T) {
+	led, acct, _ := gapSetup(t)
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+// TestBlockersAcceptedGapDoubleCount: an April row stored twice is still caught
+// after the accepted gap.
+func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
+	led, acct, aprID := gapSetup(t, statement.Txn{Date: day(2024, 4, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "x1"})
+	bs, err := Blockers(led, acct.ID)
+	want := "the rows stored for this account add up to 800.00 by 2024-04-30, but the statement for 2024-04-01 to 2024-04-30 closes at 700.00"
+	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].Reason != want {
+		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
+	}
+}

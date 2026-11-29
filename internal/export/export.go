@@ -184,10 +184,11 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 }
 
 // finalBalance checks the statements with the latest To that print a Closing:
-// the opening balance plus the stored rows up to that To must equal it. This
+// a baseline plus the stored rows from it up to that To must equal it. This
 // catches a row stored twice across overlapping files, which the per-statement
-// and chain checks miss. With no known opening it checks nothing; Build reports
-// that itself.
+// and chain checks miss. The baseline is the newest accepted statement ending
+// by that To (see baseline), else the opening balance. With neither it checks
+// nothing; Build reports a missing opening itself.
 func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Blocker {
 	var latest []ledger.Statement
 	for _, s := range sts {
@@ -202,13 +203,17 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 	if len(latest) == 0 {
 		return nil
 	}
-	opening, _, err := openingBalance(sts, all)
-	if err != nil {
-		return nil
+	to := latest[0].To
+	bal, counts, ok := baseline(sts, to)
+	if !ok {
+		opening, _, err := openingBalance(sts, all)
+		if err != nil {
+			return nil
+		}
+		bal, counts = opening, func(time.Time) bool { return true }
 	}
-	bal, to := opening, latest[0].To
 	for _, x := range all {
-		if !txnDay(x).After(to) {
+		if d := txnDay(x); counts(d) && !d.After(to) {
 			bal += x.Amount
 		}
 	}
@@ -220,6 +225,35 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 		}
 	}
 	return out
+}
+
+// baseline is where the final balance check starts once the user has accepted
+// a statement: the newest accepted statement whose To is not after to. Its
+// printed Closing is the bank's balance on its To, so rows after that day are
+// counted; whatever was accepted inside it (a gap before it, or rows that
+// don't add up) can't block later months. A statement printing only Opening
+// starts there and counts rows from its From. counts says which row days follow
+// the baseline. ok is false when no accepted statement prints a balance.
+func baseline(sts []ledger.Statement, to time.Time) (bal money.Minor, counts func(time.Time) bool, ok bool) {
+	var base *ledger.Statement
+	for i, s := range sts {
+		if s.AcceptNote == "" || s.To.After(to) || (s.Closing == nil && s.Opening == nil) {
+			continue
+		}
+		if base == nil || s.To.After(base.To) {
+			base = &sts[i]
+		}
+	}
+	switch {
+	case base == nil:
+		return 0, nil, false
+	case base.Closing != nil:
+		end := base.To
+		return *base.Closing, func(d time.Time) bool { return d.After(end) }, true
+	default:
+		from := base.From
+		return *base.Opening, func(d time.Time) bool { return !d.Before(from) }, true
+	}
 }
 
 // txnDay is the row's posting date, or its date when it has none: the day
