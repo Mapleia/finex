@@ -14,8 +14,9 @@ import (
 
 // Check tests a statement against the proof its format supports. It returns
 // one plain sentence per problem found, or nil when everything adds up.
-// ProofFinal is checked as ProofStatement: the parser fills Opening, so the
-// statement still needs both balances. ProofNone gives nothing to test here.
+// ProofFinal is checked as ProofStatement, but its parser derives Opening
+// from Closing less the rows, so only a missing balance can fail; the sum
+// holds by construction. ProofNone gives nothing to test here.
 func Check(st statement.Statement, proof statement.Proof) []string {
 	decimals := 2 // unknown or empty currency
 	if d, ok := money.Decimals(st.Currency); ok {
