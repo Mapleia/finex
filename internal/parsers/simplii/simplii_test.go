@@ -284,3 +284,30 @@ func chains(st statement.Statement) bool {
 	}
 	return bal == *st.Closing
 }
+
+// A row dated on the last day whose effective date falls after the period
+// keeps its date and leaves Posted empty, so the row counts in this period.
+func TestParseEffectiveDateAfterPeriod(t *testing.T) {
+	text := "your no fee chequing account\n" +
+		"statement period: January 1, 2024 - January 31, 2024\n" +
+		"account number: 0000000\n" +
+		"Jan 01 BALANCE FORWARD 100.00\n" +
+		"Jan 30 Jan 31 SAMPLE DEPOSIT 10.00 110.00\n" +
+		"Jan 31 Feb 01 SAMPLE PURCHASE 5.00 105.00\n" +
+		"closing balance 105.00\n"
+	var calls int
+	sts, err := Parser().Parse(pdfFile(text, &calls))
+	if err != nil {
+		t.Fatal(err)
+	}
+	txns := sts[0].Txns
+	if len(txns) != 2 {
+		t.Fatalf("got %d txns, want 2", len(txns))
+	}
+	if !txns[0].Posted.Equal(date(2024, 1, 31)) {
+		t.Errorf("in-period row Posted = %v, want 2024-01-31", txns[0].Posted)
+	}
+	if !txns[1].Date.Equal(date(2024, 1, 31)) || !txns[1].Posted.IsZero() {
+		t.Errorf("last row Date %v Posted %v, want 2024-01-31 and zero", txns[1].Date, txns[1].Posted)
+	}
+}

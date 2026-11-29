@@ -140,6 +140,14 @@ The rows run from `BALANCE FORWARD <amount>` (the opening) to `closing balance <
 
 **Why:** `-raw` prints the amount and the balance in either order, so token order cannot give the sign. The running balance does, and it checks every row. A row can read two ways on its own (opening 300.00 with tokens 100.00 and 200.00), so later rows and the closing balance decide; a statement that still reads two ways is refused rather than guessed.
 
+## Simplii Posted is the effective date only inside the period
+
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+
+A row's `Date` is its transaction date and `Posted` its effective date, both dated with `statement.YearlessDate`. When the effective date falls outside the statement's From..To, `Posted` is left empty, so the row is counted on its transaction date. On a January 1–31 statement, `Jan 31 Feb 01 ...` gives `Date` 2024-01-31 and no `Posted`. To be checked against real statements: whether Simplii prints effective dates outside the period at all, and whether they should instead be refused.
+
+**Why:** Export counts a row in the period of its `Posted` date, falling back to `Date`. A Feb 1 effective date on a January statement would drop the row out of the final-balance sum and block export with a false mismatch; with no year printed it would even be dated a year early. Refusing the row would block a statement whose balances chain, so the row is kept on its in-period date.
+
 ## Simplii rows have no SourceID
 
 *Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28

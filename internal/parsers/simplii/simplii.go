@@ -114,7 +114,7 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, fmt.Errorf("simplii: bad statement period: %w", err)
 	}
 
-	opening, closing, rs, err := scan(text, st.To)
+	opening, closing, rs, err := scan(text, st.From, st.To)
 	if err != nil {
 		return nil, err
 	}
@@ -137,7 +137,7 @@ type row struct {
 // token-only lines after it. Other lines (page headers, column titles,
 // totals) are skipped: a dropped row cannot pass, since the balances would
 // not chain.
-func scan(text string, to time.Time) (opening, closing money.Minor, rows []row, err error) {
+func scan(text string, from, to time.Time) (opening, closing money.Minor, rows []row, err error) {
 	open, done := false, false
 	for line := range strings.Lines(text) {
 		line = strings.TrimSpace(line)
@@ -167,7 +167,7 @@ func scan(text string, to time.Time) (opening, closing money.Minor, rows []row, 
 			if err := checkLast(rows); err != nil {
 				return 0, 0, nil, err
 			}
-			r, err := startRow(m, to)
+			r, err := startRow(m, from, to)
 			if err != nil {
 				return 0, 0, nil, err
 			}
@@ -192,7 +192,10 @@ func scan(text string, to time.Time) (opening, closing money.Minor, rows []row, 
 }
 
 // startRow builds a row from a dated line, taking money tokens off its end.
-func startRow(m []string, to time.Time) (row, error) {
+// Posted is the effective date when it falls within from..to and zero
+// otherwise. An effective date past the period would move the row out of the
+// period's balance; without its year it would even land a year early.
+func startRow(m []string, from, to time.Time) (row, error) {
 	date, err := statement.YearlessDate(to, m[1], m[2])
 	if err != nil {
 		return row{}, fmt.Errorf("simplii: %w", err)
@@ -200,6 +203,9 @@ func startRow(m []string, to time.Time) (row, error) {
 	posted, err := statement.YearlessDate(to, m[3], m[4])
 	if err != nil {
 		return row{}, fmt.Errorf("simplii: %w", err)
+	}
+	if posted.Before(from) || posted.After(to) {
+		posted = time.Time{}
 	}
 	words := strings.Fields(m[5])
 	n := len(words)
