@@ -75,7 +75,12 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 		p.Err = err.Error()
 		return p
 	}
-	for _, st := range sts {
+	for i, st := range sts {
+		if st.Kind == "" {
+			// Every parser sets Kind; an empty one would fit no account.
+			p.Err = fmt.Sprintf("parser %q gave statement %d no account kind", parser.ID, i+1)
+			return p
+		}
 		cands, auto := match(accounts, parser.ID, st)
 		pl := Planned{
 			St:          st,
@@ -97,7 +102,7 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 
 // match returns the IDs of the accounts st fits, and the one it identifies by
 // itself ("" when the user must pick). An account fits when it takes the
-// parser's format, st's currency and, when st names one, st's kind, and st's
+// parser's format, st's currency and st's kind (an empty kind fits none), and st's
 // identifier ends with any item of its Match, ignoring case; an empty
 // identifier or Match fits every such account. Only a single account fitting
 // by suffix is matched automatically, so an account with no Match is never
@@ -107,7 +112,7 @@ func match(accounts []ledger.Account, parserID string, st statement.Statement) (
 	id := strings.ToLower(st.Account)
 	for _, a := range accounts {
 		if !slices.Contains(a.Formats, parserID) || a.Currency != st.Currency ||
-			(st.Kind != "" && st.Kind != a.Kind) {
+			st.Kind == "" || st.Kind != a.Kind {
 			continue
 		}
 		items := ledger.MatchItems(a.Match)
