@@ -1,0 +1,19 @@
+Wealthsimple Cash monthly statement
+Jan 1 - Jan 31, 2024
+SAMPLE PERSON
+Your January summary
+JAN 1 BALANCE
+$100.00
+JAN 31 BALANCE
+$130.00
+Activity
+DATE DESCRIPTION AMOUNT ($CAD) BALANCE ($CAD)
+2024-01-03 Interac e-Transfer® from SAMPLE PERSON $50.00 $150.00
+2024-01-10 Sample transfer to
+account ∙∙∙∙12 (executed at 2024-01-10)
+–$20.00 $130.00
+Wealthsimple Payments Inc., 1 Sample St, Sampletown
+Page 1 of 2
+Sample disclaimer text up to $1,000 per sample.
+Wealthsimple Payments Inc., 1 Sample St, Sampletown
+Page 2 of 2

@@ -4,8 +4,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -182,7 +184,7 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 || !strings.Contains(blocked.Reasons[0], "2024-01-01 to 2024-01-31") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted") {
 		t.Fatalf("err = %v, want a BlockedError naming the period", err)
 	}
 
@@ -215,8 +217,9 @@ func TestBlockersNameStatement(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[0].ID || !strings.Contains(bs[0].Reason, "2024-01-01 to 2024-01-31") {
-		t.Fatalf("Blockers = %+v, %v; want one on statement %d", bs, err, sts[0].ID)
+	want := Blocker{sts[0].ID, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted"}
+	if err != nil || !slices.Contains(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
 	if err := led.Accept(sts[0].ID, "checked by hand"); err != nil {
 		t.Fatal(err)
@@ -233,8 +236,9 @@ func TestBlockersChainBreak(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	if err != nil || len(bs) != 1 || bs[0].StatementID != sts[1].ID {
-		t.Fatalf("Blockers = %+v, %v; want one on the later statement %d", bs, err, sts[1].ID)
+	want := Blocker{sts[1].ID, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed"}
+	if err != nil || !slices.Contains(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
 }
 
@@ -246,7 +250,7 @@ func TestBuildBlockedByChainBreak(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || len(blocked.Reasons) != 1 || !strings.Contains(blocked.Reasons[0], "2024-02-01 to 2024-02-29") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed") {
 		t.Fatalf("err = %v, want a BlockedError naming February", err)
 	}
 }
@@ -283,7 +287,7 @@ func TestBuildOpeningWithOverlap(t *testing.T) {
 	t2 := statement.Txn{Date: day(2024, 1, 20), Amount: -3000, Description: "Card transaction of 30.00 CAD issued by Sample Shop", SourceID: "CARD-502/out"}
 	t3 := statement.Txn{Date: day(2024, 2, 10), Amount: -1000, Description: "Card transaction of 10.00 CAD issued by Sample Cafe", SourceID: "CARD-503/out"}
 	store(t, led, acct, "file-a", day(2024, 1, 1), day(2024, 1, 31), minor(5000), minor(12000), t1, t2)
-	store(t, led, acct, "file-b", day(2024, 1, 15), day(2024, 2, 28), minor(10000), minor(6000), t2, t3)
+	store(t, led, acct, "file-b", day(2024, 1, 15), day(2024, 2, 28), minor(15000), minor(11000), t2, t3)
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
@@ -439,10 +443,187 @@ func TestConfirmBacksUpFirst(t *testing.T) {
 	}
 }
 
+// finalBalanceSetup stores statement A (January, one row "a1") and statement
+// B (January to February, closing 150.00) whose first row has id bID and is
+// otherwise A's row. It returns B's statement ID.
+func finalBalanceSetup(t *testing.T, bID string) (*ledger.Ledger, ledger.Account, int64) {
+	t.Helper()
+	led, acct := setup(t, time.Time{})
+	row := statement.Txn{Date: day(2024, 1, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "a1"}
+	store(t, led, acct, "stmt-a", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row)
+	dup := row
+	dup.SourceID = bID
+	store(t, led, acct, "stmt-b", day(2024, 1, 1), day(2024, 2, 29), minor(0), minor(15000), dup,
+		statement.Txn{Date: day(2024, 2, 10), Amount: 5000, Description: "Received money from Sample Payer", SourceID: "b2"})
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sts {
+		if s.To.Equal(day(2024, 2, 29)) {
+			return led, acct, s.ID
+		}
+	}
+	t.Fatal("statement B not stored")
+	return nil, ledger.Account{}, 0
+}
+
+func TestBlockersFinalBalanceMatches(t *testing.T) {
+	led, acct, _ := finalBalanceSetup(t, "a1")
+	if txns, _ := led.Txns(acct.ID); len(txns) != 2 {
+		t.Fatalf("stored %d rows, want 2 (a1 once, b2)", len(txns))
+	}
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+func TestBlockersFinalBalanceDoubleCount(t *testing.T) {
+	led, acct, bID := finalBalanceSetup(t, "x1")
+	bs, err := Blockers(led, acct.ID)
+	want := "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"
+	if err != nil || len(bs) != 1 || bs[0].StatementID != bID || bs[0].Reason != want {
+		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, bID, want)
+	}
+}
+
+func TestBlockersFinalBalanceAccepted(t *testing.T) {
+	led, acct, bID := finalBalanceSetup(t, "x1")
+	if err := led.Accept(bID, "note"); err != nil {
+		t.Fatal(err)
+	}
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("after Accept: Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+// TestBlockersFinalBalanceBesideProblems: the latest statement has its own
+// problem and also a row stored twice. Both reasons are listed, so accepting
+// the problem can't hide the double count.
+func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	row := statement.Txn{Date: day(2024, 1, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "a1"}
+	store(t, led, acct, "stmt-a", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row)
+	dup := row
+	dup.SourceID = "x1"
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency,
+		From: day(2024, 1, 1), To: day(2024, 2, 29), Opening: minor(0), Closing: minor(15000),
+		Txns: []statement.Txn{dup, {Date: day(2024, 2, 10), Amount: 5000, Description: "Received money from Sample Payer", SourceID: "b2"}}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "stmt-b", Name: "stmt-b.csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st, Problems: []string{"synthetic problem"}}}); err != nil {
+		t.Fatal(err)
+	}
+	sts, _ := led.Statements(acct.ID)
+	var bID int64
+	for _, s := range sts {
+		if s.To.Equal(day(2024, 2, 29)) {
+			bID = s.ID
+		}
+	}
+
+	bs, err := Blockers(led, acct.ID)
+	want := []Blocker{
+		{bID, "the statement for 2024-01-01 to 2024-02-29 has problems that haven't been accepted"},
+		{bID, "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"},
+	}
+	if err != nil || bID == 0 || !slices.Equal(bs, want) {
+		t.Fatalf("Blockers = %+v, %v; want %+v", bs, err, want)
+	}
+}
+
+func TestBuildInvestmentOpensAtZero(t *testing.T) {
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-invest", Institution: "Sample Broker", Kinds: []statement.Kind{statement.Investment}})
+	acct := ledger.Account{ID: "sample-tfsa", Institution: "Sample Broker", Kind: statement.Investment,
+		Formats: []string{"sample-invest"}, Currency: "CAD", Wallet: "Sample TFSA", Match: "TFSA-1"}
+	if err := led.AddAccount(reg, acct); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range []struct {
+		from, to time.Time
+		amount   money.Minor
+	}{
+		{day(2024, 3, 1), day(2024, 3, 31), 50000},
+		{day(2024, 1, 1), day(2024, 1, 31), 120000},
+	} {
+		st := statement.Statement{Account: "TFSA-1", Currency: "CAD", Kind: statement.Investment, From: r.from, To: r.to,
+			Txns: []statement.Txn{{Date: r.from.AddDate(0, 0, 4), Amount: r.amount, Description: "Contribution", SourceID: fmt.Sprintf("c%d", i)}}}
+		sha := fmt.Sprintf("invest-%d", i)
+		if _, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "sample-invest", IngestedAt: now},
+			[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	categorizeAll(t, led, acct)
+
+	f := mustBuild(t, led, acct)
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 1, 1)) || len(csvLines(f)) != 3 {
+		t.Fatalf("Opening = %v, Anchor = %v, CSV\n%s; want nil, 2024-01-01 and 2 rows", show(f.Opening), f.Anchor, f.CSV)
+	}
+}
+
 // show prints an optional amount for test failures.
 func show(m *money.Minor) any {
 	if m == nil {
 		return "nil"
 	}
 	return *m
+}
+
+// gapSetup stores January, March (opening away from January's closing, so a
+// chain break) and April, and accepts March. extra rows go in a second April
+// file. It returns April's statement ID.
+func gapSetup(t *testing.T, extra ...statement.Txn) (*ledger.Ledger, ledger.Account, int64) {
+	t.Helper()
+	led, acct := setup(t, time.Time{})
+	row := func(m time.Month, id string) statement.Txn {
+		return statement.Txn{Date: day(2024, m, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: id}
+	}
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(0), minor(10000), row(1, "j1"))
+	store(t, led, acct, "mar", day(2024, 3, 1), day(2024, 3, 31), minor(50000), minor(60000), row(3, "m1"))
+	store(t, led, acct, "apr", day(2024, 4, 1), day(2024, 4, 30), minor(60000), minor(70000), row(4, "a1"))
+	if len(extra) > 0 {
+		store(t, led, acct, "apr-extra", day(2024, 4, 1), day(2024, 4, 30), nil, nil, extra...)
+	}
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var aprID int64
+	for _, s := range sts {
+		if s.From.Equal(day(2024, 3, 1)) {
+			if err := led.Accept(s.ID, "February statement missing"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if s.Closing != nil && s.To.Equal(day(2024, 4, 30)) {
+			aprID = s.ID
+		}
+	}
+	return led, acct, aprID
+}
+
+// TestBlockersAcceptedGapResetsBaseline: once March's break is accepted, April
+// is checked from March's closing, so it isn't blocked.
+func TestBlockersAcceptedGapResetsBaseline(t *testing.T) {
+	led, acct, _ := gapSetup(t)
+	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
+	}
+}
+
+// TestBlockersAcceptedGapDoubleCount: an April row stored twice is still caught
+// after the accepted gap.
+func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
+	led, acct, aprID := gapSetup(t, statement.Txn{Date: day(2024, 4, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "x1"})
+	bs, err := Blockers(led, acct.ID)
+	want := "the rows stored for this account add up to 800.00 by 2024-04-30, but the statement for 2024-04-01 to 2024-04-30 closes at 700.00"
+	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].Reason != want {
+		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
+	}
 }

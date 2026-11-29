@@ -1,0 +1,8 @@
+effective_date,account_type,activity_type,activity_sub_type,description,currency,net_cash_amount
+2025-01-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,CAD,500.00
+2025-01-20,TFSA,Trade,BUY,SAMPLE FUND,CAD,-480.00
+2025-02-01,RRSP,MoneyMovement,TRANSFER,Institutional transfer from SAMPLE PLAN,CAD,1200.00
+2025-02-10,TFSA,Dividend,,SAMPLE FUND,CAD,1.23
+2025-02-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,CAD,500.00
+2025-02-15,TFSA,MoneyMovement,EFT,Deposit from SAMPLE BANK,CAD,500.00
+2025-03-10,TFSA,MoneyMovement,WITHDRAWAL,Withdrawal to SAMPLE BANK,CAD,-200.00

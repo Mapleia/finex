@@ -15,6 +15,7 @@ import (
 	"finex/internal/ledger"
 	"finex/internal/money"
 	"finex/internal/reconcile"
+	"finex/internal/statement"
 )
 
 // File is one built export: a Spendee CSV for one wallet and the ledger rows in it.
@@ -99,6 +100,10 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 	}
 	if !hasBatch {
 		opening, anchor, err := openingBalance(sts, all)
+		if err != nil && acct.Kind == statement.Investment {
+			// An investment wallet counts net contributions, so it starts at 0.
+			opening, anchor, err = 0, sts[0].From, nil
+		}
 		if err != nil {
 			return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 		}
@@ -139,9 +144,26 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 
 // Blockers lists the account's statements with unaccepted problems, then
 // those that open away from the previous closing without a note (the later
-// statement of each break).
+// statement of each break), then the latest statements with a closing balance
+// that the stored rows don't add up to, unless accepted. A statement can be
+// listed more than once, once per reason.
 func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
+	acct, ok, err := led.Account(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, fmt.Errorf("export: no account %q", accountID)
+	}
+	decimals, ok := money.Decimals(acct.Currency)
+	if !ok {
+		return nil, fmt.Errorf("export %s: unsupported currency %q", acct.ID, acct.Currency)
+	}
 	sts, err := led.Statements(accountID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := led.Txns(accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +180,89 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s))})
 		}
 	}
-	return out, nil
+	return append(out, finalBalance(sts, all, decimals)...), nil
+}
+
+// finalBalance checks the statements with the latest To that print a Closing:
+// a baseline plus the stored rows from it up to that To must equal it. This
+// catches a row stored twice across overlapping files, which the per-statement
+// and chain checks miss. The baseline is the newest accepted statement ending
+// by that To (see baseline), else the opening balance. With neither it checks
+// nothing; Build reports a missing opening itself.
+func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Blocker {
+	var latest []ledger.Statement
+	for _, s := range sts {
+		switch {
+		case s.Closing == nil:
+		case len(latest) == 0 || s.To.After(latest[0].To):
+			latest = []ledger.Statement{s}
+		case s.To.Equal(latest[0].To):
+			latest = append(latest, s)
+		}
+	}
+	if len(latest) == 0 {
+		return nil
+	}
+	to := latest[0].To
+	bal, counts, ok := baseline(sts, to)
+	if !ok {
+		opening, _, err := openingBalance(sts, all)
+		if err != nil {
+			return nil
+		}
+		bal, counts = opening, func(time.Time) bool { return true }
+	}
+	for _, x := range all {
+		if d := txnDay(x); counts(d) && !d.After(to) {
+			bal += x.Amount
+		}
+	}
+	var out []Blocker
+	for _, s := range latest {
+		if bal != *s.Closing && s.AcceptNote == "" {
+			out = append(out, Blocker{s.ID, fmt.Sprintf("the rows stored for this account add up to %s by %s, but the statement for %s closes at %s",
+				money.Format(bal, decimals), to.Format(time.DateOnly), period(s), money.Format(*s.Closing, decimals))})
+		}
+	}
+	return out
+}
+
+// baseline is where the final balance check starts once the user has accepted
+// a statement: the newest accepted statement whose To is not after to. Its
+// printed Closing is the bank's balance on its To, so rows after that day are
+// counted; whatever was accepted inside it (a gap before it, or rows that
+// don't add up) can't block later months. A statement printing only Opening
+// starts there and counts rows from its From. counts says which row days follow
+// the baseline. ok is false when no accepted statement prints a balance.
+func baseline(sts []ledger.Statement, to time.Time) (bal money.Minor, counts func(time.Time) bool, ok bool) {
+	var base *ledger.Statement
+	for i, s := range sts {
+		if s.AcceptNote == "" || s.To.After(to) || (s.Closing == nil && s.Opening == nil) {
+			continue
+		}
+		if base == nil || s.To.After(base.To) {
+			base = &sts[i]
+		}
+	}
+	switch {
+	case base == nil:
+		return 0, nil, false
+	case base.Closing != nil:
+		end := base.To
+		return *base.Closing, func(d time.Time) bool { return d.After(end) }, true
+	default:
+		from := base.From
+		return *base.Opening, func(d time.Time) bool { return !d.Before(from) }, true
+	}
+}
+
+// txnDay is the row's posting date, or its date when it has none: the day
+// statement periods are counted in.
+func txnDay(x ledger.Txn) time.Time {
+	if x.Posted.IsZero() {
+		return x.Date
+	}
+	return x.Posted
 }
 
 // newCategories returns the rows' categories missing from the ledger's list,
@@ -195,11 +299,7 @@ func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, time
 		}
 		bal := *s.Opening
 		for _, x := range all {
-			d := x.Posted
-			if d.IsZero() {
-				d = x.Date
-			}
-			if d.Before(s.From) {
+			if txnDay(x).Before(s.From) {
 				bal -= x.Amount
 			}
 		}

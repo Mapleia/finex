@@ -1,0 +1,44 @@
+              American Express Cobalt Card
+
+              Statement of Account
+
+Prepared For                                              Account Number          Opening Date      Closing Date
+
+SAMPLE CARDMEMBER                                         XXXX XXXXX1 99999       Apr 14, 2023      May 13, 2023
+
+ACCOUNT SUMMARY
+
+      Previous Balance                                            $0.00   Credit Limit                $1,000.00
+
+Less  Payments                                                  $100.00
+
+Plus  Purchases                                                 $161.28
+
+Equals New Balance                                               $61.28
+
+Minimum Amount Due on Jun  3,  2023                              $10.00
+
+Transaction   Posting  Details                                                     Amount ($)
+
+Date          Date
+
+Apr 20        Apr 21   SAMPLE COFFEE                                                    4.50
+
+Apr 25        Apr 26   SAMPLE US STORE   SPRINGFIELD                                  156.78
+
+                       UNITED STATES DOLLAR 115.00 @ 1.3633
+              American Express Cobalt              Card
+
+              Statement of Account
+
+                                                                          Page 2 / 3
+
+Prepared For                                              Account Number  Opening Date  Closing Date
+
+SAMPLE CARDMEMBER                                         XXXX  XXXXX1 99999    Apr 14, 2023  May 13, 2023
+
+Transaction   Posting  Details                                                     Amount ($)
+
+Date          Date
+
+May 1         May 1    PAYMENT RECEIVED - THANK YOU                                  -100.00

@@ -14,14 +14,16 @@ import (
 
 // Check tests a statement against the proof its format supports. It returns
 // one plain sentence per problem found, or nil when everything adds up.
-// Formats with ProofFinal or ProofNone give nothing to test here.
+// ProofFinal is checked as ProofStatement, but its parser derives Opening
+// from Closing less the rows, so only a missing balance can fail; the sum
+// holds by construction. ProofNone gives nothing to test here.
 func Check(st statement.Statement, proof statement.Proof) []string {
 	decimals := 2 // unknown or empty currency
 	if d, ok := money.Decimals(st.Currency); ok {
 		decimals = d
 	}
 	switch proof {
-	case statement.ProofStatement:
+	case statement.ProofStatement, statement.ProofFinal:
 		return checkStatement(st, decimals)
 	case statement.ProofRunning:
 		return checkRunning(st, decimals)

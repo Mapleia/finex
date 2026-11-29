@@ -561,7 +561,7 @@ func TestMatchListsSeveralIdentifiers(t *testing.T) {
 func TestBlankMatchItemFitsNothing(t *testing.T) {
 	// An unnormalised Match of only separators must not fit by suffix.
 	a := wiseAccount("wise-cad", "CAD", " , ")
-	st := statement.Statement{Account: "11111111", Currency: "CAD"}
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency}
 	ids, auto := match([]ledger.Account{a}, "wise-balance-csv", st)
 	if auto != "" || !reflect.DeepEqual(ids, []string{"wise-cad"}) {
 		t.Errorf("ids %v, auto %q; want a candidate that is never automatic", ids, auto)
@@ -570,5 +570,73 @@ func TestBlankMatchItemFitsNothing(t *testing.T) {
 	st.Account = "x-abc"
 	if _, auto := match([]ledger.Account{a}, "wise-balance-csv", st); auto != "wise-cad" {
 		t.Errorf("auto %q, want a case-insensitive fit", auto)
+	}
+}
+
+func TestMatchFiltersByKind(t *testing.T) {
+	// One parser serves chequing and savings, as Simplii's does.
+	var reg statement.Registry
+	reg.Add(statement.Parser{
+		ID: "test-bank", Institution: "Test", Kinds: []statement.Kind{statement.Chequing, statement.Savings}, Proof: statement.ProofNone,
+		Detect: func(statement.File) statement.Confidence { return statement.Content },
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Currency: "CAD", Kind: statement.Savings, IDMethod: "content",
+				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
+		},
+	})
+	acct := func(id string, k statement.Kind, match string) ledger.Account {
+		return ledger.Account{ID: id, Institution: "Test", Kind: k, Formats: []string{"test-bank"}, Currency: "CAD", Wallet: id, Match: match}
+	}
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	for _, a := range []ledger.Account{acct("chq", statement.Chequing, ""), acct("sav", statement.Savings, "")} {
+		if err := led.AddAccount(&reg, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// No identifier: only the savings account is offered, and none is automatic.
+	p := Prepare(&reg, led, statement.NewFile("s.csv", []byte("x"), nil))
+	if p.Err != "" || len(p.Statements) != 1 {
+		t.Fatalf("preview = %+v", p)
+	}
+	if s := p.Statements[0]; !reflect.DeepEqual(s.Candidates, []string{"sav"}) || s.AccountID != "" {
+		t.Errorf("Candidates %v, AccountID %q; want [sav] and no automatic account", s.Candidates, s.AccountID)
+	}
+
+	// Both accounts list the identifier: the kind picks the savings one.
+	accounts := []ledger.Account{acct("chq", statement.Chequing, "9999"), acct("sav", statement.Savings, "9999")}
+	st := statement.Statement{Kind: statement.Savings, Account: "9999", Currency: "CAD"}
+	if ids, auto := match(accounts, "test-bank", st); auto != "sav" || !reflect.DeepEqual(ids, []string{"sav"}) {
+		t.Errorf("ids %v, auto %q; want sav alone", ids, auto)
+	}
+	// A statement with no kind fits nothing.
+	st.Kind = ""
+	if ids, auto := match(accounts, "test-bank", st); auto != "" || len(ids) != 0 {
+		t.Errorf("ids %v, auto %q; want no candidates", ids, auto)
+	}
+}
+
+func TestPrepareRefusesEmptyKind(t *testing.T) {
+	var reg statement.Registry
+	reg.Add(statement.Parser{
+		ID: "test-bank", Institution: "Test", Kinds: []statement.Kind{statement.Chequing}, Proof: statement.ProofNone,
+		Detect: func(statement.File) statement.Confidence { return statement.Content },
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Currency: "CAD", IDMethod: "content",
+				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
+		},
+	})
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	p := Prepare(&reg, led, statement.NewFile("s.csv", []byte("x"), nil))
+	if want := `parser "test-bank" gave statement 1 no account kind`; p.Err != want {
+		t.Fatalf("Err = %q, want %q", p.Err, want)
 	}
 }
