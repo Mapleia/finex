@@ -18,9 +18,9 @@ One export covers every account. Each (`account_type`, `currency`) pair becomes 
 
 *Where:* `internal/parsers/wsactivities` · *Updated:* 2026-11-28
 
-Each kept row's SourceID is `account|date|amountMinor|description#n`, for example `TFSA|2025-02-15|50000|Deposit from SAMPLE BANK#2`. `n` counts identical `account|date|amountMinor|description` strings within the file, from 1, in file order.
+Each kept row's SourceID is `account|currency|date|amountMinor|description#n`, for example `TFSA|CAD|2025-02-15|50000|Deposit from SAMPLE BANK#2`. `n` counts identical keys within the file, from 1, in file order, so it runs per (account, currency). `activity_type`, `account_type` and `currency` are trimmed, and the description has its whitespace collapsed to single spaces.
 
-**Why:** the export is cumulative and prints no row ids. Content keys let the ledger store a row from a re-dropped, longer export once (AlreadyKnown). The counter keeps two identical deposits on one day as two rows, and gives them the same ids again in the next export. The counter spans currencies, so ids stay unique within an account. If the real export has a time column, it should join the key.
+**Why:** the export is cumulative and prints no row ids. Content keys let the ledger store a row from a re-dropped, longer export once (AlreadyKnown). The counter keeps two identical deposits on one day as two rows, and gives them the same ids again in the next export. Currency is in the key, so moving a USD row ahead of a CAD row with the same date, amount and description doesn't change either id. Collapsing whitespace means re-spacing a description keeps its id. A reworded description still gets a new id (see `docs/debugging/staging/wsactivities.md`). If the real export has a time column, it should join the key.
 
 ## Wealthsimple activities statements carry no proof
 

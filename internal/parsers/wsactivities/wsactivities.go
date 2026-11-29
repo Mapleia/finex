@@ -97,18 +97,19 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		if err != nil {
 			return nil, fmt.Errorf("wsactivities: row %d: %w", line, err)
 		}
-		if rec[col[colActivity]] != moneyMovement {
+		if strings.TrimSpace(rec[col[colActivity]]) != moneyMovement {
 			continue
 		}
-		w := wallet{strings.TrimSpace(rec[col[colAccount]]), rec[col[colCurrency]]}
+		w := wallet{strings.TrimSpace(rec[col[colAccount]]), strings.TrimSpace(rec[col[colCurrency]])}
 		tx, err := parseRow(rec, col, w)
 		if err != nil {
 			return nil, fmt.Errorf("wsactivities: row %d: %w", line, err)
 		}
 		// The export is cumulative and has no ids, so a row is keyed by its
 		// content. The counter keeps two identical rows in one file apart and
-		// gives them the same ids again when the file is re-dropped.
-		base := fmt.Sprintf("%s|%s|%d|%s", w.account, tx.Date.Format(time.DateOnly), tx.Amount, tx.Description)
+		// gives them the same ids again when the file is re-dropped. The
+		// description's whitespace is collapsed so re-spacing keeps the id.
+		base := fmt.Sprintf("%s|%s|%s|%d|%s", w.account, w.currency, tx.Date.Format(time.DateOnly), tx.Amount, tx.Description)
 		seen[base]++
 		tx.SourceID = fmt.Sprintf("%s#%d", base, seen[base])
 
@@ -157,5 +158,5 @@ func parseRow(rec []string, col map[string]int, w wallet) (statement.Txn, error)
 	if err != nil {
 		return statement.Txn{}, err
 	}
-	return statement.Txn{Date: date, Amount: amount, Description: rec[col[colDescription]]}, nil
+	return statement.Txn{Date: date, Amount: amount, Description: strings.Join(strings.Fields(rec[col[colDescription]]), " ")}, nil
 }
