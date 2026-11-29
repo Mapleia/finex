@@ -6,7 +6,7 @@ Everything runs on your machine. finex never touches the network, and it never t
 
 ## Status
 
-Plans 1–3 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app and the parsers for every bank listed below. Build it as below and run `distinex.exe`; its data is in `%LOCALAPPDATA%inex`.
+Plans 1–3 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app and the parsers for every bank listed below. Build it as below and run `dist\finex.exe`; its data is in `%LOCALAPPDATA%\finex`.
 
 Supported formats today:
 
