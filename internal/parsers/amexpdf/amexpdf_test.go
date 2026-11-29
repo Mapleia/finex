@@ -155,6 +155,25 @@ func TestParseNoAccount(t *testing.T) {
 	}
 }
 
+func TestParseRepeatedBalanceSpacing(t *testing.T) {
+	text := "American Express\nApr 14, 2023 to May 13, 2023\nPrevious Balance $0.00\nNew Balance $4.50\n" +
+		"Previous Balance    $0.00\nNew Balance\t\t$4.50\nApr 20  Apr 21  SAMPLE COFFEE  4.50\n"
+	st := parseOne(t, tableFile(text))
+	if *st.Opening != 0 || *st.Closing != -450 {
+		t.Fatalf("balances %d/%d", *st.Opening, *st.Closing)
+	}
+}
+
+func TestParseForeignRefund(t *testing.T) {
+	text := "American Express\nApr 14, 2023 to May 13, 2023\nPrevious Balance $0.00\nNew Balance -$156.78\n" +
+		"Apr 25  Apr 26  SAMPLE US STORE  -156.78\n  -115.00 USD @ 1.3633\n"
+	st := parseOne(t, tableFile(text))
+	tx := st.Txns[0]
+	if tx.Amount != 15678 || tx.ForeignAmount != 11500 || tx.ForeignCurrency != "USD" || tx.Rate != "1.3633" {
+		t.Fatalf("refund: %+v", tx)
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	period := "Apr 14, 2023 to May 13, 2023\n"
 	prev := "Previous Balance $0.00\n"
@@ -168,6 +187,7 @@ func TestParseErrors(t *testing.T) {
 		"no amount":           head + period + prev + next + "Apr 20  Apr 21  SAMPLE COFFEE\n",
 		"bad day":             head + period + prev + next + "Apr 31  Apr 21  SAMPLE COFFEE  4.50\n",
 		"two balances":        head + period + prev + "Previous Balance $1.00\n" + next,
+		"two accounts":        head + "XXXX XXXXXX 88888\n" + period + prev + next,
 		"unknown currency":    head + period + prev + next + "Apr 20  Apr 21  SAMPLE COFFEE  4.50\n  1.00 XYZ @ 1.0\n",
 	} {
 		if _, err := Parser().Parse(tableFile(text)); err == nil {
@@ -248,6 +268,9 @@ func TestRealStatements(t *testing.T) {
 	}
 
 	sort.Slice(all, func(i, j int) bool { return all[i].st.From.Before(all[j].st.From) })
+	if len(all) > 0 && *all[0].st.Opening != 0 {
+		t.Errorf("%s: oldest statement does not open at 0", all[0].name)
+	}
 	for i := 1; i < len(all); i++ {
 		if *all[i-1].st.Closing != *all[i].st.Opening {
 			t.Errorf("%s does not chain to %s", all[i-1].name, all[i].name)
