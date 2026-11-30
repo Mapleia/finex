@@ -5,7 +5,7 @@
 // comes back as the result's Warning instead, for the page to show as a toast.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
-  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
+  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SaveExportResult, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView, WriteResult,
 } from "./models.d.ts";
 
@@ -36,7 +36,7 @@ export interface GoApp {
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;
   SaveAccount(f: AccountForm): Promise<AccountView>;
-  RemoveAccount(id: string): Promise<void>;
+  RemoveAccount(id: string): Promise<WriteResult>;
   Categories(): Promise<string[]>;
   SaveCategories(names: string[]): Promise<void>;
 
@@ -45,8 +45,8 @@ export interface GoApp {
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
-  SaveExport(accountID: string, newCategoriesOK: boolean): Promise<boolean>;
-  ConfirmExport(accountID: string): Promise<void>;
+  SaveExport(accountID: string, newCategoriesOK: boolean): Promise<SaveExportResult>;
+  ConfirmExport(accountID: string): Promise<WriteResult>;
 
   Transfers(): Promise<TransfersView>;
   ConfirmPair(r: PairRequest): Promise<WriteResult>;

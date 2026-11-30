@@ -56,8 +56,8 @@ type FileView struct {
 	Status     string
 	Message    string
 	Statements []StatementView
-	// Set when committed. Categorized and Paired count rows across the whole ledger.
-	New, AlreadyKnown, Categorized, Paired int
+	// Set when committed. Categorized counts rows across the whole ledger.
+	New, AlreadyKnown, Categorized int
 	// Warning is "" or a sentence shown as a toast: the file is committed, but
 	// the rules or pairing run after it failed.
 	Warning string
@@ -392,7 +392,7 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	n, rulesErr := categorize.ApplyRules(c.led)
 	paired, pairErr := c.pairAll()
 	v := &e.view
-	v.Status, v.New, v.AlreadyKnown, v.Categorized, v.Paired = "committed", res.New, res.AlreadyKnown, n, paired
+	v.Status, v.New, v.AlreadyKnown, v.Categorized = "committed", res.New, res.AlreadyKnown, n
 	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d.", res.New, res.AlreadyKnown, n, paired)
 	var warnings []string
 	if rulesErr != nil {

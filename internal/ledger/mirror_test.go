@@ -304,6 +304,18 @@ func TestRemoveAccountWithPairs(t *testing.T) {
 	if _, ok, _ := l.Account("chq"); !ok {
 		t.Error("chq removed")
 	}
+	// The same when the gic row is held in a saved export.
+	l = pairLedger(t)
+	gicPurchase(t, l)
+	if err := l.Hold([]int64{mustTxns(t, l, "gic")[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveAccount("chq"); err == nil || !strings.Contains(err.Error(), "saved export") {
+		t.Errorf("RemoveAccount(chq) with a held gic row error = %v, want a refusal naming the saved export", err)
+	}
+	if n := len(mustTxns(t, l, "gic")); n != 1 {
+		t.Errorf("gic has %d rows, want its held row kept", n)
+	}
 	l = pairLedger(t)
 	c = gicPurchase(t, l)
 	if err := l.RemoveAccount("gic"); err != nil {
@@ -350,9 +362,14 @@ func TestCurrencyLockedByPairsAndMirrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	chq, _, _ := l.Account("chq")
+	lock, lerr := l.CurrencyLock(chq)
 	chq.Currency = "USD"
-	if err := l.UpdateAccount(reg, chq); err == nil || !strings.Contains(err.Error(), "paired") {
+	err := l.UpdateAccount(reg, chq)
+	if err == nil || !strings.Contains(err.Error(), "paired") {
 		t.Errorf("chq currency change error = %v, want one naming its pairs", err)
+	}
+	if lerr != nil || err == nil || lock != err.Error() {
+		t.Errorf("CurrencyLock(chq) = %q, %v; want UpdateAccount's refusal %v", lock, lerr, err)
 	}
 	gicPurchase(t, l)
 	if err := l.Unpair(mustPairs(t, l)[1].ID); err != nil {
@@ -360,6 +377,9 @@ func TestCurrencyLockedByPairsAndMirrors(t *testing.T) {
 	}
 	// The mirror is undone, so gic has no rows and its currency is free.
 	gic, _, _ := l.Account("gic")
+	if lock, err := l.CurrencyLock(gic); lock != "" || err != nil {
+		t.Errorf("CurrencyLock(gic) without rows = %q, %v; want none", lock, err)
+	}
 	gic.Currency = "USD"
 	if err := l.UpdateAccount(reg, gic); err != nil {
 		t.Fatalf("gic without rows: %v", err)
@@ -373,6 +393,9 @@ func TestCurrencyLockedByPairsAndMirrors(t *testing.T) {
 	gic.Currency = "USD"
 	if err := l.UpdateAccount(reg, gic); err == nil || !strings.Contains(err.Error(), "has rows") {
 		t.Errorf("gic currency change error = %v, want one naming its rows", err)
+	}
+	if lock, _ := l.CurrencyLock(gic); !strings.Contains(lock, "has rows") {
+		t.Errorf("CurrencyLock(gic) with rows = %q, want one naming its rows", lock)
 	}
 	// Unpaired, chq's currency is free again.
 	if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {

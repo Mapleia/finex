@@ -1,12 +1,12 @@
 // The wallets screen: one row per wallet, a wallet view with every statement,
 // a statement detail with Accept, and the export panel. Text from Go goes in via textContent only.
 import { el } from "./dom.ts";
-import { errorText } from "./toast.ts";
+import { errorText, toastWarning } from "./toast.ts";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
-import type { StatementBlock, WalletDetailView, WalletView } from "./models.d.ts";
+import type { StatementBlock, WalletDetailView, WalletView, WriteResult } from "./models.d.ts";
 
 let App: GoApp, root: HTMLElement, title: HTMLHeadingElement, list: HTMLTableElement, panel: HTMLDivElement, view: HTMLDivElement, error: HTMLParagraphElement;
 
@@ -34,11 +34,12 @@ async function call<T>(fn: () => Promise<T>): Promise<T | undefined> {
   }
 }
 
-// done runs a call that returns nothing; on success it closes the panel and reloads.
-async function done(fn: () => Promise<void>) {
+// done runs a write; on success it toasts any Warning, closes the panel and reloads.
+async function done(fn: () => Promise<void | WriteResult>) {
   error.textContent = "";
   try {
-    await fn();
+    const res = await fn();
+    if (res) toastWarning(res);
   } catch (err) {
     fail(err);
     return;
@@ -150,8 +151,10 @@ async function openExport(w: WalletView) {
       el("label", {}, tick, " These names are right"));
   }
   save.addEventListener("click", async () => {
-    const saved = await call(() => App.SaveExport(v.AccountID, ok ? ok.checked : false));
-    if (saved) confirm.hidden = false;
+    const res = await call(() => App.SaveExport(v.AccountID, ok ? ok.checked : false));
+    if (!res) return;
+    toastWarning(res);
+    if (res.Saved) confirm.hidden = false;
   });
   confirm.addEventListener("click", () => done(() => App.ConfirmExport(v.AccountID)));
   kids.push(el("div", { className: "wallets-actions" }, save, confirm));

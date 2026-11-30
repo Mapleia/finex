@@ -82,6 +82,14 @@ type ExportView struct {
 	Saved                   bool
 }
 
+// SaveExportResult is what SaveExport returns. Saved is false when the user
+// cancelled. Warning is "" or a sentence shown as a toast: the file is saved,
+// but holding its rows or the pairing run after it failed.
+type SaveExportResult struct {
+	Saved   bool
+	Warning string
+}
+
 // walletsExport is the last build for one account, and whether it was saved.
 type walletsExport struct {
 	file  export.File
@@ -429,49 +437,65 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 
 // SaveExport writes the kept build to the path pick returns, after checking
 // a fresh build still matches it. New categories need newCategoriesOK. pick
-// returning "" means the user cancelled: (false, nil).
-func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (bool, error) {
+// returning "" means the user cancelled: Saved is false. Once the file is
+// written, its rows are held and pairing runs; a failure there is a Warning.
+func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ready(); err != nil {
-		return false, err
+		return SaveExportResult{}, err
 	}
 	kept, ok := c.exports[accountID]
 	if !ok {
-		return false, errors.New("Build the export first.")
+		return SaveExportResult{}, errors.New("Build the export first.")
 	}
 	_, f, err := c.walletsBuild(accountID)
 	if err != nil {
-		return false, err
+		return SaveExportResult{}, err
 	}
 	if !sameBuild(f, kept.file) {
-		return false, errExportChanged
+		return SaveExportResult{}, errExportChanged
 	}
 	if len(f.NewCategories) > 0 && !newCategoriesOK {
-		return false, errors.New(`Check the new category names and tick "These names are right".`)
+		return SaveExportResult{}, errors.New(`Check the new category names and tick "These names are right".`)
 	}
 	path := pick(f.Name)
 	if path == "" {
-		return false, nil
+		return SaveExportResult{}, nil
 	}
 	if err := os.WriteFile(path, f.CSV, 0o644); err != nil {
-		return false, c.fail("save export", err)
+		return SaveExportResult{}, c.fail("save export", err)
 	}
 	kept.saved = true
 	if err := c.holdSaved(); err != nil {
-		return true, c.fail("save export", err)
+		return SaveExportResult{true, "The file is saved, but its rows couldn't be held for it: " + c.fail("save export hold", err).Error()}, nil
 	}
-	return true, nil
+	_, err = c.pairAll()
+	return SaveExportResult{true, c.pairWarning("The file is saved", err)}, nil
 }
 
 // holdSaved marks the rows of every saved, unconfirmed export as held, so
-// pairing leaves them as they are in the file. The caller holds c.mu.
+// pairing leaves them as they are in the file. It first forgets a saved
+// export with a row no longer stored. The caller holds c.mu.
 func (c *Core) holdSaved() error {
 	var ids []int64
-	for _, e := range c.exports {
-		if e.saved {
-			ids = append(ids, e.file.TxnIDs...)
+	for id, e := range c.exports {
+		if !e.saved {
+			continue
 		}
+		txns, err := c.led.Txns(e.file.AccountID)
+		if err != nil {
+			return err
+		}
+		stored := map[int64]bool{}
+		for _, x := range txns {
+			stored[x.ID] = true
+		}
+		if slices.ContainsFunc(e.file.TxnIDs, func(t int64) bool { return !stored[t] }) {
+			delete(c.exports, id)
+			continue
+		}
+		ids = append(ids, e.file.TxnIDs...)
 	}
 	return c.led.Hold(ids)
 }
@@ -479,27 +503,30 @@ func (c *Core) holdSaved() error {
 // ConfirmExport records the saved build as imported and adds its new
 // categories to the list. The user has already imported that file, so it is
 // recorded as saved, not rebuilt; ConfirmBatch refuses ids that are gone or
-// already exported.
-func (c *Core) ConfirmExport(accountID string) error {
+// already exported. Once recorded, the held rows are reset and pairing runs;
+// a failure after the record is a Warning.
+func (c *Core) ConfirmExport(accountID string) (WriteResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ready(); err != nil {
-		return err
+		return WriteResult{}, err
 	}
 	kept, ok := c.exports[accountID]
 	if !ok || !kept.saved {
-		return errors.New("Save the file first, then import it into Spendee.")
+		return WriteResult{}, errors.New("Save the file first, then import it into Spendee.")
 	}
 	f := kept.file
 	if err := export.Confirm(c.led, c.BackupDir(), f, c.cfg.Now()); err != nil {
-		return c.fail("confirm export", err)
+		return WriteResult{}, c.fail("confirm export", err)
 	}
 	delete(c.exports, accountID)
-	if err := c.holdSaved(); err != nil {
-		return c.fail("confirm export", err)
-	}
+	const saved = "The export is recorded"
 	if err := c.appendCategories(f.NewCategories...); err != nil {
-		return c.fail("confirm export categories", err)
+		return WriteResult{saved + ", but its new categories couldn't be added to the list: " + c.fail("confirm export categories", err).Error()}, nil
 	}
-	return nil
+	if err := c.holdSaved(); err != nil {
+		return WriteResult{saved + ", but the saved exports' rows couldn't be held: " + c.fail("confirm export hold", err).Error()}, nil
+	}
+	_, err := c.pairAll()
+	return WriteResult{c.pairWarning(saved, err)}, nil
 }

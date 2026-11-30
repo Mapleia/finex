@@ -35,9 +35,10 @@ test("formFromAccount copies the form fields and drops the view fields", () => {
   assert.notEqual(f.Formats, view.Formats);
 });
 
-test("an exported account locks its currency and can't be removed", () => {
-  assert.deepEqual(lockedFields({ Exported: true }), ["currency"]);
-  assert.deepEqual(lockedFields({ Exported: false }), []);
+test("Go's CurrencyLock locks the currency; an exported account can't be removed", () => {
+  assert.deepEqual(lockedFields({ CurrencyLock: "Account Currency can't change: it has rows paired as transfers in CAD." }), ["currency"]);
+  assert.deepEqual(lockedFields({ CurrencyLock: "" }), []);
+  assert.deepEqual(lockedFields({}), []);
   assert.equal(canRemove({ Exported: true }), false);
   assert.equal(canRemove({ Exported: false }), true);
 });

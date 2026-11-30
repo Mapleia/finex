@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { howLabel, answer, candidateMeta, runWrite } from "./transfers-state.ts";
+import { howLabel, answer, candidateMeta, rememberByDefault, runWrite, sendRequest } from "./transfers-state.ts";
 
 // side is an out row by default; Out is Go's word for the side, never read from Amount.
 const side = (over) => ({ TxnID: 1, Wallet: "Chequing", Date: "2026-10-14", Description: "SAMPLE TRANSFER", Amount: "-500.00 CAD", Exported: false, Out: true, ...over });
@@ -79,4 +79,16 @@ test("runWrite reloads the view, then shows the error, when the write fails", as
   await runWrite(async () => { throw new Error("Transaction 5 can't be sent to account X; reload."); },
     async () => { log.push(["reload"]); }, recorder(log));
   assert.deepEqual(log, [["reload"], ["error", "Transaction 5 can't be sent to account X; reload."]]);
+});
+
+test("an offer remembers by default only a row with a description", () => {
+  assert.equal(rememberByDefault(side({ Description: "SAMPLE GIC" })), true);
+  assert.equal(rememberByDefault(side({ Description: "  " })), false);
+  assert.equal(rememberByDefault(side({ Description: "" })), false);
+});
+
+test("sendRequest carries the pattern only when remembering", () => {
+  const row = side({ TxnID: 7 });
+  assert.deepEqual(sendRequest(row, "gic", true, "SAMPLE"), { TxnID: 7, AccountID: "gic", Remember: true, Pattern: "SAMPLE" });
+  assert.deepEqual(sendRequest(row, "gic", false, "SAMPLE"), { TxnID: 7, AccountID: "gic", Remember: false, Pattern: "" });
 });

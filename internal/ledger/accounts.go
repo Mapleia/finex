@@ -90,7 +90,7 @@ func (a Account) validate(reg *statement.Registry) error {
 	if a.Wallet == "" {
 		return errors.New("account Wallet is empty")
 	}
-	if _, ok := money.Decimals(a.Currency); !ok {
+	if _, err := money.DecimalsOf(a.Currency); err != nil {
 		return fmt.Errorf("account Currency %q is not supported", a.Currency)
 	}
 	if !slices.Contains(kinds, a.Kind) {
@@ -161,7 +161,7 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 // UpdateAccount replaces every field of the account with a.ID, which never
 // changes. It fails if there is no such account. Once the account has been
 // exported, has a live pair or, when mirrored, has rows, Currency is locked
-// (see currencyLock). Once it has rows, Kind can't change to or from Mirrored.
+// (see CurrencyLock). Once it has rows, Kind can't change to or from Mirrored.
 func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
@@ -175,8 +175,12 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 		return fmt.Errorf("account ID %q does not exist", a.ID)
 	}
 	if a.Currency != old.Currency {
-		if err := l.currencyLock(old); err != nil {
+		lock, err := l.CurrencyLock(old)
+		if err != nil {
 			return err
+		}
+		if lock != "" {
+			return errors.New(lock)
 		}
 	}
 	if (a.Kind == statement.Mirrored) != (old.Kind == statement.Mirrored) {
@@ -198,26 +202,30 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	return err
 }
 
-// currencyLock refuses a currency change of account a once it has been
-// exported, has a live pair, or, when mirrored, has rows: their amounts and
-// pairs were made in the old currency.
-func (l *Ledger) currencyLock(a Account) error {
+// CurrencyLock says why stored account a's currency can't change, or "" when
+// it can: it has been exported, has a live pair, or, when mirrored, has rows,
+// and their amounts and pairs were made in that currency. UpdateAccount
+// refuses with the same sentence.
+func (l *Ledger) CurrencyLock(a Account) (string, error) {
+	if a.ID == "" {
+		return "", errors.New("account ID is empty")
+	}
 	var exported, paired, rows bool
 	if err := l.db.QueryRow(`SELECT
 		EXISTS (SELECT 1 FROM batches WHERE account_id=?1),
 		EXISTS (SELECT 1 FROM pairs p JOIN txns t ON t.id IN (p.out_id, p.in_id) WHERE p.refused = 0 AND t.account_id=?1),
 		EXISTS (SELECT 1 FROM txns WHERE account_id=?1)`, a.ID).Scan(&exported, &paired, &rows); err != nil {
-		return err
+		return "", err
 	}
 	switch {
 	case exported:
-		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, a.Currency)
+		return fmt.Sprintf("account Currency can't change: account %q has been exported in %s", a.ID, a.Currency), nil
 	case paired:
-		return fmt.Errorf("account Currency can't change: account %q has rows paired as transfers in %s", a.ID, a.Currency)
+		return fmt.Sprintf("account Currency can't change: account %q has rows paired as transfers in %s", a.ID, a.Currency), nil
 	case rows && a.Kind == statement.Mirrored:
-		return fmt.Errorf("account Currency can't change: mirrored account %q has rows in %s", a.ID, a.Currency)
+		return fmt.Sprintf("account Currency can't change: mirrored account %q has rows in %s", a.ID, a.Currency), nil
 	}
-	return nil
+	return "", nil
 }
 
 // RemoveAccount deletes an account that has never been exported, with its
@@ -273,16 +281,16 @@ func (l *Ledger) RemoveAccount(id string) error {
 // rows mirror-paired with its rows, every pair touching its rows, the pair
 // rules naming it and its mirror refusals. The other side of each live pair
 // loses TransferCategory when unexported. It refuses when one of those
-// generated rows is already exported.
+// generated rows is exported or held.
 func removePairs(tx *sql.Tx, id string) error {
 	var wallet string
 	err := tx.QueryRow(`SELECT a.wallet FROM pairs p
 		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
 		JOIN txns g ON g.id IN (p.out_id, p.in_id) AND g.id <> s.id
 		JOIN accounts a ON a.id = g.account_id AND a.kind = ?
-		WHERE p.how = ? AND g.batch_id IS NOT NULL LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
+		WHERE p.how = ? AND (g.batch_id IS NOT NULL OR g.held = 1) LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
 	if err == nil {
-		return fmt.Errorf("its rows are mirrored into wallet %q, which is already in Spendee", wallet)
+		return fmt.Errorf("its rows are mirrored into wallet %q, which is already in Spendee or a saved export", wallet)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err

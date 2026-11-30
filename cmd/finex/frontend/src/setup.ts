@@ -7,7 +7,7 @@ import {
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, errorText } from "./toast.ts";
+import { toast, toastError, toastWarning, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
 
@@ -109,7 +109,7 @@ function removeButton(a: AccountView): HTMLElement[] {
 
 async function doRemove(id: string) {
   try {
-    await app.RemoveAccount(id);
+    toastWarning(await app.RemoveAccount(id));
     accounts = await app.Accounts();
     if (form.ID === id) form = blankForm();
     formError = "";
@@ -120,7 +120,8 @@ async function doRemove(id: string) {
 }
 
 function accountForm() {
-  const locked = lockedFields(accounts.find((a) => a.ID === form.ID) ?? {});
+  const current = accounts.find((a) => a.ID === form.ID);
+  const locked = lockedFields(current ?? {});
   const kinds = kindsFor(options, form.Institution);
   const formats = formatsFor(options, form.Institution, form.Kind);
   const mirrored = form.Kind === MIRRORED;
@@ -141,7 +142,7 @@ function accountForm() {
     onsubmit: async (e: SubmitEvent) => {
       e.preventDefault();
       try {
-        await app.SaveAccount(form);
+        toastWarning(await app.SaveAccount(form));
         accounts = await app.Accounts();
         form = blankForm();
         formError = "";
@@ -172,7 +173,7 @@ function accountForm() {
         ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
     ]),
     field("Currency", select("Currency", options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
-      locked.includes("currency") ? "Fixed: this account has been exported." : ""),
+      current?.CurrencyLock ?? ""),
     ...(mirrored ? [] : [
       field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
         form.Institution === "Wise"

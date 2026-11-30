@@ -14,8 +14,6 @@ export interface ConfirmOptions {
   action: string;
   /** onConfirm runs when the confirming button is pressed; it closes the box if it should. */
   onConfirm: () => void;
-  /** className is the box's class; default "confirm-box". */
-  className?: string;
   /** host is the element shown and hidden when it isn't the box itself, such as a table row. */
   host?: HTMLElement;
   /** hideOpener hides the opener while the box is open. */
@@ -35,9 +33,8 @@ export function confirmBox(o: ConfirmOptions): Confirm {
   const host = (): HTMLElement => o.host ?? box;
   const go = el("button", { type: "button", className: "primary", text: o.action });
   const cancel = el("button", { type: "button", text: "Cancel" });
-  const box = el("div", { className: o.className ?? "confirm-box", role: "group", "aria-label": o.label },
+  const box = el("div", { className: "confirm-box", role: "group", "aria-label": o.label },
     ...o.body, el("div", { className: "buttons" }, go, cancel));
-  host().hidden = true;
   const set = (open: boolean) => {
     host().hidden = !open;
     if (o.hideOpener) o.opener.hidden = open;

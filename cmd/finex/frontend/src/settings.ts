@@ -7,14 +7,13 @@ import { toast, toastError, toastWarning } from "./toast.ts";
 import { startOverQuestion, startedOver } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
-let App: GoApp, root: HTMLElement, debug: HTMLInputElement, confirmHost: HTMLElement, startBtn: HTMLButtonElement;
+let App: GoApp, debug: HTMLInputElement, confirmHost: HTMLElement, startBtn: HTMLButtonElement;
 let current: Confirm | undefined;
 let busy = false;
 
 /** mount builds the sheet. */
 export function mount(section: HTMLElement, app: GoApp) {
   App = app;
-  root = section;
   debug = el("input", { type: "checkbox" });
   debug.addEventListener("change", async () => {
     try {
@@ -29,7 +28,7 @@ export function mount(section: HTMLElement, app: GoApp) {
   startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
   startBtn.addEventListener("click", askStartOver);
   confirmHost = el("div");
-  root.append(
+  section.append(
     el("h1", { text: "Settings" }),
     el("section", {}, el("h2", { text: "Debug log" }),
       el("label", {}, debug, " Write a debug log"), el("p", { className: "hint" }, logs)),

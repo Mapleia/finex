@@ -348,12 +348,16 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 	if err != nil {
 		return res, err
 	}
+	// reload re-reads the ledger after a write; fail returns what was stored
+	// with every error so far.
+	reload := func() (err error) { s, err = load(led); return err }
+	fail := func(err error) (Result, error) { return res, errors.Join(append(errs, err)...) }
 	ps, drop := s.idPairs(shared)
 	if len(drop) > 0 {
 		_, err := storeEach(drop, led.DropAutoPairs)
 		errs = append(errs, wrap("dropping amount pairs for id pairs", err))
-		if s, err = load(led); err != nil {
-			return res, errors.Join(append(errs, err)...)
+		if err := reload(); err != nil {
+			return fail(err)
 		}
 		// An id pair whose amount pair couldn't be dropped waits.
 		ps = slices.DeleteFunc(ps, func(p ledger.NewPair) bool { return !s.rows[p.OutID].open || !s.rows[p.InID].open })
@@ -362,15 +366,15 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 		n, err := storeEach(ps, func(b []ledger.NewPair) error { return led.AddPairs(b, nil, now) })
 		res.ByID = n
 		errs = append(errs, wrap("pairing by id", err))
-		if s, err = load(led); err != nil {
-			return res, errors.Join(append(errs, err)...)
+		if err := reload(); err != nil {
+			return fail(err)
 		}
 	}
 	if drop := s.ambiguousAutoPairs(); len(drop) > 0 {
 		_, err := storeEach(drop, led.DropAutoPairs)
 		errs = append(errs, wrap("reopening automatic pairs", err))
-		if s, err = load(led); err != nil {
-			return res, errors.Join(append(errs, err)...)
+		if err := reload(); err != nil {
+			return fail(err)
 		}
 	}
 	send := map[string][]int64{}
@@ -393,8 +397,8 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 		errs = append(errs, wrap(fmt.Sprintf("sending rows to mirrored account %q", acct), err))
 	}
 	if len(targets) > 0 {
-		if s, err = load(led); err != nil {
-			return res, errors.Join(append(errs, err)...)
+		if err := reload(); err != nil {
+			return fail(err)
 		}
 	}
 	ps = nil
@@ -634,7 +638,8 @@ func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, 
 	return err
 }
 
-// Pending returns the live pairs with an unexported side, newest first.
+// Pending returns the live pairs with a side not in Spendee, newest first. A
+// held side counts as not in Spendee here.
 func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	s, err := load(led)
 	if err != nil {
@@ -643,7 +648,7 @@ func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	var out []Pairing
 	for _, p := range slices.Backward(s.pairs) {
 		o, i := s.rows[p.OutID], s.rows[p.InID]
-		if p.Refused || (exported(o.Txn) && exported(i.Txn)) {
+		if p.Refused || (o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
 			continue
 		}
 		out = append(out, Pairing{p.ID, p.How, o.Side, i.Side})

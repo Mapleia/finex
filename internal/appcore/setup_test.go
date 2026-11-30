@@ -148,13 +148,13 @@ func TestRemoveAccountExported(t *testing.T) {
 	a, _ := c.SaveAccount(wiseForm())
 	ingestFixture(t, c, wiseFile)
 	exportOne(t, c, a.ID)
-	if err := c.RemoveAccount(a.ID); err == nil {
+	if _, err := c.RemoveAccount(a.ID); err == nil {
 		t.Fatal("an exported account was removed")
 	}
 	if got, _ := c.Accounts(); len(got) != 1 || !got[0].Exported || got[0].Statements == 0 {
 		t.Errorf("Accounts() = %+v, want the exported account still listed", got)
 	}
-	if err := c.RemoveAccount(""); err == nil {
+	if _, err := c.RemoveAccount(""); err == nil {
 		t.Error("an empty ID was accepted")
 	}
 }
@@ -166,7 +166,7 @@ func TestRemoveAccountUnexportedDeletesRows(t *testing.T) {
 	if got, _ := c.Accounts(); got[0].Statements != 1 {
 		t.Fatalf("Statements = %d, want 1", got[0].Statements)
 	}
-	if err := c.RemoveAccount(a.ID); err != nil {
+	if _, err := c.RemoveAccount(a.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.Accounts()
@@ -220,4 +220,23 @@ func TestSetupOptionsKindsNotNil(t *testing.T) {
 		}
 	}
 	t.Fatal("Bare institution missing from SetupOptions")
+}
+
+// TestAccountViewCurrencyLock: the view carries the ledger's reason the
+// currency can't change, "" when it can.
+func TestAccountViewCurrencyLock(t *testing.T) {
+	c, _ := newTestCore(t)
+	a, err := c.SaveAccount(wiseForm())
+	if err != nil || a.CurrencyLock != "" {
+		t.Fatalf("new account = %+v, %v; want no lock", a, err)
+	}
+	ingestFixture(t, c, wiseFile)
+	exportOne(t, c, a.ID)
+	got, _ := c.Accounts()
+	f := a.AccountForm
+	f.Currency = "USD"
+	_, err = c.SaveAccount(f)
+	if err == nil || got[0].CurrencyLock != err.Error() {
+		t.Errorf("CurrencyLock = %q, want SaveAccount's refusal %v", got[0].CurrencyLock, err)
+	}
 }

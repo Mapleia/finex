@@ -42,24 +42,15 @@ func TestFormat(t *testing.T) {
 	}
 }
 
-func TestDecimals(t *testing.T) {
+func TestDecimalsOf(t *testing.T) {
 	for code, want := range map[string]int{
 		"CAD": 2, "USD": 2, "MYR": 2, "SGD": 2, "EUR": 2, "GBP": 2, "AUD": 2, "NZD": 2,
 		"HKD": 2, "CHF": 2, "CNY": 2, "THB": 2, "IDR": 2, "PHP": 2,
 		"JPY": 0, "KRW": 0, "VND": 0,
 	} {
-		if d, ok := Decimals(code); !ok || d != want {
-			t.Errorf("Decimals(%s) = %d,%v want %d", code, d, ok, want)
+		if d, err := DecimalsOf(code); err != nil || d != want {
+			t.Errorf("DecimalsOf(%s) = %d, %v want %d", code, d, err, want)
 		}
-	}
-	if _, ok := Decimals("XXX"); ok {
-		t.Fatal("unknown currency accepted")
-	}
-}
-
-func TestDecimalsOf(t *testing.T) {
-	if d, err := DecimalsOf("JPY"); d != 0 || err != nil {
-		t.Errorf("DecimalsOf(JPY) = %d, %v", d, err)
 	}
 	if _, err := DecimalsOf("XYZ"); err == nil || err.Error() != `unsupported currency "XYZ"` {
 		t.Errorf("DecimalsOf(XYZ) err = %v", err)

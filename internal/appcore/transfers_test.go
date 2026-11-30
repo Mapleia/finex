@@ -142,7 +142,7 @@ OUT-1,02-01-2024,02-01-2024 09:00:00.000,-100.00,CAD,Sent money to Sample Person
 func TestCoreCommitPairs(t *testing.T) {
 	c := xferCore(t)
 	first := commitOne(t, c, walletsFixture(walletsJan))
-	if first.Paired != 0 || !strings.HasSuffix(first.Message, "paired as transfers: 0.") {
+	if !strings.HasSuffix(first.Message, "paired as transfers: 0.") {
 		t.Fatalf("first file = %+v, want nothing paired", first)
 	}
 	path := filepath.Join(t.TempDir(), "statement_33333333_CAD_2024-01-01_2024-01-31.csv")
@@ -157,7 +157,7 @@ func TestCoreCommitPairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Paired != 1 || !strings.HasSuffix(got.Message, "paired as transfers: 1.") {
+	if !strings.HasSuffix(got.Message, "paired as transfers: 1.") {
 		t.Errorf("second file = %+v, want 1 paired", got)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "amount" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise a" {
@@ -634,10 +634,98 @@ func TestCoreSavedExportHoldsItsRows(t *testing.T) {
 	if got := ledgertest.Txns(t, c.led, "a"); !slices.ContainsFunc(got, func(x ledger.Txn) bool { return x.ID == out && x.Category == "Transfer" }) {
 		t.Errorf("saved row lost its Transfer category: %+v", got)
 	}
-	if err := c.ConfirmExport("a"); err != nil {
+	if _, err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
 	if ps := ledgertest.Pairs(t, c.led); len(ps) != 1 || ps[0].OutID != out {
 		t.Errorf("Pairs = %+v, want the saved row's pair kept", ps)
+	}
+}
+
+// TestCoreAccountWritesRunPairing: removing an account, or changing one's
+// currency, can leave a row with one candidate, so pairing runs after it.
+func TestCoreAccountWritesRunPairing(t *testing.T) {
+	c := xferCore(t)
+	xferAdd(t, c,
+		xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"},
+		xrow{"b", "2024-04-02", 50000, "SAMPLE IN B"},
+		xrow{"c", "2024-04-02", 50000, "SAMPLE IN C"})
+	xferAuto(t, c)
+	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Questions) == 0 {
+		t.Fatalf("view = %+v, want a question and no pair", v)
+	}
+	res, err := c.RemoveAccount("c")
+	xferWrote(t, res, err)
+	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].In.Wallet != "Wise b" {
+		t.Errorf("Pairs after removing c = %+v, want a paired with b", ps)
+	}
+
+	// b in USD has no candidate; back in CAD it pairs.
+	c = xferCore(t)
+	accts, err := c.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := accts[1].AccountForm
+	b.Currency = "USD"
+	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" {
+		t.Fatalf("SaveAccount(b USD) = %+v, %v", v, err)
+	}
+	xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"}, xrow{"b", "2024-04-02", 50000, "SAMPLE IN"})
+	xferAuto(t, c)
+	b.Currency = "CAD"
+	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" || v.ID != "b" {
+		t.Fatalf("SaveAccount(b CAD) = %+v, %v", v, err)
+	}
+	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 {
+		t.Errorf("Pairs after the currency change = %+v, want one", ps)
+	}
+}
+
+// TestCoreAccountWritesKeepChangeWhenPairingFails: the write stays and the
+// failure is a Warning; an edit that changes neither currency nor kind
+// doesn't run pairing.
+func TestCoreAccountWritesKeepChangeWhenPairingFails(t *testing.T) {
+	c := xferCore(t)
+	c.auto = failingAuto
+	accts, err := c.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := accts[1].AccountForm
+	b.Match = "99999999"
+	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" {
+		t.Errorf("SaveAccount(Match) = %+v, %v; want no pairing run", v, err)
+	}
+	b.Currency = "USD"
+	v, err := c.SaveAccount(b)
+	if err != nil || v.ID != "b" || v.Currency != "USD" || !strings.HasPrefix(v.Warning, "The account is saved, but pairing couldn't finish: ") {
+		t.Errorf("SaveAccount(USD) = %+v, %v; want the saved view and the warning", v, err)
+	}
+	res, err := c.RemoveAccount("c")
+	if err != nil || !strings.HasPrefix(res.Warning, "The account is removed, but pairing couldn't finish: ") {
+		t.Errorf("RemoveAccount = %+v, %v; want the warning", res, err)
+	}
+	if accts, _ := c.Accounts(); len(accts) != 2 {
+		t.Errorf("%d accounts, want c removed", len(accts))
+	}
+}
+
+// TestCoreHeldPairs: a pair held in a saved export stays listed, tagged held,
+// and its refusal names the saved export.
+func TestCoreHeldPairs(t *testing.T) {
+	c := xferCore(t)
+	xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"}, xrow{"b", "2024-04-02", 50000, "SAMPLE IN"})
+	xferAuto(t, c)
+	if err := c.led.Hold([]int64{xferID(t, c, "SAMPLE OUT"), xferID(t, c, "SAMPLE IN")}); err != nil {
+		t.Fatal(err)
+	}
+	ps := xferTransfers(t, c).Pairs
+	if len(ps) != 1 {
+		t.Fatalf("Pairs = %+v, want the held pair", ps)
+	}
+	p := ps[0]
+	if !p.Out.Held || !p.In.Held || p.Out.Exported || !strings.Contains(p.Refusal, "in a saved export") {
+		t.Errorf("pair = %+v, want both sides held, not exported, and the saved-export refusal", p)
 	}
 }
