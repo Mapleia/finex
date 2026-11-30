@@ -1,0 +1,301 @@
+package appcore
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"finex/internal/pairing"
+)
+
+// TransferSide is one row of a transfer, with its amount in its account's decimals.
+type TransferSide struct {
+	TxnID                             int64
+	Wallet, Date, Description, Amount string
+	Exported                          bool
+}
+
+// TransferCandidate is a row that could be the other side of a question's row.
+type TransferCandidate struct {
+	TransferSide
+	MirrorWallet string // non-empty: pairing with this row undoes its send to that mirrored wallet
+}
+
+// WalletChoice is a wallet the user may pick.
+type WalletChoice struct{ AccountID, Wallet string }
+
+// TransferQuestion is a row whose other side the user must pick.
+type TransferQuestion struct {
+	Row        TransferSide
+	Candidates []TransferCandidate
+	SendTo     WalletChoice // AccountID "" when no pair rule names a mirrored wallet for Row
+	Note       string       // "" for an ambiguous pair; else one of the two sentences in note
+}
+
+// MirrorOffer is a row the user may send to one of Wallets.
+type MirrorOffer struct {
+	Row     TransferSide
+	Wallets []WalletChoice
+}
+
+// PairView is a pair with an unexported side.
+type PairView struct {
+	ID      int64
+	How     string // "id" | "amount" | "user" | "mirror"
+	Out, In TransferSide
+}
+
+// PairRuleView is a pair rule: rows of Wallet whose description matches go to OtherWallet.
+type PairRuleView struct {
+	ID                                 int64
+	Wallet, Mode, Pattern, OtherWallet string
+}
+
+// TransfersView is the Transfers screen. Every slice is non-nil.
+type TransfersView struct {
+	Questions []TransferQuestion
+	Offers    []MirrorOffer
+	Pairs     []PairView
+	Rules     []PairRuleView
+}
+
+// PairRequest is the user's pick from a question's candidates.
+type PairRequest struct {
+	OutID, InID int64
+	RuleTxnID   int64 // 0 = don't remember; else OutID or InID
+	Pattern     string
+}
+
+// MirrorRequest sends a row to a mirrored wallet from its offer.
+type MirrorRequest struct {
+	TxnID     int64
+	AccountID string // a mirrored wallet from the row's offer
+	Pattern   string // remembered as a pair rule; required
+}
+
+// pairAll runs the automatic pairing over the whole ledger and returns how many
+// rows or pairs it made. Auto may fail after storing some, so the count is
+// valid with an error. The caller holds c.mu.
+func (c *Core) pairAll() (int, error) {
+	res, err := pairing.Auto(c.led, c.cfg.Now())
+	return res.ByID + res.ByAmount + res.Mirrored, err
+}
+
+// afterWrite reports an Auto run that failed after the user's write was
+// stored: the write stands, and the error says so. The caller holds c.mu.
+func (c *Core) afterWrite(what string, run pairing.AutoRun) error {
+	if run.Err == nil {
+		return nil
+	}
+	return fmt.Errorf("%s, but pairing couldn't finish: %w", what, c.fail("pairing", run.Err))
+}
+
+// maybeTransfersText is the note for n rows that could still be transfers to
+// a wallet not imported yet; "" for none. It never blocks anything.
+func maybeTransfersText(n int) string {
+	switch n {
+	case 0:
+		return ""
+	case 1:
+		return "1 row could still be a transfer to a wallet you haven't imported yet."
+	}
+	return fmt.Sprintf("%d rows could still be transfers to a wallet you haven't imported yet.", n)
+}
+
+// transferSide converts a pairing side for the page.
+func transferSide(s pairing.Side) (TransferSide, error) {
+	amount, err := amountText(s.Txn.Amount, s.Currency)
+	if err != nil {
+		return TransferSide{}, err
+	}
+	return TransferSide{TxnID: s.Txn.ID, Wallet: s.Wallet, Date: s.Txn.Date.Format(time.DateOnly),
+		Description: s.Txn.Description, Amount: amount, Exported: s.Txn.BatchID != 0}, nil
+}
+
+// Transfers returns what the Transfers screen shows: the questions, the rows
+// that may go to a mirrored wallet, the pairs with an unexported side and the
+// pair rules. Go recomputes all of it; the page sends nothing.
+func (c *Core) Transfers() (TransfersView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return TransfersView{}, err
+	}
+	v, err := c.transfers()
+	if err != nil {
+		return TransfersView{}, c.fail("transfers", err)
+	}
+	return v, nil
+}
+
+func (c *Core) transfers() (TransfersView, error) {
+	v := TransfersView{Questions: []TransferQuestion{}, Offers: []MirrorOffer{}, Pairs: []PairView{}, Rules: []PairRuleView{}}
+	accts, err := c.led.Accounts()
+	if err != nil {
+		return v, err
+	}
+	wallets := map[string]string{}
+	for _, a := range accts {
+		wallets[a.ID] = a.Wallet
+	}
+	qs, err := pairing.Questions(c.led)
+	if err != nil {
+		return v, err
+	}
+	for _, q := range qs {
+		row, err := transferSide(q.Row)
+		if err != nil {
+			return v, err
+		}
+		tq := TransferQuestion{Row: row, Candidates: []TransferCandidate{}}
+		for _, cand := range q.Candidates {
+			side, err := transferSide(cand.Side)
+			if err != nil {
+				return v, err
+			}
+			tq.Candidates = append(tq.Candidates, TransferCandidate{side, cand.MirrorWallet})
+			if tq.Note == "" && cand.MirrorWallet != "" {
+				tq.Note = "This looks like the other side of a row you sent to " + cand.MirrorWallet + "."
+			}
+		}
+		if q.SendTo != "" {
+			tq.SendTo = WalletChoice{q.SendTo, wallets[q.SendTo]}
+			if tq.Note == "" {
+				tq.Note = "A pair rule sends rows like this to " + tq.SendTo.Wallet + ", but a matching row is in a tracked wallet."
+			}
+		}
+		v.Questions = append(v.Questions, tq)
+	}
+	offers, err := pairing.Offers(c.led)
+	if err != nil {
+		return v, err
+	}
+	for _, o := range offers {
+		row, err := transferSide(o.Row)
+		if err != nil {
+			return v, err
+		}
+		mo := MirrorOffer{Row: row, Wallets: []WalletChoice{}}
+		for _, w := range o.Wallets {
+			mo.Wallets = append(mo.Wallets, WalletChoice{w.ID, w.Wallet})
+		}
+		v.Offers = append(v.Offers, mo)
+	}
+	pairs, err := pairing.Pending(c.led)
+	if err != nil {
+		return v, err
+	}
+	for _, p := range pairs {
+		out, err := transferSide(p.Out)
+		if err != nil {
+			return v, err
+		}
+		in, err := transferSide(p.In)
+		if err != nil {
+			return v, err
+		}
+		v.Pairs = append(v.Pairs, PairView{p.ID, string(p.How), out, in})
+	}
+	rules, err := c.led.PairRules()
+	if err != nil {
+		return v, err
+	}
+	for _, r := range rules {
+		v.Rules = append(v.Rules, PairRuleView{r.ID, wallets[r.AccountID], string(r.Mode), r.Pattern, wallets[r.OtherAccountID]})
+	}
+	return v, nil
+}
+
+// ConfirmPair pairs the two rows as the user picked them. Go checks that they
+// are still a candidate pair; a candidate that was sent to a mirrored wallet
+// takes the mirror's place. RuleTxnID, when set, remembers Pattern as a pair
+// rule on that row's account.
+func (c *Core) ConfirmPair(r PairRequest) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	if r.OutID == 0 || r.InID == 0 {
+		return errors.New("Pick the two rows to pair.")
+	}
+	var remember *pairing.Remember
+	if r.RuleTxnID != 0 {
+		if r.RuleTxnID != r.OutID && r.RuleTxnID != r.InID {
+			return errors.New("The row to remember isn't one of the pair.")
+		}
+		if strings.TrimSpace(r.Pattern) == "" {
+			return errors.New("Write the words to remember.")
+		}
+		remember = &pairing.Remember{TxnID: r.RuleTxnID, Pattern: r.Pattern}
+	}
+	run, err := pairing.Confirm(c.led, r.OutID, r.InID, remember, c.cfg.Now())
+	if err != nil {
+		return c.fail("confirm pair", err)
+	}
+	return c.afterWrite("The pair is saved", run)
+}
+
+// MirrorTo sends a row to a mirrored wallet from its offer and remembers
+// Pattern as a pair rule.
+func (c *Core) MirrorTo(r MirrorRequest) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	if _, err := c.walletsAccount(r.AccountID); err != nil {
+		return err
+	}
+	run, err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Pattern, c.cfg.Now())
+	if err != nil {
+		return c.fail("mirror to", err)
+	}
+	return c.afterWrite("The row is sent", run)
+}
+
+// Reject answers a question with "none of these": its candidates are refused
+// and the row stays unpaired.
+func (c *Core) Reject(rowID int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	run, err := pairing.Reject(c.led, rowID, c.cfg.Now())
+	if err != nil {
+		return c.fail("reject", err)
+	}
+	return c.afterWrite("The answer is saved", run)
+}
+
+// Unpair undoes a pair. The ledger refuses one already in Spendee on both
+// sides, or a mirrored row that is. Pairing then runs again over the ledger.
+func (c *Core) Unpair(id int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	if err := c.led.Unpair(id); err != nil {
+		return c.fail("unpair", err)
+	}
+	if _, err := c.pairAll(); err != nil {
+		return fmt.Errorf("The pair is undone, but pairing couldn't finish: %w", c.fail("pairing", err))
+	}
+	return nil
+}
+
+// RemovePairRule deletes a pair rule. Pairs made with it stay.
+func (c *Core) RemovePairRule(id int64) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return err
+	}
+	if err := c.led.RemovePairRule(id); err != nil {
+		return c.fail("remove pair rule", err)
+	}
+	return nil
+}

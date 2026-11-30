@@ -166,3 +166,28 @@ The page's modules are strict TypeScript in `src/`, with no `any`. `models.d.ts`
 Clicking a wallet's name on the Wallets screen opens that wallet's view in place of the list (`WalletDetail`, read-only, bound in `cmd/finex/wallets.go`). Go returns `WalletDetailView`: the wallet, its currency, its `State` (the list's state: red, uncategorized, nothing new or ready, from one `walletState` that mirrors `wallets-state.ts`) and a `StatementBlock` per statement, newest first. A block has the file name, the period, `Status` ("red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note for it, whether it was off or a chain break; else "balanced"), `AcceptNote` (the note `AcceptStatement` stored, else ""), the same figures as `StatementDetail` (both use `statementFigures`, which calls `rowsSumOffBy`) and its rows in statement order. A `TxnRow` has the category, labels and `Exported`, the export batch's date as `YYYY-MM-DD` or "" when the row is not in Spendee. A row whose batch is missing is an error, not a blank. Every slice is non-nil, and a blank or unknown account ID is refused like the other wallet methods.
 
 The page draws a block per statement with `sums.ts`. Two checkboxes ("Only not in Spendee", "Only uncategorized") hide rows through `filterRows`; they never change a figure, and a block whose rows are all hidden says "No rows match the filters." `AcceptStatement` re-checks in Go that the statement is one of the account's current blockers and refuses any other ("Statement <from> to <to> has nothing to accept."), so only a blocker can carry a note. An accepted statement is not a blocker, so its tag reads Accepted (warn colour, not proof green), its stack keeps any Off by total it has, and its note shows under the stack in muted text. Esc or "← Wallets" returns to the list. The export and blocker-detail flows are unchanged.
+
+## Transfers API; pairing runs after every change that can create a candidate
+
+*Where:* `internal/appcore/transfers.go`, `files.go`, `categorize.go`, `wallets.go`, `cmd/finex/transfers.go` · *Updated:* 2026-11-30
+
+`appcore` only orchestrates; `pairing` makes every decision, and Go recomputes the candidates and offers, so the page sends IDs and a pattern only.
+
+**Methods** (each bound in `cmd/finex/transfers.go` as one call, and listed in `api.d.ts`):
+- `Transfers()` returns `TransfersView`: the questions, the rows offered to a mirrored wallet, the pairs with an unexported side and the pair rules, each slice non-nil. A row's amount carries its account currency's decimals.
+- `ConfirmPair(PairRequest)` pairs a candidate pair. It refuses a zero ID, a `RuleTxnID` that isn't 0, `OutID` or `InID`, and a blank pattern with a `RuleTxnID`, and `pairing.Confirm` re-checks the pair against the candidates it recomputes. A candidate sent to a mirrored wallet takes the mirror's place.
+- `MirrorTo(MirrorRequest)` sends a row to a mirrored wallet from its offer and remembers the pattern as a pair rule. A blank wallet is refused like the other wallet methods.
+- `Reject(rowID)` answers a question with "none of these".
+- `Unpair(id)` and `RemovePairRule(id)`.
+
+**Question note:** `TransferQuestion.Note` is "This looks like the other side of a row you sent to <mirrored wallet>." when a candidate was sent to a mirrored wallet, else "A pair rule sends rows like this to <mirrored wallet>, but a matching row is in a tracked wallet." when a pair rule names one, else "".
+
+**Automatic pairing:** `pairAll` runs `pairing.Auto` over the whole ledger after `CommitFile` (after the saved rules), `Apply` and `Unpair`. `ConfirmPair`, `MirrorTo` and `Reject` run it inside `pairing`. `CommitFile` reports the count in `FileView.Paired` and in its message, "New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d."
+
+**A failed follow-up never undoes the write:** the user's write (the commit, the change, the pair, the unpairing) stays stored when the `Auto` run after it fails. The call returns an error that says what was saved and that pairing couldn't finish, as `CommitFile` does for the rules.
+
+**Not yet imported wallets:** `WalletView.MaybeTransfers` and `ExportView.MaybeTransfers` are "" for none, else "1 row could still be a transfer to a wallet you haven't imported yet." or "%d rows could still be transfers to a wallet you haven't imported yet." They are information only and never block a build, a save or a confirm.
+
+**Setup:** a mirrored wallet needs no new method. `SaveAccount` with kind `mirrored`, a free-text institution and no formats or match is validated by the ledger.
+
+**Why:** the page can show stale questions or send IDs it was never offered, so Go re-checks each choice. Pairing runs over the whole ledger after any change, because import order mustn't decide a pair, and a write the user already made shouldn't be lost to a later pairing error.

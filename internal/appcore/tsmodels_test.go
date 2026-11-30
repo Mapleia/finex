@@ -22,6 +22,7 @@ var pageTypes = []any{
 	FileView{}, StatementEdit{},
 	SetupOptions{}, AccountForm{}, AccountView{},
 	WalletView{}, StatementDetail{}, WalletDetailView{}, ExportView{},
+	TransfersView{}, PairRequest{}, MirrorRequest{},
 }
 
 // TestTSModels checks models.d.ts against the Go types; -update rewrites it.

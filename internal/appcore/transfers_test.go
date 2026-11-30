@@ -1,0 +1,459 @@
+package appcore
+
+import (
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/ledger"
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// xrow is one synthetic row to store.
+type xrow struct {
+	account, date string
+	amount        money.Minor
+	desc          string
+}
+
+var xferSeq int
+
+// xferCore returns a core with Wise CAD accounts "a", "b" and "c".
+func xferCore(t *testing.T) *Core {
+	t.Helper()
+	c, _ := newTestCore(t)
+	for i, id := range []string{"a", "b", "c"} {
+		addTestAccount(t, c, walletsAccount(id, strings.Repeat(string(rune('1'+2*i)), 8)))
+	}
+	return c
+}
+
+// xferGIC adds the mirrored CAD wallet "Sample GIC", ID "gic".
+func xferGIC(t *testing.T, c *Core) {
+	t.Helper()
+	addTestAccount(t, c, ledger.Account{ID: "gic", Institution: "Sample Bank", Kind: statement.Mirrored,
+		Currency: "CAD", Wallet: "Sample GIC"})
+}
+
+// xferAdd stores rows as one file, one statement per account, straight in the ledger.
+func xferAdd(t *testing.T, c *Core, rows ...xrow) {
+	t.Helper()
+	xferSeq++
+	var recs []ledger.StatementRecord
+	idx := map[string]int{}
+	for _, x := range rows {
+		day, err := time.Parse(time.DateOnly, x.date)
+		if err != nil {
+			t.Fatal(err)
+		}
+		i, ok := idx[x.account]
+		if !ok {
+			i = len(recs)
+			idx[x.account] = i
+			recs = append(recs, ledger.StatementRecord{AccountID: x.account, IDMethod: "content",
+				St: statement.Statement{Currency: "CAD", Kind: statement.Multicurrency, From: day, To: day}})
+		}
+		st := &recs[i].St
+		st.Txns = append(st.Txns, statement.Txn{Date: day, Amount: x.amount, Description: x.desc})
+		if day.Before(st.From) {
+			st.From = day
+		}
+		if day.After(st.To) {
+			st.To = day
+		}
+	}
+	sha := "xfer-" + string(rune('a'+xferSeq))
+	if _, err := c.led.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}, recs); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// xferID returns the ID of the one row with this description.
+func xferID(t *testing.T, c *Core, desc string) int64 {
+	t.Helper()
+	accts, err := c.led.Accounts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var found []int64
+	for _, a := range accts {
+		txns, err := c.led.Txns(a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, x := range txns {
+			if x.Description == desc {
+				found = append(found, x.ID)
+			}
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d rows described %q, want 1", len(found), desc)
+	}
+	return found[0]
+}
+
+// xferTransfers returns the Transfers view or fails the test.
+func xferTransfers(t *testing.T, c *Core) TransfersView {
+	t.Helper()
+	v, err := c.Transfers()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// xferAmbiguous stores two outs in a and one in in b, all 500.00 within days.
+func xferAmbiguous(t *testing.T, c *Core) (out1, out2, in int64) {
+	t.Helper()
+	xferAdd(t, c,
+		xrow{"a", "2024-04-01", -50000, "SAMPLE ONE"},
+		xrow{"a", "2024-04-02", -50000, "SAMPLE TWO"},
+		xrow{"b", "2024-04-03", 50000, "SAMPLE DEPOSIT"})
+	return xferID(t, c, "SAMPLE ONE"), xferID(t, c, "SAMPLE TWO"), xferID(t, c, "SAMPLE DEPOSIT")
+}
+
+// xferAuto runs pairAll as a method that holds the lock would.
+func xferAuto(t *testing.T, c *Core) int {
+	t.Helper()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	n, err := c.pairAll()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+const xferOutCSV = `"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance","Exchange From","Exchange To","Exchange Rate","Payer Name","Payee Name","Payee Account Number",Merchant,"Card Last Four Digits","Card Holder Full Name",Attachment,Note,"Total fees","Exchange To Amount","Transaction Type","Transaction Details Type"
+OUT-1,02-01-2024,02-01-2024 09:00:00.000,-100.00,CAD,Sent money to Sample Person,,0.00,,,,,Sample Person,,,,,,,0.00,,,
+`
+
+func TestCoreCommitPairs(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	addTestAccount(t, c, walletsAccount("b", "33333333"))
+	first := commitOne(t, c, walletsFixture(walletsJan))
+	if first.Paired != 0 || !strings.HasSuffix(first.Message, "paired as transfers: 0.") {
+		t.Fatalf("first file = %+v, want nothing paired", first)
+	}
+	path := filepath.Join(t.TempDir(), "statement_33333333_CAD_2024-01-01_2024-01-31.csv")
+	if err := os.WriteFile(path, []byte(xferOutCSV), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v := c.AddFiles([]string{path})[0]
+	if v.Status != "balanced" && v.Status != "red" {
+		t.Fatalf("status %q (%s)", v.Status, v.Message)
+	}
+	got, err := c.CommitFile(v.SHA)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Paired != 1 || !strings.HasSuffix(got.Message, "paired as transfers: 1.") {
+		t.Errorf("second file = %+v, want 1 paired", got)
+	}
+	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "amount" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise a" {
+		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+func TestCoreTransfersView(t *testing.T) {
+	c := xferCore(t)
+	v := xferTransfers(t, c)
+	if v.Questions == nil || v.Offers == nil || v.Pairs == nil || v.Rules == nil {
+		t.Errorf("empty view has a nil slice: %+v", v)
+	}
+	_, _, in := xferAmbiguous(t, c)
+	v = xferTransfers(t, c)
+	if len(v.Questions) != 1 || len(v.Offers) != 0 || len(v.Pairs) != 0 {
+		t.Fatalf("view = %+v, want one question", v)
+	}
+	q := v.Questions[0]
+	if q.Row.TxnID != in || q.Row.Amount != "500.00" || q.Row.Wallet != "Wise b" || q.Row.Exported || q.Note != "" || q.SendTo != (WalletChoice{}) {
+		t.Errorf("Row = %+v", q)
+	}
+	if len(q.Candidates) != 2 {
+		t.Fatalf("Candidates = %+v", q.Candidates)
+	}
+	for _, cand := range q.Candidates {
+		if cand.Amount != "-500.00" || cand.Wallet != "Wise a" || cand.MirrorWallet != "" || cand.Date == "" {
+			t.Errorf("Candidate = %+v", cand)
+		}
+	}
+}
+
+func TestCoreConfirmPairRechecks(t *testing.T) {
+	c := xferCore(t)
+	out1, out2, in := xferAmbiguous(t, c)
+	bad := []PairRequest{
+		{OutID: out1, InID: out2},                             // same account
+		{OutID: 0, InID: in},                                  // empty id
+		{OutID: out1, InID: 0},                                // empty id
+		{OutID: out1, InID: in, RuleTxnID: 7, Pattern: "X"},   // rule row not in the pair
+		{OutID: out1, InID: in, RuleTxnID: out1, Pattern: ""}, // blank pattern
+		{OutID: out1, InID: in, RuleTxnID: out1, Pattern: "  "},
+		{OutID: in, InID: out1}, // sides swapped
+	}
+	for _, r := range bad {
+		if err := c.ConfirmPair(r); err == nil {
+			t.Errorf("ConfirmPair(%+v): no error", r)
+		}
+	}
+	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Rules) != 0 || len(v.Questions) != 1 {
+		t.Fatalf("a refused call wrote: %+v", v)
+	}
+	if err := c.ConfirmPair(PairRequest{OutID: out1, InID: in, RuleTxnID: out1, Pattern: "SAMPLE ONE"}); err != nil {
+		t.Fatal(err)
+	}
+	v := xferTransfers(t, c)
+	if len(v.Pairs) != 1 || v.Pairs[0].How != "user" || v.Pairs[0].Out.TxnID != out1 || v.Pairs[0].In.TxnID != in {
+		t.Errorf("Pairs = %+v", v.Pairs)
+	}
+	want := PairRuleView{ID: v.Rules[0].ID, Wallet: "Wise a", Mode: "contains", Pattern: "SAMPLE ONE", OtherWallet: "Wise b"}
+	if len(v.Rules) != 1 || v.Rules[0] != want {
+		t.Errorf("Rules = %+v, want %+v", v.Rules, want)
+	}
+	// The other out is now alone and the question is gone.
+	if len(v.Questions) != 0 {
+		t.Errorf("Questions = %+v", v.Questions)
+	}
+	if err := c.RemovePairRule(v.Rules[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemovePairRule(0); err == nil {
+		t.Error("RemovePairRule(0): no error")
+	}
+	if rs := xferTransfers(t, c).Rules; len(rs) != 0 {
+		t.Errorf("Rules after remove = %+v", rs)
+	}
+}
+
+func TestCoreMirroredAccount(t *testing.T) {
+	c, _ := newTestCore(t)
+	f := AccountForm{Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Sample GIC"}
+	v, err := c.SaveAccount(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.ID != "sample-gic" || v.Kind != statement.Mirrored || len(v.Formats) != 0 {
+		t.Errorf("view = %+v", v)
+	}
+	f.Wallet, f.Formats = "Other GIC", []string{"wise-balance-csv"}
+	if _, err := c.SaveAccount(f); err == nil {
+		t.Error("a mirrored account with Formats was stored")
+	}
+	if as, err := c.Accounts(); err != nil || len(as) != 1 {
+		t.Errorf("Accounts = %+v, %v; want one", as, err)
+	}
+}
+
+func TestCoreMirrorTo(t *testing.T) {
+	c := xferCore(t)
+	xferGIC(t, c)
+	xferAdd(t, c, xrow{"a", "2024-06-03", -50000, "SAMPLE GIC PURCHASE"})
+	id := xferID(t, c, "SAMPLE GIC PURCHASE")
+	v := xferTransfers(t, c)
+	if len(v.Offers) != 1 || v.Offers[0].Row.TxnID != id || !reflect.DeepEqual(v.Offers[0].Wallets, []WalletChoice{{"gic", "Sample GIC"}}) {
+		t.Fatalf("Offers = %+v", v.Offers)
+	}
+	for _, r := range []MirrorRequest{
+		{TxnID: id, AccountID: "", Pattern: "SAMPLE GIC"},
+		{TxnID: id, AccountID: "gic", Pattern: " "},
+		{TxnID: 0, AccountID: "gic", Pattern: "SAMPLE GIC"},
+		{TxnID: id, AccountID: "b", Pattern: "SAMPLE GIC"}, // not offered
+	} {
+		if err := c.MirrorTo(r); err == nil {
+			t.Errorf("MirrorTo(%+v): no error", r)
+		}
+	}
+	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Rules) != 0 {
+		t.Fatalf("a refused call wrote: %+v", v)
+	}
+	if err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Pattern: "SAMPLE GIC"}); err != nil {
+		t.Fatal(err)
+	}
+	v = xferTransfers(t, c)
+	if len(v.Pairs) != 1 || v.Pairs[0].How != "mirror" || v.Pairs[0].Out.TxnID != id || v.Pairs[0].In.Wallet != "Sample GIC" {
+		t.Errorf("Pairs = %+v", v.Pairs)
+	}
+	if len(v.Rules) != 1 || v.Rules[0].OtherWallet != "Sample GIC" || len(v.Offers) != 0 {
+		t.Errorf("view = %+v", v)
+	}
+}
+
+func TestCoreUnpair(t *testing.T) {
+	c := xferCore(t)
+	xferAdd(t, c,
+		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
+		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
+	if n := xferAuto(t, c); n != 1 {
+		t.Fatalf("pairAll = %d, want 1", n)
+	}
+	if q, err := c.Queue(); err != nil || len(q) != 0 {
+		t.Fatalf("Queue after pairing = %+v, %v", q, err)
+	}
+	ps := xferTransfers(t, c).Pairs
+	if len(ps) != 1 || ps[0].How != "amount" {
+		t.Fatalf("Pairs = %+v", ps)
+	}
+	for _, id := range []int64{0, ps[0].ID + 99} {
+		if err := c.Unpair(id); err == nil {
+			t.Errorf("Unpair(%d): no error", id)
+		}
+	}
+	if err := c.Unpair(ps[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := xferTransfers(t, c).Pairs; len(got) != 0 {
+		t.Errorf("Pairs after Unpair = %+v", got)
+	}
+	// The unpaired rows stay unpaired: the pair is refused.
+	if q, err := c.Queue(); err != nil || len(q) != 2 {
+		t.Errorf("Queue = %+v, %v; want both rows back", q, err)
+	}
+}
+
+func TestCoreApplyPairs(t *testing.T) {
+	c := xferCore(t)
+	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c,
+		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
+		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
+	out := xferID(t, c, "SAMPLE OUT")
+	if err := c.led.SetCategory([]int64{out}, "Food", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n := xferAuto(t, c); n != 0 {
+		t.Fatalf("a categorized row paired: %d", n)
+	}
+	if _, err := c.Apply(ApplyRequest{Text: "SAMPLE OUT", Mode: "exact", IDs: []int64{out}, Category: "Transfer"}); err != nil {
+		t.Fatal(err)
+	}
+	ps := xferTransfers(t, c).Pairs
+	if len(ps) != 1 || ps[0].Out.TxnID != out {
+		t.Errorf("Pairs = %+v, want the row paired after Apply", ps)
+	}
+}
+
+func TestCoreMirrorOtherSideNote(t *testing.T) {
+	c := xferCore(t)
+	xferGIC(t, c)
+	xferAdd(t, c, xrow{"a", "2024-06-03", -50000, "SAMPLE GIC PURCHASE"})
+	if err := c.MirrorTo(MirrorRequest{TxnID: xferID(t, c, "SAMPLE GIC PURCHASE"), AccountID: "gic", Pattern: "SAMPLE GIC"}); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c, xrow{"b", "2024-06-05", 50000, "SAMPLE DEPOSIT"})
+	v := xferTransfers(t, c)
+	if len(v.Questions) != 1 {
+		t.Fatalf("Questions = %+v", v.Questions)
+	}
+	q := v.Questions[0]
+	if q.Row.Description != "SAMPLE DEPOSIT" || len(q.Candidates) != 1 || q.Candidates[0].MirrorWallet != "Sample GIC" ||
+		q.Note != "This looks like the other side of a row you sent to Sample GIC." {
+		t.Errorf("Question = %+v", q)
+	}
+}
+
+func TestCoreSendToNote(t *testing.T) {
+	c := xferCore(t)
+	xferGIC(t, c)
+	xferAdd(t, c, xrow{"a", "2024-06-03", -50000, "SAMPLE GIC PURCHASE"})
+	if err := c.MirrorTo(MirrorRequest{TxnID: xferID(t, c, "SAMPLE GIC PURCHASE"), AccountID: "gic", Pattern: "SAMPLE GIC"}); err != nil {
+		t.Fatal(err)
+	}
+	// A second purchase the rule would send to gic, with a tracked row that could match it.
+	xferAdd(t, c,
+		xrow{"a", "2024-07-03", -50000, "SAMPLE GIC PURCHASE 2"},
+		xrow{"b", "2024-07-04", 50000, "SAMPLE DEPOSIT"})
+	v := xferTransfers(t, c)
+	if len(v.Questions) != 1 {
+		t.Fatalf("Questions = %+v", v.Questions)
+	}
+	q := v.Questions[0]
+	if q.SendTo != (WalletChoice{"gic", "Sample GIC"}) ||
+		q.Note != "A pair rule sends rows like this to Sample GIC, but a matching row is in a tracked wallet." {
+		t.Errorf("Question = %+v", q)
+	}
+}
+
+func TestCoreReject(t *testing.T) {
+	c := xferCore(t)
+	_, _, in := xferAmbiguous(t, c)
+	if err := c.Reject(0); err == nil {
+		t.Error("Reject(0): no error")
+	}
+	if err := c.Reject(in + 99); err == nil {
+		t.Error("Reject of a row nobody asked about: no error")
+	}
+	if err := c.Reject(in); err != nil {
+		t.Fatal(err)
+	}
+	if v := xferTransfers(t, c); len(v.Questions) != 0 || len(v.Pairs) != 0 {
+		t.Errorf("view = %+v, want no question and no pair", v)
+	}
+}
+
+func TestCoreMaybeTransfers(t *testing.T) {
+	c := xferCore(t)
+	xferAdd(t, c,
+		xrow{"a", "2024-03-01", -1000, "SAMPLE ONE"},
+		xrow{"a", "2024-03-02", -2000, "SAMPLE TWO"},
+		xrow{"b", "2024-03-03", 7000, "SAMPLE THREE"})
+	want := map[string]string{
+		"a": "2 rows could still be transfers to a wallet you haven't imported yet.",
+		"b": "1 row could still be a transfer to a wallet you haven't imported yet.",
+		"c": "",
+	}
+	for id, text := range want {
+		if got := walletByID(t, c, id).MaybeTransfers; got != text {
+			t.Errorf("wallet %s MaybeTransfers = %q, want %q", id, got, text)
+		}
+	}
+	// A row with another category is not a maybe.
+	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.led.SetCategory([]int64{xferID(t, c, "SAMPLE ONE"), xferID(t, c, "SAMPLE TWO")}, "Food", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := walletByID(t, c, "a").MaybeTransfers; got != "" {
+		t.Errorf("categorized rows count: %q", got)
+	}
+}
+
+func TestMaybeTransfersText(t *testing.T) {
+	for n, want := range map[int]string{
+		0: "",
+		1: "1 row could still be a transfer to a wallet you haven't imported yet.",
+		3: "3 rows could still be transfers to a wallet you haven't imported yet.",
+	} {
+		if got := maybeTransfersText(n); got != want {
+			t.Errorf("maybeTransfersText(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+func TestCoreExportMaybeTransfers(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c) // account "a", every row in Food
+	id := xferID(t, c, "Received money from Sample Payer with reference TEST")
+	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.led.SetCategory([]int64{id}, "Transfer", nil); err != nil {
+		t.Fatal(err)
+	}
+	v, err := c.BuildExport("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "1 row could still be a transfer to a wallet you haven't imported yet."; v.MaybeTransfers != want {
+		t.Errorf("MaybeTransfers = %q, want %q", v.MaybeTransfers, want)
+	}
+}
