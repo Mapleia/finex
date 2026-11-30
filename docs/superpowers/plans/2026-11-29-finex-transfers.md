@@ -1,0 +1,687 @@
+# finex transfers Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Pair transfers between the user's own wallets: Wise conversions by shared id, everything else by equal amount within 5 days. Ask about every ambiguous pair and remember the answer as a pair rule. Let the user send a row with no counterpart to a mirrored (no-statement) wallet, which generates the counterpart there. Both sides of every transfer carry the category Transfer, and every wallet still matches its institution.
+
+**Architecture:** One migration adds three tables (`pairs`, `pair_rules`, `mirror_refusals`) and changes no existing table, so a ledger that already holds exported rows keeps them byte for byte. `ledger` owns every write and re-checks each pair's money invariants (opposite signs, equal amounts unless paired by id, different accounts, one pair per row). The new `internal/pairing` package decides which rows pair and builds the questions for the page. A mirrored wallet is just another pairing target: its rows are generated counterparts, stored as ordinary `txns` under a generated statement, so categorize, the wallets screen and export handle them with no special path. Export needs no transfer logic beyond one note rule: a paired row is already an Expense on one wallet and an Income on the other, both in Transfer.
+
+**Tech Stack:** Go 1.26.2, stdlib only, `modernc.org/sqlite` (already in go.mod), TypeScript page (`tsc`, `node --test`).
+
+**Spec:** `docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md`, sections "Transfers", "Export" (Transfers in Spendee, Dates), "Setup screen", "Ledger", "Other screens" (Transfers to confirm), "Left to the builder" (pairing window). Layout and import direction: `docs/architecture.md`. Both are binding.
+
+**Plan series:** plan 4 of 6 (`2026-11-26-finex-core.md`): "Transfers: Wise conversion pairing by `BALANCE-` id, amount/opposite-sign pairing within 5 days on either date, transfers-to-confirm list, mirror rules for no-statement wallets." Plan 2 also left mirrored accounts to this plan. Scope against the series and the spec:
+
+- **Mirrored wallets are fed through pairing, not mirror rules** (the user, 2026-11-29). The user sends a row to a mirrored wallet on the Transfers screen, and the choice becomes a pair rule. The spec's mirrored-wallet paragraph says the same.
+- **Added:** pair rules. The user's rule is "finex never guesses an ambiguous pair; it asks and remembers the answer as a rule".
+- **Added:** marking an account as mirrored in Setup (deferred here by plan 2).
+- **Shape differs, meaning kept:** the spec's Ledger section puts a "transfer pair id" on each transaction. This plan stores pairs in their own table, so no existing table is altered.
+- **Not here:** EQ-to-EQ transfers and EQ card loads/unloads. EQ parsers are a later plan; once their rows are stored, the generic pairing covers them, except a card load posted in a later month, which falls outside the 5-day window and will need a pair rule then.
+- **Not here:** "If a contribution came from an untracked source, it goes in via manual entry" is plan 5's manual entry; plan 5 must allow it for mirrored wallets as well as investment wallets.
+- **Nothing to build:** Wise fee rows (`FEE-BALANCE-…`) and Wise top-ups to the MYR e-wallets (TNG eWallet, Grab) are plain expenses through the user's category rules. Pairing must leave them alone; tests pin that.
+- **Stale line, not plan 4:** `PRODUCT.md` lists "Amex Cobalt (xlsx)"; Amex is PDF only. Task 7 fixes the line.
+
+## Global Constraints
+
+- **Dependencies:** only the Go standard library, `golang.org/x/*`, `modernc.org/sqlite`, `github.com/wailsapp/wails/v2`, xpdf `pdftotext` 4.06 (pinned by sha256), `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run`, not in go.mod) and `typescript` (npm, dev-only). Anything else needs the user's approval in chat first. No task in this plan touches `go.mod` or `package.json`.
+- **No real personal or financial values** anywhere: code, tests, fixtures, docs, comments, commit messages, mockups. Use this plan's synthetic values (`SAMPLE …` descriptions, round amounts). Private-sample tests print file names only and report a failure without the error text or any value. Agents may read the real samples in `FINEX_PRIVATE_SAMPLES` locally without printing any value.
+- **Defect checklist** (every task, every review):
+  1. Real personal or financial values appear nowhere.
+  2. Every check can fail. A check that passes when nothing was checked is a bug (a pair with zero amounts, an empty candidate list treated as "unique", a rule with a blank pattern).
+  3. An empty ID or field matches nothing. A blank pattern, a zero txn ID, an empty account ID and an empty source id are refused before they reach a query or a comparison; `BareSourceID("")` is `""` and never pairs.
+  4. Re-check in Go any state that crosses the page boundary. The page sends IDs and a pattern only; Go recomputes the candidates and the offer list and refuses anything not among them.
+- **The pairing window:** 5 days, inclusive. Two rows are within it when the smallest distance between {Date, Posted} of one and {Date, Posted} of the other (Posted only when set) is at most 5 calendar days (spec: "Transfer pairing compares against both dates of a transaction").
+- **Wording never decides a transfer.** A statement may say only that funds were withdrawn, and each card issuer words a payment its own way. Pairing never reads a description to decide whether a row is a transfer. Candidates come only from an equal amount with the opposite sign, in two different accounts, within the window. Wise's shared id (`BareSourceID`) is the one exception. A pair rule uses the description only to remember which destination the user chose for rows like it.
+- **Auto-pairing** applies only unambiguous matches, and only to rows that are uncategorized or already `Transfer`. Every automatic pair can be unpaired on the Transfers screen.
+- **The transfer category** is the fixed name `Transfer` (`ledger.TransferCategory`), "one name in the app is enough" (spec, import test). Pairing sets it only on a side that is unexported and uncategorized, never overwrites a category, and adds `Transfer` to the category list in the same SQL transaction the first time a pair is made.
+- **No hand-pairing** of two arbitrary rows: the user pairs only from a question's candidates or by sending a row to a mirrored wallet.
+- **Mirror offers:** the Transfers screen offers a mirrored wallet for any row the user picks that is in a tracked (non-mirrored) account, unpaired, uncategorized or categorized Transfer, and unexported, when a mirrored wallet with the row's currency exists. No heuristic decides what "looks like a transfer"; the user's pick does.
+- **Exported rows** are never changed by pairing or unpairing (category, labels, batch). A pair needs at least one unexported side, and a generated mirrored row that has been exported can't be unpaired.
+- **The Spendee note** of a paired row is its bank description, as for any row. Only a paired row with an empty description gets `Transfer to <other wallet>` (out side) or `Transfer from <other wallet>` (in side).
+- **Sign convention:** positive = into the wallet. The out side of a pair is the negative row.
+- **Schema:** numbered migrations, append-only; a shipped migration is never edited. Migration 5 is the only schema change in this plan and creates tables only.
+- **UI** follows `DESIGN.md` ("Double Rule"): a fixable error is a toast with Go's raw text, first line only, never reworded; no control is disabled without a visible reason; status is never shown by colour alone (the tag's words name it); text from Go goes in via `textContent` only. The Transfers tab sits between Files and Categorize. The screen's layout ships only after the user picks it from rendered mockups (Task 2).
+- **TDD:** write the test, run it, paste the RED lines into the task report, then implement and run GREEN. Each agent runs `go test`, `go vet` and `gofmt -l` on its own packages (`npm test` for page tasks).
+- **Readable code:** a doc comment on every package and exported identifier, Effective Go names, no `util`/`common` package, short plain comments. Imports point downward only (`docs/architecture.md`): `pairing` imports `ledger`, `money`, `statement` and the stdlib, never `categorize`, `export` or `ingest`.
+- **Changelog:** each task writes the entries for its area (`docs/changelog/README.md` format, standalone, present tense). Where two parallel tasks would share a file, the second writes `docs/changelog/staging/<task>.md` and Task 7 merges it.
+- **Git:** each task commits on its own worktree branch; the main session merges. Commit messages end with the session's attribution line.
+
+## Review Focus
+
+1. **An existing `finex.db` with exported batches, opened by this build.** Expected: migration 5 runs once, `user_version` becomes 5, and every row's category, labels and `batch_id` are unchanged. Tests: `TestMigrateV4LedgerWithExports` (Task 1), and `TestRealLedgerCopyMigrates` on a copy of the user's ledger at the final review.
+2. **Two equal amounts in the window** (two $500.00 transfers out the same week, one deposit in). Expected: nothing is auto-paired; one question lists both candidates; once answered, the rest auto-pairs. Tests: `TestAutoAmbiguousAsks`, `TestQuestionsOnePerGroup`, `TestConfirmThenAutoPairsRest` (Task 3).
+3. **A coincidental opposite amount on a row the user categorized otherwise** (a Wise top-up to an e-wallet categorized "E-wallet", a refund). Expected: never a candidate, never auto-mirrored. Tests: `TestAutoSkipsCategorized`, `TestAutoMirrorSkipsCategorized` (Task 3).
+4. **A request the page sends that isn't valid now** (a stale pair, same account, different amounts, already paired, refused, both exported; a mirror to a wallet in another currency or to a tracked wallet; a row already paired). Expected: refused, nothing written. Tests: `TestConfirmRefusesNonCandidate`, `TestMirrorToRefuses` (Task 3), `TestAddPairsRefuses`, `TestAddMirrorRowsRefuses` (Task 1).
+5. **A card payment worded differently by each issuer** ("PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"), or a debit that says only "WITHDRAWAL". Expected: it still pairs on amount, sign, accounts and window alone. Tests: `TestCardPaymentPairsWhateverTheWording`, `TestBareWithdrawalPairs` (Task 3).
+6. **Unpair, then commit another file.** Expected: the refused pair or mirror is not made again, the generated row is gone, and the source row is back in the review queue; a mirrored pair whose generated row is exported is refused with a clear error. Tests: `TestUnpairStaysUnpaired`, `TestUnpairMirrorStaysUnpaired` (Task 3), `TestUnpairMirror` (Task 1).
+
+---
+
+## Waves
+
+```
+Wave 1 (parallel):  T1 ledger: migration 5, pairs, pair rules, mirrored accounts    T2 mockups of the Transfers screen (user picks)
+Wave 2 (parallel):  T3 pairing: id, amount, mirror, questions, offers               T4 export: mirrored wallets, empty-description note
+Wave 3:             T5 appcore API and bindings
+Wave 4 (parallel):  T6 Transfers screen                                             T7 Setup: mark an account mirrored
+Wave 5:             T8 docs merge
+Final review
+```
+
+Task 6 starts only after the user has picked from Task 2's mockups and the main session has written the pick into "Chosen layout" under Task 2.
+
+| Model | Tasks | Wave reviewer |
+|---|---|---|
+| Most capable (opus) | T1, T2, T3, T4 | waves 1–2: opus (ledger, money paths) |
+| Standard (sonnet) | T5, T6, T7 | waves 3–4: sonnet |
+| Cheap (haiku) | T8 | wave 5: none; the final review reads it |
+
+| Shared file | Owner |
+|---|---|
+| `internal/ledger/*`, `internal/categorize/categorize.go` (the match helper only), `docs/changelog/ledger.md`, `docs/changelog/categorization.md` | T1 |
+| `internal/pairing/*`, `docs/changelog/transfers.md` | T3 |
+| `internal/export/*`, `docs/changelog/export.md` | T4 |
+| `internal/appcore/*`, `cmd/finex/*.go`, `cmd/finex/frontend/src/models.d.ts`, `api.d.ts`, `docs/changelog/app.md` (wave 3) | T5 |
+| `transfers.ts`, `transfers-state.ts`, `transfers-state.test.ts`, `transfers.css`, `index.html`, `app.ts`, `docs/changelog/app.md` (wave 4) | T6 |
+| `setup.ts`, `setup-state.ts`, `setup-state.test.ts`, `setup.css`, `docs/changelog/staging/setup-mirrored.md` | T7 |
+| `DESIGN.md`, `PRODUCT.md`, `README.md`, `docs/architecture.md`, `docs/changelog/staging/` (merge and delete) | T8 |
+
+Waves 1 and 2 share no files within a wave. In wave 4, T6 owns `app.md` and T7 writes staging. T6's DESIGN.md text goes into its report and T8 writes it.
+
+---
+
+### Task 1: Ledger: migration 5, pairs, pair rules, mirrored accounts and generated rows
+
+Model: most capable. This is the money path's storage: every pair and every generated mirrored row is written here, in one SQL transaction per call, and the ledger re-checks each pair's invariants whatever the caller decided.
+
+**Files:**
+- Modify: `internal/ledger/ledger.go` (migration 5), `internal/ledger/accounts.go` (mirrored validation, `RemoveAccount`), `internal/ledger/rules.go` (`MatchMode.Matches`), `internal/categorize/categorize.go` (`matches` calls `MatchMode.Matches`)
+- Create: `internal/ledger/pairs.go`, `internal/ledger/pairs_test.go`, `internal/ledger/mirror.go`, `internal/ledger/mirror_test.go`
+- Test: `internal/ledger/ledger_test.go`, `internal/ledger/accounts_test.go`
+- Changelog: `docs/changelog/ledger.md`, `docs/changelog/categorization.md` (one line: matching lives in `ledger.MatchMode.Matches`)
+
+**Interfaces:**
+- Produces:
+
+```go
+const TransferCategory = "Transfer"
+
+// Direction suffixes a parser adds ("/in", "/out") are not part of the shared id.
+func BareSourceID(id string) string // "BALANCE-4/out" -> "BALANCE-4"; "TRANSFER-1" -> "TRANSFER-1"; "" -> ""; "/in" -> ""
+
+func (m MatchMode) Matches(pattern, description string) bool // today's categorize.matches rules, moved
+
+type PairHow string
+const (ByID PairHow = "id"; ByAmount PairHow = "amount"; ByUser PairHow = "user"; ByMirror PairHow = "mirror")
+
+type NewPair struct{ OutID, InID int64; How PairHow } // How is ByID, ByAmount or ByUser
+type Pair struct {
+	ID, OutID, InID int64
+	How             PairHow
+	Refused         bool // the user unpaired it; never made again
+}
+type PairRule struct {
+	ID             int64
+	AccountID      string    // the row's account
+	Mode           MatchMode // contains | exact
+	Pattern        string    // on that row's description; trimmed, never empty
+	OtherAccountID string    // the other wallet of the transfer, tracked or mirrored
+}
+type MirrorRefusal struct {
+	TxnID     int64  // the tracked row
+	AccountID string // the mirrored wallet it must not be sent to again
+}
+
+func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error
+func (l *Ledger) Pairs() ([]Pair, error)                 // every pair, paired and refused, by ID
+func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) // the account's paired txn IDs -> the other side's account ID
+func (l *Ledger) Unpair(id int64) error
+func (l *Ledger) PairRules() ([]PairRule, error)
+func (l *Ledger) RemovePairRule(id int64) error
+func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRule, at time.Time) (int, error)
+func (l *Ledger) MirrorRefusals() ([]MirrorRefusal, error)
+```
+
+**Migration 5 (schema change).** Creates tables only; no existing table or row is touched, so a `finex.db` holding exported rows migrates safely.
+
+```sql
+CREATE TABLE pairs (
+	id      INTEGER PRIMARY KEY,
+	out_id  INTEGER NOT NULL REFERENCES txns(id),
+	in_id   INTEGER NOT NULL REFERENCES txns(id),
+	how     TEXT NOT NULL CHECK (how IN ('id', 'amount', 'user', 'mirror')),
+	refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1)),
+	made_at TEXT NOT NULL, -- RFC 3339, UTC
+	CHECK (out_id <> in_id),
+	UNIQUE (out_id, in_id)
+);
+CREATE UNIQUE INDEX pair_out ON pairs(out_id) WHERE refused = 0;
+CREATE UNIQUE INDEX pair_in  ON pairs(in_id)  WHERE refused = 0;
+CREATE TABLE pair_rules (
+	id               INTEGER PRIMARY KEY,
+	account_id       TEXT NOT NULL REFERENCES accounts(id),
+	mode             TEXT NOT NULL CHECK (mode IN ('contains', 'exact')),
+	pattern          TEXT NOT NULL CHECK (pattern <> ''),
+	other_account_id TEXT NOT NULL REFERENCES accounts(id),
+	CHECK (account_id <> other_account_id)
+);
+CREATE TABLE mirror_refusals (
+	txn_id     INTEGER NOT NULL REFERENCES txns(id),
+	account_id TEXT NOT NULL REFERENCES accounts(id),
+	PRIMARY KEY (txn_id, account_id)
+);
+```
+
+A mirrored pair's generated row is deleted when it is unpaired, so its refusal can't live in `pairs` (which references both rows); `mirror_refusals` keeps it.
+
+Rules the methods enforce (each refusal writes nothing):
+- `AddPairs`: non-empty list; each ID non-zero and an existing txn; `How` is ByID, ByAmount or ByUser (ByMirror only through `AddMirrorRows`); out amount < 0 < in amount; different accounts, neither mirrored; ByAmount/ByUser need the same account currency and `in == -out`; ByID needs `BareSourceID` of both equal and non-empty; neither row already in an unrefused pair; the (out, in) pair not refused; not both exported; no row listed twice in the call. Then it sets `category = TransferCategory` on each side with `category = ''` and `batch_id IS NULL`, appends `Transfer` to `categories` when missing, and stores `rule` when non-nil (checked by `checkRule`).
+- `checkRule` (shared): pattern trimmed and non-blank, valid mode, both accounts exist and differ, `AccountID` is the source row's account, the pattern matches that row's description under its mode, `OtherAccountID` is the other side's account.
+- `AddMirrorRows`: account exists and is `Mirrored`; each source ID non-zero, listed once, an existing txn of a tracked account with the same currency, unexported, uncategorized or `Transfer`, in no unrefused pair, and not refused for this account in `mirror_refusals`. A non-nil `rule` needs exactly one source, and is checked by `checkRule` with `OtherAccountID` = the mirrored account. In one SQL transaction: one `files` row (`sha` = `"mirror:"` + hex SHA-256 of the account ID and the sorted source IDs, `name` `"Mirrored rows"`, `parser_id` `"mirror"`), one `statements` row (`id_method` `manual`, `from`/`to` = the earliest and latest source Date, no opening or closing, no problems), one `txns` row per source (amount = −source amount, same Date, Posted and description, `source_id` `"mirror/<sourceID>"`, category `Transfer`), one `ByMirror` pair per source (out = the negative side), `Transfer` on each uncategorized source side, `Transfer` in the category list, and `rule`. It returns the rows added.
+- `Unpair`: unknown id, an already-refused pair and a pair whose both sides are exported are refused. For `ByMirror`: when the generated row is exported, refused with `"the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired"`; otherwise it deletes the pair and the generated row (and its statement and file once they hold no rows), adds a `mirror_refusals` row (source, mirrored account), and resets `Transfer` to `''` on the source when unexported. For the other kinds it sets `refused = 1` and resets `Transfer` to `''` on each unexported side.
+- Mirrored accounts: `Kind == statement.Mirrored` needs `Institution` non-blank, `Formats` empty and `Match` empty, and skips the registry checks; other kinds validate as today. `Kind` can't change to or from `Mirrored` once the account has rows.
+- `RemoveAccount`, in the same transaction as today's deletes:
+  - Refused when one of the account's rows is mirror-paired with a generated row that is exported (`"its rows are mirrored into wallet %q, which is already in Spendee"`).
+  - Otherwise it deletes the generated rows mirror-paired with its rows, the pair rules naming it on either side, its `mirror_refusals` rows (both columns), and every pair touching its rows.
+  - On the other side of each deleted pair, it resets `Transfer` to `''` when that side is unexported.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+// ledger_test.go
+func TestMigrateV4LedgerWithExports(t *testing.T)
+	// build a file at user_version 4 by running migrations[:4] by hand; store an account, a statement,
+	// two txns (one categorized "Rent" in a confirmed batch, one uncategorized); Open it
+	// -> user_version 5; both txns read back equal (Category, Labels, BatchID); Pairs() empty
+func TestRealLedgerCopyMigrates(t *testing.T)
+	// FINEX_PRIVATE_SAMPLES/ledger/finex.db copied to t.TempDir(); skip when absent
+	// -> Open succeeds, user_version 5, count of txns with batch_id set unchanged; logs nothing but pass/fail
+
+// pairs_test.go (accounts chq CAD chequing, visa CAD credit, wise-cad CAD and wise-usd USD multicurrency)
+func TestBareSourceID(t *testing.T) // the four cases in the Interfaces block
+func TestAddPairsSetsTransfer(t *testing.T)
+	// chq -35000 uncategorized, visa +35000 uncategorized; AddPairs ByAmount
+	// -> both Category "Transfer"; Categories() ends with "Transfer"; Pairs() has 1 with How "amount"
+func TestAddPairsKeepsCategoryAndExported(t *testing.T)
+	// chq row categorized "Card payment"; visa row exported with "Transfer" -> neither row changes
+func TestAddPairsByID(t *testing.T)
+	// wise-cad -10000 "BALANCE-4/out", wise-usd +7350 "BALANCE-4/in" -> ByID accepted; ByAmount refused
+func TestAddPairsRefuses(t *testing.T) // table; each: error, Pairs() empty, categories unchanged
+	// same account | both positive | -35000 vs +35001 ByAmount | CAD vs USD ByAmount | ByID with "" ids |
+	// ByID "BALANCE-4/out" vs "BALANCE-5/in" | out already paired | refused pair | both exported |
+	// zero ID | unknown ID | How ByMirror | a mirrored account's row | empty list | one row in two pairs of the call
+func TestAddPairsRule(t *testing.T)
+	// rule {AccountID "chq", Contains, "  PAYMENT SAMPLE VISA ", OtherAccountID "visa"} stored trimmed;
+	// a pattern that doesn't match the chq row, or an OtherAccountID that isn't the other side -> error, no pair stored
+func TestPairPartners(t *testing.T) // after TestAddPairsSetsTransfer: PairPartners("chq") == {chqRow: "visa"}; refused pairs left out
+func TestUnpairResetsCategory(t *testing.T)
+	// after TestAddPairsSetsTransfer: Unpair -> both Category "", Pairs()[0].Refused; AddPairs same pair again -> error
+func TestUnpairRefuses(t *testing.T) // unknown id | already refused | both sides exported
+
+// mirror_test.go (chq CAD chequing; gic CAD mirrored, Institution "Sample Bank", no Formats)
+func TestMirroredAccountValidation(t *testing.T)
+	// Mirrored with Formats ["x"] | with Match "1234" | blank Institution -> errors; valid one stored;
+	// chq with rows changed to Mirrored -> error
+func TestAddMirrorRows(t *testing.T)
+	// chq 2024-06-03 -50000 "SAMPLE GIC PURCHASE"; AddMirrorRows("gic", [id], &PairRule{chq, Contains, "SAMPLE GIC", gic})
+	// -> 1; gic row +50000 on 2024-06-03, description "SAMPLE GIC PURCHASE", Category "Transfer", SourceID "mirror/<id>";
+	// one gic statement From = To = 2024-06-03, Opening and Closing nil; one ByMirror pair (out = chq row);
+	// chq row Category "Transfer"; PairRules() holds the rule
+func TestAddMirrorRowsWithdrawal(t *testing.T) // chq +51000 "SAMPLE GIC REDEMPTION" -> gic -51000; the pair's out is the gic row
+func TestAddMirrorRowsRefuses(t *testing.T) // table; each: error, nothing written
+	// zero id | repeated id | source in a pair | source exported | source categorized "Rent" | USD source |
+	// target not mirrored | source in a mirrored account | refused in mirror_refusals | rule with two sources | rule pattern not matching
+func TestUnpairMirror(t *testing.T)
+	// after TestAddMirrorRows: Unpair -> gic has no rows, statements or "mirror:" file; chq row Category "";
+	// MirrorRefusals() == [{chqRow, "gic"}]; AddMirrorRows("gic", [chqRow], nil) -> error
+	// with the gic row exported instead: Unpair -> error containing "already in Spendee"; nothing changes
+func TestRemoveAccountWithPairs(t *testing.T)
+	// remove visa (unexported) paired with chq -> chq Category back to ""; Pairs() empty
+	// remove chq with a row mirrored into gic, gic unexported -> gic row, pair rules and refusals gone
+	// remove chq whose mirrored gic row is exported -> error naming wallet; remove gic (unexported) -> chq rows Category ""
+```
+
+- [ ] **Step 2: Run them and capture RED**
+
+Run: `go test ./internal/ledger -run "Migrate|Pair|Mirror|BareSource|RemoveAccountWithPairs"`
+Expected: FAIL (`undefined: BareSourceID`, `undefined: NewPair`, …).
+
+- [ ] **Step 3: Implement**:
+  - Migration 5 goes in `ledger.go`.
+  - `pairs.go` holds `TransferCategory`, `BareSourceID`, `checkRule`, the pairs and the pair rules.
+  - `mirror.go` holds `AddMirrorRows` and `MirrorRefusals`.
+  - `MatchMode.Matches` goes in `rules.go`, and `categorize.matches` becomes a call to it.
+  - Mirrored validation and the `RemoveAccount` steps go in `accounts.go`.
+
+  Validate in Go before the SQL; the table constraints are a second line of defence.
+
+- [ ] **Step 4: Run GREEN**
+
+Run: `go test ./internal/ledger ./internal/categorize ./internal/export ./internal/appcore`
+Expected: PASS.
+
+- [ ] **Step 5: Changelog and commit.**
+  - `ledger.md`: rewrite the migrations entry's list (migration 5 creates `pairs`, `pair_rules` and `mirror_refusals`). Rewrite the account-removal entry.
+  - `ledger.md`, new entries:
+    - "Pairs and their invariants"
+    - "Unpairing is remembered", covering both refusal tables and why there are two
+    - "Mirrored accounts and generated rows". Why a generated statement: every reader of `txns` handles the rows unchanged, and `statement_id` stays NOT NULL with no table rebuild.
+  - `categorization.md`: the match rules live in `ledger.MatchMode.Matches`.
+
+```bash
+git add internal/ledger internal/categorize/categorize.go docs/changelog/ledger.md docs/changelog/categorization.md
+git commit -m "feat(ledger): pairs, pair rules, mirrored accounts (migration 5)"
+```
+
+---
+
+### Task 2: Mockups of the Transfers screen
+
+Model: most capable (design). No code in the repo. The tab's place is decided (between Files and Categorize); the one open question is what the screen looks like. The user picks before Task 6 starts.
+
+**Files:**
+- Create: one self-contained HTML file in the agent's scratchpad (not the repo), built from `cmd/finex/frontend/styles.css`'s tokens and `DESIGN.md`'s components, with synthetic rows from this plan.
+
+Render two or three layouts of the whole screen, each holding the same four parts:
+1. **Questions.** The row (date, wallet, description, amount) and its candidates, each with a Pair button, plus "Remember: '<pattern>' in <wallet> goes to <other wallet>" (checkbox, editable pattern, contains). Show one question with 2 candidates, and the empty state "No transfers to confirm."
+2. **Send to a mirrored wallet.** The unpaired, unexported rows that are uncategorized or categorized Transfer of tracked accounts, a mirrored-wallet select per row (same currency only), the pattern prefilled from the description, and a Send button. Say in muted text that the choice is remembered as a rule. Hide the part when the user has no mirrored wallet.
+3. **Paired.** Pairs with an unexported side: out row, in row, and how, as words (By id, By amount, Confirmed by you, Mirrored). Unpair sits behind the in-page confirm. A mirrored pair whose generated row is exported shows why Unpair is refused, instead of a dead button.
+4. **Pair rules,** each with Remove.
+
+- [ ] **Step 1:** Build the file and check it at 800px width. Every tag carries words, and only existing tokens are used.
+- [ ] **Step 2:** Report the file path. The main session publishes it, asks the user, and writes the pick below.
+
+**Chosen layout:** *(the main session fills this in before wave 4)*
+
+---
+
+### Task 3: Pairing: id pairs, amount pairs, mirrored wallets, questions, offers
+
+Model: most capable.
+
+**Files:**
+- Create: `internal/pairing/pairing.go`, `internal/pairing/pairing_test.go`
+- Changelog: `docs/changelog/transfers.md` (new; listed in `docs/changelog/README.md`)
+
+**Interfaces:**
+- Consumes: Task 1's `ledger` API.
+- Produces:
+
+```go
+// Package pairing decides which stored rows are the two sides of one transfer.
+const Window = 5 // days, inclusive, on Date and Posted
+
+type Side struct {
+	Txn              ledger.Txn
+	Wallet, Currency string
+}
+type Question struct {
+	Row        Side
+	Candidates []Side // two or more, newest first
+}
+type Offer struct {
+	Row     Side
+	Wallets []ledger.Account // mirrored wallets in the row's currency, by wallet name
+}
+type Pairing struct {
+	ID      int64
+	How     ledger.PairHow
+	Out, In Side
+}
+type Result struct{ ByID, ByAmount, Mirrored int }
+type Remember struct {
+	TxnID   int64  // OutID or InID: the rule is on that row's account
+	Pattern string // contains, on that row's description
+}
+
+func Auto(led *ledger.Ledger, now time.Time) (Result, error)
+func Questions(led *ledger.Ledger) ([]Question, error) // newest Row first
+func Offers(led *ledger.Ledger) ([]Offer, error)       // newest Row first; empty when there is no mirrored wallet
+func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error
+func MirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now time.Time) error
+func Pending(led *ledger.Ledger) ([]Pairing, error)    // unrefused pairs with an unexported side, newest first
+```
+
+Decisions:
+- **Open rows:** rows of tracked accounts in no unrefused pair. A pair needs at least one unexported side.
+- **Id pairs** (`Auto`, first): open rows in different accounts with equal non-empty `BareSourceID`, one negative and one positive, not refused. Exactly one row on each side per bare id, else skipped (and not asked). Category doesn't matter. `FEE-BALANCE-4` never meets `BALANCE-4`.
+- **Amount candidates:** open rows (out, in) with these conditions:
+  - out < 0 and in == −out
+  - different accounts with the same currency
+  - both uncategorized or `Transfer`
+  - within `Window`, and not refused
+  - the edge survives the pair-rule filter (below) from both ends
+
+  Index open rows by (currency, magnitude) so a large ledger isn't compared all against all.
+- **Pair-rule filter:**
+  - A row that matches a pair rule on its own account (`Mode.Matches`) keeps only candidates in that rule's `OtherAccountID`. When several rules match, it keeps the union of their other accounts.
+  - A row with exactly one candidate "ruled" to it keeps only that candidate. "Ruled" means the candidate matches a rule whose `OtherAccountID` is this row's account.
+- **Auto mirror** (`Auto`, after id pairs, before amount pairs): an open, unexported, uncategorized-or-`Transfer` row qualifies only when all of these hold:
+  - The rules it matches name exactly one other account, and that account is mirrored.
+  - The row isn't refused for that account.
+
+  Such rows are sent with `AddMirrorRows`, one call per mirrored account and no rule. Running before amount pairs means a remembered contribution is never amount-paired with a coincidental row.
+- **Auto amount pairs:** an edge whose out has exactly one candidate and whose in has exactly one candidate, stored `ByAmount`.
+- **Questions:** asked for these rows:
+  - each out row with two or more candidates
+  - each in row with two or more candidates, when every one of those candidates has exactly one
+
+  So a 2-out/2-in group gives two questions, 1 out/2 in gives one, and 2 out/1 in gives one.
+- **Offers:** every open, unexported, uncategorized row of a tracked account for which a mirrored wallet in its currency exists that it isn't refused for. No heuristic narrows the list.
+- **Confirm:** zero IDs are refused. It recomputes the candidates and refuses an edge not among them (`"these two rows aren't a transfer candidate any more; reload"`). It stores the edge `ByUser` with the rule from `remember` (`OtherAccountID` = the other side's account) in one `AddPairs` call, then runs `Auto`.
+- **MirrorTo:** the row must be in `Offers` now and `accountID` among its wallets; a blank pattern is refused (`"the pattern to remember is empty"`). It calls `AddMirrorRows(accountID, [txnID], &PairRule{row's account, Contains, pattern, accountID}, now)`, then runs `Auto`.
+
+- [ ] **Step 1: Write the failing tests.** Use accounts chq, visa, wise-cad, wise-usd and tfsa (CAD investment), plus gic (CAD mirrored).
+
+```go
+func TestAutoByID(t *testing.T)
+	// wise-cad 2024-01-10 -10000 "BALANCE-4/out" "Converted 100.00 CAD to 73.50 USD"; wise-usd 2024-01-10 +7350 "BALANCE-4/in";
+	// wise-cad -60 "FEE-BALANCE-4/out" -> Result{ByID: 1}; both conversion rows "Transfer"; fee row uncategorized, unpaired
+func TestAutoByAmount(t *testing.T)
+	// chq 2024-03-04 -35000 "PAYMENT SAMPLE VISA"; visa date 2024-03-06 posted 2024-03-07 +35000 "PAYMENT THANK YOU" -> ByAmount 1
+func TestCardPaymentPairsWhateverTheWording(t *testing.T)
+	// table over visa descriptions "PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu":
+	// chq 2024-03-04 -50000 "ONLINE BANKING PAYMENT", visa 2024-03-06 +50000 <wording> -> ByAmount 1 each time
+func TestBareWithdrawalPairs(t *testing.T)
+	// chq 2024-02-01 -20000 "WITHDRAWAL", wise-cad 2024-02-02 +20000 "Received money" -> ByAmount 1
+func TestDescriptionSayingTransferIsNotEnough(t *testing.T)
+	// chq 2024-02-10 -7500 "TRANSFER", no +7500 anywhere -> Result{}; row unpaired, uncategorized; Questions empty
+func TestWindowInclusive(t *testing.T)
+	// chq -4200 2024-05-01; visa +4200 2024-05-06 -> paired; with 2024-05-07 -> not paired, no question
+func TestWindowUsesPostedDate(t *testing.T) // visa date 2024-05-08 posted 2024-05-06, chq 2024-05-01 -> paired
+func TestAutoSkipsCategorized(t *testing.T)
+	// wise-cad -8000 "SAMPLE EWALLET TOPUP" categorized "E-wallet"; chq +8000 2 days later -> nothing paired, no question
+func TestAutoSkipsOtherCurrencyAndSameAccount(t *testing.T) // wise-usd -2000 vs chq +2000; chq -1500 vs chq +1500 -> nothing
+func TestAutoAmbiguousAsks(t *testing.T)
+	// chq 2024-04-01 -50000 "Transfer to SAMPLE INVEST", chq 2024-04-02 -50000 "Online transfer", tfsa 2024-04-03 +50000 "Deposit from SAMPLE BANK"
+	// -> Result{}; Questions: one, Row = tfsa row, Candidates = both chq rows (newest first)
+func TestQuestionsOnePerGroup(t *testing.T) // 2 outs x 2 ins, all within window -> exactly 2 questions, Rows are the outs
+func TestConfirmThenAutoPairsRest(t *testing.T)
+	// the 2x2 group: Confirm(out1, in2, nil) -> out2/in1 auto-paired; Questions empty; Pending has 2 (ByUser, ByAmount)
+func TestConfirmRemembersRule(t *testing.T)
+	// TestAutoAmbiguousAsks; Confirm(chq "Transfer to SAMPLE INVEST", tfsa, &Remember{chqRow, "SAMPLE INVEST"})
+	// -> PairRules has {chq, contains, "SAMPLE INVEST", tfsa}; next month's same three rows: the SAMPLE INVEST row
+	// auto-pairs with the deposit; the "Online transfer" row stays unpaired with no question
+func TestConfirmRefusesNonCandidate(t *testing.T) // table; each: error, Pairs() unchanged
+	// zero id | same account | amounts differ | 6 days apart | already paired | refused | both exported | in categorized "Rent"
+func TestUnpairStaysUnpaired(t *testing.T)
+	// TestAutoByAmount, then led.Unpair; Auto again -> Result{}; both rows uncategorized; no question
+func TestOffers(t *testing.T)
+	// chq -50000 "SAMPLE GIC PURCHASE" uncategorized, chq -2000 "SAMPLE COFFEE" categorized "Coffee", wise-usd -1000 uncategorized
+	// -> one offer: the GIC row with Wallets [gic]; with no mirrored account -> no offers
+func TestMirrorTo(t *testing.T)
+	// MirrorTo(gicPurchase, "gic", "SAMPLE GIC") -> gic +50000; Pending holds one ByMirror pair; Offers empty;
+	// next month chq -50000 "SAMPLE GIC PURCHASE" committed, Auto -> Result{Mirrored: 1}
+func TestMirrorToRefuses(t *testing.T) // table; each: error, nothing written
+	// blank pattern | wise-usd row to gic | chq row to visa (tracked) | categorized row | already paired row | zero id | unknown wallet
+func TestAutoMirrorSkipsCategorized(t *testing.T) // the rule from TestMirrorTo; a matching chq row categorized "Investments" -> not mirrored
+func TestAutoMirrorBeforeAmount(t *testing.T)
+	// the rule from TestMirrorTo; chq -50000 "SAMPLE GIC PURCHASE" and visa +50000 two days later -> mirrored to gic, visa row unpaired
+func TestUnpairMirrorStaysUnpaired(t *testing.T)
+	// TestMirrorTo's second row: led.Unpair its pair; Auto -> Mirrored 0; that row is back in Offers without gic in its Wallets
+func TestPendingSkipsBothExported(t *testing.T) // a pair with both sides in batches is not listed; one with one exported side is
+func TestEmptyLedger(t *testing.T)               // Auto -> Result{}, nil; Questions, Offers and Pending -> empty, nil
+func TestRealLedgerPairInvariants(t *testing.T)
+	// FINEX_PRIVATE_SAMPLES/ledger/finex.db copied to t.TempDir(); skip when absent; Auto
+	// -> every unrefused pair: different accounts, out < 0 < in, equal magnitude unless ByID, no txn in two pairs, no exported row changed;
+	// reports "pair invariant broken" without values
+```
+
+- [ ] **Step 2: Run RED** — `go test ./internal/pairing`; expected FAIL: `undefined: Auto`.
+- [ ] **Step 3: Implement** in `pairing.go`.
+- [ ] **Step 4: Run GREEN** — `go test ./internal/pairing ./internal/ledger`; expected PASS.
+- [ ] **Step 5: Changelog and commit.** `transfers.md` entries:
+  - What a transfer is: both sides are kept in category Transfer, so balances match.
+  - Id pairs and the bare id.
+  - Amount candidates and the window: 5 days inclusive, on both dates. Why 5: the spec says "~5 days", and card payments post a few days after the debit.
+  - Wording never decides a transfer: candidates come from amount, sign, accounts and window. Why: statements often say only "withdrawal", and each issuer words a card payment differently. Wise's shared id is the exception, and pair rules use the description only to remember a destination.
+  - Only uncategorized or Transfer rows pair. Why: a categorized row is the user's call, and this keeps e-wallet top-ups and refunds out.
+  - Questions, pair rules and the rule filter.
+  - Mirrored wallets: the user sends a row and the choice becomes a pair rule. Offers come from the user's pick, not a heuristic. Auto mirror runs before amount pairs.
+  - Unpairing is remembered.
+
+```bash
+git add internal/pairing docs/changelog/transfers.md
+git commit -m "feat(pairing): id, amount and mirrored-wallet pairs, questions, offers"
+```
+
+---
+
+### Task 4: Export: mirrored wallets and the empty-description note
+
+Model: most capable. Today `Build` gives an investment wallet with no printed opening a zero opening; a mirrored wallet would fail with "no opening balance is known". The spec: mirrored wallets are "net contributed" and "start at $0".
+
+**Files:**
+- Modify: `internal/export/export.go`
+- Test: `internal/export/export_test.go`
+- Changelog: `docs/changelog/export.md`
+
+**Interfaces:**
+- Consumes: Task 1 (`AddMirrorRows`, `AddPairs`, `PairPartners`, mirrored accounts).
+- Produces: `Build` opens a `statement.Mirrored` account at 0 with `Anchor` = its earliest statement's `From`, like `statement.Investment`. A paired row whose description is empty (after trimming) gets the note `Transfer to <other wallet>` when its amount is negative, else `Transfer from <other wallet>`. The foreign suffix still follows when the row has one. Every other note is unchanged.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestBuildMirroredOpensAtZero(t *testing.T)
+	// gic mirrored from chq rows 2024-06-03 -50000 "SAMPLE GIC PURCHASE" and 2024-09-03 +51000 "SAMPLE GIC REDEMPTION" (led.AddMirrorRows)
+	// -> f.Opening nil, f.Anchor 2024-06-03, CSV lines:
+	// "2024/06/03,Income,Transfer,500.00,,SAMPLE GIC PURCHASE" and "2024/09/03,Expense,Transfer,-510.00,,SAMPLE GIC REDEMPTION"
+func TestBuildMirroredLaterOlderRow(t *testing.T)
+	// Confirm the first build; then a chq row dated 2024-05-01 is mirrored -> the next Build holds exactly that row
+func TestBuildPairedRows(t *testing.T)
+	// chq -35000 "PAYMENT SAMPLE VISA" and visa +35000 "PAYMENT THANK YOU" paired ByAmount
+	// -> chq CSV ",Expense,Transfer,-350.00,,PAYMENT SAMPLE VISA"; visa CSV ",Income,Transfer,350.00,,PAYMENT THANK YOU";
+	// NewCategories has no "Transfer" (AddPairs listed it)
+func TestBuildPairedEmptyDescription(t *testing.T)
+	// as above with both descriptions "": chq note "Transfer to Sample Visa", visa note "Transfer from Sample Chequing";
+	// an unpaired row with an empty description keeps an empty note
+```
+
+`TestBuildNoOpeningKnown` (a chequing account) keeps failing with "no opening balance is known".
+
+- [ ] **Step 2: Run RED** — `go test ./internal/export -run "Mirrored|Paired"`; expected FAIL on the mirrored and empty-description tests. `TestBuildPairedRows` may already pass; say so in the report.
+- [ ] **Step 3: Implement**: extend the investment fallback in `Build` to `statement.Mirrored`. Read `led.PairPartners(acct.ID)` once per build, and only use it for rows with an empty description.
+- [ ] **Step 4: Run GREEN** — `go test ./internal/export ./internal/appcore`; expected PASS.
+- [ ] **Step 5: Changelog and commit.** Rewrite the `export.md` entry on investment openings so it covers mirrored wallets. Add an entry "Transfers in Spendee": a pair goes out as an Expense on one wallet and an Income on the other, both in Transfer, because Spendee's import has no transfer type. The note is the bank description, and only an empty one becomes `Transfer to/from <wallet>`.
+
+```bash
+git add internal/export docs/changelog/export.md
+git commit -m "feat(export): mirrored wallets open at 0; note for paired rows with no description"
+```
+
+---
+
+### Task 5: appcore: the transfers API, and pairing after every change
+
+Model: standard. Orchestration only: no pairing decision lives here.
+
+**Files:**
+- Create: `internal/appcore/transfers.go`, `internal/appcore/transfers_test.go`, `cmd/finex/transfers.go`
+- Modify: `internal/appcore/files.go` (`CommitFile`, `FileView.Paired`), `internal/appcore/categorize.go` (`Apply`), `internal/appcore/tsmodels_test.go` (`pageTypes`), `cmd/finex/frontend/src/models.d.ts` (regenerated with `-update`), `cmd/finex/frontend/src/api.d.ts`
+- Changelog: `docs/changelog/app.md`
+
+**Interfaces:**
+- Consumes: Task 3 (`pairing.Auto`, `Questions`, `Offers`, `Confirm`, `MirrorTo`, `Pending`), Task 1 (`Unpair`, `PairRules`, `RemovePairRule`).
+- Produces (bound in `cmd/finex/transfers.go`, one line each, and listed in `api.d.ts`):
+
+```go
+type TransferSide struct {
+	TxnID                             int64
+	Wallet, Date, Description, Amount string // Amount with the account currency's decimals
+	Exported                          bool
+}
+type TransferQuestion struct {
+	Row        TransferSide
+	Candidates []TransferSide
+}
+type WalletChoice struct{ AccountID, Wallet string }
+type MirrorOffer struct {
+	Row     TransferSide
+	Wallets []WalletChoice
+}
+type PairView struct {
+	ID      int64
+	How     string // "id" | "amount" | "user" | "mirror"
+	Out, In TransferSide
+}
+type PairRuleView struct{ ID int64; Wallet, Mode, Pattern, OtherWallet string }
+type TransfersView struct { // every slice non-nil
+	Questions []TransferQuestion
+	Offers    []MirrorOffer
+	Pairs     []PairView
+	Rules     []PairRuleView
+}
+type PairRequest struct {
+	OutID, InID int64
+	RuleTxnID   int64 // 0 = don't remember; else OutID or InID
+	Pattern     string
+}
+type MirrorRequest struct {
+	TxnID     int64
+	AccountID string // a mirrored wallet from the row's offer
+	Pattern   string // remembered as a pair rule; required
+}
+
+func (c *Core) Transfers() (TransfersView, error)
+func (c *Core) ConfirmPair(r PairRequest) error
+func (c *Core) MirrorTo(r MirrorRequest) error
+func (c *Core) Unpair(id int64) error
+func (c *Core) RemovePairRule(id int64) error
+```
+
+Rules:
+- `c.pairAll()` (the caller holds `c.mu`) runs `pairing.Auto` and returns the count paired. `ConfirmPair` and `MirrorTo` already run it inside `pairing`.
+- It runs after `CommitFile` (after the saved rules), and after `Apply` and `Unpair`.
+  - `CommitFile` sets `FileView.Paired`, and its message is `"New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d."`.
+  - A pairing failure after a successful commit is reported like the rules failure today: the file stays committed, and the error says pairing couldn't run.
+- `ConfirmPair` refuses a `RuleTxnID` that isn't 0, `OutID` or `InID`, and a blank pattern with a non-zero `RuleTxnID`.
+- `MirrorTo` refuses a blank `AccountID` like the other wallet methods; `pairing.MirrorTo` re-checks the rest.
+- Errors go through `c.fail`.
+- Setup needs no new method: `SaveAccount` with Kind `"mirrored"`, free-text Institution and empty Formats and Match is validated by the ledger.
+
+- [ ] **Step 1: Write the failing tests**
+
+```go
+func TestCoreCommitPairs(t *testing.T)         // commit two synthetic files whose rows pair by amount -> FileView.Paired 1, message ends "paired as transfers: 1."
+func TestCoreTransfersView(t *testing.T)       // the ambiguous fixture -> 1 question with 2 candidates, amounts "500.00"/"-500.00"; all slices non-nil when empty
+func TestCoreConfirmPairRechecks(t *testing.T) // two same-account rows -> error; RuleTxnID 7 not in the pair -> error; nothing written
+func TestCoreMirroredAccount(t *testing.T)     // SaveAccount Kind "mirrored", Institution "Sample Bank", no Formats -> stored; with Formats -> error
+func TestCoreMirrorTo(t *testing.T)            // the GIC row's offer lists the gic wallet; MirrorTo -> Pairs has one "mirror"; Rules has one; blank Pattern -> error
+func TestCoreUnpair(t *testing.T)              // Unpair a ByAmount pair -> Transfers().Pairs empty; Queue() holds both rows again
+func TestCoreApplyPairs(t *testing.T)          // a row categorized Transfer through Apply becomes the unique candidate -> paired
+```
+
+- [ ] **Step 2: Run RED** — `go test ./internal/appcore -run "Pair|Transfer|Mirror"`; expected FAIL: `c.Transfers undefined`.
+- [ ] **Step 3: Implement** the methods. Add the new types to `pageTypes`, run `go test ./internal/appcore -run TestTSModels -update`, and write the `api.d.ts` entries by hand.
+- [ ] **Step 4: Run GREEN** — `go test ./internal/appcore ./cmd/finex/...` and `npm test` in `cmd/finex/frontend`; expected PASS.
+- [ ] **Step 5: Changelog and commit.** In `app.md`, describe the transfers methods and say that pairing runs after every change that can create a candidate.
+
+```bash
+git add internal/appcore cmd/finex/transfers.go cmd/finex/frontend/src/models.d.ts cmd/finex/frontend/src/api.d.ts docs/changelog/app.md
+git commit -m "feat(appcore): transfers API"
+```
+
+---
+
+### Task 6: The Transfers screen
+
+Model: standard. Layout per "Chosen layout" (Task 2). The tab goes between Files and Categorize.
+
+**Files:**
+- Create: `cmd/finex/frontend/src/transfers.ts`, `transfers-state.ts`, `transfers-state.test.ts`, `cmd/finex/frontend/transfers.css`
+- Modify: `cmd/finex/frontend/index.html` (tab and section after Files), `cmd/finex/frontend/src/app.ts` (`screens`)
+- Changelog: `docs/changelog/app.md`; DESIGN.md text for the new components goes in the task report for Task 8
+
+**Interfaces:**
+- Consumes: Task 5's `Transfers`, `ConfirmPair`, `MirrorTo`, `Unpair`, `RemovePairRule` and their views.
+- Produces (`transfers-state.ts`, pure):
+
+```ts
+export function howLabel(how: string): string  // "id" -> "By id", "amount" -> "By amount", "user" -> "Confirmed by you", "mirror" -> "Mirrored"; else the raw value
+export function unpairNote(p: PairView): string // "" when Unpair is offered, else the reason shown in its place:
+	// "mirror" with the mirrored side Exported -> "The mirrored row is already in Spendee, so this can't be unpaired."
+export function pairRequest(q: TransferQuestion, candidateID: number, remember: boolean, pattern: string): PairRequest
+	// out/in from the amounts' signs; RuleTxnID = q.Row.TxnID when remember, else 0
+```
+
+- [ ] **Step 1: Write the failing tests** (`transfers-state.test.ts`):
+  - `howLabel` for all four values and for an unknown one.
+  - `unpairNote` for a mirrored pair with an exported generated side, one with an unexported side, and an amount pair.
+  - `pairRequest` with the row as the in side: Row amount "500.00" and candidate "-500.00" give OutID = candidate, InID = row.
+  - `pairRequest` with remember off gives `RuleTxnID 0`.
+- [ ] **Step 2: Run RED** — `npm test`; expected FAIL: cannot find `transfers-state.ts`.
+- [ ] **Step 3: Implement** the state module, then build the screen to the chosen mockup:
+  - Questions: one Pair button per candidate, and the Remember checkbox with its pattern prefilled from the row's description.
+  - Offers: a wallet select, the pattern prefilled, and Send.
+  - Paired list: Unpair behind the in-page confirm, or the `unpairNote` text in its place.
+  - Pair rules, each with Remove.
+  - Errors are toasts with Go's text.
+  - Empty states are one muted line each: "No transfers to confirm.", "No rows to send to a mirrored wallet.", "No pairs waiting for export.", "No pair rules yet."
+  - After each action, reload `Transfers()`.
+- [ ] **Step 4: Run GREEN** — `npm test` and `npm run build`. Then the main session checks the screen in the running app with synthetic files.
+- [ ] **Step 5: Changelog and commit.**
+
+```bash
+git add cmd/finex/frontend docs/changelog/app.md
+git commit -m "feat(page): Transfers screen"
+```
+
+---
+
+### Task 7: Setup: mark an account as mirrored
+
+Model: standard. Uses the existing form grid; no new visual pattern.
+
+**Files:**
+- Modify: `cmd/finex/frontend/src/setup.ts`, `setup-state.ts`, `setup-state.test.ts`, `cmd/finex/frontend/setup.css`
+- Changelog: `docs/changelog/staging/setup-mirrored.md`
+
+**Interfaces:**
+- Consumes: `SaveAccount` (Kind `"mirrored"`, free-text Institution, empty Formats and Match).
+- Produces (`setup-state.ts`): `export const MIRRORED = "mirrored"`. `formFor` clears Formats and Match when Kind is mirrored.
+
+- [ ] **Step 1: Write the failing tests:** a mirrored form keeps the Institution text and has `Formats: []` and `Match: ""`; switching back to a parser kind keeps Institution only when it is a supported one.
+- [ ] **Step 2: Run RED** — `npm test`; expected FAIL.
+- [ ] **Step 3: Implement:** a "No statements (mirrored)" choice in the account form. It turns Institution into free text and hides Formats and Match, with a one-line muted hint: "Its rows come from transfers you send to it on the Transfers screen."
+- [ ] **Step 4: Run GREEN** — `npm test`, `npm run build`.
+- [ ] **Step 5: Staging changelog and commit.**
+
+```bash
+git add cmd/finex/frontend docs/changelog/staging/setup-mirrored.md
+git commit -m "feat(page): mirrored accounts in Setup"
+```
+
+---
+
+### Task 8: Docs merge
+
+Model: cheap.
+
+**Files:**
+- Modify:
+  - `docs/changelog/app.md`
+  - `DESIGN.md`: the Transfers tab in the title bar's order (Setup, Files, Transfers, Categorize, Wallets) and the screen's components, from Task 6's report.
+  - `PRODUCT.md`: drop "transfer and mirror pairing between wallets (plan 4)" from Undecided, and list Amex as PDF only.
+  - `README.md`: transfer pairing is in.
+  - `docs/architecture.md`: `pairing` solid in both diagrams, with the arrows `appcore --> pairing` and `pairing --> ledger` checked with `go list`. The ER diagram gains `pairs`, `pair_rules` and `mirror_refusals`.
+- Delete: `docs/changelog/staging/`
+
+- [ ] **Step 1:** Move each staging entry into its area file, rewritten where needed so it stands alone and states what is true now. Delete `staging/`.
+- [ ] **Step 2:** Run `go list -f '{{.ImportPath}}: {{join .Imports " "}}' ./internal/pairing ./internal/appcore`, and make the diagram's arrows match.
+- [ ] **Step 3:** Commit.
+
+```bash
+git add -A docs DESIGN.md PRODUCT.md README.md
+git commit -m "docs: transfers and mirrored wallets"
+```
+
+---
+
+### Final review
+
+- [ ] `go test ./...`, `go vet ./...`, `gofmt -l .`, and `npm test` in `cmd/finex/frontend`.
+- [ ] Copy the user's `%LOCALAPPDATA%\finex\finex.db` to `FINEX_PRIVATE_SAMPLES\ledger\finex.db` (outside the repo). Then run `go test ./internal/ledger -run TestRealLedgerCopyMigrates` and `go test ./internal/pairing -run TestRealLedgerPairInvariants`. Both print pass/fail and file names only. No test opens the original `finex.db`.
+- [ ] `code-review` (high) and `ponytail:ponytail-review` on the whole branch.
+- [ ] Defect checklist against the combined diff, and every Review Focus line has its test.
+- [ ] The user opens the app on a copy of their ledger and checks the Transfers screen before merge to `main`.
