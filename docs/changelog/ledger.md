@@ -62,7 +62,7 @@ The `rules` table stores mode (`contains` or `exact`), pattern, category and lab
 
 *Where:* `internal/ledger/backup.go` · *Updated:* 2026-11-26
 
-`Backup(dir, now)` writes a consistent copy with `VACUUM INTO` to `dir/finex-YYYYMMDD-HHMMSS.db` (UTC), then deletes all but the newest 20. A second backup in the same second gets a suffix one higher than any already in the folder. A failed copy's partial file is removed. Pruning matches on the file name only, so a folder name containing `[` or `*` is still pruned.
+`Backup(dir, now)` writes a consistent copy with `VACUUM INTO` to `dir/finex-YYYYMMDD-HHMMSS.db` (UTC), then deletes all but the newest 20. A second backup in the same second gets a suffix one higher than any already in the folder. A failed copy's partial file is removed. Pruning matches on the file name only, so a folder name containing `[` or `*` is still pruned. `BackupReset` makes the copy Start over needs, named `finex-reset-<timestamp>.db` and never pruned; see the Start over entry in `app.md`.
 
 **Why:** `VACUUM INTO` copies a live WAL database with no separate checkpoint and gives a file `Open` accepts. UTC keeps name order equal to time order across daylight-saving changes. The suffix is one above the highest, not the first free number: pruning may have deleted the plain name, and reusing it would give a new backup the oldest-looking name and get it pruned first.
 

@@ -51,7 +51,7 @@ The page looks like an audited financial statement: each screen is a white sheet
 - **Tokens:** `styles.css` holds every colour as a `:root` token (ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn); screen stylesheets use the tokens and are scoped to their section id. `src/dev/contrast.test.ts` checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1; a low pair or a missing token fails it.
 - **Type:** Bahnschrift for headings, tabs, table headers and status tags; Segoe UI Variable Text, with tabular lining figures, for the rest. Both are Windows system fonts, so nothing is bundled.
 - **Colour:** green is for proof only (Balanced, Committed, ready). Each status tag names its state in words and the colour repeats it.
-- **Layout:** each panel has one solid ink primary button, others outlined; focus is a 2px ink outline; tabs follow the workflow (Setup, Files, Categorize, Wallets).
+- **Layout:** each panel has one solid ink primary button, others outlined; focus is a 2px ink outline; tabs follow the workflow (Setup, Files, Transfers, Categorize, Wallets, Settings).
 - **Lists:** each list shows a one-line empty state, and a Categorize load error shows in the status line with an error border.
 
 **Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license.
@@ -158,3 +158,33 @@ A question's candidates are radio rows on the other side, one Pair button acts o
 Each pair shows Unpair, or `PairView.Refusal` in its place when Go says Unpair would be refused; the page decides nothing about which side is the mirrored row. Unpair opens the shared in-page confirm. Every write goes through `runWrite`: a `Warning` is toasted and the view reloaded; a failed write reloads the view first and then toasts the error, so a question made stale by another change disappears instead of failing again.
 
 **Why:** option D keeps In next to Out, so the user sees the whole transfer on one line. Go owns every rule the page would otherwise guess (which side leaves, which pair can be undone), so the page can't disagree with it, and the reload after a refusal puts the screen back in step with what Go holds.
+
+## Settings tab and tab order
+
+*Where:* `cmd/finex/frontend/src/settings.ts`, `settings-state.ts`, `settings.css`, `index.html`, `app.ts` · *Updated:* 2026-11-30
+
+The tabs run Setup, Files, Transfers, Categorize, Wallets, Settings. Settings holds the debug-log switch, the Open log folder button and Start over; the page has no footer. `show` re-reads the switch from `Boot().DebugLog`, so the checkbox follows Go's saved value (Start over keeps it).
+
+Start over sits behind the shared in-page confirm (`confirmBox`; never `window.confirm`) that replaces the button, with Cancel focused first; Cancel and Escape close it and focus Start over again, and leaving the screen closes it without moving focus. The question names the backup folder from `BackupDir` and the file pattern `finex-reset-<date and time>.db`, which is the name Go gives the copy, joined to the folder with one backslash (`settings-state.test.ts` pins the text, and `internal/repocheck` fails on a form feed escape in source). On success a toast shows the backup's path and the page returns to Setup; on failure an error toast shows Go's text and the confirm stays open.
+
+**Why:** the reset is irreversible, so the confirm says where the copy goes before the user commits. Setup is where an empty ledger starts, so the page lands there.
+
+## Setup: mark an account as mirrored
+
+*Where:* `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-30
+
+The account form has a "No statements (mirrored)" checkbox. Checked, the form sets Kind to `mirrored`, turns Institution into free text, and hides Formats and Match; `formFor` clears both. Unchecking resets Kind and keeps Institution only if it names a supported institution. The page does not re-check what `SaveAccount` enforces (no Formats on a mirrored account); Go's error shows as a toast.
+
+**Why:** a mirrored account has no statements, so a parser choice has no meaning there and an institution list would not cover a cash jar or a friend's wallet.
+
+## Start over
+
+*Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-11-30
+
+`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, pairs and export history, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns the backup's path; `Core.BackupDir` gives the folder for the confirm text.
+
+The backup comes first. `Ledger.BackupReset` copies the database with `VACUUM INTO` to `backups\finex-reset-YYYYMMDD-HHMMSS.db` (UTC; a second one in the same second gets a `-001` suffix), then opens the copy, runs SQLite's `PRAGMA quick_check` over it and reads its accounts. If the copy can't be made or fails a check, the file is removed, the error is returned and nothing else has happened. Only then does `StartOver` close the ledger, delete `finex.db` (then `-wal` and `-shm` when present) and open a fresh one at the current schema version. If deleting `finex.db` fails, the ledger is reopened with its data intact and the backup stays. Once `finex.db` is deleted, the pending files and built exports are cleared whatever happens next, since they describe accounts that no longer exist. If the ledger can't be reopened after a failure, no database handle is kept and every screen shows that error, as after a failed boot.
+
+The reset backup is not an export backup. The keep-newest-20 pruning matches only `finex-<timestamp>.db`, so `finex-reset-` files are never deleted by the app.
+
+**Why:** the reset is irreversible, so a verified copy must exist before the first deletion. A separate name keeps a later run of export backups from pruning the only copy of a ledger the user emptied.

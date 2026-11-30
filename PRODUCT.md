@@ -35,8 +35,8 @@ Spendee's own bank sync and plain CSV converters stop at moving rows. finex chec
   - Simplii, and its credit card
   - Wealthsimple
   - Wise multi-currency balance CSVs, one per currency
-  - Amex Cobalt (xlsx)
-  - Some formats land in later plans. File names can hint at the account and period; manual entry covers gibberish names.
+  - Amex Cobalt (PDF only)
+  - File names can hint at the account and period; manual entry covers gibberish names.
 - **Output:** Spendee's CSV import, one wallet at a time, through Spendee's column-mapping screen.
 
 ## Capabilities and Constraints
@@ -51,7 +51,7 @@ Spendee's own bank sync and plain CSV converters stop at moving rows. finex chec
   - export and confirm: record what went into Spendee
   - rule: remembered categorization
   - balanced / doesn't add up
-- **Undecided:** packaging and installer (plan 6); transfer and mirror pairing between wallets (plan 4); the backfill guide UI (plan 5).
+- **Undecided:** packaging and installer (plan 6); the backfill guide UI (plan 5).
 
 ## Brand Commitments
 
