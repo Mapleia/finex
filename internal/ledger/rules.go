@@ -16,6 +16,23 @@ const (
 	Exact    MatchMode = "exact"    // case-insensitive, whole description, surrounding spaces ignored
 )
 
+// Matches reports whether description fits pattern under m, ignoring case
+// and surrounding spaces. A blank pattern or an unknown mode matches nothing.
+func (m MatchMode) Matches(pattern, description string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	description = strings.ToLower(strings.TrimSpace(description))
+	if pattern == "" {
+		return false
+	}
+	switch m {
+	case Contains:
+		return strings.Contains(description, pattern)
+	case Exact:
+		return description == pattern
+	}
+	return false
+}
+
 // Rule is a stored categorization rule; internal/categorize applies it.
 type Rule struct {
 	ID       int64

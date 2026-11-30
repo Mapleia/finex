@@ -1,0 +1,397 @@
+package ledger
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// sampleRegistry has one parser, "sample-csv", for every kind the pair tests use.
+func sampleRegistry() *statement.Registry {
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-csv", Institution: "Sample Bank", Format: "CSV",
+		Kinds: []statement.Kind{statement.Chequing, statement.Credit, statement.Multicurrency}})
+	return reg
+}
+
+// pairLedger holds chq (CAD chequing), visa (CAD credit), wise-cad (CAD) and
+// wise-usd (USD multicurrency), and gic (CAD mirrored).
+func pairLedger(t *testing.T) *Ledger {
+	t.Helper()
+	l := openTemp(t)
+	reg := sampleRegistry()
+	for _, a := range []Account{
+		{ID: "chq", Kind: statement.Chequing, Currency: "CAD", Match: "1111"},
+		{ID: "visa", Kind: statement.Credit, Currency: "CAD", Match: "2222"},
+		{ID: "wise-cad", Kind: statement.Multicurrency, Currency: "CAD", Match: "3333"},
+		{ID: "wise-usd", Kind: statement.Multicurrency, Currency: "USD", Match: "4444"},
+	} {
+		a.Institution, a.Formats, a.Wallet = "Sample Bank", []string{"sample-csv"}, "Wallet "+a.ID
+		if err := l.AddAccount(reg, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gic := Account{ID: "gic", Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Wallet gic"}
+	if err := l.AddAccount(reg, gic); err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
+var rowSeq int
+
+// addRow stores one transaction in account, in its own file, and returns its id.
+func addRow(t *testing.T, l *Ledger, account string, date time.Time, amount money.Minor, desc, sourceID string) int64 {
+	t.Helper()
+	a, ok, err := l.Account(account)
+	if err != nil || !ok {
+		t.Fatalf("Account(%q) = %v, %v", account, ok, err)
+	}
+	rowSeq++
+	sha := fmt.Sprintf("row-%d", rowSeq)
+	rec := StatementRecord{AccountID: account, IDMethod: "content", St: statement.Statement{
+		Currency: a.Currency, Kind: a.Kind, From: date, To: date,
+		Txns: []statement.Txn{{Date: date, Amount: amount, Description: desc, SourceID: sourceID}},
+	}}
+	mustIngest(t, l, FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: date}, rec)
+	var id int64
+	if err := l.db.QueryRow(`SELECT MAX(id) FROM txns`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// row returns the stored transaction with the given id.
+func row(t *testing.T, l *Ledger, id int64) Txn {
+	t.Helper()
+	var account string
+	if err := l.db.QueryRow(`SELECT account_id FROM txns WHERE id=?`, id).Scan(&account); err != nil {
+		t.Fatalf("txn %d: %v", id, err)
+	}
+	for _, x := range mustTxns(t, l, account) {
+		if x.ID == id {
+			return x
+		}
+	}
+	t.Fatalf("txn %d not found", id)
+	return Txn{}
+}
+
+func export(t *testing.T, l *Ledger, id int64) {
+	t.Helper()
+	x := row(t, l, id)
+	if _, err := l.ConfirmBatch(x.AccountID, []int64{id}, nil, day(2024, 1, 1), day(2024, 12, 1)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func setCat(t *testing.T, l *Ledger, id int64, cat string) {
+	t.Helper()
+	if err := l.SetCategory([]int64{id}, cat, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mustPairs(t *testing.T, l *Ledger) []Pair {
+	t.Helper()
+	ps, err := l.Pairs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ps
+}
+
+func mustCategories(t *testing.T, l *Ledger) []string {
+	t.Helper()
+	c, err := l.Categories()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+var at = day(2024, 7, 1)
+
+func TestBareSourceID(t *testing.T) {
+	for in, want := range map[string]string{"BALANCE-4/out": "BALANCE-4", "TRANSFER-1": "TRANSFER-1", "": "", "/in": ""} {
+		if got := BareSourceID(in); got != want {
+			t.Errorf("BareSourceID(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// visaPayment stores chq -35000 and visa +35000 on nearby dates and pairs them by amount.
+func visaPayment(t *testing.T, l *Ledger) (chqRow, visaRow int64) {
+	t.Helper()
+	chqRow = addRow(t, l, "chq", day(2024, 6, 3), -35000, "PAYMENT SAMPLE VISA", "")
+	visaRow = addRow(t, l, "visa", day(2024, 6, 4), 35000, "SAMPLE PAYMENT RECEIVED", "")
+	return chqRow, visaRow
+}
+
+func TestAddPairsSetsTransfer(t *testing.T) {
+	l := pairLedger(t)
+	if err := l.SetCategories([]string{"Rent"}); err != nil {
+		t.Fatal(err)
+	}
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{c, v} {
+		if got := row(t, l, id).Category; got != TransferCategory {
+			t.Errorf("txn %d Category = %q, want %q", id, got, TransferCategory)
+		}
+	}
+	if got, want := mustCategories(t, l), []string{"Rent", "Transfer"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Categories = %v, want %v", got, want)
+	}
+	ps := mustPairs(t, l)
+	if len(ps) != 1 || ps[0].How != ByAmount || ps[0].OutID != c || ps[0].InID != v || ps[0].Refused {
+		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+func TestAddPairsKeepsCategoryAndExported(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	setCat(t, l, c, "Card payment")
+	setCat(t, l, v, TransferCategory)
+	export(t, l, v)
+	before := row(t, l, v)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByUser}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, c).Category; got != "Card payment" {
+		t.Errorf("chq Category = %q, want it kept", got)
+	}
+	if got := row(t, l, v); !reflect.DeepEqual(got, before) {
+		t.Errorf("exported row changed:\n got  %+v\n want %+v", got, before)
+	}
+}
+
+func TestAddPairsByID(t *testing.T) {
+	l := pairLedger(t)
+	o := addRow(t, l, "wise-cad", day(2024, 6, 3), -10000, "SAMPLE CONVERSION", "BALANCE-4/out")
+	i := addRow(t, l, "wise-usd", day(2024, 6, 3), 7350, "SAMPLE CONVERSION", "BALANCE-4/in")
+	if err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByAmount}}, nil, at); err == nil {
+		t.Error("ByAmount across currencies succeeded")
+	}
+	if err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByID}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if ps := mustPairs(t, l); len(ps) != 1 || ps[0].How != ByID {
+		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+func TestAddPairsRefuses(t *testing.T) {
+	type rows struct{ chqOut, chqIn, visaIn, visaIn2, visaOff, usdIn, wiseOut, wiseIn5, gicIn int64 }
+	tests := []struct {
+		name  string
+		setup func(*testing.T, *Ledger, rows)
+		pairs func(rows) []NewPair
+	}{
+		{"same account", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.chqIn, ByUser}} }},
+		{"both positive", nil, func(r rows) []NewPair { return []NewPair{{r.chqIn, r.visaIn, ByUser}} }},
+		{"amounts differ", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaOff, ByAmount}} }},
+		{"currencies differ", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.usdIn, ByAmount}} }},
+		{"ByID with empty ids", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, ByID}} }},
+		{"ByID with different ids", nil, func(r rows) []NewPair { return []NewPair{{r.wiseOut, r.wiseIn5, ByID}} }},
+		{"out already paired", func(t *testing.T, l *Ledger, r rows) {
+			if err := l.AddPairs([]NewPair{{r.chqOut, r.visaIn, ByAmount}}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn2, ByAmount}} }},
+		{"refused pair", func(t *testing.T, l *Ledger, r rows) {
+			if err := l.AddPairs([]NewPair{{r.chqOut, r.visaIn, ByAmount}}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+			if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, ByUser}} }},
+		{"both exported", func(t *testing.T, l *Ledger, r rows) {
+			export(t, l, r.chqOut)
+			export(t, l, r.visaIn)
+		}, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, ByAmount}} }},
+		{"zero ID", nil, func(r rows) []NewPair { return []NewPair{{0, r.visaIn, ByAmount}} }},
+		{"unknown ID", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, 9999, ByAmount}} }},
+		{"ByMirror", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.gicIn, ByMirror}} }},
+		{"unknown How", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, "guess"}} }},
+		{"a mirrored account's row", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.gicIn, ByUser}} }},
+		{"empty list", nil, func(r rows) []NewPair { return nil }},
+		{"one row in two pairs of the call", nil, func(r rows) []NewPair {
+			return []NewPair{{r.chqOut, r.visaIn, ByAmount}, {r.chqOut, r.visaIn2, ByAmount}}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := pairLedger(t)
+			if err := l.SetCategories([]string{"Rent"}); err != nil {
+				t.Fatal(err)
+			}
+			var r rows
+			r.chqOut, r.visaIn = visaPayment(t, l)
+			r.chqIn = addRow(t, l, "chq", day(2024, 6, 3), 35000, "SAMPLE DEPOSIT", "")
+			r.visaIn2 = addRow(t, l, "visa", day(2024, 6, 5), 35000, "SAMPLE PAYMENT RECEIVED", "")
+			r.visaOff = addRow(t, l, "visa", day(2024, 6, 4), 35001, "SAMPLE PAYMENT RECEIVED", "")
+			r.usdIn = addRow(t, l, "wise-usd", day(2024, 6, 4), 35000, "SAMPLE TOP UP", "")
+			r.wiseOut = addRow(t, l, "wise-cad", day(2024, 6, 3), -10000, "SAMPLE CONVERSION", "BALANCE-4/out")
+			r.wiseIn5 = addRow(t, l, "wise-usd", day(2024, 6, 3), 7350, "SAMPLE CONVERSION", "BALANCE-5/in")
+			r.gicIn = addRow(t, l, "gic", day(2024, 6, 3), 35000, "SAMPLE", "")
+			if tt.setup != nil {
+				tt.setup(t, l, r)
+			}
+			pairsBefore, catsBefore := mustPairs(t, l), mustCategories(t, l)
+			chqBefore := row(t, l, r.chqOut)
+			if err := l.AddPairs(tt.pairs(r), nil, at); err == nil {
+				t.Fatal("AddPairs succeeded")
+			}
+			if got := mustPairs(t, l); !reflect.DeepEqual(got, pairsBefore) {
+				t.Errorf("Pairs = %+v, want %+v", got, pairsBefore)
+			}
+			if got := mustCategories(t, l); !reflect.DeepEqual(got, catsBefore) {
+				t.Errorf("Categories = %v, want %v", got, catsBefore)
+			}
+			if got := row(t, l, r.chqOut); !reflect.DeepEqual(got, chqBefore) {
+				t.Errorf("chq row changed: %+v", got)
+			}
+		})
+	}
+}
+
+func TestAddPairsRule(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	p := []NewPair{{OutID: c, InID: v, How: ByUser}}
+	for name, r := range map[string]PairRule{
+		"pattern not matching": {AccountID: "chq", Mode: Contains, Pattern: "SAMPLE GIC", OtherAccountID: "visa"},
+		"other not the side":   {AccountID: "chq", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "wise-cad"},
+		"blank pattern":        {AccountID: "chq", Mode: Contains, Pattern: "  ", OtherAccountID: "visa"},
+		"bad mode":             {AccountID: "chq", Mode: "regex", Pattern: "PAYMENT", OtherAccountID: "visa"},
+		"account not a side":   {AccountID: "wise-cad", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "visa"},
+		"empty account":        {AccountID: "", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "visa"},
+		"same accounts":        {AccountID: "chq", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "chq"},
+	} {
+		if err := l.AddPairs(p, &r, at); err == nil {
+			t.Errorf("%s: AddPairs succeeded", name)
+		}
+		if ps := mustPairs(t, l); len(ps) != 0 {
+			t.Fatalf("%s: a pair was stored: %+v", name, ps)
+		}
+	}
+	rule := PairRule{AccountID: "chq", Mode: Contains, Pattern: "  PAYMENT SAMPLE VISA ", OtherAccountID: "visa"}
+	if err := l.AddPairs(p, &rule, at); err != nil {
+		t.Fatal(err)
+	}
+	rules, err := l.PairRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := PairRule{ID: rules[0].ID, AccountID: "chq", Mode: Contains, Pattern: "PAYMENT SAMPLE VISA", OtherAccountID: "visa"}
+	if len(rules) != 1 || rules[0] != want || want.ID == 0 {
+		t.Fatalf("PairRules = %+v, want [%+v]", rules, want)
+	}
+	if err := l.RemovePairRule(want.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemovePairRule(want.ID); err == nil {
+		t.Error("RemovePairRule of a removed rule succeeded")
+	}
+	if rules, _ := l.PairRules(); len(rules) != 0 {
+		t.Errorf("PairRules after remove = %+v", rules)
+	}
+}
+
+func TestPairPartners(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	c2 := addRow(t, l, "chq", day(2024, 6, 10), -2000, "SAMPLE", "")
+	v2 := addRow(t, l, "visa", day(2024, 6, 10), 2000, "SAMPLE", "")
+	if err := l.AddPairs([]NewPair{{OutID: c2, InID: v2, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unpair(mustPairs(t, l)[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	got, err := l.PairPartners("chq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[int64]string{c: "visa"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("PairPartners(chq) = %v, want %v", got, want)
+	}
+	if got, _ := l.PairPartners("visa"); !reflect.DeepEqual(got, map[int64]string{v: "chq"}) {
+		t.Errorf("PairPartners(visa) = %v", got)
+	}
+	if _, err := l.PairPartners(""); err == nil {
+		t.Error("PairPartners(\"\") succeeded")
+	}
+}
+
+func TestUnpairResetsCategory(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{c, v} {
+		if got := row(t, l, id).Category; got != "" {
+			t.Errorf("txn %d Category = %q, want empty", id, got)
+		}
+	}
+	if ps := mustPairs(t, l); len(ps) != 1 || !ps[0].Refused {
+		t.Errorf("Pairs = %+v, want one refused", ps)
+	}
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err == nil {
+		t.Error("a refused pair was made again")
+	}
+}
+
+func TestUnpairRefuses(t *testing.T) {
+	l := pairLedger(t)
+	if err := l.Unpair(0); err == nil {
+		t.Error("Unpair(0) succeeded")
+	}
+	if err := l.Unpair(42); err == nil {
+		t.Error("Unpair of an unknown id succeeded")
+	}
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	id := mustPairs(t, l)[0].ID
+	if err := l.Unpair(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unpair(id); err == nil {
+		t.Error("Unpair of a refused pair succeeded")
+	}
+
+	c2 := addRow(t, l, "chq", day(2024, 6, 10), -2000, "SAMPLE", "")
+	v2 := addRow(t, l, "visa", day(2024, 6, 10), 2000, "SAMPLE", "")
+	if err := l.AddPairs([]NewPair{{OutID: c2, InID: v2, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	export(t, l, c2)
+	export(t, l, v2)
+	ps := mustPairs(t, l)
+	if err := l.Unpair(ps[1].ID); err == nil || !strings.Contains(err.Error(), "already in Spendee") {
+		t.Errorf("Unpair of a pair exported on both sides error = %v", err)
+	}
+	if got := mustPairs(t, l); !slices.Equal(got, ps) {
+		t.Errorf("Pairs changed: %+v", got)
+	}
+}

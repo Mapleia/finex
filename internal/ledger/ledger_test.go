@@ -199,3 +199,109 @@ func TestBackupPruneOrdersSameSecond(t *testing.T) {
 		}
 	}
 }
+
+// v4File builds a ledger file at user_version 4 holding one exported row
+// (categorized "Rent", in a batch) and one uncategorized row.
+func v4File(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "finex.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range migrations[:4] {
+		if err := m(tx); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := tx.Exec(`PRAGMA user_version = 4;
+		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
+		INSERT INTO categories VALUES (0, 'Rent');
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
+		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
+			VALUES (1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', 100000, 40000, '[]', '');
+		INSERT INTO batches (id, account_id, opening, confirmed_at, anchor) VALUES (1, 'chq', 100000, '2024-07-02T00:00:00Z', '2024-06-01');
+		INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description, source_id,
+			foreign_amount, foreign_currency, rate, category, labels, batch_id) VALUES
+			(1, 'chq', 0, '2024-06-01', '', -50000, 'SAMPLE RENT', '', 0, '', '', 'Rent', '["home"]', 1),
+			(1, 'chq', 1, '2024-06-15', '', -10000, 'SAMPLE SHOP', '', 0, '', '', '', '[]', NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestMigrateV4LedgerWithExports(t *testing.T) {
+	l, err := Open(v4File(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if got := userVersion(t, l); got != 5 {
+		t.Fatalf("user_version = %d, want 5", got)
+	}
+	txns, err := l.Txns("chq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(txns) != 2 {
+		t.Fatalf("%d txns, want 2", len(txns))
+	}
+	if x := txns[0]; x.Category != "Rent" || !slices.Equal(x.Labels, []string{"home"}) || x.BatchID != 1 || x.Amount != -50000 {
+		t.Errorf("exported row = %+v", x)
+	}
+	if x := txns[1]; x.Category != "" || x.Labels != nil || x.BatchID != 0 {
+		t.Errorf("unexported row = %+v", x)
+	}
+	if ps, err := l.Pairs(); err != nil || len(ps) != 0 {
+		t.Errorf("Pairs = %+v, %v", ps, err)
+	}
+}
+
+// TestRealLedgerCopyMigrates opens a copy of the real ledger, when provided.
+// It reports pass or fail only: no value from the file is printed.
+func TestRealLedgerCopyMigrates(t *testing.T) {
+	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
+	if dir == "" {
+		t.Skip("FINEX_PRIVATE_SAMPLES not set")
+	}
+	src, err := os.ReadFile(filepath.Join(dir, "ledger", "finex.db"))
+	if err != nil {
+		t.Skip("no ledger/finex.db in FINEX_PRIVATE_SAMPLES")
+	}
+	path := filepath.Join(t.TempDir(), "finex.db")
+	if err := os.WriteFile(path, src, 0o600); err != nil {
+		t.Fatal("copying the ledger failed")
+	}
+	exported := func(db *sql.DB) int {
+		var n int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM txns WHERE batch_id IS NOT NULL`).Scan(&n); err != nil {
+			t.Fatal("counting exported rows failed")
+		}
+		return n
+	}
+	raw, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal("opening the copy failed")
+	}
+	before := exported(raw)
+	raw.Close()
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal("Open failed on the copy")
+	}
+	defer l.Close()
+	if userVersion(t, l) != 5 {
+		t.Fatal("the copy did not reach user_version 5")
+	}
+	if exported(l.db) != before {
+		t.Fatal("the count of exported rows changed")
+	}
+}

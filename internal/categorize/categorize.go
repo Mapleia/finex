@@ -38,21 +38,10 @@ func (q Query) check() error {
 	return nil
 }
 
-// matches reports whether description fits pattern under mode, ignoring case
-// and surrounding spaces. A blank pattern or unknown mode matches nothing.
+// matches reports whether description fits pattern under mode; see
+// ledger.MatchMode.Matches.
 func matches(mode ledger.MatchMode, pattern, description string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	description = strings.ToLower(strings.TrimSpace(description))
-	if pattern == "" {
-		return false
-	}
-	switch mode {
-	case ledger.Contains:
-		return strings.Contains(description, pattern)
-	case ledger.Exact:
-		return description == pattern
-	}
-	return false
+	return mode.Matches(pattern, description)
 }
 
 // rows returns the transactions of every account that keep accepts, newest first.

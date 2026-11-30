@@ -2,9 +2,9 @@
 
 ## Match modes
 
-*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-11-27
+*Where:* `internal/categorize/categorize.go`, `internal/ledger/rules.go` · *Updated:* 2026-11-29
 
-A search or rule compares its text with a transaction's description, ignoring case and surrounding spaces. `contains` matches when the text is a substring of the description. `exact` matches when the text is the whole description. One function, `matches`, serves both the search and the saved rules. Blank text and an unknown mode are errors: `Search` and `Apply` refuse them, and `matches` itself returns false, so an empty pattern never selects every row. An `exact` search that finds nothing returns an empty list, not an error.
+A search or rule compares its text with a transaction's description, ignoring case and surrounding spaces. `contains` matches when the text is a substring of the description. `exact` matches when the text is the whole description. One function, `ledger.MatchMode.Matches`, serves the search, the saved rules and the pair rules. Blank text and an unknown mode are errors: `Search` and `Apply` refuse them, and `Matches` itself returns false, so an empty pattern never selects every row. An `exact` search that finds nothing returns an empty list, not an error.
 
 **Why:** a blank pattern as "match everything" would let one stray click recategorize the whole ledger. Regular expressions are left out of v1; two modes cover the panel.
 
