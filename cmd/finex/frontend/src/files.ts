@@ -3,7 +3,7 @@
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
-import { toastError, errorText } from "./toast.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { FileView, StatementView } from "./models.d.ts";
 
