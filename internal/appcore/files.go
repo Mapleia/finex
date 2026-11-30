@@ -58,8 +58,8 @@ type FileView struct {
 	Status     string
 	Message    string
 	Statements []StatementView
-	// Set when committed. Categorized counts rows across the whole ledger.
-	New, AlreadyKnown, Categorized int
+	// Set when committed. Categorized and Paired count rows across the whole ledger.
+	New, AlreadyKnown, Categorized, Paired int
 }
 
 // StatementEdit is the user's account pick and period for one statement.
@@ -378,8 +378,9 @@ func editDate(text string, have time.Time, editable bool) (time.Time, error) {
 	return t, nil
 }
 
-// CommitFile stores a red or balanced file, then runs the saved rules over
-// the ledger. The file stays in the list as committed.
+// CommitFile stores a red or balanced file, then runs the saved rules and the
+// automatic pairing over the ledger. The file stays in the list as committed,
+// even when a follow-up step fails.
 func (c *Core) CommitFile(sha string) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -398,13 +399,18 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 		return FileView{}, c.fail("commit file", err)
 	}
 	n, rulesErr := categorize.ApplyRules(c.led)
+	paired, pairErr := c.pairAll()
 	v := &e.view
-	v.Status, v.New, v.AlreadyKnown, v.Categorized = "committed", res.New, res.AlreadyKnown, n
-	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d.", res.New, res.AlreadyKnown, n)
+	v.Status, v.New, v.AlreadyKnown, v.Categorized, v.Paired = "committed", res.New, res.AlreadyKnown, n, paired
+	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d.", res.New, res.AlreadyKnown, n, paired)
+	var errs []error
 	if rulesErr != nil {
-		return *v, fmt.Errorf("The file is committed, but the rules couldn't run: %w", c.fail("apply rules", rulesErr))
+		errs = append(errs, fmt.Errorf("The file is committed, but the rules couldn't run: %w", c.fail("apply rules", rulesErr)))
 	}
-	return *v, nil
+	if pairErr != nil {
+		errs = append(errs, fmt.Errorf("The file is committed, but pairing couldn't finish: %w", c.fail("pairing", pairErr)))
+	}
+	return *v, errors.Join(errs...)
 }
 
 // DiscardFile removes a file from the list. It writes nothing to the ledger.

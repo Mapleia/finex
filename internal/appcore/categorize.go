@@ -103,7 +103,8 @@ func (c *Core) Search(text, mode string) ([]MatchView, error) {
 	return c.views("search", ms, &q)
 }
 
-// Apply adds the category and labels to the ticked rows. A category must
+// Apply adds the category and labels to the ticked rows, then runs pairing,
+// since a new Transfer category can make a row a candidate. A category must
 // already be in the list; labels are only added.
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	c.mu.Lock()
@@ -120,6 +121,9 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 		Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
 	if res.Exported > 0 {
 		v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
+	}
+	if _, err := c.pairAll(); err != nil {
+		return v, fmt.Errorf("The change is saved, but pairing couldn't finish: %w", c.fail("pairing", err))
 	}
 	return v, nil
 }

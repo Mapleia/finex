@@ -26,12 +26,12 @@ internal/
   ledger/                  SQLite: accounts, categories, files, statements, txns, rules, settings, batches; migrations; backups
   reconcile/               balance proofs and chains (pure functions)
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
-  pairing/                 transfer pairing and mirror rules            (plan 4)
+  pairing/                 transfer pairing and mirror rules
   categorize/              rules and the match search behind the panel
   backfill/                missing-statement checklist, next-to-fetch   (plan 5)
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
-  appcore/                 everything the page calls; no Wails import
+  appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
 docs/
   architecture.md          this file
   changelog/  debugging/   per-area notes (see their READMEs)
@@ -66,7 +66,7 @@ flowchart TD
         ingest
         export
         spendee["export/spendee"]
-        pairing["pairing (planned)"]:::planned
+        pairing
         categorize
         backfill["backfill (planned)"]:::planned
     end
@@ -98,8 +98,9 @@ flowchart TD
     cmd --> appcore & pdftext & debuglog
     cmd -->|"builds the Registry"| parsers
     appcore --> ingest & export & spendee & categorize & ledger & debuglog
-    appcore -.-> pairing & backfill
-    pairing -.-> ledger
+    appcore --> pairing
+    appcore -.-> backfill
+    pairing --> ledger & statement
     categorize --> ledger
     backfill -.-> ledger
     ingest --> ledger & reconcile & statement
@@ -119,14 +120,17 @@ Solid arrows are imports that exist today, checked with `go list`. Dashed arrows
 flowchart TD
     classDef planned stroke-dasharray: 5 5
 
-    drop[/"file dropped on the page"/] --> prepare["ingest.Prepare<br/>detect parser, parse, match account, reconcile"]
+    drop[/"file or zip dropped on the page"/] --> unzip["appcore<br/>a zip is unpacked in memory into its entries"]
+    unzip --> prepare["ingest.Prepare<br/>detect parser, parse, match account, reconcile"]
     prepare --> preview["Preview<br/>detected parser, matched account, problems"]
     preview --> pick{{"you pick the account and period"}}
     pick --> commit["ingest.Commit<br/>one SQL transaction"]
     commit --> ledger[("ledger<br/>finex.db")]
 
     ledger --> cat["categorize<br/>category, labels"]
-    ledger --> pair["pairing (planned)<br/>pair id"]:::planned
+    ledger --> pair["pairing<br/>Auto: pair by id, by amount, to a mirrored wallet"]
+    pair -->|"ambiguous rows, mirror offers"| ask{{"you answer on the Transfers tab"}}
+    ask --> pair
     cat --> ledger
     pair --> ledger
 
@@ -137,6 +141,8 @@ flowchart TD
     confirm -->|"1. backup"| bak[/"backups/finex-timestamp.db"/]
     confirm -->|"2. mark the rows"| ledger
 ```
+
+Pairing runs over every open row in the ledger after each change that can create a candidate: a file commit, a categorize, an unpair. The Transfers tab shows the questions and offers it can't decide, and each answer runs it again. A file that is a `.zip` is opened in memory and each file in it goes through `ingest.Prepare` as if it had been dropped.
 
 `Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't go into Spendee twice.
 
@@ -152,13 +158,35 @@ erDiagram
     files ||--o{ statements : "file_sha"
     statements ||--o{ txns : "statement_id"
     batches |o--o{ txns : "batch_id, NULL until exported"
+    txns ||--o{ pairs : "out_id, in_id"
+    accounts ||--o{ pair_rules : "account_id, other_account_id"
+    txns ||--o{ mirror_refusals : "txn_id"
+    accounts ||--o{ mirror_refusals : "account_id"
     categories {
         int position PK
         text name
     }
+    pairs {
+        int id PK
+        int out_id FK "one live pair per row"
+        int in_id FK
+        text how "id, amount, user or mirror"
+        int refused "1 once unpaired"
+    }
+    pair_rules {
+        int id PK
+        text account_id FK
+        text other_account_id FK
+        text mode "contains or exact"
+        text pattern
+    }
+    mirror_refusals {
+        int txn_id PK, FK
+        text account_id PK, FK
+    }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. `rules` and `settings` stand alone too.
+`categories` has no link: `txns.category` stores the category's name as text. `rules` and `settings` stand alone too. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.

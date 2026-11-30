@@ -30,6 +30,7 @@ type WalletView struct {
 	Blockers                                 []BlockerView
 	Unexported, Uncategorized                int // every row not yet exported, whatever its date
 	Exported                                 bool
+	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
 }
 
 // RowView is one stored row, with its amount as text.
@@ -78,6 +79,7 @@ type ExportView struct {
 	Opening                 string
 	Mapping                 []string // spendee.Mapping
 	NewCategories           []string
+	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
 }
 
@@ -146,7 +148,11 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 			}
 		}
 	}
-	w.Exported, err = c.led.HasBatch(a.ID)
+	if w.Exported, err = c.led.HasBatch(a.ID); err != nil {
+		return w, err
+	}
+	n, err := export.MaybeTransfers(c.led, a.ID)
+	w.MaybeTransfers = maybeTransfersText(n)
 	return w, err
 }
 
@@ -412,7 +418,8 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
-		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...)}
+		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
+		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
 	if f.Opening != nil {
 		v.Rows++
 		if v.Opening, err = amountText(*f.Opening, a.Currency); err != nil {

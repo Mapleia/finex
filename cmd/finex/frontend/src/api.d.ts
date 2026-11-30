@@ -3,7 +3,8 @@
 // A Go error rejects the call's promise with an Error holding its text.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
-  LabelView, MatchView, RuleView, SetupOptions, StatementDetail, StatementEdit, WalletDetailView, WalletView,
+  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StatementDetail, StatementEdit,
+  TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
 /** The bound methods of cmd/finex's App. */
@@ -42,6 +43,13 @@ export interface GoApp {
   BuildExport(accountID: string): Promise<ExportView>;
   SaveExport(accountID: string, newCategoriesOK: boolean): Promise<boolean>;
   ConfirmExport(accountID: string): Promise<void>;
+
+  Transfers(): Promise<TransfersView>;
+  ConfirmPair(r: PairRequest): Promise<void>;
+  MirrorTo(r: MirrorRequest): Promise<void>;
+  Reject(rowID: number): Promise<void>;
+  Unpair(id: number): Promise<void>;
+  RemovePairRule(id: number): Promise<void>;
 }
 
 /** The events Go emits, with their data. */

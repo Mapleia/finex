@@ -1,0 +1,23 @@
+//go:build windows
+
+package main
+
+import "finex/internal/appcore"
+
+// Transfers returns the questions, mirror offers, pairs and pair rules.
+func (a *App) Transfers() (appcore.TransfersView, error) { return a.core.Transfers() }
+
+// ConfirmPair pairs the two rows the user picked.
+func (a *App) ConfirmPair(r appcore.PairRequest) error { return a.core.ConfirmPair(r) }
+
+// MirrorTo sends a row to a mirrored wallet and remembers the choice.
+func (a *App) MirrorTo(r appcore.MirrorRequest) error { return a.core.MirrorTo(r) }
+
+// Reject answers a question with "none of these".
+func (a *App) Reject(rowID int64) error { return a.core.Reject(rowID) }
+
+// Unpair undoes a pair.
+func (a *App) Unpair(id int64) error { return a.core.Unpair(id) }
+
+// RemovePairRule deletes a pair rule.
+func (a *App) RemovePairRule(id int64) error { return a.core.RemovePairRule(id) }
