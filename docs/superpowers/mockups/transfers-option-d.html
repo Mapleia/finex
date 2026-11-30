@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Transfers, option D</title>
+<style>
+/* Tokens and shared parts copied from cmd/finex/frontend/styles.css. */
+:root {
+  --ground: #e9ebe8; --sheet: #ffffff; --ink: #111111; --ink-hover: #333333; --on-ink: #ffffff;
+  --muted: #575757; --line: #cfcfcf; --control: #767676; --hover: #f1f2f0; --selection: #d9dde3;
+  --mark: #f3e2a9; --proof: #0b5d4b; --error: #b00020; --warn: #7a4a00;
+  --radius: 2px; --text-sm: 12px; --rule: 2px solid var(--ink);
+  --head: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
+  --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+  color-scheme: light;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; min-height: 100vh; display: flex; flex-direction: column; background: var(--ground); color: var(--ink);
+  accent-color: var(--ink); font: 14px/1.45 var(--body); font-variant-numeric: tabular-nums lining-nums; }
+h1, h2, h3 { margin: 0 0 10px; line-height: 1.2; font-family: var(--head); font-weight: 600; }
+h1 { font-size: 22px; } h2 { font-size: 17px; margin-top: 20px; } h3 { font-size: 15px; }
+.titlebar { display: flex; align-items: stretch; gap: 28px; padding: 0 16px; background: var(--sheet); border-bottom: var(--rule); }
+.mark { align-self: center; font: 700 19px/1 var(--head); }
+.tabs { display: flex; gap: 22px; }
+.tabs button { padding: 13px 0 10px; min-height: 0; border: 0; border-radius: 0; border-bottom: 3px solid transparent; margin-bottom: -2px;
+  background: none; color: var(--muted); font: 500 15px var(--head); }
+.tabs button:hover { color: var(--ink); background: none; }
+.tabs button[aria-current="page"] { color: var(--ink); border-bottom-color: var(--ink); }
+main { flex: 1; padding: 16px; }
+main > section { background: var(--sheet); border-top: var(--rule); padding: 16px 18px 20px; }
+footer { display: flex; gap: 16px; align-items: center; padding: 8px 16px; background: var(--sheet); border-top: 1px solid var(--line); color: var(--muted); }
+footer label { display: inline-flex; gap: 6px; align-items: center; }
+table { border-collapse: collapse; }
+:where(th, td) { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+:where(th) { font: 600 13px var(--head); border-bottom: 1.5px solid var(--ink); }
+.num { text-align: right; white-space: nowrap; }
+.pill { display: inline-block; padding: 1px 8px; border: 1.5px solid var(--tone, var(--muted)); color: var(--tone, var(--muted));
+  background: var(--sheet); font: 600 12px/1.4 var(--head); white-space: nowrap; }
+:where(select, textarea, button, input:not([type="checkbox"], [type="radio"])) { font: inherit; color: var(--ink); background: var(--sheet);
+  border: 1px solid var(--control); border-radius: var(--radius); padding: 4px 8px; }
+:where(select, button, input:not([type="checkbox"], [type="radio"])) { min-height: 30px; }
+:where(button) { border: 1.5px solid var(--ink); padding: 4px 14px; font-weight: 600; cursor: pointer; }
+:where(button):hover { background: var(--hover); }
+:where(select):hover { border-color: var(--ink); }
+button.primary { background: var(--ink); color: var(--on-ink); }
+button.primary:hover { background: var(--ink-hover); }
+:where(select, button, input, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.toasts { position: fixed; right: 16px; bottom: 60px; z-index: 10; display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 32px)); }
+.toast { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: start; padding: 10px 10px 10px 14px;
+  background: var(--sheet); border-top: var(--rule); box-shadow: 0 4px 14px rgba(17, 17, 17, 0.18); }
+.toast.error-toast { border-top-color: var(--error); }
+.toast p { margin: 0; }
+.toast button { min-height: 0; padding: 0 8px; border: 0; font-size: 16px; line-height: 1.4; }
+
+/* Shared Transfers parts. */
+.muted { color: var(--muted); }
+.small { font-size: var(--text-sm); }
+.tag-question { --tone: var(--warn); }
+.tag-how { --tone: var(--ink); }
+.tag-send { --tone: var(--muted); }
+.empty { color: var(--muted); padding: 10px 6px; margin: 0; }
+.check { display: inline-flex; gap: 6px; align-items: center; }
+.refused { color: var(--warn); font-size: var(--text-sm); }
+.wallet { font-weight: 600; }
+.desc { overflow-wrap: anywhere; }
+.nowrap { white-space: nowrap; }
+.confirm-row td { padding: 8px 10px 12px; background: var(--hover); }
+.confirm-row p { margin: 0 0 6px; }
+.confirm-row .buttons { display: flex; gap: 8px; margin-top: 8px; }
+
+/* Mockup chrome: caption above the app, other states below it. Not part of the design. */
+.caption { margin: 0; padding: 10px 16px; background: var(--ground); border-bottom: 1px dashed var(--control); }
+.caption strong { font-family: var(--head); }
+.states { margin: 0 16px 16px; padding: 12px 16px; border: 1px dashed var(--control); background: var(--sheet); }
+.states h3 { margin-top: 0; }
+.states dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 8px 16px; margin: 0; }
+.states dt { font-weight: 600; }
+.states dd { margin: 0; }
+.uncat { color: var(--warn); }
+#transfers { max-width: 1000px; }
+#transfers h1 { margin-bottom: 4px; }
+.counts { margin: 0 0 6px; color: var(--muted); }
+/* Every line shares one grid: Out, the How gutter, In, then the line's action. */
+.line, .cols { display: grid; grid-template-columns: minmax(0, 1fr) 8em minmax(0, 1fr) 6.5em; column-gap: 12px; align-items: start; }
+.cols { margin-top: 14px; padding: 0 0 6px; border-bottom: 1.5px solid var(--ink); font: 600 13px var(--head); }
+.cols span:nth-child(2) { text-align: center; }
+.group > h2 { margin: 18px 0 0; padding-bottom: 4px; border-bottom: 1px solid var(--ink); font-size: 15px;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: end; }
+.group > h2 .muted { font: 400 12px var(--body); }
+.line { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.gutter { justify-self: center; padding-top: 2px; }
+.act { justify-self: end; }
+/* A side: date and wallet over the description, amount on the right. */
+.side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; }
+.side .meta { color: var(--muted); font-size: var(--text-sm); }
+.side .desc { grid-column: 1; }
+.side .num { grid-column: 2; grid-row: 1 / span 2; }
+.side.pick { grid-template-columns: minmax(0, 1fr) auto auto; align-items: start; }
+.side.pick button { grid-column: 3; grid-row: 1 / span 2; }
+.stack { display: grid; gap: 8px; }
+/* Lines with no action let the In side take the action column too. */
+.stack, .slot { grid-column: 3 / span 2; }
+.stack .side + .side { padding-top: 8px; border-top: 1px solid var(--line); }
+.remember { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.remember input[type="text"] { width: 16em; }
+/* The missing other side: a dashed slot holding the Send form. */
+.slot { padding: 8px 10px; border: 1px dashed var(--control); }
+.slot-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+.slot-form :is(select, input) { width: 100%; }
+.slot-form button { grid-column: 2; justify-self: start; }
+.slot p { margin: 6px 0 0; }
+.confirm-row { padding: 8px 10px 12px; background: var(--hover); border-bottom: 1px solid var(--line); }
+.confirm-row p { margin: 0 0 6px; }
+details.rules { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); }
+details.rules summary { font: 600 15px var(--head); cursor: pointer; }
+details.rules table { width: 100%; margin-top: 8px; }
+details.rules td:last-child { width: 1%; }
+/* Narrow windows: the columns stack, out above in, each side labelled. */
+@media (max-width: 640px) {
+  .cols { display: none; }
+  .line { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  .gutter, .act { justify-self: start; }
+  .out::before, .in::before { display: block; content: attr(data-side); font: 600 12px var(--head); color: var(--muted); }
+  .stack, .slot { grid-column: auto; }
+  .remember input[type="text"] { width: 100%; }
+}
+/* Candidates: each In row is a radio's label; one Pair button acts on the pick. */
+.side.pick { grid-template-columns: auto minmax(0, 1fr) auto; padding: 4px 6px; cursor: pointer; }
+.side.pick input { grid-column: 1; grid-row: 1 / span 2; margin: 3px 0 0; }
+.side.pick :is(.meta, .desc) { grid-column: 2; }
+.side.pick .num { grid-column: 3; }
+.side.pick:hover { background: var(--hover); }
+.side.pick:has(:checked) { background: var(--selection); }
+.q-foot { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.q-foot .remember { padding: 0; border: 0; }
+</style>
+</head>
+<body>
+<p class="caption"><strong>Option D: Out and In side by side.</strong> Two aligned columns: money leaving a wallet on the left, money arriving on the right, with How in the gutter between them. Each pair is one line across. A question stacks its candidates on the In side. A row waiting for its other side has an empty dashed slot there, holding the Send form. Under about 640px the columns stack, Out above In.</p>
+<header class="titlebar">
+  <span class="mark">finex</span>
+  <nav class="tabs" aria-label="Screens">
+    <button type="button">Setup</button>
+    <button type="button">Files</button>
+    <button type="button" aria-current="page">Transfers</button>
+    <button type="button">Categorize</button>
+    <button type="button">Wallets</button>
+  </nav>
+</header>
+<main>
+<section id="transfers">
+<h1>Transfers</h1>
+<p class="counts">1 question · 2 waiting for the other side · 3 paired</p>
+
+<div class="cols" aria-hidden="true"><span>Out</span><span>How</span><span>In</span><span></span></div>
+
+<div class="group">
+  <h2><span>Questions</span><span class="muted">More than one row could be the In side</span></h2>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-14 · Chequing</span><span class="desc"><strong>SAMPLE ONLINE TRANSFER 4471</strong></span><span class="num">-500.00 CAD</span></div>
+    <span class="gutter pill tag-question">2 candidates</span>
+    <div class="stack in" data-side="In" role="radiogroup" aria-label="Other side of SAMPLE ONLINE TRANSFER 4471">
+      <label class="side pick"><input type="radio" name="q-812" checked><span class="meta">2026-10-15 · Wise CAD</span><span class="desc">SAMPLE TOP-UP</span><span class="num">500.00 CAD</span></label>
+      <label class="side pick"><input type="radio" name="q-812"><span class="meta">2026-10-16 · Visa</span><span class="desc">SAMPLE PAYMENT THANK YOU</span><span class="num">500.00 CAD</span></label>
+    </div>
+  </div>
+  <div class="q-foot">
+    <div class="remember">
+      <label class="check"><input type="checkbox" checked> Remember:</label>
+      <input type="text" aria-label="Description contains" value="SAMPLE ONLINE TRANSFER">
+      <span>in <span class="wallet">Chequing</span> goes to the wallet I pair it with</span>
+    </div>
+    <button type="button" class="primary">Pair</button>
+  </div>
+</div>
+
+<div class="group">
+  <h2><span>Waiting for the other side</span><span class="muted">Send to a mirrored wallet; only wallets in the row's currency</span></h2>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-21 · Chequing · <span class="uncat">Uncategorized</span></span><span class="desc">SAMPLE E-TRANSFER 0082</span><span class="num">-150.00 CAD</span></div>
+    <span class="gutter pill tag-send">Send</span>
+    <div class="slot in" data-side="In">
+      <div class="slot-form">
+        <label for="d1">Send to</label><select id="d1"><option>TFSA (mirrored)</option><option>RRSP (mirrored)</option></select>
+        <label for="d1p">Contains</label><input id="d1p" type="text" value="SAMPLE E-TRANSFER">
+        <button type="button">Send</button>
+      </div>
+      <p class="muted small">Your choice is remembered as a rule for Chequing rows that contain this text.</p>
+    </div>
+  </div>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-27 · Wise CAD · Transfer</span><span class="desc">SAMPLE WITHDRAWAL</span><span class="num">-80.00 CAD</span></div>
+    <span class="gutter pill tag-send">Send</span>
+    <div class="slot in" data-side="In">
+      <div class="slot-form">
+        <label for="d2">Send to</label><select id="d2"><option>TFSA (mirrored)</option><option>RRSP (mirrored)</option></select>
+        <label for="d2p">Contains</label><input id="d2p" type="text" value="SAMPLE WITHDRAWAL">
+        <button type="button">Send</button>
+      </div>
+      <p class="muted small">Your choice is remembered as a rule for Wise CAD rows that contain this text.</p>
+    </div>
+  </div>
+</div>
+
+<div class="group">
+  <h2><span>Paired</span><span class="muted">Pairs with at least one side not yet in Spendee</span></h2>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-03 · Chequing</span><span class="desc">SAMPLE VISA PAYMENT</span><span class="num">-1,200.00 CAD</span></div>
+    <span class="gutter pill tag-how">By amount</span>
+    <div class="side in" data-side="In"><span class="meta">2026-10-04 · Visa</span><span class="desc">SAMPLE PAYMENT RECEIVED</span><span class="num">1,200.00 CAD</span></div>
+    <span class="act"><button type="button" aria-expanded="true">Unpair</button></span>
+  </div>
+  <div class="confirm-row">
+    <p><strong>Unpair SAMPLE VISA PAYMENT and SAMPLE PAYMENT RECEIVED?</strong></p>
+    <p class="muted small">Both rows go back to unpaired. Rows already in a Spendee export are not changed.</p>
+    <div class="buttons" style="display:flex;gap:8px;margin-top:8px"><button type="button" class="primary">Unpair</button><button type="button" autofocus>Cancel</button></div>
+  </div>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-09 · Wise CAD</span><span class="desc">SAMPLE CONVERSION</span><span class="num">-300.00 CAD</span></div>
+    <span class="gutter pill tag-how">By id</span>
+    <div class="side in" data-side="In"><span class="meta">2026-10-09 · Wise USD</span><span class="desc">SAMPLE CONVERSION</span><span class="num">220.00 USD</span></div>
+    <span class="act"><button type="button">Unpair</button></span>
+  </div>
+  <div class="line">
+    <div class="side out" data-side="Out"><span class="meta">2026-10-18 · Chequing</span><span class="desc">SAMPLE TFSA CONTRIBUTION</span><span class="num">-250.00 CAD</span></div>
+    <span class="gutter pill tag-how">Mirrored</span>
+    <div class="side in" data-side="In"><span class="meta">2026-10-18 · TFSA (mirrored)</span><span class="desc muted">Transfer from Chequing</span><span class="num">250.00 CAD</span></div>
+    <span class="act"><button type="button">Unpair</button></span>
+  </div>
+</div>
+
+<details class="rules">
+  <summary>Pair rules (2)</summary>
+  <table>
+    <thead><tr><th>Description contains</th><th>In</th><th>Goes to</th><th></th></tr></thead>
+    <tbody>
+      <tr><td>SAMPLE TFSA CONTRIBUTION</td><td>Chequing</td><td>TFSA (mirrored)</td><td><button type="button">Remove</button></td></tr>
+      <tr><td>SAMPLE VISA PAYMENT</td><td>Chequing</td><td>Visa</td><td><button type="button">Remove</button></td></tr>
+    </tbody>
+  </table>
+</details>
+</section>
+</main>
+<section class="states" aria-label="Other states (mockup note)">
+  <h3>Other states, same layout</h3>
+  <dl>
+    <dt>No questions</dt><dd><p class="empty" style="padding:0">No transfers to confirm.</p></dd>
+    <dt>No mirrored wallet</dt><dd class="muted">The Send to a mirrored wallet part is not shown at all.</dd>
+    <dt>Mirrored row exported</dt><dd>In place of Unpair: <span class="refused">Can't unpair: the TFSA (mirrored) row is in a Spendee export (2026-10-31).</span></dd>
+    <dt>Pair with no row picked</dt><dd><div class="toast error-toast" role="alert" style="max-width:380px"><p>Pick the row it pairs with.</p><button type="button" aria-label="Close">×</button></div></dd>
+    <dt>Error toast</dt><dd><div class="toast error-toast" style="max-width:380px"><p>pair rule: pattern is blank</p><button type="button" aria-label="Close">×</button></div></dd>
+  </dl>
+</section>
+<footer>
+  <label><input type="checkbox"> Debug log</label>
+  <button type="button">Open log folder</button>
+</footer>
+<div class="toasts">
+  <div class="toast" role="status"><p>Sent SAMPLE E-TRANSFER 0082 to TFSA (mirrored). Rule saved.</p><button type="button" aria-label="Close">×</button></div>
+</div>
+</body>
+</html>
