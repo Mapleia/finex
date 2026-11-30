@@ -601,21 +601,23 @@ func (s *state) newRule(src *node, otherAccount, pattern string) (*ledger.PairRu
 	return &r, nil
 }
 
-// MirrorTo sends row txnID to mirrored account accountID and remembers the
-// choice as a pair rule on pattern, then runs Auto. The row must be offered
-// that wallet now, or be a question's Row whose SendTo is accountID.
-func MirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now time.Time) (AutoRun, error) {
-	return thenAuto(led, now, mirrorTo(led, txnID, accountID, pattern, now))
+// MirrorTo sends row txnID to mirrored account accountID, then runs Auto. When
+// remember is true the choice is saved as a pair rule on pattern, which must
+// not be blank; when false, no rule is saved and pattern is ignored. The row
+// must be offered that wallet now, or be a question's Row whose SendTo is
+// accountID.
+func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) (AutoRun, error) {
+	return thenAuto(led, now, mirrorTo(led, txnID, accountID, remember, pattern, now))
 }
 
-func mirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now time.Time) error {
+func mirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) error {
 	if txnID == 0 {
 		return errors.New("transaction id is zero")
 	}
 	if accountID == "" {
 		return errors.New("account ID is empty")
 	}
-	if strings.TrimSpace(pattern) == "" {
+	if remember && strings.TrimSpace(pattern) == "" {
 		return errors.New("the pattern to remember is empty")
 	}
 	s, err := load(led)
@@ -632,9 +634,11 @@ func mirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now ti
 	if !ok {
 		return fmt.Errorf("transaction %d can't be sent to account %q; reload", txnID, accountID)
 	}
-	rule, err := s.newRule(s.rows[txnID], accountID, pattern)
-	if err != nil {
-		return err
+	var rule *ledger.PairRule
+	if remember {
+		if rule, err = s.newRule(s.rows[txnID], accountID, pattern); err != nil {
+			return err
+		}
 	}
 	_, err = led.AddMirrorRows(accountID, []int64{txnID}, rule, now)
 	return err

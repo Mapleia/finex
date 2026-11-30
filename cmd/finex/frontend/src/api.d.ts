@@ -50,6 +50,7 @@ export interface GoApp {
 
   Transfers(): Promise<TransfersView>;
   ConfirmPair(r: PairRequest): Promise<WriteResult>;
+  /** MirrorTo saves a pair rule only when r.Remember is set; without it r.Pattern is ignored. */
   MirrorTo(r: MirrorRequest): Promise<WriteResult>;
   NoneOfThese(rowID: number): Promise<WriteResult>;
   Unpair(id: number): Promise<WriteResult>;

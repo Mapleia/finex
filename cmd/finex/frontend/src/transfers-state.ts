@@ -1,5 +1,6 @@
 // The Transfers screen's logic, without the DOM.
-import type { MirrorRequest, PairRequest, PairView, TransferQuestion, TransferSide } from "./models.d.ts";
+import { toastError, toastWarning } from "./toast.ts";
+import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, WriteResult } from "./models.d.ts";
 
 const HOW: Record<string, string> = {
   id: "By id",
@@ -13,19 +14,9 @@ export function howLabel(how: string): string {
   return HOW[how] ?? how;
 }
 
-/** isOut is true for the side money leaves: the negative amount. */
-export function isOut(s: TransferSide): boolean {
-  return s.Amount.startsWith("-");
-}
-
-/**
- * unpairNote is the reason Unpair isn't offered, or "" when it is. A pair
- * doesn't say which side is the generated mirrored row, so a side counts only
- * when its wallet is in mirrored; Go re-checks every Unpair either way.
- */
-export function unpairNote(p: PairView, mirrored: ReadonlySet<string> = new Set()): string {
-  const refused = p.How === "mirror" && [p.Out, p.In].some((s) => s.Exported && mirrored.has(s.Wallet));
-  return refused ? "The mirrored row is already in Spendee, so this can't be unpaired." : "";
+/** candidateMeta is a candidate's date and wallet, plus where its row was sent when pairing with it undoes that send. */
+export function candidateMeta(c: TransferCandidate): string {
+  return [c.Date, c.Wallet, ...(c.MirrorWallet ? [`Sent to ${c.MirrorWallet}`] : [])].join(" · ");
 }
 
 /** Pick is a candidate's TxnID, the SendTo row, or nothing yet. */
@@ -35,16 +26,45 @@ const NO_PICK = "Pick the row it pairs with.";
 
 /**
  * answer turns a question and the user's pick into the request to send. A pick
- * that isn't one of the question's rows is the same error as no pick.
+ * that isn't one of the question's rows is the same error as no pick. The side
+ * of each row is Go's Out, never read from the amount text. Without remember
+ * the pattern is not sent.
  */
 export function answer(q: TransferQuestion, pick: Pick, remember: boolean, pattern: string):
   { pair: PairRequest } | { mirror: MirrorRequest } | { error: string } {
+  const kept = remember ? pattern : "";
   if (pick === "send") {
     if (!q.SendTo.AccountID) return { error: NO_PICK };
-    return { mirror: { TxnID: q.Row.TxnID, AccountID: q.SendTo.AccountID, Pattern: pattern } };
+    return { mirror: { TxnID: q.Row.TxnID, AccountID: q.SendTo.AccountID, Remember: remember, Pattern: kept } };
   }
   const other = q.Candidates.find((c) => c.TxnID === pick);
   if (!other) return { error: NO_PICK };
-  const [out, inn] = isOut(q.Row) ? [q.Row, other] : [other, q.Row];
-  return { pair: { OutID: out.TxnID, InID: inn.TxnID, RuleTxnID: remember ? q.Row.TxnID : 0, Pattern: remember ? pattern : "" } };
+  const [out, inn] = q.Row.Out ? [q.Row, other] : [other, q.Row];
+  return { pair: { OutID: out.TxnID, InID: inn.TxnID, RuleTxnID: remember ? q.Row.TxnID : 0, Pattern: kept } };
+}
+
+/** How runWrite tells the user: a saved write's Warning, or an error. */
+export interface Notify {
+  warning(res: WriteResult): void;
+  error(err: unknown): void;
+}
+
+/**
+ * runWrite calls a write, then reloads the view from Go. A failed write may
+ * mean the view is stale, so it reloads first and shows the error after. A
+ * Warning means the write is saved and a step after it failed.
+ */
+export async function runWrite(
+  write: () => Promise<WriteResult>,
+  reload: () => Promise<void>,
+  notify: Notify = { warning: toastWarning, error: toastError },
+) {
+  try {
+    notify.warning(await write());
+  } catch (err) {
+    await reload();
+    notify.error(err);
+    return;
+  }
+  await reload();
 }

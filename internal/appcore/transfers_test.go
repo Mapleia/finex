@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
@@ -116,7 +117,7 @@ func xferGICPurchase(t *testing.T) (*Core, int64) {
 func xferSentToGIC(t *testing.T) *Core {
 	t.Helper()
 	c, id := xferGICPurchase(t)
-	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Pattern: "SAMPLE GIC"})
+	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
 	xferWrote(t, res, err)
 	return c
 }
@@ -256,10 +257,10 @@ func TestCoreMirrorTo(t *testing.T) {
 		t.Fatalf("Offers = %+v", v.Offers)
 	}
 	for _, r := range []MirrorRequest{
-		{TxnID: id, AccountID: "", Pattern: "SAMPLE GIC"},
-		{TxnID: id, AccountID: "gic", Pattern: " "},
-		{TxnID: 0, AccountID: "gic", Pattern: "SAMPLE GIC"},
-		{TxnID: id, AccountID: "b", Pattern: "SAMPLE GIC"}, // not offered
+		{TxnID: id, AccountID: "", Remember: true, Pattern: "SAMPLE GIC"},
+		{TxnID: id, AccountID: "gic", Remember: true, Pattern: " "},
+		{TxnID: 0, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"},
+		{TxnID: id, AccountID: "b", Remember: true, Pattern: "SAMPLE GIC"}, // not offered
 	} {
 		if _, err := c.MirrorTo(r); err == nil {
 			t.Errorf("MirrorTo(%+v): no error", r)
@@ -268,7 +269,7 @@ func TestCoreMirrorTo(t *testing.T) {
 	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Rules) != 0 {
 		t.Fatalf("a refused call wrote: %+v", v)
 	}
-	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Pattern: "SAMPLE GIC"})
+	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
 	xferWrote(t, res, err)
 	v = xferTransfers(t, c)
 	if len(v.Pairs) != 1 || v.Pairs[0].How != "mirror" || v.Pairs[0].Out.TxnID != id || v.Pairs[0].In.Wallet != "Sample GIC" {
@@ -471,5 +472,68 @@ func TestCoreUnpairKeepsUndoWhenPairingFails(t *testing.T) {
 	}
 	if got := xferTransfers(t, c).Pairs; len(got) != 0 {
 		t.Errorf("Pairs = %+v, want the pair undone", got)
+	}
+}
+
+func TestCoreMirrorToWithoutRemembering(t *testing.T) {
+	for _, pattern := range []string{"", "SAMPLE GIC", "SAMPLE NOPE"} {
+		c, id := xferGICPurchase(t)
+		res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: false, Pattern: pattern})
+		xferWrote(t, res, err)
+		v := xferTransfers(t, c)
+		if len(v.Pairs) != 1 || v.Pairs[0].How != "mirror" || len(v.Rules) != 0 {
+			t.Errorf("pattern %q: view = %+v, want a mirror pair and no rule", pattern, v)
+		}
+	}
+}
+
+func TestCoreTransferSideOut(t *testing.T) {
+	c := xferCore(t)
+	_, _, in := xferAmbiguous(t, c)
+	q := xferTransfers(t, c).Questions[0]
+	if q.Row.TxnID != in || q.Row.Out {
+		t.Errorf("in Row = %+v, want Out false", q.Row)
+	}
+	for _, cand := range q.Candidates {
+		if !cand.Out {
+			t.Errorf("out Candidate = %+v, want Out true", cand)
+		}
+	}
+	c = xferSentToGIC(t)
+	ps := xferTransfers(t, c).Pairs
+	if len(ps) != 1 || !ps[0].Out.Out || ps[0].In.Out {
+		t.Errorf("Pairs = %+v, want Out true on the out side only", ps)
+	}
+}
+
+// TestCorePairRefusal checks PairView.Refusal against what Unpair does.
+func TestCorePairRefusal(t *testing.T) {
+	c := xferSentToGIC(t)
+	ps := xferTransfers(t, c).Pairs
+	if len(ps) != 1 || ps[0].Refusal != "" {
+		t.Fatalf("Pairs = %+v, want one with no Refusal", ps)
+	}
+	// Export the mirrored row, and drop the rule so that no other part of the
+	// view names the wallet.
+	txns, err := c.led.Txns("gic")
+	if err != nil || len(txns) != 1 {
+		t.Fatalf("Txns(gic) = %+v, %v", txns, err)
+	}
+	gic := txns[0].ID
+	if _, err := c.led.ConfirmBatch("gic", []int64{gic}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	res, err := c.RemovePairRule(xferTransfers(t, c).Rules[0].ID)
+	xferWrote(t, res, err)
+	v := xferTransfers(t, c)
+	if len(v.Rules) != 0 || len(v.Offers) != 0 || len(v.Pairs) != 1 {
+		t.Fatalf("view = %+v", v)
+	}
+	want := `The mirrored row in wallet "Sample GIC" is already in Spendee, so this transfer can't be unpaired.`
+	if v.Pairs[0].Refusal != want {
+		t.Fatalf("Refusal = %q, want %q", v.Pairs[0].Refusal, want)
+	}
+	if _, err := c.Unpair(v.Pairs[0].ID); err == nil || err.Error() != want {
+		t.Errorf("Unpair error = %v, want %q", err, want)
 	}
 }

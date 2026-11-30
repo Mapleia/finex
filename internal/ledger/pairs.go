@@ -308,6 +308,58 @@ func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) {
 		accountID, accountID)
 }
 
+// loadPairRows reads pair id with its out and in rows.
+func loadPairRows(tx *sql.Tx, id int64) (p Pair, out, in pairRow, err error) {
+	if p, err = loadPair(tx, id); err != nil {
+		return
+	}
+	if out, err = loadRow(tx, p.OutID); err != nil {
+		return
+	}
+	in, err = loadRow(tx, p.InID)
+	return
+}
+
+// mirrorSides splits a mirror pair's rows into the generated row, which is in
+// the mirrored account, and the source row it was made from.
+func mirrorSides(out, in pairRow) (gen, src pairRow) {
+	if in.kind == statement.Mirrored {
+		return in, out
+	}
+	return out, in
+}
+
+// unpairRefusal is the sentence that says why pair p, with its rows, can't be
+// unpaired, or "" when it can. Unpair and UnpairRefusal both use it.
+func unpairRefusal(p Pair, out, in pairRow) string {
+	switch {
+	case p.Refused:
+		return fmt.Sprintf("pair %d is already unpaired", p.ID)
+	case out.exported && in.exported:
+		return fmt.Sprintf("both rows of pair %d are already in Spendee, so it can't be unpaired", p.ID)
+	case p.How == ByMirror:
+		if gen, _ := mirrorSides(out, in); gen.exported {
+			return fmt.Sprintf("the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired", gen.wallet)
+		}
+	}
+	return ""
+}
+
+// UnpairRefusal returns why Unpair would refuse pair id, or "" when it would
+// go ahead. An unknown id is an error.
+func (l *Ledger) UnpairRefusal(id int64) (string, error) {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return "", err
+	}
+	defer tx.Rollback()
+	p, out, in, err := loadPairRows(tx, id)
+	if err != nil {
+		return "", err
+	}
+	return unpairRefusal(p, out, in), nil
+}
+
 // Unpair undoes pair id, in one SQL transaction. A mirror pair loses its
 // generated row, and the mirror is recorded in mirror_refusals; any other pair
 // is kept as refused. TransferCategory is blanked on each unexported side.
@@ -322,23 +374,12 @@ func (l *Ledger) Unpair(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	p, err := loadPair(tx, id)
+	p, out, in, err := loadPairRows(tx, id)
 	if err != nil {
 		return err
 	}
-	if p.Refused {
-		return fmt.Errorf("pair %d is already unpaired", id)
-	}
-	out, err := loadRow(tx, p.OutID)
-	if err != nil {
-		return err
-	}
-	in, err := loadRow(tx, p.InID)
-	if err != nil {
-		return err
-	}
-	if out.exported && in.exported {
-		return fmt.Errorf("both rows of pair %d are already in Spendee, so it can't be unpaired", id)
+	if msg := unpairRefusal(p, out, in); msg != "" {
+		return errors.New(msg)
 	}
 	if p.How != ByMirror {
 		if _, err := tx.Exec(`UPDATE pairs SET refused=1 WHERE id=?`, id); err != nil {
@@ -349,13 +390,7 @@ func (l *Ledger) Unpair(id int64) error {
 		}
 		return tx.Commit()
 	}
-	gen, src := out, in
-	if in.kind == statement.Mirrored {
-		gen, src = in, out
-	}
-	if gen.exported {
-		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired", gen.wallet)
-	}
+	gen, src := mirrorSides(out, in)
 	if err := unmirror(tx, id, gen, src.id); err != nil {
 		return err
 	}

@@ -16,6 +16,13 @@ export function toastError(err: unknown) {
   toast(errorText(err), { error: true });
 }
 
+
+// toastWarning shows res.Warning, the note that a write was saved but a step
+// after it failed, as an error toast. It does nothing when Warning is "".
+export function toastWarning(res: { Warning: string }) {
+  if (res.Warning) toast(res.Warning, { error: true });
+}
+
 let region: HTMLDivElement | undefined;
 
 // toast shows text; error toasts are announced at once (role="alert").

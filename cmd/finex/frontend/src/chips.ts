@@ -32,10 +32,10 @@ export function chipField({ id, known, onChange }: ChipOptions) {
 
   function renderChips() {
     list.replaceChildren(...chips.map((c) => {
-      const x = el("button", { type: "button", textContent: "×" });
+      const x = el("button", { type: "button", text: "×" });
       x.setAttribute("aria-label", `Remove label ${c}`);
       x.addEventListener("click", () => { chips = chips.filter((v) => v !== c); renderChips(); onChange(); input.focus(); });
-      return el("li", { className: "chip" }, el("span", { textContent: c }), x);
+      return el("li", { className: "chip" }, el("span", { text: c }), x);
     }));
   }
 
@@ -53,7 +53,7 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     if (options.length === 0) return close();
     if (active >= options.length) active = options.length - 1;
     listbox.replaceChildren(...options.map((o, i) => {
-      const li = el("li", { id: `${listID}-${i}`, textContent: o });
+      const li = el("li", { id: `${listID}-${i}`, text: o });
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", String(i === active));
       li.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the input
@@ -81,11 +81,11 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     if (r.kind === "skip") { input.value = ""; close(); return; }
     if (r.kind === "add") return add(r.label);
     close();
-    const use = el("button", { type: "button", textContent: "Use" });
-    const keep = el("button", { type: "button", textContent: "Keep mine" });
+    const use = el("button", { type: "button", text: "Use" });
+    const keep = el("button", { type: "button", text: "Keep mine" });
     use.addEventListener("click", () => { add(r.suggest); input.focus(); });
     keep.addEventListener("click", () => { add(r.label); input.focus(); });
-    ask.replaceChildren(el("span", { textContent: `Use "${r.suggest}"?` }), use, keep);
+    ask.replaceChildren(el("span", { text: `Use "${r.suggest}"?` }), use, keep);
     ask.hidden = false;
   }
 

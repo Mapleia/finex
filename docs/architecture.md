@@ -34,6 +34,7 @@ internal/
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
+  repocheck/               tests only: fail on a form feed in any tracked text file (no code, imports nothing)
 docs/
   architecture.md          this file
   changelog/  debugging/   per-area notes (see their READMEs)
