@@ -616,3 +616,32 @@ func TestStatementFilesAndBatchDates(t *testing.T) {
 		t.Errorf("BatchDates(other-visa) = %v, %v; want empty", other, err)
 	}
 }
+
+// TestEmptyReadsNilSlicesEmptyMaps pins the empty-ledger results: list reads
+// return nil, map reads return a non-nil empty map.
+func TestEmptyReadsNilSlicesEmptyMaps(t *testing.T) {
+	l := openTemp(t)
+	slices := map[string]func() (bool, error){
+		"Accounts":       func() (bool, error) { v, err := l.Accounts(); return v == nil, err },
+		"Categories":     func() (bool, error) { v, err := l.Categories(); return v == nil, err },
+		"MirrorRefusals": func() (bool, error) { v, err := l.MirrorRefusals(); return v == nil, err },
+		"Pairs":          func() (bool, error) { v, err := l.Pairs(); return v == nil, err },
+		"PairRules":      func() (bool, error) { v, err := l.PairRules(); return v == nil, err },
+		"Rules":          func() (bool, error) { v, err := l.Rules(); return v == nil, err },
+		"Statements":     func() (bool, error) { v, err := l.Statements("none"); return v == nil, err },
+		"Txns":           func() (bool, error) { v, err := l.Txns("none"); return v == nil, err },
+	}
+	maps := map[string]func() (bool, error){
+		"PairPartners":   func() (bool, error) { v, err := l.PairPartners("none"); return v != nil && len(v) == 0, err },
+		"Labels":         func() (bool, error) { v, err := l.Labels(); return v != nil && len(v) == 0, err },
+		"StatementFiles": func() (bool, error) { v, err := l.StatementFiles("none"); return v != nil && len(v) == 0, err },
+		"BatchDates":     func() (bool, error) { v, err := l.BatchDates("none"); return v != nil && len(v) == 0, err },
+	}
+	for _, set := range []map[string]func() (bool, error){slices, maps} {
+		for name, read := range set {
+			if ok, err := read(); err != nil || !ok {
+				t.Errorf("%s on an empty ledger: ok=%v err=%v", name, ok, err)
+			}
+		}
+	}
+}

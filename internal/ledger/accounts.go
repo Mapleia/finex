@@ -167,11 +167,11 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	if err := a.validate(reg); err != nil {
 		return err
 	}
-	old, exists, err := l.Account(a.ID)
+	old, found, err := l.Account(a.ID)
 	if err != nil {
 		return err
 	}
-	if !exists {
+	if !found {
 		return fmt.Errorf("account ID %q does not exist", a.ID)
 	}
 	if a.Currency != old.Currency {
@@ -180,8 +180,8 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 		}
 	}
 	if (a.Kind == statement.Mirrored) != (old.Kind == statement.Mirrored) {
-		var hasRows bool
-		if err := l.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM txns WHERE account_id=?)`, a.ID).Scan(&hasRows); err != nil {
+		hasRows, err := exists(l.db, `SELECT 1 FROM txns WHERE account_id=?`, a.ID)
+		if err != nil {
 			return err
 		}
 		if hasRows {
@@ -354,20 +354,7 @@ const accountCols = `id, institution, kind, formats, currency, wallet, match, st
 
 // Accounts returns every account, ordered by ID.
 func (l *Ledger) Accounts() ([]Account, error) {
-	rows, err := l.db.Query(`SELECT ` + accountCols + ` FROM accounts ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Account
-	for rows.Next() {
-		a, err := scanAccount(rows)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, a)
-	}
-	return out, rows.Err()
+	return queryAll(l.db, `SELECT `+accountCols+` FROM accounts ORDER BY id`, scanAccount)
 }
 
 // Account returns the account with the given ID, and false if there is none.
@@ -394,12 +381,9 @@ func scanAccount(s scanner) (Account, error) {
 	if err := json.Unmarshal([]byte(formats), &a.Formats); err != nil {
 		return Account{}, fmt.Errorf("account %q formats: %w", a.ID, err)
 	}
-	if start != "" {
-		t, err := time.Parse(time.DateOnly, start)
-		if err != nil {
-			return Account{}, fmt.Errorf("account %q start: %w", a.ID, err)
-		}
-		a.Start = t
+	var err error
+	if a.Start, err = parseDate(start); err != nil {
+		return Account{}, fmt.Errorf("account %q start: %w", a.ID, err)
 	}
 	return a, nil
 }
@@ -441,20 +425,8 @@ func (l *Ledger) SetCategories(names []string) error {
 
 // Categories returns the category names in the order they were set.
 func (l *Ledger) Categories() ([]string, error) {
-	rows, err := l.db.Query(`SELECT name FROM categories ORDER BY position`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []string
-	for rows.Next() {
-		var n string
-		if err := rows.Scan(&n); err != nil {
-			return nil, err
-		}
-		out = append(out, n)
-	}
-	return out, rows.Err()
+	return queryAll(l.db, `SELECT name FROM categories ORDER BY position`,
+		func(r scanner) (n string, err error) { err = r.Scan(&n); return n, err })
 }
 
 // Setting returns the value stored for key, or "" when it is unset.

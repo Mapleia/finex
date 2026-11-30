@@ -152,7 +152,7 @@ func (l *Ledger) FileBySHA(sha string) (FileRecord, bool, error) {
 	if err != nil {
 		return FileRecord{}, false, err
 	}
-	if f.IngestedAt, err = time.Parse(time.RFC3339Nano, at); err != nil {
+	if f.IngestedAt, err = parseInstant(at); err != nil {
 		return FileRecord{}, false, fmt.Errorf("file %q ingested_at: %w", sha, err)
 	}
 	return f, true, nil
@@ -171,33 +171,27 @@ type Statement struct {
 
 // Statements returns the account's statements ordered by From.
 func (l *Ledger) Statements(accountID string) ([]Statement, error) {
-	rows, err := l.db.Query(`SELECT id, file_sha, account_id, from_date, to_date, opening, closing, problems, accept_note
-		FROM statements WHERE account_id=? ORDER BY from_date, id`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Statement
-	for rows.Next() {
+	return queryAll(l.db, `SELECT id, file_sha, account_id, from_date, to_date, opening, closing, problems, accept_note
+		FROM statements WHERE account_id=? ORDER BY from_date, id`, func(r scanner) (Statement, error) {
 		var s Statement
 		var from, to, problems string
 		var opening, closing sql.NullInt64
-		if err := rows.Scan(&s.ID, &s.FileSHA, &s.AccountID, &from, &to, &opening, &closing, &problems, &s.AcceptNote); err != nil {
-			return nil, err
+		err := r.Scan(&s.ID, &s.FileSHA, &s.AccountID, &from, &to, &opening, &closing, &problems, &s.AcceptNote)
+		if err != nil {
+			return s, err
 		}
 		if s.From, err = parseDate(from); err != nil {
-			return nil, err
+			return s, err
 		}
 		if s.To, err = parseDate(to); err != nil {
-			return nil, err
+			return s, err
 		}
 		s.Opening, s.Closing = minorPtr(opening), minorPtr(closing)
 		if s.Problems, err = parseList(problems); err != nil {
-			return nil, fmt.Errorf("statement %d problems: %w", s.ID, err)
+			return s, fmt.Errorf("statement %d problems: %w", s.ID, err)
 		}
-		out = append(out, s)
-	}
-	return out, rows.Err()
+		return s, nil
+	}, accountID)
 }
 
 // Accept records the user's note for accepting a statement's problems. The
@@ -234,55 +228,43 @@ type Txn struct {
 // Txns returns the account's transactions ordered by Date, then statement and
 // position.
 func (l *Ledger) Txns(accountID string) ([]Txn, error) {
-	rows, err := l.db.Query(`SELECT id, statement_id, account_id, position, date, posted, amount, description, source_id,
+	return queryAll(l.db, `SELECT id, statement_id, account_id, position, date, posted, amount, description, source_id,
 		foreign_amount, foreign_currency, rate, category, labels, batch_id
-		FROM txns WHERE account_id=? ORDER BY date, statement_id, position`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Txn
-	for rows.Next() {
+		FROM txns WHERE account_id=? ORDER BY date, statement_id, position`, func(r scanner) (Txn, error) {
 		var x Txn
 		var date, posted, labels string
 		var batch sql.NullInt64
-		if err := rows.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
-			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch); err != nil {
-			return nil, err
+		err := r.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
+			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch)
+		if err != nil {
+			return x, err
 		}
 		if x.Date, err = parseDate(date); err != nil {
-			return nil, err
+			return x, err
 		}
 		if x.Posted, err = parseDate(posted); err != nil {
-			return nil, err
+			return x, err
 		}
 		if x.Labels, err = parseList(labels); err != nil {
-			return nil, fmt.Errorf("txn %d labels: %w", x.ID, err)
+			return x, fmt.Errorf("txn %d labels: %w", x.ID, err)
 		}
 		x.BatchID = batch.Int64
-		out = append(out, x)
-	}
-	return out, rows.Err()
+		return x, nil
+	}, accountID)
 }
 
 // SetCategory sets the category and labels of every listed transaction, in one
-// SQL transaction. An unknown id changes nothing and is an error.
+// SQL transaction. An unknown id changes nothing and is an error. No ids is a
+// no-op.
 func (l *Ledger) SetCategory(ids []int64, category string, labels []string) error {
-	tx, err := l.db.Begin()
-	if err != nil {
-		return err
+	if len(ids) == 0 {
+		return nil
 	}
-	defer tx.Rollback()
-	for _, id := range ids {
-		res, err := tx.Exec(`UPDATE txns SET category=?, labels=? WHERE id=?`, category, jsonList(labels), id)
-		if err != nil {
-			return err
-		}
-		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", id)); err != nil {
-			return err
-		}
+	changes := make([]CategoryChange, len(ids))
+	for i, id := range ids {
+		changes[i] = CategoryChange{ID: id, Category: category, Labels: labels}
 	}
-	return tx.Commit()
+	return l.SetCategoryEach(changes)
 }
 
 // CategoryChange is the category and labels to write to one transaction.
@@ -336,9 +318,7 @@ func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
 
 // HasBatch reports whether any export batch has been confirmed for the account.
 func (l *Ledger) HasBatch(accountID string) (bool, error) {
-	var ok bool
-	err := l.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM batches WHERE account_id=?)`, accountID).Scan(&ok)
-	return ok, err
+	return exists(l.db, `SELECT 1 FROM batches WHERE account_id=?`, accountID)
 }
 
 // ConfirmBatch records that the listed transactions were exported, with the
@@ -366,8 +346,8 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 		return 0, err
 	}
 	defer tx.Rollback()
-	var exported bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM batches WHERE account_id=?)`, accountID).Scan(&exported); err != nil {
+	exported, err := exists(tx, `SELECT 1 FROM batches WHERE account_id=?`, accountID)
+	if err != nil {
 		return 0, err
 	}
 	stored := ""
@@ -421,6 +401,56 @@ func mustAffect(res sql.Result, msg string) error {
 	return nil
 }
 
+// queryAll runs query on db and returns one value per row, made by scan. No
+// rows gives nil.
+func queryAll[T any](db *sql.DB, query string, scan func(scanner) (T, error), args ...any) ([]T, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []T
+	for rows.Next() {
+		v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+
+// queryMap runs query on db and returns a map with one entry per row, made by
+// scan. No rows gives an empty, non-nil map.
+func queryMap[K comparable, V any](db *sql.DB, query string, scan func(scanner) (K, V, error), args ...any) (map[K]V, error) {
+	rows, err := db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[K]V{}
+	for rows.Next() {
+		k, v, err := scan(rows)
+		if err != nil {
+			return nil, err
+		}
+		out[k] = v
+	}
+	return out, rows.Err()
+}
+
+// rowQuerier is the QueryRow method shared by *sql.DB and *sql.Tx.
+type rowQuerier interface {
+	QueryRow(query string, args ...any) *sql.Row
+}
+
+// exists reports whether query, a SELECT, returns any row.
+func exists(q rowQuerier, query string, args ...any) (bool, error) {
+	var ok bool
+	err := q.QueryRow(`SELECT EXISTS (`+query+`)`, args...).Scan(&ok)
+	return ok, err
+}
+
 // parseDate reads a stored YYYY-MM-DD date; "" is the zero time.
 func parseDate(s string) (time.Time, error) {
 	if s == "" {
@@ -431,6 +461,9 @@ func parseDate(s string) (time.Time, error) {
 
 // formatInstant stores a moment as RFC 3339 in UTC.
 func formatInstant(t time.Time) string { return t.UTC().Format(time.RFC3339Nano) }
+
+// parseInstant reads a moment stored by formatInstant.
+func parseInstant(s string) (time.Time, error) { return time.Parse(time.RFC3339Nano, s) }
 
 func nullMinor(m *money.Minor) any {
 	if m == nil {
@@ -471,41 +504,22 @@ func parseList(s string) ([]string, error) {
 // StatementFiles maps each of the account's statement IDs to the name of the
 // file it came from.
 func (l *Ledger) StatementFiles(accountID string) (map[int64]string, error) {
-	rows, err := l.db.Query(`SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var name string
-		if err := rows.Scan(&id, &name); err != nil {
-			return nil, err
-		}
-		out[id] = name
-	}
-	return out, rows.Err()
+	return queryMap(l.db, `SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
+		func(r scanner) (id int64, name string, err error) { err = r.Scan(&id, &name); return id, name, err }, accountID)
 }
 
 // BatchDates maps each of the account's export batch IDs to the moment it was
 // confirmed.
 func (l *Ledger) BatchDates(accountID string) (map[int64]time.Time, error) {
-	rows, err := l.db.Query(`SELECT id, confirmed_at FROM batches WHERE account_id=?`, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]time.Time{}
-	for rows.Next() {
-		var id int64
-		var at string
-		if err := rows.Scan(&id, &at); err != nil {
-			return nil, err
-		}
-		if out[id], err = time.Parse(time.RFC3339Nano, at); err != nil {
-			return nil, fmt.Errorf("batch %d confirmed_at: %w", id, err)
-		}
-	}
-	return out, rows.Err()
+	return queryMap(l.db, `SELECT id, confirmed_at FROM batches WHERE account_id=?`,
+		func(r scanner) (id int64, t time.Time, err error) {
+			var at string
+			if err = r.Scan(&id, &at); err != nil {
+				return id, t, err
+			}
+			if t, err = parseInstant(at); err != nil {
+				return id, t, fmt.Errorf("batch %d confirmed_at: %w", id, err)
+			}
+			return id, t, nil
+		}, accountID)
 }
