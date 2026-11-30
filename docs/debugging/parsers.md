@@ -1,5 +1,14 @@
 # Parsers debugging notes
 
+## A real Wise file yields zero statements
+
+*Where:* `internal/parsers/wise` · *Updated:* 2026-11-30
+
+**Symptom:** one real Wise CSV parses to no statements and no error.
+**Cause:** not a parser fault. The file is the export of a balance that was never used: the 23-column header alone, with no BOM and no line ending. Zero statements is the intended result. The other real files (USD, CAD, JPY, two MYR) each parse to one statement holding every row; JPY's zero decimals parse correctly. The two MYR files are byte-identical exports with different end dates in the name.
+**Fix:** `TestRealStatements` now expects zero statements only from a header-only file and uses `parsertest.MustParse` with a row-count check for the rest, so a file with rows that yields nothing fails. Guarded by `TestEmptyBalanceYieldsNoStatement` and `TestHeaderOnlyWithoutBOMOrNewline`.
+**If it comes back:** count the file's CSV records (header plus rows) and compare the header names with the parser's required columns.
+
 ## RBC QBO not detected: no `<FI><ORG>`
 
 *Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29

@@ -44,11 +44,11 @@ Rules that more than one parser needs live once, next to the type they act on. `
 
 ## Wise balance statements are read one currency per file
 
-*Where:* `internal/parsers/wise` · *Updated:* 2026-11-26
+*Where:* `internal/parsers/wise` · *Updated:* 2026-11-30
 
 The `wise-balance-csv` parser reads the CSV that Wise exports per currency balance. It claims a file at `Content` confidence when the header has both `TransferWise ID` and `Running Balance`, finds columns by header name, and accepts a leading UTF-8 BOM. The `Date` column is `DD-MM-YYYY`. Wise lists rows newest first, so the parser reverses them to oldest first. Every row keeps its running balance as `Balance`, and its `SourceID` is built from the `TransferWise ID` (see the next entry). `Opening` is the oldest row's balance minus its amount, and `Closing` is the newest row's balance, so the proof is `opening + Σ amounts = closing` with a check on every row. Amounts go through `money.Parse` with the currency's decimals. A file that mixes currencies is an error. Card foreign-exchange columns are not read yet.
 
-The account (balance id) and period come from the file name `statement_<id>_<CUR>_<from>_<to>.csv`, and the currency comes from the rows. When the name doesn't match, `Account` and `IDMethod` stay empty so the user picks the account, and the period is the first and last row dates. A header with no rows (a balance that was never used) gives zero statements and no error.
+The account (balance id) and period come from the file name `statement_<id>_<CUR>_<from>_<to>.csv`, and the currency comes from the rows. When the name doesn't match, `Account` and `IDMethod` stay empty so the user picks the account, and the period is the first and last row dates. A header with no rows (a balance that was never used) gives zero statements and no error; Wise writes that file with no BOM and no line ending. The real-sample test expects zero statements only for such a header-only file, requires one statement holding every row from any other file, and fails when no real file held rows.
 
 **Why:** The running balance is the strongest proof any format offers, so the parser keeps it on every row rather than only at the ends. The file name is the only place the balance id appears, and a renamed file must not guess an account. A balance with no rows is a normal file, so it is skipped rather than reported as a failure.
 
