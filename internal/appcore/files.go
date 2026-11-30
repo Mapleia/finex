@@ -60,6 +60,9 @@ type FileView struct {
 	Statements []StatementView
 	// Set when committed. Categorized and Paired count rows across the whole ledger.
 	New, AlreadyKnown, Categorized, Paired int
+	// Warning is "" or a sentence shown as a toast: the file is committed, but
+	// the rules or pairing run after it failed.
+	Warning string
 }
 
 // StatementEdit is the user's account pick and period for one statement.
@@ -379,8 +382,9 @@ func editDate(text string, have time.Time, editable bool) (time.Time, error) {
 }
 
 // CommitFile stores a red or balanced file, then runs the saved rules and the
-// automatic pairing over the ledger. The file stays in the list as committed,
-// even when a follow-up step fails.
+// automatic pairing over the ledger. The file stays in the list as committed
+// when a follow-up step fails; the view's Warning says which, and the error is
+// nil. An error means nothing was stored.
 func (c *Core) CommitFile(sha string) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -403,14 +407,15 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	v := &e.view
 	v.Status, v.New, v.AlreadyKnown, v.Categorized, v.Paired = "committed", res.New, res.AlreadyKnown, n, paired
 	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d.", res.New, res.AlreadyKnown, n, paired)
-	var errs []error
+	var warnings []string
 	if rulesErr != nil {
-		errs = append(errs, fmt.Errorf("The file is committed, but the rules couldn't run: %w", c.fail("apply rules", rulesErr)))
+		warnings = append(warnings, "The file is committed, but the rules couldn't run: "+c.fail("apply rules", rulesErr).Error())
 	}
-	if pairErr != nil {
-		errs = append(errs, fmt.Errorf("The file is committed, but pairing couldn't finish: %w", c.fail("pairing", pairErr)))
+	if w := c.pairWarning("The file is committed", pairErr); w != "" {
+		warnings = append(warnings, w)
 	}
-	return *v, errors.Join(errs...)
+	v.Warning = strings.Join(warnings, " ")
+	return *v, nil
 }
 
 // DiscardFile removes a file from the list. It writes nothing to the ledger.

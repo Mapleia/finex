@@ -262,6 +262,7 @@ async function apply() {
   try {
     const res = await app.Apply(req);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
+    if (res.Warning) toast(res.Warning, { error: true });
   } catch (err) {
     toast(errorText(err), { error: true });
   } finally {

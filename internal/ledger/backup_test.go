@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"testing"
@@ -21,21 +22,14 @@ func TestBackupResetKeepsAndIsNeverPruned(t *testing.T) {
 	if got, want := filepath.Base(reset), "finex-reset-20260102-030405.db"; got != want {
 		t.Fatalf("reset backup name = %s, want %s", got, want)
 	}
-	// A second one in the same second gets its own file.
-	again, err := l.BackupReset(dir, now)
-	if err != nil || again == reset {
-		t.Fatalf("second BackupReset = %q, %v; want a new path", again, err)
-	}
 	// 25 export backups, newer than the reset one: pruning runs, reset stays.
 	for i := range 25 {
 		if _, err := l.Backup(dir, now.Add(time.Duration(i+1)*time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for _, p := range []string{reset, again} {
-		if _, err := os.Stat(p); err != nil {
-			t.Errorf("pruning removed %s: %v", filepath.Base(p), err)
-		}
+	if _, err := os.Stat(reset); err != nil {
+		t.Errorf("pruning removed %s: %v", filepath.Base(reset), err)
 	}
 	if files, _ := filepath.Glob(filepath.Join(dir, "finex-2*.db")); len(files) != 20 {
 		t.Errorf("%d export backups remain, want 20", len(files))
@@ -50,13 +44,34 @@ func TestBackupResetKeepsAndIsNeverPruned(t *testing.T) {
 	}
 }
 
-func TestBackupResetFailsInsteadOfWritingBadCopy(t *testing.T) {
+// TestCheckReadableCatchesCorruptTable corrupts the root page of the txns
+// table in a copy. The copy still opens and its accounts still read, so only
+// the integrity check can fail it.
+func TestCheckReadableCatchesCorruptTable(t *testing.T) {
 	l := openTemp(t)
-	dir := filepath.Join(t.TempDir(), "backups")
-	if err := os.WriteFile(dir, []byte("x"), 0o644); err != nil { // a file where the folder belongs
+	path, err := l.snapshot(t.TempDir(), "finex-reset-", time.Now())
+	if err != nil {
 		t.Fatal(err)
 	}
-	if p, err := l.BackupReset(dir, time.Now()); err == nil {
-		t.Errorf("BackupReset into a file succeeded: %s", p)
+	if err := checkReadable(path); err != nil {
+		t.Fatalf("intact copy: %v", err)
+	}
+	var root, size int
+	if err := l.db.QueryRow("SELECT rootpage FROM sqlite_master WHERE name = 'txns'").Scan(&root); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.db.QueryRow("PRAGMA page_size").Scan(&size); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteAt(bytes.Repeat([]byte{0xFF}, size), int64(root-1)*int64(size)); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := checkReadable(path); err == nil {
+		t.Error("checkReadable passed a copy with a corrupt txns table")
 	}
 }

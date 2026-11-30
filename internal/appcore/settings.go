@@ -37,6 +37,9 @@ func (c *Core) StartOver() (string, error) {
 		c.reopen() // finex.db is intact and the backup exists
 		return "", c.fail("start over remove", err)
 	}
+	// The lists describe the old ledger, whatever happens next.
+	c.files = nil
+	c.exports = map[string]*walletsExport{}
 	// The sidecar files belong to the removed database; a stale one would be
 	// replayed into the new file.
 	for _, ext := range []string{"-wal", "-shm"} {
@@ -50,16 +53,16 @@ func (c *Core) StartOver() (string, error) {
 	if err := c.led.SetSetting(debugLogKey, debug); err != nil {
 		return "", c.fail("start over setting", err)
 	}
-	c.files = nil
-	c.exports = map[string]*walletsExport{}
 	return backup, nil
 }
 
-// reopen reopens finex.db after a failed Start over; if that fails too, the
-// app reports it as closing. The caller holds c.mu.
+// reopen reopens finex.db after a failed Start over. If that fails too, no
+// ledger handle is kept and every screen reports the error, as after a failed
+// Boot. The caller holds c.mu.
 func (c *Core) reopen() {
 	if err := c.open(); err != nil {
-		c.Log.Printf("start over reopen: %v", err)
+		c.led = nil
+		c.boot.Error = c.fail("start over reopen", err).Error()
 	}
 }
 

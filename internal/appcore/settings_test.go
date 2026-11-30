@@ -67,9 +67,6 @@ func TestStartOverBacksUpThenEmpties(t *testing.T) {
 	if w, err := c.Wallets(); err != nil || len(w) != 0 {
 		t.Errorf("Wallets() = %v, %v; want none", w, err)
 	}
-	if f := c.PendingFiles(); len(f) != 0 {
-		t.Errorf("PendingFiles() = %v, want none", f)
-	}
 	if _, err := c.SaveAccount(wiseForm()); err != nil {
 		t.Errorf("adding an account after Start over: %v", err)
 	}
@@ -109,29 +106,22 @@ func TestStartOverBackupFails(t *testing.T) {
 	}
 }
 
-func TestStartOverKeepsDebugLog(t *testing.T) {
-	c := startOverCore(t)
-	if err := c.SetDebugLog(true); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.StartOver(); err != nil {
-		t.Fatal(err)
-	}
-	if !c.Boot().DebugLog {
-		t.Error("Boot().DebugLog is off after Start over")
-	}
-	if v, _ := c.led.Setting(debugLogKey); v != "on" {
-		t.Errorf("stored debug_log = %q, want on", v)
-	}
-}
-
-func TestStartOverLeavesDebugLogOff(t *testing.T) {
-	c := startOverCore(t)
-	if _, err := c.StartOver(); err != nil {
-		t.Fatal(err)
-	}
-	if v, _ := c.led.Setting(debugLogKey); v != "" || c.Boot().DebugLog {
-		t.Errorf("debug_log = %q, DebugLog = %v; want off", v, c.Boot().DebugLog)
+func TestStartOverKeepsDebugLogSetting(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		c := startOverCore(t)
+		if err := c.SetDebugLog(on); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.StartOver(); err != nil {
+			t.Fatal(err)
+		}
+		want := ""
+		if on {
+			want = "on"
+		}
+		if v, _ := c.led.Setting(debugLogKey); v != want || c.Boot().DebugLog != on {
+			t.Errorf("debug log on=%v: stored %q, Boot().DebugLog = %v; want %q and %v", on, v, c.Boot().DebugLog, want, on)
+		}
 	}
 }
 

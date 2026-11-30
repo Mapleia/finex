@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -479,7 +478,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 		return errors.New("Save the file first, then import it into Spendee.")
 	}
 	f := kept.file
-	if err := export.Confirm(c.led, filepath.Join(c.cfg.DataDir, "backups"), f, c.cfg.Now()); err != nil {
+	if err := export.Confirm(c.led, c.BackupDir(), f, c.cfg.Now()); err != nil {
 		return c.fail("confirm export", err)
 	}
 	delete(c.exports, accountID)

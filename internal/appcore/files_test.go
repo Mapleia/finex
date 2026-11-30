@@ -291,6 +291,23 @@ func TestCommitFileRunsRules(t *testing.T) {
 	}
 }
 
+func TestCommitFileKeepsRowsWhenPairingFails(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	c.auto = failingAuto
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	got, err := c.CommitFile(v.SHA)
+	if err != nil {
+		t.Fatalf("CommitFile returned %v; Wails would drop the view", err)
+	}
+	if got.Status != "committed" || got.New == 0 || !strings.HasPrefix(got.Warning, "The file is committed, but pairing couldn't finish: ") {
+		t.Errorf("view = %+v, want committed with the pairing warning", got)
+	}
+	if txns, err := c.led.Txns(rbcAccount.ID); err != nil || len(txns) != got.New {
+		t.Errorf("%d rows stored, %v; want %d", len(txns), err, got.New)
+	}
+}
+
 func TestCommitNeedsAccount(t *testing.T) {
 	c, _ := newTestCore(t)
 	v := c.AddFiles(writePDFs(t, 1))[0]

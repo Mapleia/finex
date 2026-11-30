@@ -177,14 +177,16 @@ The page draws a block per statement with `sums.ts`. Two checkboxes ("Only not i
 - `Transfers()` returns `TransfersView`: the questions, the rows offered to a mirrored wallet, the pairs with an unexported side and the pair rules, each slice non-nil. A row's amount carries its account currency's decimals.
 - `ConfirmPair(PairRequest)` pairs a candidate pair. It refuses a zero ID, a `RuleTxnID` that isn't 0, `OutID` or `InID`, and a blank pattern with a `RuleTxnID`, and `pairing.Confirm` re-checks the pair against the candidates it recomputes. A candidate sent to a mirrored wallet takes the mirror's place.
 - `MirrorTo(MirrorRequest)` sends a row to a mirrored wallet from its offer and remembers the pattern as a pair rule. A blank wallet is refused like the other wallet methods.
-- `Reject(rowID)` answers a question with "none of these".
+- `NoneOfThese(rowID)` answers a question with "none of these", the choice's name on the Transfers screen.
 - `Unpair(id)` and `RemovePairRule(id)`.
+
+`ConfirmPair`, `MirrorTo`, `NoneOfThese`, `Unpair` and `RemovePairRule` return `WriteResult`, whose only field is `Warning`.
 
 **Question note:** `TransferQuestion.Note` is "This looks like the other side of a row you sent to <mirrored wallet>." when a candidate was sent to a mirrored wallet, else "A pair rule sends rows like this to <mirrored wallet>, but a matching row is in a tracked wallet." when a pair rule names one, else "".
 
-**Automatic pairing:** `pairAll` runs `pairing.Auto` over the whole ledger after `CommitFile` (after the saved rules), `Apply` and `Unpair`. `ConfirmPair`, `MirrorTo` and `Reject` run it inside `pairing`. `CommitFile` reports the count in `FileView.Paired` and in its message, "New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d."
+**Automatic pairing:** `pairAll` runs `pairing.Auto` (held in `Core.auto`, so a test can swap in a failing run) over the whole ledger after `CommitFile` (after the saved rules), `Apply`, `Unpair` and `RemovePairRule`, since removing a rule can free a row it held back. `ConfirmPair`, `MirrorTo` and `NoneOfThese` run it inside `pairing`. `CommitFile` reports the count in `FileView.Paired` and in its message, "New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d."
 
-**A failed follow-up never undoes the write:** the user's write (the commit, the change, the pair, the unpairing) stays stored when the `Auto` run after it fails. The call returns an error that says what was saved and that pairing couldn't finish, as `CommitFile` does for the rules.
+**A failed follow-up never undoes the write:** the user's write (the commit, the change, the pair, the unpairing, the rule's removal) stays stored when the `Auto` run after it fails. Wails drops a returned value when an error comes with it, so these calls return a nil error and put the sentence in a `Warning` field: on `FileView`, `ApplyView` and `WriteResult`. The files and categorize screens show a non-empty `Warning` as a toast and keep the result. The sentence says what was saved and that pairing couldn't finish, for example "The pair is saved, but pairing couldn't finish: ...". `CommitFile` joins the rules failure and the pairing failure into one line. An error is returned only when the user's own write failed, and then nothing was written.
 
 **Not yet imported wallets:** `WalletView.MaybeTransfers` and `ExportView.MaybeTransfers` are "" for none, else "1 row could still be a transfer to a wallet you haven't imported yet." or "%d rows could still be transfers to a wallet you haven't imported yet." They are information only and never block a build, a save or a confirm.
 

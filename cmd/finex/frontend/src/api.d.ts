@@ -1,10 +1,12 @@
 // What Wails gives the page, written by hand from cmd/finex/*.go: the bound
 // App methods (window.go.main.App) and the runtime functions the page uses.
-// A Go error rejects the call's promise with an Error holding its text.
+// A Go error rejects the call's promise with an Error holding its text, and
+// Wails drops any value returned with it. A failure after a write was stored
+// comes back as the result's Warning instead, for the page to show as a toast.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
   LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StatementDetail, StatementEdit,
-  TransfersView, WalletDetailView, WalletView,
+  TransfersView, WalletDetailView, WalletView, WriteResult,
 } from "./models.d.ts";
 
 /** The bound methods of cmd/finex's App. */
@@ -45,11 +47,11 @@ export interface GoApp {
   ConfirmExport(accountID: string): Promise<void>;
 
   Transfers(): Promise<TransfersView>;
-  ConfirmPair(r: PairRequest): Promise<void>;
-  MirrorTo(r: MirrorRequest): Promise<void>;
-  Reject(rowID: number): Promise<void>;
-  Unpair(id: number): Promise<void>;
-  RemovePairRule(id: number): Promise<void>;
+  ConfirmPair(r: PairRequest): Promise<WriteResult>;
+  MirrorTo(r: MirrorRequest): Promise<WriteResult>;
+  NoneOfThese(rowID: number): Promise<WriteResult>;
+  Unpair(id: number): Promise<WriteResult>;
+  RemovePairRule(id: number): Promise<WriteResult>;
 }
 
 /** The events Go emits, with their data. */
