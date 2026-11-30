@@ -26,7 +26,7 @@
 #setup .account-form h2 { margin: 0; }
 #setup .field { display: grid; gap: 4px; }
 #setup .field > span { font-weight: 600; }
-#setup .field small, #setup .formats small { color: var(--muted); }
+#setup .field small, #setup .formats small, #setup .hint { color: var(--muted); }
 #setup .formats { border: 1px solid var(--control); border-radius: var(--radius); }
 #setup .formats legend { font-weight: 600; padding: 0 4px; }
 #setup .check { margin-right: 12px; }

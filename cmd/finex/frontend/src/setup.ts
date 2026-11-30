@@ -2,7 +2,7 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
+  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, MIRRORED,
 } from "./setup-state.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
@@ -123,6 +123,7 @@ function accountForm() {
   const locked = lockedFields(accounts.find((a) => a.ID === form.ID) ?? {});
   const kinds = kindsFor(options, form.Institution);
   const formats = formatsFor(options, form.Institution, form.Kind);
+  const mirrored = form.Kind === MIRRORED;
   const set = <F extends keyof AccountForm>(key: F, value: AccountForm[F]) => { form[key] = value; };
   const redraw = () => render();
 
@@ -155,16 +156,29 @@ function accountForm() {
   },
     el("h2", { text: form.ID ? "Edit account" : "Add account" }),
     field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
-    field("Institution", select("Institution", options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
-    field("Kind", select("Kind", kinds, form.Kind, (v) => { set("Kind", v); set("Formats", []); redraw(); }, !form.Institution)),
-    el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
-      ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
+    el("label", { className: "check" },
+      el("input", {
+        type: "checkbox", name: "Mirrored", checked: mirrored,
+        onchange: (e) => { form = formFor(options, form, (e.target as HTMLInputElement).checked ? MIRRORED : ""); redraw(); },
+      }),
+      " No statements (mirrored)"),
+    ...(mirrored ? [
+      el("small", { className: "hint", text: "Its rows come from transfers you send to it on the Transfers screen." }),
+      field("Institution", el("input", { name: "Institution", value: form.Institution, oninput: (e) => set("Institution", (e.target as HTMLInputElement).value) })),
+    ] : [
+      field("Institution", select("Institution", options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
+      field("Kind", select("Kind", kinds, form.Kind, (v) => { form = formFor(options, form, v); redraw(); }, !form.Institution)),
+      el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
+        ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
+    ]),
     field("Currency", select("Currency", options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
       locked.includes("currency") ? "Fixed: this account has been exported." : ""),
-    field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
-      form.Institution === "Wise"
-        ? "Balance IDs: the number in each statement's file name, statement_<ID>_CAD_….csv. Separate several with commas. Blank: you pick the account for each file."
-        : "The last digits of the card or account number. Separate several with commas, e.g. a replaced card. Blank: you pick the account for each file."),
+    ...(mirrored ? [] : [
+      field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
+        form.Institution === "Wise"
+          ? "Balance IDs: the number in each statement's file name, statement_<ID>_CAD_….csv. Separate several with commas. Blank: you pick the account for each file."
+          : "The last digits of the card or account number. Separate several with commas, e.g. a replaced card. Blank: you pick the account for each file.")
+    ]),
     field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", (e.target as HTMLInputElement).value) }),
       "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
     formError ? el("p", { className: "error", role: "alert", text: formError }) : "",

@@ -17,6 +17,19 @@ export function formatsFor(options: SetupOptions, institution: string, kind: str
   return inst?.Kinds.find((k) => k.Kind === kind)?.Formats ?? [];
 }
 
+/** The kind of an account with no statements; its rows come from Transfers. */
+export const MIRRORED = "mirrored";
+
+/**
+ * The form after choosing a kind. Formats always reset. A mirrored form also clears Match and
+ * keeps Institution as free text; any other kind keeps Institution only when it is a supported one.
+ */
+export function formFor(options: SetupOptions, form: AccountForm, kind: string): AccountForm {
+  const supported = (options?.Institutions ?? []).some((i) => i.Name === form.Institution);
+  if (kind === MIRRORED) return { ...form, Kind: kind, Formats: [], Match: "" };
+  return { ...form, Kind: kind, Formats: [], Institution: supported ? form.Institution : "" };
+}
+
 /** An empty form for a new account. */
 export function blankForm(): AccountForm {
   return { ID: "", Institution: "", Kind: "", Formats: [], Currency: "", Wallet: "", Match: "", Start: "" };
