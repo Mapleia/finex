@@ -144,3 +144,13 @@ The writes return `WriteResult`, whose only field is `Warning`. `TransferQuestio
 **A failed follow-up never undoes the write:** the user's write stays stored when the `Auto` run after it fails. Wails drops a returned value when an error comes with it, so these calls return a nil error and put the sentence in a `Warning` field on `FileView`, `ApplyView` and `WriteResult`; the files and categorize screens toast a non-empty `Warning` and keep the result. The sentence says what was saved and that pairing couldn't finish; `CommitFile` joins a rules failure and a pairing failure into one line. An error is returned only when the user's own write failed, and then nothing was written.
 
 **Why:** the page can show stale questions or send IDs it was never offered, so Go re-checks each choice. Pairing runs over the whole ledger after any change because import order mustn't decide a pair, and a write the user already made shouldn't be lost to a later pairing error.
+
+## Transfers screen: Out and In side by side
+
+*Where:* `cmd/finex/frontend/src/transfers.ts`, `transfers-state.ts`, `transfers.css`, `docs/superpowers/mockups/transfers-option-d.html` · *Updated:* 2026-11-30
+
+One grid (Out, How, In, action) is shared by every line, so a pair reads across; under 640px the columns stack Out, How, In. A question's candidates are radio rows on the other side, one Pair button acts on the pick, and "None of these" calls `NoneOfThese`. `answer` builds the request in the state module: out and in come from the amounts' signs, and a pick that isn't one of the question's rows is the same "Pick the row it pairs with." toast as no pick. The Remember box sends the pattern with `RuleTxnID` set; unticked it sends neither. Offers hold the Send form in a dashed slot; "Waiting for the other side" is hidden when no mirrored wallet appears in the offers or a `SendTo`. Unpair opens an in-page confirm row, and each write reloads `Transfers()` and toasts a `Warning`.
+
+`PairView` doesn't say which side is the generated mirrored row, so `unpairNote` takes the mirrored wallet names the view mentions (offers, `SendTo`, rule targets). A pair whose exported side is in none of them still shows Unpair, and Go's refusal arrives as a toast.
+
+**Why:** option D keeps In next to Out, so the user sees the whole transfer on one line. Leaving Go to decide an unclear Unpair avoids hiding an Unpair Go would allow, such as an exported tracked row beside an unexported mirrored one.
