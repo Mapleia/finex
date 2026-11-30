@@ -145,3 +145,11 @@ A generated statement keeps the From and To it was written with when one of its 
 List reads (`Accounts`, `Txns`, `Pairs` and the rest) go through `queryAll`, which returns nil when there are no rows. Map reads (`Labels`, `PairPartners`, `StatementFiles`, `BatchDates`) go through `queryMap`, which returns an empty, non-nil map. Per-row decoding stays in each read's scan function. `exists` runs a `SELECT EXISTS` check on a `*sql.DB` or `*sql.Tx`. `loadPair` reads one pair inside a transaction and words the unknown-id error; `unmirror` is the delete-pair, delete-generated-row, record-refusal sequence shared by `Unpair` and `ReplaceMirror`. `TestEmptyReadsNilSlicesEmptyMaps` pins the empty results.
 
 **Why:** the same query loop was written twelve times. Two typed generic helpers keep each read's SQL in plain view; a reflection-based scanner was rejected as harder to read.
+
+## `ledgertest` holds the shared test helpers for packages above ledger
+
+*Where:* `internal/ledger/ledgertest` · *Updated:* 2026-11-30
+
+`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize` and `appcore`. It has `Open` (temp ledger, closed with the test), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), and `WiseFixture` and `IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
+
+**Why:** the same temp-ledger setup and row-storing code was written out in eight test files. One copy keeps a fix in one place.

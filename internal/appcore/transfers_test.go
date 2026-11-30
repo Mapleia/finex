@@ -7,9 +7,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
 	"finex/internal/statement"
 )
@@ -20,8 +20,6 @@ type xrow struct {
 	amount        money.Minor
 	desc          string
 }
-
-var xferSeq int
 
 // xferCore returns a core with Wise CAD accounts "a", "b" and "c".
 func xferCore(t *testing.T) *Core {
@@ -43,34 +41,11 @@ func xferGIC(t *testing.T, c *Core) {
 // xferAdd stores rows as one file, one statement per account, straight in the ledger.
 func xferAdd(t *testing.T, c *Core, rows ...xrow) {
 	t.Helper()
-	xferSeq++
-	var recs []ledger.StatementRecord
-	idx := map[string]int{}
-	for _, x := range rows {
-		day, err := time.Parse(time.DateOnly, x.date)
-		if err != nil {
-			t.Fatal(err)
-		}
-		i, ok := idx[x.account]
-		if !ok {
-			i = len(recs)
-			idx[x.account] = i
-			recs = append(recs, ledger.StatementRecord{AccountID: x.account, IDMethod: "content",
-				St: statement.Statement{Currency: "CAD", Kind: statement.Multicurrency, From: day, To: day}})
-		}
-		st := &recs[i].St
-		st.Txns = append(st.Txns, statement.Txn{Date: day, Amount: x.amount, Description: x.desc})
-		if day.Before(st.From) {
-			st.From = day
-		}
-		if day.After(st.To) {
-			st.To = day
-		}
+	conv := make([]ledgertest.Row, len(rows))
+	for i, x := range rows {
+		conv[i] = ledgertest.Row{Account: x.account, Date: x.date, Amount: x.amount, Desc: x.desc}
 	}
-	sha := "xfer-" + string(rune('a'+xferSeq))
-	if _, err := c.led.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}, recs); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.Store(t, c.led, c.cfg.Now(), conv...)
 }
 
 // xferID returns the ID of the one row with this description.
