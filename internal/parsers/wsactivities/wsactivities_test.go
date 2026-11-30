@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"finex/internal/money"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
@@ -216,44 +217,18 @@ func TestDetect(t *testing.T) {
 }
 
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "wsactivities", "*.csv"))
-	if len(paths) == 0 {
-		t.Skip("no wsactivities samples")
-	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		f := load(t, path)
-		failed := false
-		fail := func(msg string) {
-			t.Errorf("%s: %s", name, msg)
-			failed = true
-		}
-		if c := Parser().Detect(f); c != statement.Content {
-			fail("detect is not Content")
-		}
-		stmts, err := Parser().Parse(f)
-		if err != nil {
-			fail("parse failed") // the error text may quote rows
-			continue
-		}
-		if len(stmts) == 0 {
-			fail("no statements")
-		}
+	for _, smp := range parsertest.Samples(t, "wsactivities", "*.csv", false) {
 		seen := map[string]bool{}
-		for _, s := range stmts {
+		for _, s := range parsertest.MustParse(t, Parser(), smp) {
 			for _, tx := range s.Txns {
 				if tx.SourceID == "" || seen[s.Account+"\x00"+tx.SourceID] {
-					fail("a SourceID is empty or repeated")
+					t.Errorf("%s: a SourceID is empty or repeated", smp.Name)
 				}
 				seen[s.Account+"\x00"+tx.SourceID] = true
 			}
 		}
-		if !failed {
-			t.Logf("%s: ok", name)
+		if !t.Failed() {
+			t.Logf("%s: ok", smp.Name)
 		}
 	}
 }

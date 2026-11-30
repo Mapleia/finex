@@ -4,25 +4,19 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
-	"time"
 
 	"finex/internal/money"
-	"finex/internal/pdftext"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
-
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // fixture builds a PDF-looking File whose -raw text is testdata/<stem>.txt
 // and whose -table text is testdata/<stem>.table.txt. Every mode asked for is
 // appended to *modes when modes is not nil.
 func fixture(t *testing.T, stem string, modes *[]string) statement.File {
 	t.Helper()
-	return statement.NewFile(stem+".pdf", []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
+	return parsertest.PDFWith(stem+".pdf", func(mode string) (string, error) {
 		if modes != nil {
 			*modes = append(*modes, mode)
 		}
@@ -42,32 +36,7 @@ func fixture(t *testing.T, stem string, modes *[]string) statement.File {
 
 // tableFile builds a PDF-looking File whose -table text is text.
 func tableFile(text string) statement.File {
-	return statement.NewFile("x.pdf", []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
-		if mode != "-table" {
-			return "", errors.New("unexpected mode " + mode)
-		}
-		return text, nil
-	})
-}
-
-func parseOne(t *testing.T, f statement.File) statement.Statement {
-	t.Helper()
-	sts, err := Parser().Parse(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	return sts[0]
-}
-
-func sum(st statement.Statement) money.Minor {
-	total := *st.Opening
-	for _, tx := range st.Txns {
-		total += tx.Amount
-	}
-	return total
+	return parsertest.PDF("x.pdf", map[string]string{"-table": text})
 }
 
 func TestParserInfo(t *testing.T) {
@@ -85,11 +54,11 @@ func TestParseMay(t *testing.T) {
 	if c := Parser().Detect(f); c != statement.Content {
 		t.Fatalf("detect %v, want Content", c)
 	}
-	st := parseOne(t, f)
+	st := parsertest.ParseOne(t, Parser(), f)
 	if st.Account != "99999" || st.IDMethod != "content" || st.Currency != "CAD" || st.Kind != statement.Credit {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2023, 4, 14)) || !st.To.Equal(date(2023, 5, 13)) {
+	if !st.From.Equal(parsertest.Date(2023, 4, 14)) || !st.To.Equal(parsertest.Date(2023, 5, 13)) {
 		t.Fatalf("period %v..%v", st.From, st.To)
 	}
 	if st.Opening == nil || *st.Opening != 0 || st.Closing == nil || *st.Closing != -6128 {
@@ -106,7 +75,7 @@ func TestParseMay(t *testing.T) {
 		}
 	}
 	t0, t1 := st.Txns[0], st.Txns[1]
-	if !t0.Date.Equal(date(2023, 4, 20)) || !t0.Posted.Equal(date(2023, 4, 21)) {
+	if !t0.Date.Equal(parsertest.Date(2023, 4, 20)) || !t0.Posted.Equal(parsertest.Date(2023, 4, 21)) {
 		t.Errorf("txn 0 dates %v %v", t0.Date, t0.Posted)
 	}
 	if t0.ForeignAmount != 0 || t0.ForeignCurrency != "" || t0.Rate != "" {
@@ -115,44 +84,44 @@ func TestParseMay(t *testing.T) {
 	if t1.ForeignAmount != 11500 || t1.ForeignCurrency != "USD" || t1.Rate != "1.3633" {
 		t.Errorf("foreign row: %+v", t1)
 	}
-	if t2 := st.Txns[2]; !t2.Date.Equal(date(2023, 5, 1)) || !t2.Posted.Equal(date(2023, 5, 1)) {
+	if t2 := st.Txns[2]; !t2.Date.Equal(parsertest.Date(2023, 5, 1)) || !t2.Posted.Equal(parsertest.Date(2023, 5, 1)) {
 		t.Errorf("unpadded day: %v %v", t2.Date, t2.Posted)
 	}
-	if sum(st) != *st.Closing {
-		t.Errorf("opening + rows = %d, closing %d", sum(st), *st.Closing)
+	if parsertest.RowsSum(st) != *st.Closing {
+		t.Errorf("opening + rows = %d, closing %d", parsertest.RowsSum(st), *st.Closing)
 	}
 }
 
 func TestMayChainsToJun(t *testing.T) {
-	may := parseOne(t, fixture(t, "may", nil))
-	jun := parseOne(t, fixture(t, "jun", nil))
+	may := parsertest.ParseOne(t, Parser(), fixture(t, "may", nil))
+	jun := parsertest.ParseOne(t, Parser(), fixture(t, "jun", nil))
 	if *may.Closing != *jun.Opening || *jun.Opening != -6128 {
 		t.Fatalf("may closing %d, jun opening %d", *may.Closing, *jun.Opening)
 	}
-	if len(jun.Txns) != 2 || sum(jun) != *jun.Closing || *jun.Closing != -1000 {
-		t.Fatalf("jun: %d txns, opening + rows %d, closing %d", len(jun.Txns), sum(jun), *jun.Closing)
+	if len(jun.Txns) != 2 || parsertest.RowsSum(jun) != *jun.Closing || *jun.Closing != -1000 {
+		t.Fatalf("jun: %d txns, opening + rows %d, closing %d", len(jun.Txns), parsertest.RowsSum(jun), *jun.Closing)
 	}
 }
 
 func TestParseDecJan(t *testing.T) {
-	st := parseOne(t, fixture(t, "decjan", nil))
-	if !st.From.Equal(date(2023, 12, 14)) || !st.To.Equal(date(2024, 1, 13)) {
+	st := parsertest.ParseOne(t, Parser(), fixture(t, "decjan", nil))
+	if !st.From.Equal(parsertest.Date(2023, 12, 14)) || !st.To.Equal(parsertest.Date(2024, 1, 13)) {
 		t.Fatalf("period %v..%v", st.From, st.To)
 	}
 	if len(st.Txns) != 2 {
 		t.Fatalf("got %d txns", len(st.Txns))
 	}
-	if !st.Txns[0].Date.Equal(date(2023, 12, 20)) || !st.Txns[0].Posted.Equal(date(2023, 12, 21)) {
+	if !st.Txns[0].Date.Equal(parsertest.Date(2023, 12, 20)) || !st.Txns[0].Posted.Equal(parsertest.Date(2023, 12, 21)) {
 		t.Errorf("Dec row %v", st.Txns[0].Date)
 	}
-	if !st.Txns[1].Date.Equal(date(2024, 1, 5)) {
+	if !st.Txns[1].Date.Equal(parsertest.Date(2024, 1, 5)) {
 		t.Errorf("Jan row %v", st.Txns[1].Date)
 	}
 }
 
 func TestParseNoAccount(t *testing.T) {
 	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $0.00\n"
-	st := parseOne(t, tableFile(text))
+	st := parsertest.ParseOne(t, Parser(), tableFile(text))
 	if st.Account != "" || st.IDMethod != "" {
 		t.Fatalf("account %q method %q, want both empty", st.Account, st.IDMethod)
 	}
@@ -161,7 +130,7 @@ func TestParseNoAccount(t *testing.T) {
 func TestParseRepeatedBalanceSpacing(t *testing.T) {
 	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $4.50\n" +
 		"Previous Balance    $0.00\nNew Balance\t\t$4.50\nApr 20  Apr 21  SAMPLE COFFEE  4.50\n"
-	st := parseOne(t, tableFile(text))
+	st := parsertest.ParseOne(t, Parser(), tableFile(text))
 	if *st.Opening != 0 || *st.Closing != -450 {
 		t.Fatalf("balances %d/%d", *st.Opening, *st.Closing)
 	}
@@ -170,7 +139,7 @@ func TestParseRepeatedBalanceSpacing(t *testing.T) {
 func TestParseForeignRefund(t *testing.T) {
 	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance -$156.78\n" +
 		"Apr 25  Apr 26  SAMPLE US STORE  -156.78\n  UNITED STATES DOLLAR -115.00 @ 1.3633\n"
-	st := parseOne(t, tableFile(text))
+	st := parsertest.ParseOne(t, Parser(), tableFile(text))
 	tx := st.Txns[0]
 	if tx.Amount != 15678 || tx.ForeignAmount != 11500 || tx.ForeignCurrency != "USD" || tx.Rate != "1.3633" {
 		t.Fatalf("refund: %+v", tx)
@@ -231,55 +200,19 @@ func TestDetect(t *testing.T) {
 // TestRealStatements checks every real statement in
 // FINEX_PRIVATE_SAMPLES/amexpdf. It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "amexpdf", "*.pdf"))
-	if len(paths) == 0 {
-		t.Skip("no amexpdf samples")
-	}
-	exe, err := pdftext.Find(os.Getenv, "")
-	if err != nil {
-		t.Skip(err)
-	}
-
-	type parsed struct {
-		name string
-		st   statement.Statement
-	}
-	var all []parsed
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, pdftext.Extract(exe))
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil || len(sts) == 0 {
-			t.Errorf("%s: parse failed", name) // the error text may quote statement lines
-			continue
-		}
-		for _, st := range sts {
-			if len(st.Txns) == 0 || sum(st) != *st.Closing {
-				t.Errorf("%s: does not reconcile", name)
+	var all []parsertest.Named
+	for _, s := range parsertest.Samples(t, "amexpdf", "*.pdf", true) {
+		for _, st := range parsertest.MustParse(t, Parser(), s) {
+			if len(st.Txns) == 0 || parsertest.RowsSum(st) != *st.Closing {
+				t.Errorf("%s: does not reconcile", s.Name)
 			}
-			all = append(all, parsed{name, st})
+			all = append(all, parsertest.Named{Name: s.Name, Statement: st})
 		}
 	}
 
-	sort.Slice(all, func(i, j int) bool { return all[i].st.From.Before(all[j].st.From) })
-	if len(all) > 0 && *all[0].st.Opening != 0 {
-		t.Errorf("%s: oldest statement does not open at 0", all[0].name)
-	}
-	for i := 1; i < len(all); i++ {
-		if *all[i-1].st.Closing != *all[i].st.Opening {
-			t.Errorf("%s does not chain to %s", all[i-1].name, all[i].name)
-		}
+	parsertest.Chain(t, all)
+	if len(all) > 0 && *all[0].Statement.Opening != 0 {
+		t.Errorf("%s: oldest statement does not open at 0", all[0].Name)
 	}
 	if !t.Failed() {
 		t.Logf("%d statements reconciled and chained", len(all))

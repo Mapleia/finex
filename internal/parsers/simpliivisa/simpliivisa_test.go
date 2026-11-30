@@ -1,29 +1,18 @@
 package simpliivisa
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
-	"finex/internal/pdftext"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
-
 // textFile builds a PDF File whose -raw text is text. Other modes fail.
 func textFile(text string) statement.File {
-	return statement.NewFile("onlineStatement-1.pdf", []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
-		if mode != "-raw" {
-			return "", errors.New("unexpected mode " + mode)
-		}
-		return text, nil
-	})
+	return parsertest.PDF("onlineStatement-1.pdf", map[string]string{"-raw": text})
 }
 
 func fixture(t *testing.T, stem string) string {
@@ -37,14 +26,7 @@ func fixture(t *testing.T, stem string) string {
 
 func parseFixture(t *testing.T, stem string) statement.Statement {
 	t.Helper()
-	sts, err := Parser().Parse(textFile(fixture(t, stem)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	return sts[0]
+	return parsertest.ParseOne(t, Parser(), textFile(fixture(t, stem)))
 }
 
 func TestParserInfo(t *testing.T) {
@@ -66,7 +48,7 @@ func TestParseVisa(t *testing.T) {
 	if st.Account != "9876" || st.IDMethod != "content" || st.Kind != statement.Credit || st.Currency != "CAD" {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2024, 1, 6)) || !st.To.Equal(date(2024, 2, 5)) {
+	if !st.From.Equal(parsertest.Date(2024, 1, 6)) || !st.To.Equal(parsertest.Date(2024, 2, 5)) {
 		t.Fatalf("period %v %v", st.From, st.To)
 	}
 	if *st.Opening != -25000 || *st.Closing != -4845 {
@@ -82,20 +64,20 @@ func TestParseVisa(t *testing.T) {
 			t.Errorf("txn %d: %+v", i, tx)
 		}
 	}
-	if !st.Txns[1].Date.Equal(date(2024, 1, 20)) || !st.Txns[1].Posted.Equal(date(2024, 1, 21)) {
+	if !st.Txns[1].Date.Equal(parsertest.Date(2024, 1, 20)) || !st.Txns[1].Posted.Equal(parsertest.Date(2024, 1, 21)) {
 		t.Fatalf("%+v", st.Txns[1])
 	}
 }
 
 func TestParseDecJan(t *testing.T) { // December 6 to January 5, 2024
 	st := parseFixture(t, "decjan")
-	if !st.From.Equal(date(2023, 12, 6)) || !st.To.Equal(date(2024, 1, 5)) {
+	if !st.From.Equal(parsertest.Date(2023, 12, 6)) || !st.To.Equal(parsertest.Date(2024, 1, 5)) {
 		t.Fatalf("period %v %v", st.From, st.To)
 	}
 	if len(st.Txns) != 2 {
 		t.Fatalf("%d txns", len(st.Txns))
 	}
-	if !st.Txns[0].Date.Equal(date(2023, 12, 20)) || !st.Txns[1].Date.Equal(date(2024, 1, 2)) {
+	if !st.Txns[0].Date.Equal(parsertest.Date(2023, 12, 20)) || !st.Txns[1].Date.Equal(parsertest.Date(2024, 1, 2)) {
 		t.Fatalf("year inference: %v %v", st.Txns[0].Date, st.Txns[1].Date)
 	}
 }
@@ -114,7 +96,7 @@ func TestParseRealShape(t *testing.T) {
 	if st.Account != "9876" || st.IDMethod != "content" {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2025, 3, 3)) || !st.To.Equal(date(2025, 4, 2)) {
+	if !st.From.Equal(parsertest.Date(2025, 3, 3)) || !st.To.Equal(parsertest.Date(2025, 4, 2)) {
 		t.Fatalf("period %v %v", st.From, st.To)
 	}
 	if *st.Opening != -30000 || *st.Closing != -3250 {
@@ -130,7 +112,7 @@ func TestParseRealShape(t *testing.T) {
 			t.Errorf("txn %d: %+v", i, tx)
 		}
 	}
-	if !st.Txns[1].Date.Equal(date(2025, 3, 14)) || !st.Txns[1].Posted.Equal(date(2025, 3, 15)) {
+	if !st.Txns[1].Date.Equal(parsertest.Date(2025, 3, 14)) || !st.Txns[1].Posted.Equal(parsertest.Date(2025, 3, 15)) {
 		t.Fatalf("two-line row dates: %+v", st.Txns[1])
 	}
 }
@@ -196,46 +178,12 @@ func TestDetect(t *testing.T) {
 // TestRealStatements checks every real statement in
 // FINEX_PRIVATE_SAMPLES/simpliivisa. It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "simpliivisa", "*.pdf"))
-	if len(paths) == 0 {
-		t.Skip("no simpliivisa samples")
-	}
-	exe, err := pdftext.Find(os.Getenv, "")
-	if err != nil {
-		t.Skip(err)
-	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, pdftext.Extract(exe))
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil {
-			t.Errorf("%s: parse failed", name) // the error text may quote statement lines
-			continue
-		}
-		if len(sts) == 0 {
-			t.Errorf("%s: no statements", name)
-			continue
-		}
-		for _, st := range sts {
-			sum := *st.Opening
-			for _, tx := range st.Txns {
-				sum += tx.Amount
-			}
-			if sum != *st.Closing {
-				t.Errorf("%s: does not reconcile", name)
+	for _, s := range parsertest.Samples(t, "simpliivisa", "*.pdf", true) {
+		for _, st := range parsertest.MustParse(t, Parser(), s) {
+			if parsertest.RowsSum(st) != *st.Closing {
+				t.Errorf("%s: does not reconcile", s.Name)
 			}
 		}
-		t.Logf("%s: ok", name)
+		t.Logf("%s: ok", s.Name)
 	}
 }

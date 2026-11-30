@@ -20,6 +20,7 @@ internal/
   statement/               domain types (Statement, Txn, Kind, Proof) + Parser contract + Registry
   parsers/                 parsers.Registry(): the one explicit list of supported formats
     rbcvisa/  wise/  ...   one package per (institution, format); testdata/ beside each
+    parsertest/            test helpers shared by the parser packages' tests (_test.go imports only)
   pdftext/                 runs the bundled pdftotext
   proc/                    hides child console windows (copied from vid-to-gif)
   debuglog/                the opt-in debug log; writes only values marked Safe
