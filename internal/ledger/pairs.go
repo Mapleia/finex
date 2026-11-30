@@ -414,3 +414,88 @@ func (l *Ledger) RemovePairRule(id int64) error {
 	}
 	return mustAffect(res, fmt.Sprintf("pair rule %d does not exist", id))
 }
+
+// DropAutoPairs deletes the listed ByAmount pairs without refusing them, in
+// one SQL transaction, so pairing can ask about them again: a rival row has
+// arrived. TransferCategory is blanked on both sides. A zero or unknown id, a
+// pair that isn't a live ByAmount pair, and one with an exported side are
+// refused, and nothing is written.
+func (l *Ledger) DropAutoPairs(ids []int64) error {
+	if len(ids) == 0 {
+		return errors.New("no pairs given")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if id == 0 {
+			return errors.New("pair id is zero")
+		}
+		var p Pair
+		err := tx.QueryRow(`SELECT out_id, in_id, how, refused FROM pairs WHERE id=?`, id).Scan(&p.OutID, &p.InID, &p.How, &p.Refused)
+		if errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("pair %d does not exist", id)
+		}
+		if err != nil {
+			return err
+		}
+		if p.How != ByAmount || p.Refused {
+			return fmt.Errorf("pair %d is not an automatic amount pair", id)
+		}
+		var exported bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM txns WHERE id IN (?, ?) AND batch_id IS NOT NULL)`,
+			p.OutID, p.InID).Scan(&exported); err != nil {
+			return err
+		}
+		if exported {
+			return fmt.Errorf("a row of pair %d is already in Spendee", id)
+		}
+		if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, id); err != nil {
+			return err
+		}
+		if err := clearTransfer(tx, p.OutID, p.InID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Refuse records, in one SQL transaction, pairs the user said are not a
+// transfer (stored as refused, so never made) and mirrors the user declined.
+// Each pair's How is ignored. A zero id, an empty account and an unknown row
+// or account are refused, and nothing is written.
+func (l *Ledger) Refuse(ps []NewPair, mirrors []MirrorRefusal, at time.Time) error {
+	if len(ps)+len(mirrors) == 0 {
+		return errors.New("nothing to refuse")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, p := range ps {
+		for _, id := range []int64{p.OutID, p.InID} {
+			if _, err := loadRow(tx, id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(`INSERT INTO pairs (out_id, in_id, how, refused, made_at) VALUES (?, ?, ?, 1, ?)`,
+			p.OutID, p.InID, ByUser, formatInstant(at)); err != nil {
+			return err
+		}
+	}
+	for _, m := range mirrors {
+		if m.AccountID == "" {
+			return errors.New("account ID is empty")
+		}
+		if _, err := loadRow(tx, m.TxnID); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, m.TxnID, m.AccountID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

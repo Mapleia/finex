@@ -12,9 +12,9 @@ A transfer is two stored rows, one leaving a wallet (negative) and one arriving 
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-`Auto` first pairs open rows in different accounts that share a non-empty `ledger.BareSourceID` (the source id without `/in` or `/out`), one negative and one positive, unless that pair was unpaired before. It needs exactly one row on each side for the id, or it skips the id without asking. Category, currency and amount don't matter, so a Wise conversion pairs across currencies. `FEE-BALANCE-4` never meets `BALANCE-4`: the bare id must be equal, not a prefix.
+`Auto` first pairs open rows in different accounts that share a non-empty `ledger.BareSourceID` (the source id without `/in` or `/out`), one negative and one positive, unless that pair was refused before. Like amount pairs, both rows must be uncategorized or `Transfer`, and at least one must be unexported. Exactly one row on each side must carry the id; otherwise the id is skipped and not asked about. Currency and amount don't matter, so a Wise conversion pairs across currencies. `FEE-BALANCE-4` never meets `BALANCE-4`: the bare id must be equal, not a prefix. Id pairing is generic: it reads any parser's source id and names no institution.
 
-**Why:** Wise prints one id on both sides of a conversion or balance move, which is proof the rows belong together. Anything ambiguous is left to the amount rules.
+**Why:** a shared id on both sides of a move is proof the rows belong together. The category and export checks are the same as for every automatic pair, so a row the user categorized is never taken.
 
 ## Amount candidates and the window
 
@@ -28,15 +28,15 @@ Two open rows are amount candidates when the out is negative and the in is its e
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-Pairing never reads a description to decide whether a row is a transfer. Candidates come from amount, sign, accounts and window alone. Wise's shared id is the one exception, and a pair rule reads the description only to remember which destination the user chose for rows like it. A row saying "TRANSFER" with no counterpart stays an ordinary row.
+Pairing never reads a description to decide whether a row is a transfer. Candidates come from amount, sign, accounts and window alone. A source id shared by both sides (as Wise prints) is the one exception, and a pair rule reads the description only to remember which destination the user chose for rows like it. A row saying "TRANSFER" with no counterpart stays an ordinary row.
 
 **Why:** a statement may say only "withdrawal", and each card issuer words a payment its own way ("PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"). Matching words would miss real transfers and catch false ones.
 
-## Only uncategorized or Transfer rows pair by amount
+## Only uncategorized or Transfer rows pair
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-Amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized or already `Transfer`.
+Id pairing, amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized or already `Transfer`.
 
 **Why:** a categorized row is the user's call. This also keeps e-wallet top-ups and refunds, which often match another row's amount, from being paired.
 
@@ -51,14 +51,16 @@ An ambiguous match becomes a question; pairing never guesses. `Questions` asks a
 - each row with a candidate that was sent to a mirrored wallet;
 - each row a rule would send to a mirrored wallet while a tracked candidate exists (`SendTo`).
 
-`Confirm` recomputes the candidates and refuses an edge that is not among them, with "these two rows aren't a transfer candidate any more; reload". It stores the pair `ByUser` and, when asked, a contains pair rule on one side's description naming the other side's account, then runs `Auto`. An identical stored rule is not stored again.
+`Confirm` recomputes the candidates and refuses an edge that is not among them, with "these two rows aren't a transfer candidate any more; reload". It stores the pair `ByUser` and, when asked, a contains pair rule on one side's description naming the other side's account. An identical stored rule is not stored again. `Reject` answers a question with "none of these": it refuses each current candidate pair of the row, and its `SendTo` mirror, so the question doesn't come back, and the row stays unpaired.
+
+`Confirm`, `MirrorTo` and `Reject` then run `Auto`. They return the user's write as a success, with the `Auto` run's result and error kept apart in `AutoRun`, so a later failure never reads as the user's choice being lost.
 
 Before counting candidates, pair rules filter the edges, and an edge must survive from both ends:
 
 - A row matching rules on its own account keeps only candidates in those rules' other accounts (the union when several match). Rules naming a mirrored account are left out of this filter.
 - A row with exactly one candidate ruled to it (the candidate matches a rule naming this row's account) keeps only that one.
 
-**Why:** the page sends only IDs and a pattern, so Go re-derives the choice and refuses anything stale. The filter makes a remembered choice settle next month's same ambiguity without a question.
+**Why:** the page sends only IDs and a pattern, so Go re-derives the choice and refuses anything stale. The filter makes a remembered choice settle next month's same ambiguity without a question. Without "none of these", the only way out of a wrong question would be to categorize the row.
 
 ## Mirrored wallets and offers
 
@@ -68,18 +70,26 @@ A mirrored wallet has no statements: its rows are generated from tracked rows. `
 
 **Why:** what goes to a GIC or similar wallet is the user's pick, not a heuristic. The rule repeats the pick for rows like it.
 
-## Import order doesn't matter
+## Import order and late rows
 
 *Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-29
 
-`Auto`, `Questions` and `Offers` read every open row in the ledger on each run, never only the last file's. A rule to a mirrored wallet yields to a stored tracked candidate: the row becomes a question with `SendTo` instead of being mirrored. A row sent to a mirrored wallet whose generated row is unexported stays a candidate for a late counterpart, which is always asked about, never auto-paired. Choosing it calls `ledger.ReplaceMirror`, which in one SQL transaction deletes the generated row (with its statement and file once empty), records a mirror refusal and stores the user's pair; it refuses when the generated row is exported or the other side is categorized.
+`Auto`, `Questions` and `Offers` read every open row in the ledger on each run, never only the last file's. The guarantee: a decision stays open, and is asked about again when a new row contradicts it, until one of its sides is exported. An exported row is never changed.
 
-**Why:** the user may import years of one bank before another. A decision made from whatever happened to be stored first would differ by order.
+- An automatic amount pair whose sides are both unexported takes part in every run. When a rival row gives either side another candidate, `Auto` deletes the pair without refusing it (`ledger.DropAutoPairs`), and the rows become a question. `ByUser` and `ByMirror` pairs are the user's decisions and stay.
+- A rule to a mirrored wallet yields to a stored tracked candidate: the row becomes a question with `SendTo` instead of being mirrored.
+- A row sent to a mirrored wallet whose generated row is unexported stays a candidate for a late counterpart, which is always asked about, never auto-paired. Choosing it calls `ledger.ReplaceMirror`, which in one SQL transaction deletes the generated row (with its statement and file once empty), records a mirror refusal and stores the user's pair. It refuses when the generated row is exported or the other side is categorized.
 
-## Unpairing is remembered
+With a mirror rule, which row is asked depends on order (the deposit against the mirrored row, or the purchase with `SendTo`), but both orders ask, and confirming gives the same pair. Once the generated row is exported, a late counterpart is no longer asked about.
+
+**Why:** the user may import years of one bank before another. Automatic decisions made from whatever happened to be stored first must not stick when a later file contradicts them.
+
+## Unpairing and refusals are remembered
 
 *Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-29
 
-An unpaired pair stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with an unexported side, newest first, for the Transfers screen.
+An unpaired pair, and a candidate pair the user answered "none of these" to, stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored or declined row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with an unexported side, newest first, for the Transfers screen.
 
-**Why:** the user's correction must survive the next `Auto` run.
+`Auto` writes each stage in one call. When the ledger refuses it, `Auto` writes the items one at a time, skips each one refused and reports them in its error, so one bad pair can't block the rest.
+
+**Why:** the user's correction must survive the next `Auto` run, and a single bad write must not stop pairing for good.

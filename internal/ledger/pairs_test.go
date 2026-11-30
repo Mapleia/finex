@@ -438,3 +438,93 @@ func TestUnpairRefuses(t *testing.T) {
 		t.Errorf("Pairs changed: %+v", got)
 	}
 }
+
+func TestDropAutoPairs(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.DropAutoPairs([]int64{mustPairs(t, l)[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v, want none, not even refused", ps)
+	}
+	for _, id := range []int64{c, v} {
+		if got := row(t, l, id).Category; got != "" {
+			t.Errorf("txn %d Category = %q", id, got)
+		}
+	}
+}
+
+func TestDropAutoPairsRefuses(t *testing.T) {
+	for name, tt := range map[string]struct {
+		how    PairHow
+		setup  func(*testing.T, *Ledger, int64, int64)
+		phrase string
+	}{
+		"zero id":       {ByAmount, nil, "is zero"},
+		"by user":       {ByUser, nil, "not an automatic amount pair"},
+		"refused":       {ByAmount, func(t *testing.T, l *Ledger, c, v int64) { l.Unpair(mustPairs(t, l)[0].ID) }, "not an automatic amount pair"},
+		"side exported": {ByAmount, func(t *testing.T, l *Ledger, c, v int64) { export(t, l, v) }, "already in Spendee"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := pairLedger(t)
+			c, v := visaPayment(t, l)
+			if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: tt.how}}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+			if tt.setup != nil {
+				tt.setup(t, l, c, v)
+			}
+			id := mustPairs(t, l)[0].ID
+			if name == "zero id" {
+				id = 0
+			}
+			before := mustPairs(t, l)
+			if err := l.DropAutoPairs([]int64{id}); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+				t.Fatalf("DropAutoPairs error = %v, want one containing %q", err, tt.phrase)
+			}
+			if got := mustPairs(t, l); !reflect.DeepEqual(got, before) {
+				t.Errorf("Pairs = %+v", got)
+			}
+		})
+	}
+}
+
+func TestRefuse(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.Refuse([]NewPair{{OutID: c, InID: v}}, []MirrorRefusal{{TxnID: c, AccountID: "gic"}}, at); err != nil {
+		t.Fatal(err)
+	}
+	ps := mustPairs(t, l)
+	if len(ps) != 1 || !ps[0].Refused || ps[0].OutID != c || ps[0].InID != v {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	if refs, _ := l.MirrorRefusals(); !reflect.DeepEqual(refs, []MirrorRefusal{{TxnID: c, AccountID: "gic"}}) {
+		t.Errorf("MirrorRefusals = %+v", refs)
+	}
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByUser}}, nil, at); err == nil {
+		t.Error("a refused pair was made")
+	}
+	for name, tt := range map[string]struct {
+		ps     []NewPair
+		ms     []MirrorRefusal
+		phrase string
+	}{
+		"nothing":       {nil, nil, "nothing to refuse"},
+		"zero id":       {[]NewPair{{OutID: 0, InID: v}}, nil, "is zero"},
+		"empty account": {nil, []MirrorRefusal{{TxnID: c}}, "account ID is empty"},
+		"unknown txn":   {[]NewPair{{OutID: 9999, InID: v}}, nil, "does not exist"},
+	} {
+		l := pairLedger(t)
+		if err := l.Refuse(tt.ps, tt.ms, at); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+			t.Errorf("%s: Refuse error = %v, want one containing %q", name, err, tt.phrase)
+		}
+		if ps := mustPairs(t, l); len(ps) != 0 {
+			t.Errorf("%s: Pairs = %+v", name, ps)
+		}
+	}
+}
