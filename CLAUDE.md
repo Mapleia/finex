@@ -57,6 +57,7 @@ Ask the user in chat before adding anything else. Put this list in every impleme
 - Keep comments concise: say what the code does or why, in plain words, in as few lines as it takes. Leave out filler, restating the code, and wordy or flowery language. The same goes for changelog entries and reports.
 - Name packages for what they hold. Create no `util` or `common` package.
 - Write it once. Before adding a helper (code or test), search the repo for one that does the job and extend it instead of adding a near-copy. A function two packages need lives in the lowest package that owns its concept. Reviews flag duplicates.
+- Every brief has a "Reuse" list naming the existing helpers that the task's area already has. Every report has a "Reuse" section: what was reused, and for each new helper, the search run and why nothing fit.
 - Work test-first. The agent captures the RED output before writing the implementation and shows it in its report.
 
 ## Changelog and debugging
