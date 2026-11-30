@@ -384,3 +384,110 @@ func TestCurrencyLockedByPairsAndMirrors(t *testing.T) {
 }
 
 func itoa(n int64) string { return strconv.FormatInt(n, 10) }
+
+// addTFSA adds tfsa, a CAD investment account, to a pairLedger.
+func addTFSA(t *testing.T, l *Ledger) {
+	t.Helper()
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-invest", Institution: "Sample Invest", Format: "CSV", Kinds: []statement.Kind{statement.Investment}})
+	if err := l.AddAccount(reg, Account{ID: "tfsa", Institution: "Sample Invest", Kind: statement.Investment,
+		Formats: []string{"sample-invest"}, Currency: "CAD", Wallet: "Wallet tfsa", Match: "5555"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestReplaceMirror(t *testing.T) {
+	l := pairLedger(t)
+	addTFSA(t, l)
+	c := gicPurchase(t, l)
+	tf := addRow(t, l, "tfsa", day(2024, 6, 5), 50000, "SAMPLE DEPOSIT", "")
+	mp := mustPairs(t, l)[0].ID
+	if err := l.ReplaceMirror(mp, NewPair{OutID: c, InID: tf, How: ByUser}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(mustTxns(t, l, "gic")); n != 0 {
+		t.Errorf("gic has %d rows", n)
+	}
+	if sts, _ := l.Statements("gic"); len(sts) != 0 {
+		t.Errorf("gic statements = %+v", sts)
+	}
+	var files int
+	if err := l.db.QueryRow(`SELECT COUNT(*) FROM files WHERE sha LIKE 'mirror:%'`).Scan(&files); err != nil || files != 0 {
+		t.Errorf("%d mirror files left, %v", files, err)
+	}
+	refs, err := l.MirrorRefusals()
+	if err != nil || !reflect.DeepEqual(refs, []MirrorRefusal{{TxnID: c, AccountID: "gic"}}) {
+		t.Errorf("MirrorRefusals = %+v, %v", refs, err)
+	}
+	ps := mustPairs(t, l)
+	if len(ps) != 1 || ps[0].How != ByUser || ps[0].OutID != c || ps[0].InID != tf || ps[0].Refused {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	for _, id := range []int64{c, tf} {
+		if got := row(t, l, id).Category; got != TransferCategory {
+			t.Errorf("txn %d Category = %q", id, got)
+		}
+	}
+}
+
+func TestReplaceMirrorRefuses(t *testing.T) {
+	type rows struct{ chq, tfsa, visa, mirror, amount int64 }
+	tests := []struct {
+		name   string
+		setup  func(*testing.T, *Ledger, rows)
+		pairID func(rows) int64
+		pair   func(rows) NewPair
+		phrase string
+	}{
+		{"generated row exported", func(t *testing.T, l *Ledger, r rows) { export(t, l, mustTxns(t, l, "gic")[0].ID) },
+			func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "already in Spendee"},
+		{"pair is ByAmount", nil, func(r rows) int64 { return r.amount },
+			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "is not a mirror"},
+		{"p doesn't include the source row", nil, func(r rows) int64 { return r.mirror },
+			func(r rows) NewPair { return NewPair{r.visa, r.tfsa, ByUser} }, "doesn't include"},
+		{"tfsa row categorized Rent", func(t *testing.T, l *Ledger, r rows) { setCat(t, l, r.tfsa, "Rent") },
+			func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, `is categorized "Rent"`},
+		{"amounts differ", func(t *testing.T, l *Ledger, r rows) {
+			if _, err := l.db.Exec(`UPDATE txns SET amount=50100 WHERE id=?`, r.tfsa); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "not equal and opposite"},
+		{"zero pair id", nil, func(r rows) int64 { return 0 },
+			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "pair id is zero"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := pairLedger(t)
+			addTFSA(t, l)
+			var r rows
+			r.chq = gicPurchase(t, l)
+			r.mirror = mustPairs(t, l)[0].ID
+			r.tfsa = addRow(t, l, "tfsa", day(2024, 6, 5), 50000, "SAMPLE DEPOSIT", "")
+			o := addRow(t, l, "wise-cad", day(2024, 6, 3), -35000, "SAMPLE", "")
+			r.visa = addRow(t, l, "visa", day(2024, 6, 4), 35000, "SAMPLE", "")
+			if err := l.AddPairs([]NewPair{{OutID: o, InID: r.visa, How: ByAmount}}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+			r.amount = mustPairs(t, l)[1].ID
+			if tt.setup != nil {
+				tt.setup(t, l, r)
+			}
+			pairs, gic, refs := mustPairs(t, l), mustTxns(t, l, "gic"), len(mustRefusals(t, l))
+			if err := l.ReplaceMirror(tt.pairID(r), tt.pair(r), nil, at); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+				t.Fatalf("ReplaceMirror error = %v, want one containing %q", err, tt.phrase)
+			}
+			if !reflect.DeepEqual(mustPairs(t, l), pairs) || !reflect.DeepEqual(mustTxns(t, l, "gic"), gic) || len(mustRefusals(t, l)) != refs {
+				t.Error("a refused ReplaceMirror changed the ledger")
+			}
+		})
+	}
+}
+
+func mustRefusals(t *testing.T, l *Ledger) []MirrorRefusal {
+	t.Helper()
+	r, err := l.MirrorRefusals()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
