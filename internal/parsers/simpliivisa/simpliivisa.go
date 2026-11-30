@@ -3,7 +3,6 @@
 package simpliivisa
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -67,7 +66,7 @@ func Parser() statement.Parser {
 }
 
 func detect(f statement.File) statement.Confidence {
-	if !bytes.HasPrefix(f.Data, []byte("%PDF-")) {
+	if !f.IsPDF() {
 		return statement.None
 	}
 	text, err := f.Text("-raw")
@@ -91,8 +90,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("simpliivisa: no \"<Month> D to <Month> D, YYYY\" period line")
 	}
-	if st.To, err = time.Parse("January 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
-		return nil, fmt.Errorf("simpliivisa: bad date in statement period: %w", err)
+	if st.To, err = statement.CivilDate(m[5], m[3], m[4]); err != nil {
+		return nil, fmt.Errorf("simpliivisa: statement period: %w", err)
 	}
 	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
 		return nil, fmt.Errorf("simpliivisa: %w", err)
@@ -166,11 +165,7 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if err != nil {
 			return nil, err
 		}
-		date, err := statement.YearlessDate(to, m[1], m[2])
-		if err != nil {
-			return nil, fmt.Errorf("simpliivisa: %w", err)
-		}
-		posted, err := statement.YearlessDate(to, m[3], m[4])
+		date, posted, err := statement.YearlessDates(to, m[1], m[2], m[3], m[4])
 		if err != nil {
 			return nil, fmt.Errorf("simpliivisa: %w", err)
 		}
@@ -203,10 +198,5 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	if !balanceRe.MatchString(s) {
 		return nil, fmt.Errorf("simpliivisa: %s %q is not in the $x.xx form", label, s)
 	}
-	v, err := money.Parse(s, 2)
-	if err != nil {
-		return nil, err
-	}
-	v = -v
-	return &v, nil
+	return money.Owed(s, 2)
 }

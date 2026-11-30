@@ -3,7 +3,6 @@
 package wscash
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -58,7 +57,7 @@ func Parser() statement.Parser {
 }
 
 func detect(f statement.File) statement.Confidence {
-	if !bytes.HasPrefix(f.Data, []byte("%PDF-")) {
+	if !f.IsPDF() {
 		return statement.None
 	}
 	if text, err := f.Text("-raw"); err == nil && strings.Contains(text, title) {
@@ -88,8 +87,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("wscash: no statement period line")
 	}
-	if st.To, err = time.Parse("Jan 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
-		return nil, fmt.Errorf("wscash: bad date in statement period: %w", err)
+	if st.To, err = statement.CivilDate(m[5], m[3], m[4]); err != nil {
+		return nil, fmt.Errorf("wscash: statement period: %w", err)
 	}
 	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
 		return nil, fmt.Errorf("wscash: %w", err)

@@ -34,6 +34,14 @@ A parser may set `Reject`. When no parser claims a file, the registry calls each
 
 **Why:** Five parsers need the same rule, and one copy keeps the Dec→Jan rollover and the leap-day check the same everywhere. The year is chosen before the date is built, so a Feb 29 row in a January statement lands in the leap year before.
 
+## Shared statement and money helpers for parsers
+
+*Where:* `internal/statement`, `internal/money` · *Updated:* 2026-11-30
+
+Rules that more than one parser needs live once, next to the type they act on. `statement.CivilDate(year, month, day)` dates a printed year, month name (short or full, any case) and day; `statement.YearlessDates` dates a row's transaction and posting dates with `YearlessDate`. `File.IsPDF` checks the `%PDF-` header. `Txn.SetForeign` fills the foreign fields and writes a leading "." rate as "0.". `Statement.Flow` sums rows into money in and money out (negative); `RowsSum` is their net. `money.DecimalsOf` returns a currency's decimals or the error `unsupported currency "XYZ"`; `money.Owed` parses a printed card balance and negates it into wallet sign. Errors carry no package prefix; parsers wrap them with theirs.
+
+**Why:** the same lines were copied in two to five parsers and in reconcile. Each parser's regexes, sections and sign rules stay local, since they are format-specific.
+
 ## Wise balance statements are read one currency per file
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-26

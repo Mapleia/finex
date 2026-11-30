@@ -56,3 +56,37 @@ func TestDecimals(t *testing.T) {
 		t.Fatal("unknown currency accepted")
 	}
 }
+
+func TestDecimalsOf(t *testing.T) {
+	if d, err := DecimalsOf("JPY"); d != 0 || err != nil {
+		t.Errorf("DecimalsOf(JPY) = %d, %v", d, err)
+	}
+	if _, err := DecimalsOf("XYZ"); err == nil || err.Error() != `unsupported currency "XYZ"` {
+		t.Errorf("DecimalsOf(XYZ) err = %v", err)
+	}
+	if _, err := DecimalsOf(""); err == nil {
+		t.Error("DecimalsOf(\"\") gave no error")
+	}
+}
+
+func TestOwed(t *testing.T) {
+	got, err := Owed("$1,234.56", 2)
+	if err != nil || got == nil || *got != -123456 {
+		t.Errorf("Owed = %v, %v", got, err)
+	}
+	if got, err := Owed("-$5.00", 2); err != nil || *got != 500 {
+		t.Errorf("Owed(credit) = %v, %v", got, err)
+	}
+	if got, err := Owed("abc", 2); err == nil || got != nil {
+		t.Errorf("Owed(abc) = %v, %v", got, err)
+	}
+}
+
+func TestPtr(t *testing.T) {
+	m := Minor(7)
+	p := m.Ptr()
+	m = 8
+	if *p != 7 {
+		t.Errorf("*Ptr() = %d, want a copy holding 7", *p)
+	}
+}

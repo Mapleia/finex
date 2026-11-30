@@ -38,10 +38,7 @@ func checkStatement(st statement.Statement, decimals int) []string {
 	if st.Opening == nil || st.Closing == nil {
 		return []string{"The statement is missing its opening or closing balance, so it can't be checked."}
 	}
-	var rows money.Minor
-	for _, t := range st.Txns {
-		rows += t.Amount
-	}
+	rows := st.RowsSum()
 	got := *st.Opening + rows
 	if got == *st.Closing {
 		return nil
@@ -98,14 +95,8 @@ func checkRunning(st statement.Statement, decimals int) []string {
 // checkTotals proves the rows' credits and debits match the printed totals.
 // A missing total is a problem, not a pass.
 func checkTotals(st statement.Statement, decimals int) []string {
-	var in, out money.Minor
-	for _, t := range st.Txns {
-		if t.Amount > 0 {
-			in += t.Amount
-		} else {
-			out -= t.Amount
-		}
-	}
+	in, out := st.Flow()
+	out = -out // TotalOut is positive
 	var problems []string
 	switch {
 	case st.TotalIn == nil:

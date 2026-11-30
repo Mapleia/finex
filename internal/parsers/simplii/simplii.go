@@ -3,7 +3,6 @@
 package simplii
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -56,7 +55,7 @@ func Parser() statement.Parser {
 }
 
 func detect(f statement.File) statement.Confidence {
-	if !bytes.HasPrefix(f.Data, []byte("%PDF-")) {
+	if !f.IsPDF() {
 		return statement.None
 	}
 	text, err := f.Text("-raw")
@@ -196,11 +195,7 @@ func scan(text string, from, to time.Time) (opening, closing money.Minor, rows [
 // otherwise. An effective date past the period would move the row out of the
 // period's balance; without its year it would even land a year early.
 func startRow(m []string, from, to time.Time) (row, error) {
-	date, err := statement.YearlessDate(to, m[1], m[2])
-	if err != nil {
-		return row{}, fmt.Errorf("simplii: %w", err)
-	}
-	posted, err := statement.YearlessDate(to, m[3], m[4])
+	date, posted, err := statement.YearlessDates(to, m[1], m[2], m[3], m[4])
 	if err != nil {
 		return row{}, fmt.Errorf("simplii: %w", err)
 	}

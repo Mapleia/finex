@@ -210,9 +210,9 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, fmt.Errorf("rbcqbo: account type %q is not %s", t, chequingType)
 	}
 	currency := get["STMTRS/CURDEF"]
-	decimals, ok := money.Decimals(currency)
-	if !ok {
-		return nil, fmt.Errorf("rbcqbo: unsupported currency %q", currency)
+	decimals, err := money.DecimalsOf(currency)
+	if err != nil {
+		return nil, fmt.Errorf("rbcqbo: %w", err)
 	}
 
 	s := statement.Statement{
