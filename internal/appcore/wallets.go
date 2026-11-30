@@ -92,24 +92,21 @@ var errExportChanged = errors.New("The ledger changed since this export was buil
 
 // Wallets lists every account with its coverage, blockers and row counts.
 func (c *Core) Wallets() ([]WalletView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	accts, err := c.led.Accounts()
-	if err != nil {
-		return nil, c.fail("wallets", err)
-	}
-	out := []WalletView{}
-	for _, a := range accts {
-		w, err := c.walletView(a)
+	return call(c, "wallets", func() ([]WalletView, error) {
+		accts, err := c.led.Accounts()
 		if err != nil {
-			return nil, c.fail("wallets", err)
+			return nil, err
 		}
-		out = append(out, w)
-	}
-	return out, nil
+		out := []WalletView{}
+		for _, a := range accts {
+			w, err := c.walletView(a)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, w)
+		}
+		return out, nil
+	})
 }
 
 func (c *Core) walletView(a ledger.Account) (WalletView, error) {
@@ -210,11 +207,10 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
 		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
-	dec, ok := money.Decimals(a.Currency)
-	if !ok {
-		return d, fmt.Errorf("unknown currency %q", a.Currency)
+	text, err := currencyText(a.Currency)
+	if err != nil {
+		return d, err
 	}
-	text := func(m money.Minor) string { return money.Format(m, dec) }
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
 		return d, err
@@ -227,16 +223,16 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 		sum += x.Amount
 		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
 	}
-	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s, sum, text)
+	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 	return d, nil
 }
 
 // statementFigures formats a statement's printed balances with its row sum
 // and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
-func statementFigures(s ledger.Statement, rows money.Minor, text func(money.Minor) string) (opening, closing, rowsSum, offBy string) {
-	rs, ob := rowsSumOffBy(s.Opening, s.Closing, rows)
+func statementFigures(opening, closing *money.Minor, rows money.Minor, text func(money.Minor) string) (openingText, closingText, rowsSum, offBy string) {
+	rs, ob := rowsSumOffBy(opening, closing, rows)
 	var out [4]string
-	for i, m := range []*money.Minor{s.Opening, s.Closing, rs, ob} {
+	for i, m := range []*money.Minor{opening, closing, rs, ob} {
 		if m != nil {
 			out[i] = text(*m)
 		}
@@ -265,11 +261,10 @@ func (c *Core) WalletDetail(accountID string) (WalletDetailView, error) {
 
 func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	v := WalletDetailView{AccountID: a.ID, Wallet: a.Wallet, Currency: a.Currency, Statements: []StatementBlock{}}
-	dec, ok := money.Decimals(a.Currency)
-	if !ok {
-		return v, fmt.Errorf("unknown currency %q", a.Currency)
+	text, err := currencyText(a.Currency)
+	if err != nil {
+		return v, err
 	}
-	text := func(m money.Minor) string { return money.Format(m, dec) }
 	w, err := c.walletView(a)
 	if err != nil {
 		return v, err
@@ -320,7 +315,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			}
 			b.Rows = append(b.Rows, r)
 		}
-		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
+		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "")
 		v.Statements = append(v.Statements, b)
 	}

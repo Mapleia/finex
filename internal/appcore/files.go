@@ -97,7 +97,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	if err := c.ready(); err != nil {
 		views := make([]FileView, len(paths))
 		for i, p := range paths {
-			views[i] = FileView{Name: filepath.Base(p), Status: "error", Message: err.Error(), Statements: []StatementView{}}
+			views[i] = errView(filepath.Base(p), err.Error())
 			c.emit("file:prepared", views[i])
 		}
 		return views
@@ -126,12 +126,11 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	}
 	var jobs []job
 	for i, it := range items {
-		v := FileView{Name: it.name, Statements: []StatementView{}}
 		if it.err != "" {
-			v.Status, v.Message = "error", it.err
-			done(i, v)
+			done(i, errView(it.name, it.err))
 			continue
 		}
+		v := FileView{Name: it.name, Statements: []StatementView{}}
 		sum := sha256.Sum256(it.data)
 		sha := hex.EncodeToString(sum[:])
 		if first, ok := seen[sha]; ok {
@@ -149,7 +148,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	if err != nil {
 		msg := c.fail("add files", err).Error()
 		for _, j := range jobs {
-			done(j.i, FileView{Name: j.name, Status: "error", Message: msg, Statements: []StatementView{}})
+			done(j.i, errView(j.name, msg))
 		}
 		return views
 	}
@@ -182,6 +181,11 @@ func (c *Core) AddFiles(paths []string) []FileView {
 		}
 	}
 	return views
+}
+
+// errView is the view of a file that could not be prepared.
+func errView(name, msg string) FileView {
+	return FileView{Name: name, Status: "error", Message: msg, Statements: []StatementView{}}
 }
 
 // readFile reads a dropped path; a folder is refused.
@@ -264,6 +268,10 @@ func day(t time.Time) string {
 
 // statementSums fills sv's balances and the sums of st's rows.
 func statementSums(sv *StatementView, st statement.Statement) error {
+	text, err := currencyText(st.Currency)
+	if err != nil {
+		return err
+	}
 	var in, out money.Minor
 	for _, x := range st.Txns {
 		switch {
@@ -275,17 +283,8 @@ func statementSums(sv *StatementView, st statement.Statement) error {
 			sv.OutRows++
 		}
 	}
-	rowsSum, offBy := rowsSumOffBy(st.Opening, st.Closing, in+out)
-	for _, f := range []struct {
-		dst *string
-		m   *money.Minor
-	}{{&sv.Opening, st.Opening}, {&sv.Closing, st.Closing}, {&sv.In, &in}, {&sv.Out, &out},
-		{&sv.RowsSum, rowsSum}, {&sv.OffBy, offBy}} {
-		var err error
-		if *f.dst, err = printedAmount(f.m, st.Currency); err != nil {
-			return err
-		}
-	}
+	sv.Opening, sv.Closing, sv.RowsSum, sv.OffBy = statementFigures(st.Opening, st.Closing, in+out, text)
+	sv.In, sv.Out = text(in), text(out)
 	return nil
 }
 
@@ -303,13 +302,6 @@ func rowsSumOffBy(opening, closing *money.Minor, rows money.Minor) (rowsSum, off
 		offBy = &d
 	}
 	return rowsSum, offBy
-}
-
-func printedAmount(m *money.Minor, currency string) (string, error) {
-	if m == nil {
-		return "", nil
-	}
-	return amountText(*m, currency)
 }
 
 // EditFile applies the page's edits to the stored preview and re-checks it.

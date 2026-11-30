@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -123,23 +122,20 @@ func (c *Core) ready() error {
 
 // SetDebugLog stores and applies the setting; turning it on writes Header.
 func (c *Core) SetDebugLog(on bool) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
-	v := ""
-	if on {
-		v = "on"
-	}
-	if err := c.led.SetSetting(debugLogKey, v); err != nil {
-		return c.fail("set debug log", err)
-	}
-	c.Log.SetEnabled(on)
-	if on {
-		c.header()
-	}
-	return nil
+	return callErr(c, "set debug log", func() error {
+		v := ""
+		if on {
+			v = "on"
+		}
+		if err := c.led.SetSetting(debugLogKey, v); err != nil {
+			return err
+		}
+		c.Log.SetEnabled(on)
+		if on {
+			c.header()
+		}
+		return nil
+	})
 }
 
 func (c *Core) header() {
@@ -166,6 +162,30 @@ func (c *Core) fail(step string, err error) error {
 	return sentence(err)
 }
 
+// call runs fn under c.mu once the app is ready. An error from fn is logged
+// under step and returned as the page's sentence, with fn's value dropped.
+// Methods with their own error wording or several steps lock and check ready
+// themselves.
+func call[T any](c *Core, step string, fn func() (T, error)) (T, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	var zero T
+	if err := c.ready(); err != nil {
+		return zero, err
+	}
+	v, err := fn()
+	if err != nil {
+		return zero, c.fail(step, err)
+	}
+	return v, nil
+}
+
+// callErr is call for a method that returns only an error.
+func callErr(c *Core, step string, fn func() error) error {
+	_, err := call(c, step, func() (struct{}, error) { return struct{}{}, fn() })
+	return err
+}
+
 // sentence is err as the page shows it: first letter capitalised, ending
 // with a full stop. Callers log through fail.
 func sentence(err error) error {
@@ -181,26 +201,30 @@ func sentence(err error) error {
 	return errors.New(s)
 }
 
-// amountText formats m with currency's decimal places.
-func amountText(m money.Minor, currency string) (string, error) {
+// currencyText returns a formatter for currency's decimal places.
+func currencyText(currency string) (func(money.Minor) string, error) {
 	d, ok := money.Decimals(currency)
 	if !ok {
-		return "", fmt.Errorf("unknown currency %q", currency)
+		return nil, fmt.Errorf("unknown currency %q", currency)
 	}
-	return money.Format(m, d), nil
+	return func(m money.Minor) string { return money.Format(m, d) }, nil
 }
 
-// appendCategories adds the trimmed, non-blank names not already in the
-// category list, in order. The caller holds c.mu.
+// amountText formats m with currency's decimal places.
+func amountText(m money.Minor, currency string) (string, error) {
+	text, err := currencyText(currency)
+	if err != nil {
+		return "", err
+	}
+	return text(m), nil
+}
+
+// appendCategories adds names to the category list; SetCategories trims them
+// and drops blanks and repeats. The caller holds c.mu.
 func (c *Core) appendCategories(names ...string) error {
 	list, err := c.led.Categories()
 	if err != nil {
 		return err
 	}
-	for _, n := range names {
-		if n = strings.TrimSpace(n); n != "" && !slices.Contains(list, n) {
-			list = append(list, n)
-		}
-	}
-	return c.led.SetCategories(list)
+	return c.led.SetCategories(append(list, names...))
 }
