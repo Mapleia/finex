@@ -6,7 +6,7 @@ Everything runs on your machine. finex never touches the network, and it never t
 
 ## Status
 
-Plans 1–3 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app and the parsers for every bank listed below. Build it as below and run `dist\finex.exe`; its data is in `%LOCALAPPDATA%\finex`.
+Plans 1–4 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app, the parsers for every bank listed below, and transfer pairing between your own wallets, including mirrored wallets that have no statements. Settings has the debug-log switch and Start over, which saves a backup copy and then empties finex. Build it as below and run `dist\finex.exe`; its data is in `%LOCALAPPDATA%\finex`.
 
 Supported formats today:
 
@@ -21,7 +21,7 @@ Supported formats today:
 
 A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
 
-Later plans add more banks, transfer pairing between your own wallets, a backfill guide for missing statements, and the installer.
+Later plans add more banks, a backfill guide for missing statements, and the installer.
 
 ## Requirements
 

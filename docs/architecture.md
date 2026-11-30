@@ -34,7 +34,7 @@ internal/
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
-  repocheck/               tests only: fail on a form feed in any tracked text file (no code, imports nothing)
+  repocheck/               tests only: fail on a form feed in a tracked text file or a backslash-f escape in Go and TypeScript source (no code, imports nothing)
 docs/
   architecture.md          this file
   changelog/  debugging/   per-area notes (see their READMEs)
@@ -193,7 +193,7 @@ erDiagram
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
-- **Start over:** `appcore.StartOver` copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`, then deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
+- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs, pair rules, mirror refusals and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
 - **All-or-nothing writes:** a file's statements and transactions are committed in one SQL transaction. A conflict or error writes nothing.
 
 ## Concurrency
@@ -208,7 +208,8 @@ Errors returned from `internal/` packages are wrapped with `%w` and say which fi
 
 - `_test.go` files sit beside the code. Fixtures are in each package's `testdata/` and are synthetic only.
 - Real statements are read from `FINEX_PRIVATE_SAMPLES`, with one subfolder per parser package (`rbcvisa/`, `wise/`, …). Tests that need them skip when it's unset. Nothing from those files is printed except file names.
-- The page's logic lives in small TypeScript modules tested with `node --test` (`npm test`), which runs the `.ts` files directly.
+- The page's logic lives in small TypeScript modules tested with `node --test` (`npm test`), which runs the `.ts` files directly. `page.test.ts` fails when `index.html` doesn't link a stylesheet in the frontend folder.
+- `internal/repocheck` fails on a form feed byte in a tracked text file, and on a backslash-f escape in `.go` and `.ts` source (a Windows path such as `backups\finex-reset-` loses its backslash that way).
 
 ## Building
 
