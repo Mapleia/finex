@@ -14,6 +14,8 @@ export interface GoApp {
   Boot(): Promise<BootState>;
   SetDebugLog(on: boolean): Promise<void>;
   OpenLogs(): Promise<void>;
+  BackupDir(): Promise<string>;
+  StartOver(): Promise<string>;
 
   Queue(): Promise<MatchView[]>;
   Search(text: string, mode: string): Promise<MatchView[]>;
