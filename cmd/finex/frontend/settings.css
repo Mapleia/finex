@@ -1,0 +1,9 @@
+/* The settings screen: two small groups, each a heading, a control and a hint. */
+#settings section { max-width: 560px; padding: 14px 0; border-top: var(--rule); }
+#settings h1 { margin-bottom: 4px; }
+#settings h2 { margin: 0 0 8px; }
+#settings .hint { color: var(--muted); margin: 8px 0; }
+#settings label { display: inline-flex; gap: 6px; align-items: center; }
+#settings .confirm-box { margin-top: 12px; padding: 10px 12px; border: 1.5px solid var(--ink); }
+#settings .confirm-box p { margin: 0 0 8px; }
+#settings .confirm-box .buttons { display: flex; gap: 8px; }
