@@ -5,13 +5,17 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"slices"
 	"strings"
 )
 
-const maxZipEntries = 500
+const (
+	maxZipEntries  = 500
+	msgZipTooLarge = "The zip unpacks to more than 200 MB."
+)
 
 // maxZipBytes caps a zip's declared uncompressed total. A variable so tests can lower it.
 var maxZipBytes int64 = 200 << 20
@@ -29,11 +33,16 @@ type intake struct {
 // file in it, in entry order.
 func (c *Core) intake(p string) []intake {
 	base := filepath.Base(p)
+	isZip := strings.EqualFold(filepath.Ext(p), ".zip")
+	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
+	if info, err := os.Stat(p); isZip && err == nil && info.Size() > maxZipBytes {
+		return []intake{{name: base, err: msgZipTooLarge}}
+	}
 	data, err := c.readFile(p)
 	if err != nil {
 		return []intake{{name: base, err: err.Error()}}
 	}
-	if !strings.EqualFold(filepath.Ext(p), ".zip") {
+	if !isZip {
 		return []intake{{name: base, file: base, data: data}}
 	}
 	return c.unzip(base, data)
@@ -56,7 +65,7 @@ func (c *Core) unzip(zipName string, data []byte) []intake {
 	for _, f := range r.File {
 		// Checked before adding, so a huge declared size can't wrap the sum.
 		if f.UncompressedSize64 > uint64(maxZipBytes) || total+f.UncompressedSize64 > uint64(maxZipBytes) {
-			return bad("The zip unpacks to more than 200 MB.")
+			return bad(msgZipTooLarge)
 		}
 		total += f.UncompressedSize64
 	}
@@ -83,19 +92,19 @@ func (c *Core) unzip(zipName string, data []byte) []intake {
 	return items
 }
 
-// zipEntry reads f, never more than its declared size plus one byte.
+// zipEntry reads f, never more than its declared size plus one byte. The
+// zip reader errors when an entry unpacks past its declared size; the limit
+// stops a bomb from being read whole first.
 func (c *Core) zipEntry(f *zip.File) ([]byte, string) {
 	rc, err := f.Open()
 	if err != nil {
 		return nil, c.fail("open zip entry", err).Error()
 	}
 	defer rc.Close()
-	data, err := io.ReadAll(io.LimitReader(rc, int64(f.UncompressedSize64)+1))
-	if err != nil {
+	var buf bytes.Buffer
+	buf.Grow(int(f.UncompressedSize64)) // within maxZipBytes, checked by unzip
+	if _, err := io.Copy(&buf, io.LimitReader(rc, int64(f.UncompressedSize64)+1)); err != nil {
 		return nil, c.fail("read zip entry", err).Error()
 	}
-	if uint64(len(data)) > f.UncompressedSize64 {
-		return nil, "This file unpacks to more than the zip says."
-	}
-	return data, ""
+	return buf.Bytes(), ""
 }

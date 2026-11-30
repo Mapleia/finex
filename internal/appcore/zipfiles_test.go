@@ -3,23 +3,28 @@ package appcore
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"encoding/binary"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
 // zipEntry is one entry of a synthetic zip; a name ending in "/" is a folder.
 type zipEntry struct {
-	name string
-	data []byte
+	name     string
+	data     []byte
+	deflated bool // else stored
 }
 
 // pdfEntry is an entry the PDF fake reads; n makes its bytes distinct.
 func pdfEntry(name string, n int) zipEntry {
-	return zipEntry{name, fmt.Appendf(nil, "%%PDF-fake-%d", n)}
+	return zipEntry{name: name, data: fmt.Appendf(nil, "%%PDF-fake-%d", n)}
 }
 
 // zipBytes builds a zip holding entries, stored uncompressed.
@@ -28,7 +33,11 @@ func zipBytes(t *testing.T, entries []zipEntry) []byte {
 	var buf bytes.Buffer
 	w := zip.NewWriter(&buf)
 	for _, e := range entries {
-		f, err := w.CreateHeader(&zip.FileHeader{Name: e.name, Method: zip.Store})
+		method := zip.Store
+		if e.deflated {
+			method = zip.Deflate
+		}
+		f, err := w.CreateHeader(&zip.FileHeader{Name: e.name, Method: method})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -105,7 +114,7 @@ func TestAddFilesZipSkipsQuietly(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
 	z := writeZip(t, "docs.zip", []zipEntry{
-		{"folder/", nil},
+		{name: "folder/"},
 		pdfEntry("__MACOSX/._a.pdf", 7),
 		pdfEntry("__MACOSX/sub/b.pdf", 8),
 		pdfEntry(".DS_Store", 9),
@@ -122,7 +131,7 @@ func TestAddFilesZipInsideZip(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
 	inner := zipBytes(t, []zipEntry{pdfEntry("a.pdf", 5)})
-	z := writeZip(t, "docs.zip", []zipEntry{{"inner.ZIP", inner}, pdfEntry("a.pdf", 1)})
+	z := writeZip(t, "docs.zip", []zipEntry{{name: "inner.ZIP", data: inner}, pdfEntry("a.pdf", 1)})
 	views := c.AddFiles([]string{z})
 	if len(views) != 2 {
 		t.Fatalf("got %d views, want 2", len(views))
@@ -157,18 +166,22 @@ func TestAddFilesZipTooManyEntries(t *testing.T) {
 
 func TestAddFilesZipTooLarge(t *testing.T) {
 	old := maxZipBytes
-	maxZipBytes = 20
 	t.Cleanup(func() { maxZipBytes = old })
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
-	a, b := pdfEntry("a.pdf", 1), pdfEntry("b.pdf", 2) // 11 bytes each
-	views := c.AddFiles([]string{writeZip(t, "heavy.zip", []zipEntry{a, b})})
+	// Zeros deflate to a few bytes, so the declared size is what trips the limit, not the file's.
+	a := zipEntry{name: "a.pdf", data: append([]byte("%PDF-fake-1"), make([]byte, 5000)...), deflated: true}
+	b := zipEntry{name: "b.pdf", data: append([]byte("%PDF-fake-2"), make([]byte, 5000)...), deflated: true}
+	z := writeZip(t, "heavy.zip", []zipEntry{a, b})
+	total := int64(len(a.data) + len(b.data))
+	maxZipBytes = total - 1
+	views := c.AddFiles([]string{z})
 	if len(views) != 1 || views[0].Name != "heavy.zip" || views[0].Status != "error" ||
 		views[0].Message != "The zip unpacks to more than 200 MB." {
 		t.Fatalf("views = %+v, want one size error", views)
 	}
-	maxZipBytes = int64(len(a.data) + len(b.data))
-	views = c.AddFiles([]string{writeZip(t, "exact.zip", []zipEntry{a, b})})
+	maxZipBytes = total
+	views = c.AddFiles([]string{z})
 	if len(views) != 2 || views[0].Status != "balanced" {
 		t.Errorf("zip at the limit: %+v, want two balanced", views)
 	}
@@ -209,7 +222,7 @@ func TestAddFilesZipCorrupt(t *testing.T) {
 
 func TestAddFilesZipEmpty(t *testing.T) {
 	c, _ := newTestCore(t)
-	onlySkipped := writeZip(t, "skipped.zip", []zipEntry{{"folder/", nil}, pdfEntry(".hidden", 1)})
+	onlySkipped := writeZip(t, "skipped.zip", []zipEntry{{name: "folder/"}, pdfEntry(".hidden", 1)})
 	for _, p := range []string{onlySkipped, writeZip(t, "none.zip", nil)} {
 		views := c.AddFiles([]string{p})
 		if len(views) != 1 || views[0].Status != "error" || views[0].Message != "The zip has no files to import." ||
@@ -270,5 +283,110 @@ func TestAddFilesZipFileEqualsDroppedFile(t *testing.T) {
 	views = c2.AddFiles([]string{z, pdf})
 	if len(views) != 3 || views[0].Status != "balanced" || views[2].Status != "duplicate" {
 		t.Errorf("zip first: views = %+v; want balanced first, duplicate last", views)
+	}
+}
+
+func TestZipEntryKeepsNameAfterEdit(t *testing.T) {
+	c, _ := newTestCore(t)
+	z := writeZip(t, "x.zip", []zipEntry{pdfEntry("a.pdf", 1)})
+	v := c.AddFiles([]string{z})[0]
+	if v.Status != "needs-account" {
+		t.Fatalf("status %q, want needs-account", v.Status)
+	}
+	addTestAccount(t, c, rbcAccount)
+	got, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0, AccountID: rbcAccount.ID}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "balanced" || got.Name != "x.zip › a.pdf" {
+		t.Errorf("returned view = %s %q, want balanced x.zip › a.pdf", got.Status, got.Name)
+	}
+	if kept := pendingBySHA(c, v.SHA); len(kept) != 1 || kept[0].Name != "x.zip › a.pdf" {
+		t.Errorf("stored view = %+v, want the name x.zip › a.pdf", kept)
+	}
+}
+
+func TestZipEntryKeepsNameWhenRevised(t *testing.T) {
+	c, _ := newTestCore(t)
+	z := writeZip(t, "x.zip", []zipEntry{pdfEntry("a.pdf", 1)})
+	v := c.AddFiles([]string{z})[0]
+	addTestAccount(t, c, rbcAccount) // PendingFiles revises the file against it
+	got := pendingBySHA(c, v.SHA)
+	if len(got) != 1 || got[0].Name != "x.zip › a.pdf" || len(got[0].Statements[0].Candidates) != 1 {
+		t.Errorf("PendingFiles = %+v, want x.zip › a.pdf, revised with one candidate", got)
+	}
+}
+
+// bombMethod is a made-up zip method: deflate that counts the bytes it hands out.
+const bombMethod = 99
+
+var (
+	bombRegister sync.Once
+	bombServed   atomic.Int64
+)
+
+type countingReader struct{ io.ReadCloser }
+
+func (r countingReader) Read(p []byte) (int, error) {
+	n, err := r.ReadCloser.Read(p)
+	bombServed.Add(int64(n))
+	return n, err
+}
+
+func TestAddFilesZipBombEntryStopsEarly(t *testing.T) {
+	bombRegister.Do(func() {
+		zip.RegisterDecompressor(bombMethod, func(r io.Reader) io.ReadCloser { return countingReader{flate.NewReader(r)} })
+	})
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	var buf bytes.Buffer
+	w := zip.NewWriter(&buf)
+	w.RegisterCompressor(bombMethod, func(out io.Writer) (io.WriteCloser, error) { return flate.NewWriter(out, flate.BestCompression) })
+	f, err := w.CreateHeader(&zip.FileHeader{Name: "bomb.pdf", Method: bombMethod})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Write(make([]byte, 1<<20)); err != nil { // 1 MB of zeros, about 1 KB deflated
+		t.Fatal(err)
+	}
+	if err := w.Close(); err != nil {
+		t.Fatal(err)
+	}
+	b := buf.Bytes()
+	i := bytes.Index(b, []byte("PK"))
+	binary.LittleEndian.PutUint32(b[i+24:], 1<<10) // declare 1 KB
+	p := filepath.Join(t.TempDir(), "bomb.zip")
+	if err := os.WriteFile(p, b, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bombServed.Store(0)
+	views := c.AddFiles([]string{p})
+	if len(views) != 1 || views[0].Status != "error" || views[0].SHA != "" || views[0].Name != "bomb.zip › bomb.pdf" {
+		t.Fatalf("views = %+v, want one error for the entry", views)
+	}
+	if n := bombServed.Load(); n == 0 || n > 64<<10 {
+		t.Errorf("decompressor served %d bytes, want some but far fewer than 1 MB", n)
+	}
+}
+
+func TestAddFilesZipFileOverLimitIsNotRead(t *testing.T) {
+	old := maxZipBytes
+	t.Cleanup(func() { maxZipBytes = old })
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := writeZip(t, "big.zip", []zipEntry{pdfEntry("a.pdf", 1)}) // declares 11 bytes
+	info, err := os.Stat(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	maxZipBytes = info.Size() - 1
+	views := c.AddFiles([]string{p})
+	if len(views) != 1 || views[0].Name != "big.zip" || views[0].Status != "error" ||
+		views[0].Message != "The zip unpacks to more than 200 MB." {
+		t.Fatalf("views = %+v, want one size error", views)
+	}
+	maxZipBytes = info.Size()
+	if views = c.AddFiles([]string{p}); len(views) != 1 || views[0].Status != "balanced" {
+		t.Errorf("zip file at the limit: %+v, want balanced", views)
 	}
 }
