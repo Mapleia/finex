@@ -74,8 +74,8 @@ Task 1 is merged on `feat/transfers`. Task 2 is done; its pick is recorded under
 
 | Model | Tasks | Wave reviewer |
 |---|---|---|
-| Most capable (opus) | T1, T2, T3, T4, T8 | wave 2: opus (money paths); wave 3: opus (Start over empties the ledger) |
-| Standard (sonnet) | T5, T6, T7, T9 | wave 4: sonnet |
+| Most capable (opus) | T1, T2, T3, T4 | none: every wave reviewer is sonnet; opus reviews once, at the final whole-branch review, with the collected findings |
+| Standard (sonnet) | T5, T6, T7, T8, T9 | waves 2, 3 and 4: sonnet |
 | Cheap (haiku) | T10 | wave 5: none; the final review reads it |
 
 | Shared file | Owner |
@@ -736,7 +736,7 @@ Model: most capable. It empties the ledger, so the backup must exist before anyt
 `cmd/finex/paths.go` already gives `DataDir` (`%LOCALAPPDATA%\finex`), and `appcore` already derives `backups\` from it, as `ConfirmExport` does. Neither needs a change.
 
 **Interfaces:**
-- Consumes: `ledger.Backup(dir, now)` (writes `dir\finex-YYYYMMDD-HHMMSS.db` with `VACUUM INTO`, creates `dir`, keeps the newest 20), `ledger.Open`, `Core.open`.
+- Consumes: `ledger.Open`, `Core.open`, and the `VACUUM INTO` approach of `ledger.Backup`. Start over writes its own file, `dir\finex-reset-YYYYMMDD-HHMMSS.db`, which the export backups' keep-newest-20 pruning never deletes; test that pruning leaves it alone.
 - Produces (bound in `cmd/finex/settings.go`, one line each; Task 9 lists them in `api.d.ts`):
 
 ```go
