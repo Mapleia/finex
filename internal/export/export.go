@@ -26,7 +26,10 @@ type File struct {
 	Opening                 *money.Minor // non-nil when this file carries the opening-balance row
 	Anchor                  time.Time    // first export only: From of the statement whose Opening it used
 	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
-	MaybeTransfers          int          // rows that could still be transfers; information only (see MaybeTransfers)
+	// MaybeTransfers is the MaybeTransfers count, information only. A
+	// successful Build refuses uncategorized rows, so here it counts only the
+	// unpaired rows categorized Transfer.
+	MaybeTransfers int
 }
 
 // Blocker is one statement that keeps the account from exporting.

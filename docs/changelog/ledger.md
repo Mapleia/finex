@@ -12,7 +12,7 @@
 
 *Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-29
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`; migration 4 adds `batches.anchor`; migration 5 creates `pairs`, `pair_rules` and `mirror_refusals`. Migration 5 creates tables only, so a ledger that already holds exported rows keeps every row, category, label and batch as it was.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction together with the version bump, so a failed migration leaves the file at the previous version. A migration that has shipped is never edited; a change is a new entry at the end of the slice. Migration 1 creates `accounts` and `categories`; migration 2 creates `files`, `statements`, `txns` and `batches`; migration 3 creates `rules` and `settings`; migration 4 adds `batches.anchor`; migration 5 creates `pairs`, `pair_rules` and `mirror_refusals`. Migration 5 creates tables and their indexes only, so a ledger that already holds exported rows keeps every row, category, label and batch as it was.
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data. The app never opens it for writing.
 
