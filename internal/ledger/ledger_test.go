@@ -323,8 +323,8 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 		t.Fatal("Open failed on the copy")
 	}
 	defer l.Close()
-	if userVersion(t, l) != 5 {
-		t.Fatal("the copy did not reach user_version 5")
+	if userVersion(t, l) != len(migrations) {
+		t.Fatal("the copy did not reach the current user_version")
 	}
 	if exported(l.db) != before {
 		t.Fatal("the count of exported rows changed")
