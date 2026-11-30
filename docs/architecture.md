@@ -189,7 +189,8 @@ erDiagram
 `categories` has no link: `txns.category` stores the category's name as text. `rules` and `settings` stand alone too. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
-- **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
+- **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
+- **Start over:** `appcore.StartOver` copies the database to `backupsinex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy to check it reads, then deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
 - **All-or-nothing writes:** a file's statements and transactions are committed in one SQL transaction. A conflict or error writes nothing.
 
 ## Concurrency
