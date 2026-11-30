@@ -10,10 +10,11 @@ import (
 )
 
 // TransferSide is one row of a transfer, with its amount in its account's decimals.
+// Out is true for the side money leaves: the negative amount.
 type TransferSide struct {
 	TxnID                             int64
 	Wallet, Date, Description, Amount string
-	Exported                          bool
+	Exported, Out                     bool
 }
 
 // TransferCandidate is a row that could be the other side of a question's row.
@@ -44,6 +45,7 @@ type PairView struct {
 	ID      int64
 	How     string // "id" | "amount" | "user" | "mirror"
 	Out, In TransferSide
+	Refusal string // the sentence Unpair would refuse with; "" when Unpair is allowed
 }
 
 // PairRuleView is a pair rule: rows of Wallet whose description matches go to OtherWallet.
@@ -67,11 +69,13 @@ type PairRequest struct {
 	Pattern     string
 }
 
-// MirrorRequest sends a row to a mirrored wallet from its offer.
+// MirrorRequest sends a row to a mirrored wallet from its offer. No rule is
+// saved unless Remember is set.
 type MirrorRequest struct {
 	TxnID     int64
 	AccountID string // a mirrored wallet from the row's offer
-	Pattern   string // remembered as a pair rule; required
+	Remember  bool   // save the choice as a pair rule on Pattern
+	Pattern   string // the words to remember; required when Remember, else ignored
 }
 
 // WriteResult is what a page write returns when it has no data to send back.
@@ -120,7 +124,7 @@ func transferSide(s pairing.Side) (TransferSide, error) {
 		return TransferSide{}, err
 	}
 	return TransferSide{TxnID: s.Txn.ID, Wallet: s.Wallet, Date: s.Txn.Date.Format(time.DateOnly),
-		Description: s.Txn.Description, Amount: amount, Exported: s.Txn.BatchID != 0}, nil
+		Description: s.Txn.Description, Amount: amount, Exported: s.Txn.BatchID != 0, Out: s.Txn.Amount < 0}, nil
 }
 
 // Transfers returns what the Transfers screen shows: the questions, the rows
@@ -196,7 +200,14 @@ func (c *Core) transfers() (TransfersView, error) {
 		if err != nil {
 			return v, err
 		}
-		v.Pairs = append(v.Pairs, PairView{p.ID, string(p.How), out, in})
+		refusal, err := c.led.UnpairRefusal(p.ID)
+		if err != nil {
+			return v, err
+		}
+		if refusal != "" {
+			refusal = sentence(errors.New(refusal)).Error()
+		}
+		v.Pairs = append(v.Pairs, PairView{p.ID, string(p.How), out, in, refusal})
 	}
 	rules, err := c.led.PairRules()
 	if err != nil {
@@ -238,8 +249,9 @@ func (c *Core) ConfirmPair(r PairRequest) (WriteResult, error) {
 	return WriteResult{c.pairWarning("The pair is saved", run.Err)}, nil
 }
 
-// MirrorTo sends a row to a mirrored wallet from its offer and remembers
-// Pattern as a pair rule. An error means nothing was written.
+// MirrorTo sends a row to a mirrored wallet from its offer. With Remember it
+// also saves Pattern as a pair rule, and a blank Pattern is refused; without it
+// no rule is saved and Pattern is ignored. An error means nothing was written.
 func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -249,7 +261,7 @@ func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
 	if _, err := c.walletsAccount(r.AccountID); err != nil {
 		return WriteResult{}, err
 	}
-	run, err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Pattern, c.cfg.Now())
+	run, err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Remember, r.Pattern, c.cfg.Now())
 	if err != nil {
 		return WriteResult{}, c.fail("mirror to", err)
 	}

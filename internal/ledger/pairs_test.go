@@ -528,3 +528,72 @@ func TestRefuse(t *testing.T) {
 		}
 	}
 }
+
+// TestUnpairRefusal checks that UnpairRefusal gives the sentence Unpair fails
+// with, and "" exactly when Unpair succeeds.
+func TestUnpairRefusal(t *testing.T) {
+	type setup func(t *testing.T, l *Ledger) int64 // returns the pair's id
+	amountPair := func(t *testing.T, l *Ledger) (c, v, id int64) {
+		c, v = visaPayment(t, l)
+		if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+			t.Fatal(err)
+		}
+		return c, v, mustPairs(t, l)[0].ID
+	}
+	for name, c := range map[string]struct {
+		setup setup
+		want  string // a substring of the refusal; "" when Unpair is allowed
+	}{
+		"plain pair": {func(t *testing.T, l *Ledger) int64 { _, _, id := amountPair(t, l); return id }, ""},
+		"one side exported": {func(t *testing.T, l *Ledger) int64 {
+			_, v, id := amountPair(t, l)
+			export(t, l, v)
+			return id
+		}, ""},
+		"both sides exported": {func(t *testing.T, l *Ledger) int64 {
+			c, v, id := amountPair(t, l)
+			export(t, l, c)
+			export(t, l, v)
+			return id
+		}, "already in Spendee"},
+		"mirror, source exported": {func(t *testing.T, l *Ledger) int64 {
+			c := gicPurchase(t, l)
+			export(t, l, c)
+			return mustPairs(t, l)[0].ID
+		}, ""},
+		"mirror, generated row exported": {func(t *testing.T, l *Ledger) int64 {
+			gicPurchase(t, l)
+			export(t, l, mustTxns(t, l, "gic")[0].ID)
+			return mustPairs(t, l)[0].ID
+		}, `the mirrored row in wallet "Wallet gic" is already in Spendee`},
+		"already unpaired": {func(t *testing.T, l *Ledger) int64 {
+			_, _, id := amountPair(t, l)
+			if err := l.Unpair(id); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}, "already unpaired"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := pairLedger(t)
+			id := c.setup(t, l)
+			got, err := l.UnpairRefusal(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
+				t.Fatalf("UnpairRefusal = %q, want it to contain %q", got, c.want)
+			}
+			uerr := l.Unpair(id)
+			if (got == "") != (uerr == nil) || got != "" && uerr.Error() != got {
+				t.Errorf("Unpair error = %v, but UnpairRefusal = %q", uerr, got)
+			}
+		})
+	}
+	l := pairLedger(t)
+	for _, id := range []int64{0, 42} {
+		if got, err := l.UnpairRefusal(id); err == nil {
+			t.Errorf("UnpairRefusal(%d) = %q, no error", id, got)
+		}
+	}
+}

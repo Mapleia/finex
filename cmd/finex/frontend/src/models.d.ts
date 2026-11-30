@@ -169,6 +169,7 @@ export interface PairRequest {
 export interface MirrorRequest {
   TxnID: number;
   AccountID: string;
+  Remember: boolean;
   Pattern: string;
 }
 
@@ -246,6 +247,7 @@ export interface PairView {
   How: string;
   Out: TransferSide;
   In: TransferSide;
+  Refusal: string;
 }
 
 export interface PairRuleView {
@@ -283,6 +285,7 @@ export interface TransferSide {
   Description: string;
   Amount: string;
   Exported: boolean;
+  Out: boolean;
 }
 
 export interface TransferCandidate extends TransferSide {

@@ -488,7 +488,7 @@ func TestOffers(t *testing.T) {
 func mirrorGIC(t *testing.T, l *ledger.Ledger) int64 {
 	t.Helper()
 	id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	if _, err := MirrorTo(l, id, "gic", "SAMPLE GIC", now); err != nil {
+	if _, err := MirrorTo(l, id, "gic", true, "SAMPLE GIC", now); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -546,7 +546,7 @@ func TestMirrorToRefuses(t *testing.T) {
 			auto(t, l)
 			x := rows{gic: ids[0], usd: ids[1], coffee: ids[2], paired: ids[3]}
 			before := ledgertest.Pairs(t, l)
-			if _, err := MirrorTo(l, tt.pick(x), tt.account, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+			if _, err := MirrorTo(l, tt.pick(x), tt.account, true, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("MirrorTo error = %v, want one containing %q", err, tt.phrase)
 			}
 			if got := ledgertest.Pairs(t, l); !reflect.DeepEqual(got, before) {
@@ -595,7 +595,7 @@ func TestAutoMirrorYieldsToTrackedCandidate(t *testing.T) {
 				}
 			}
 			if choice == "mirror" {
-				if _, err := MirrorTo(l, c, "gic", "SAMPLE GIC", now); err != nil {
+				if _, err := MirrorTo(l, c, "gic", true, "SAMPLE GIC", now); err != nil {
 					t.Fatal(err)
 				}
 				if n := len(ledgertest.Txns(t, l, "gic")); n != 2 {
@@ -903,7 +903,7 @@ func TestIDPairChecks(t *testing.T) {
 
 func TestZeroAmountRowsNeverPair(t *testing.T) {
 	l := newLedger(t, true)
-	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -1000, "SAMPLE ZERO", ""}), "gic", "SAMPLE ZERO", now); err != nil {
+	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -1000, "SAMPLE ZERO", ""}), "gic", true, "SAMPLE ZERO", now); err != nil {
 		t.Fatal(err)
 	}
 	ids := commit(t, l, r{"chq", "2024-07-03", "", 0, "SAMPLE ZERO", ""}, r{"visa", "2024-07-03", "", 0, "SAMPLE ZERO", ""})
@@ -1020,11 +1020,11 @@ func TestConfirmChecksItsInput(t *testing.T) {
 func TestMirrorToChecksRow(t *testing.T) {
 	l := newLedger(t, true)
 	g := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	if _, err := MirrorTo(l, g, "gic", "SAMPLE NOPE", now); err == nil || !strings.Contains(err.Error(), "doesn't match") {
+	if _, err := MirrorTo(l, g, "gic", true, "SAMPLE NOPE", now); err == nil || !strings.Contains(err.Error(), "doesn't match") {
 		t.Errorf("MirrorTo with a pattern that doesn't match: %v", err)
 	}
 	export(t, l, g)
-	if _, err := MirrorTo(l, g, "gic", "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
+	if _, err := MirrorTo(l, g, "gic", true, "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
 		t.Errorf("MirrorTo of an exported row: %v", err)
 	}
 	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
@@ -1051,7 +1051,7 @@ func TestStoreEachSkipsTheOffender(t *testing.T) {
 func TestUnpairMirrorStaysUnpaired(t *testing.T) {
 	l := newLedger(t, true)
 	addMirrored(t, l, "gic2", "Sample GIC 2")
-	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""}), "gic", "SAMPLE GIC", now); err != nil {
+	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""}), "gic", true, "SAMPLE GIC", now); err != nil {
 		t.Fatal(err)
 	}
 	id := one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
@@ -1255,5 +1255,28 @@ func TestRuleKeepsItsAccount(t *testing.T) {
 	ps := live(t, l)
 	if p := ps[len(ps)-1]; p.OutID != ids[0] || p.InID != ids[2] {
 		t.Errorf("last pair = %+v", p)
+	}
+}
+
+// TestMirrorToWithoutRemembering checks that remember=false sends the row
+// without a pair rule, whatever the pattern holds, and that the next row like
+// it is not mirrored by itself.
+func TestMirrorToWithoutRemembering(t *testing.T) {
+	for _, pattern := range []string{"", "SAMPLE GIC", "SAMPLE NOPE"} {
+		l := newLedger(t, true)
+		id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
+		if _, err := MirrorTo(l, id, "gic", false, pattern, now); err != nil {
+			t.Fatalf("pattern %q: %v", pattern, err)
+		}
+		if p := pending(t, l); len(p) != 1 || p[0].How != ledger.ByMirror || p[0].Out.Txn.ID != id {
+			t.Errorf("pattern %q: Pending = %+v", pattern, p)
+		}
+		if rules, err := l.PairRules(); err != nil || len(rules) != 0 {
+			t.Errorf("pattern %q: rules = %+v, %v; want none", pattern, rules, err)
+		}
+		one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
+		if got := auto(t, l); got.Mirrored != 0 {
+			t.Errorf("pattern %q: Auto mirrored %d rows with no rule", pattern, got.Mirrored)
+		}
 	}
 }
