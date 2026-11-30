@@ -127,16 +127,7 @@ func transferSide(s pairing.Side) (TransferSide, error) {
 // that may go to a mirrored wallet, the pairs with an unexported side and the
 // pair rules. Go recomputes all of it; the page sends nothing.
 func (c *Core) Transfers() (TransfersView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return TransfersView{}, err
-	}
-	v, err := c.transfers()
-	if err != nil {
-		return TransfersView{}, c.fail("transfers", err)
-	}
-	return v, nil
+	return call(c, "transfers", c.transfers)
 }
 
 func (c *Core) transfers() (TransfersView, error) {

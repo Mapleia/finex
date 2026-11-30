@@ -105,13 +105,9 @@ func (c *Core) view(a ledger.Account) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, err
 	}
-	start := ""
-	if !a.Start.IsZero() {
-		start = a.Start.Format(time.DateOnly)
-	}
 	return AccountView{
 		AccountForm: AccountForm{ID: a.ID, Institution: a.Institution, Kind: a.Kind, Formats: slices.Clone(a.Formats),
-			Currency: a.Currency, Wallet: a.Wallet, Match: a.Match, Start: start},
+			Currency: a.Currency, Wallet: a.Wallet, Match: a.Match, Start: day(a.Start)},
 		Exported: exported, Statements: len(sts),
 	}, nil
 }
@@ -198,44 +194,22 @@ func slugify(s string) string {
 
 // RemoveAccount deletes an unexported account with its statements and rows.
 func (c *Core) RemoveAccount(id string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
-	if err := c.led.RemoveAccount(id); err != nil {
-		return c.fail("remove account", err)
-	}
-	return nil
+	return callErr(c, "remove account", func() error { return c.led.RemoveAccount(id) })
 }
 
 // Categories returns the user's category list; it starts empty.
 func (c *Core) Categories() ([]string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	list, err := c.led.Categories()
-	if err != nil {
-		return nil, c.fail("categories", err)
-	}
-	if list == nil {
-		list = []string{}
-	}
-	return list, nil
+	return call(c, "categories", func() ([]string, error) {
+		list, err := c.led.Categories()
+		if list == nil {
+			list = []string{}
+		}
+		return list, err
+	})
 }
 
 // SaveCategories replaces the list; names are trimmed and de-duplicated, and
 // an empty list is allowed.
 func (c *Core) SaveCategories(names []string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
-	if err := c.led.SetCategories(names); err != nil {
-		return c.fail("save categories", err)
-	}
-	return nil
+	return callErr(c, "save categories", func() error { return c.led.SetCategories(names) })
 }

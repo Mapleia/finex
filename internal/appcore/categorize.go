@@ -47,14 +47,14 @@ type RuleView struct {
 	Labels                  []string
 }
 
-// views converts rows for the page (never nil) and logs a failure under step.
-// With q it also sets each row's matched span.
-func (c *Core) views(step string, ms []categorize.Match, q *categorize.Query) ([]MatchView, error) {
+// views converts rows for the page (never nil). With q it also sets each
+// row's matched span.
+func views(ms []categorize.Match, q *categorize.Query) ([]MatchView, error) {
 	out := make([]MatchView, 0, len(ms))
 	for _, m := range ms {
 		amount, err := amountText(m.Txn.Amount, m.Currency)
 		if err != nil {
-			return nil, c.fail(step, err)
+			return nil, err
 		}
 		v := MatchView{
 			ID:          m.Txn.ID,
@@ -76,32 +76,26 @@ func (c *Core) views(step string, ms []categorize.Match, q *categorize.Query) ([
 
 // Queue lists the rows with no category that are not yet exported, newest first.
 func (c *Core) Queue() ([]MatchView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	ms, err := categorize.Queue(c.led)
-	if err != nil {
-		return nil, c.fail("queue", err)
-	}
-	return c.views("queue", ms, nil)
+	return call(c, "queue", func() ([]MatchView, error) {
+		ms, err := categorize.Queue(c.led)
+		if err != nil {
+			return nil, err
+		}
+		return views(ms, nil)
+	})
 }
 
 // Search lists every row whose description matches text, newest first,
 // whatever its category. Mode is "contains" or "exact".
 func (c *Core) Search(text, mode string) ([]MatchView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
-	ms, err := categorize.Search(c.led, q)
-	if err != nil {
-		return nil, c.fail("search", err)
-	}
-	return c.views("search", ms, &q)
+	return call(c, "search", func() ([]MatchView, error) {
+		q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+		ms, err := categorize.Search(c.led, q)
+		if err != nil {
+			return nil, err
+		}
+		return views(ms, &q)
+	})
 }
 
 // Apply adds the category and labels to the ticked rows, then runs pairing,
@@ -131,34 +125,23 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 
 // Rules lists the saved rules, oldest first.
 func (c *Core) Rules() ([]RuleView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	rules, err := c.led.Rules()
-	if err != nil {
-		return nil, c.fail("rules", err)
-	}
-	out := make([]RuleView, 0, len(rules))
-	for _, r := range rules {
-		out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
-			Labels: append([]string{}, r.Labels...)})
-	}
-	return out, nil
+	return call(c, "rules", func() ([]RuleView, error) {
+		rules, err := c.led.Rules()
+		if err != nil {
+			return nil, err
+		}
+		out := make([]RuleView, 0, len(rules))
+		for _, r := range rules {
+			out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
+				Labels: append([]string{}, r.Labels...)})
+		}
+		return out, nil
+	})
 }
 
 // RemoveRule deletes a saved rule. Rows it already categorized keep their category.
 func (c *Core) RemoveRule(id int64) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
-	if err := c.led.RemoveRule(id); err != nil {
-		return c.fail("remove rule", err)
-	}
-	return nil
+	return callErr(c, "remove rule", func() error { return c.led.RemoveRule(id) })
 }
 
 // AddCategory appends name to the category list. A blank or repeated name is refused.
@@ -189,21 +172,18 @@ func (c *Core) AddCategory(name string) error {
 // case. Spellings that differ only in case count as one: the most used
 // spelling is kept, and on a tie the one that sorts first.
 func (c *Core) Labels() ([]string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	best, err := categorize.Spellings(c.led)
-	if err != nil {
-		return nil, c.fail("labels", err)
-	}
-	out := make([]string, 0, len(best))
-	for _, name := range best {
-		out = append(out, name)
-	}
-	slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
-	return out, nil
+	return call(c, "labels", func() ([]string, error) {
+		best, err := categorize.Spellings(c.led)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]string, 0, len(best))
+		for _, name := range best {
+			out = append(out, name)
+		}
+		slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
+		return out, nil
+	})
 }
 
 // LabelView is one label in use and how much: Name is its canonical
@@ -215,20 +195,17 @@ type LabelView struct {
 
 // LabelUsage lists every label in use, sorted ignoring case.
 func (c *Core) LabelUsage() ([]LabelView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	uses, err := categorize.Usage(c.led)
-	if err != nil {
-		return nil, c.fail("label usage", err)
-	}
-	out := make([]LabelView, 0, len(uses))
-	for _, u := range uses {
-		out = append(out, LabelView(u))
-	}
-	return out, nil
+	return call(c, "label usage", func() ([]LabelView, error) {
+		uses, err := categorize.Usage(c.led)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]LabelView, 0, len(uses))
+		for _, u := range uses {
+			out = append(out, LabelView(u))
+		}
+		return out, nil
+	})
 }
 
 // LabelChange counts what RemoveLabel did. InSpendee counts the changed rows
@@ -240,14 +217,8 @@ type LabelChange struct {
 
 // RemoveLabel takes the label, in any case, off every row and every rule.
 func (c *Core) RemoveLabel(name string) (LabelChange, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return LabelChange{}, err
-	}
-	res, err := categorize.RemoveLabel(c.led, name)
-	if err != nil {
-		return LabelChange{}, c.fail("remove label", err)
-	}
-	return LabelChange(res), nil
+	return call(c, "remove label", func() (LabelChange, error) {
+		res, err := categorize.RemoveLabel(c.led, name)
+		return LabelChange(res), err
+	})
 }
