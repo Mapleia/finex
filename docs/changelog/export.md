@@ -33,7 +33,7 @@
 1. It refuses with a `BlockedError` when `Blockers` lists any statement. The error's reasons are the blockers' reasons, in the same order.
 2. The rows are every unexported transaction of the account. The account's `Start` plays no part: it only tells the backfill guide how far back statements are expected, so a row dated before it is exported like any other.
 3. No rows gives `ErrNothing`. Any row without a category gives `ErrUncategorized`, with the count in the message.
-4. The note is the description. A foreign row gets ` (MYR 20.00 @ 0.314000)` appended: currency, the printed foreign amount with that currency's decimals, then the rate as printed.
+4. The note is the description (a paired row with an empty one gets a transfer note, see "Transfers in Spendee"). A foreign row gets ` (MYR 20.00 @ 0.314000)` appended: currency, the printed foreign amount with that currency's decimals, then the rate as printed.
 
 The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` and control characters replaced by `_`.
 
@@ -43,7 +43,7 @@ The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` 
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-28
 
-Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. The file's `Anchor` is that statement's `From`, set on the first export only, whether or not the row is left out. When no statement prints an opening balance, Build fails with an error saying no opening balance is known, except for an investment account (see "Investment wallets open at 0").
+Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. The file's `Anchor` is that statement's `From`, set on the first export only, whether or not the row is left out. When no statement prints an opening balance, Build fails with an error saying no opening balance is known, except for an investment or mirrored account (see "Investment and mirrored wallets open at 0").
 
 **Why:** the wallet in Spendee starts empty, so the first export must bring it to the real balance before the first row. Every stored row is exported, so the balance before the first row plus all the rows reaches the real balance, and each row counts exactly once even when statements overlap (Wise range exports). An earlier statement that prints no opening may still have stored rows, and those rows sit before the first printed opening, so they are taken out of it. Taking a later statement's own opening would be wrong with overlaps: a row already stored from an earlier file isn't stored again under the later one, so that opening plus the stored rows doesn't add up.
 
@@ -71,10 +71,26 @@ When the built file has `NewCategories` (it may include `Opening balance`), the 
 
 **Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a stray category in the wallet. After the import the names exist in Spendee, so the list should know them too.
 
-## Investment wallets open at 0
+## Investment and mirrored wallets open at 0
 
-*Where:* `internal/export/export.go` · *Updated:* 2026-11-28
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-29
 
-For an account of kind `investment` whose statements print no opening balance, the first export opens at 0, so it has no opening-balance row, and its `Anchor` is the earliest statement's `From`. An investment account whose statements do print an opening uses it like any other account. Other kinds still fail with "no opening balance is known".
+For an account of kind `investment` or `mirrored` whose statements print no opening balance, the first export opens at 0, so it has no opening-balance row, and its `Anchor` is the earliest statement's `From`. A mirrored wallet's statements are the generated ones `ledger.AddMirrorRows` writes, which never print an opening. An investment account whose statements do print an opening uses it like any other account. Other kinds still fail with "no opening balance is known".
 
-**Why:** a TFSA or RRSP wallet in Spendee tracks net contributions (deposits less withdrawals), not market value, so it starts empty. Its statements print no opening, and refusing them would leave those wallets unexportable.
+**Why:** a TFSA, RRSP or GIC wallet in Spendee tracks net contributions (deposits less withdrawals), not market value, so it starts empty. Refusing a missing opening would leave those wallets unexportable.
+
+## Transfers in Spendee
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-29
+
+A pair goes out as two ordinary rows: an Expense on the wallet the money left and an Income on the wallet it reached, both in category `Transfer`. The note is the bank's description, as for any row. Only a paired row whose description is empty after trimming gets `Transfer to <other wallet>` (negative amount) or `Transfer from <other wallet>` (positive), using the other side's wallet name; the foreign suffix still follows. An unpaired row with an empty description keeps an empty note. `Build` reads `ledger.PairPartners` once per build.
+
+**Why:** Spendee's CSV import has no transfer type, so a transfer can only arrive as one row per wallet. The bank's wording is what the user recognizes on the statement, so it stays; an empty note would say nothing, so the other wallet's name fills it.
+
+## Rows that could still be transfers
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-29
+
+`export.MaybeTransfers` counts the account's rows that are unexported, in no unrefused pair, and uncategorized or `Transfer`. `Build` puts the count in `File.MaybeTransfers`. It never blocks a build. A blank or unknown account ID is an error. In a successful build only the `Transfer` rows can count, since `Build` refuses uncategorized rows.
+
+**Why:** a row's counterpart may sit in a bank whose files aren't imported yet, so a lone `Transfer` row may be fine or may later pair. Pairing doesn't depend on import order, so the export warns instead of waiting for files that may never come.
