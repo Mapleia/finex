@@ -142,6 +142,9 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 	defer tx.Rollback()
 	seen := map[int64]bool{}
 	for _, p := range ps {
+		if p.How == ByMirror {
+			return errors.New("mirror pairs are made only by AddMirrorRows")
+		}
 		for _, id := range []int64{p.OutID, p.InID} {
 			if seen[id] {
 				return fmt.Errorf("transaction %d is listed more than once", id)
@@ -247,7 +250,16 @@ func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRu
 	return r, nil
 }
 
+// insertRule stores r, refusing one already stored.
 func insertRule(tx *sql.Tx, r PairRule) error {
+	var dup bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pair_rules WHERE account_id=? AND mode=? AND pattern=? AND other_account_id=?)`,
+		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID).Scan(&dup); err != nil {
+		return err
+	}
+	if dup {
+		return fmt.Errorf("pair rule %q is already stored", r.Pattern)
+	}
 	_, err := tx.Exec(`INSERT INTO pair_rules (account_id, mode, pattern, other_account_id) VALUES (?, ?, ?, ?)`,
 		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID)
 	return err
@@ -385,8 +397,11 @@ func (l *Ledger) PairRules() ([]PairRule, error) {
 	return out, rows.Err()
 }
 
-// RemovePairRule deletes a pair rule. An unknown id is an error.
+// RemovePairRule deletes a pair rule. A zero or unknown id is an error.
 func (l *Ledger) RemovePairRule(id int64) error {
+	if id == 0 {
+		return errors.New("pair rule id is zero")
+	}
 	res, err := l.db.Exec(`DELETE FROM pair_rules WHERE id=?`, id)
 	if err != nil {
 		return err

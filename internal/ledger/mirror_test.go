@@ -156,6 +156,24 @@ func TestAddMirrorRowsRefuses(t *testing.T) {
 		{"rule with two sources", "gic", nil, func(r rows) []int64 { return []int64{r.chq, r.visa} }, rule("SAMPLE")},
 		{"rule pattern not matching", "gic", nil, func(r rows) []int64 { return []int64{r.chq} }, rule("SAMPLE TFSA")},
 	}
+	// Each case's refusal names its reason.
+	phrase := map[string]string{
+		"zero id":                      "is zero",
+		"no ids":                       "no rows given",
+		"unknown id":                   "does not exist",
+		"repeated id":                  "listed more than once",
+		"source in a pair":             "already paired",
+		"source exported":              "already in Spendee",
+		"source categorized":           `is categorized "Rent"`,
+		"USD source":                   "holds CAD",
+		"target not mirrored":          "is not a mirrored wallet",
+		"unknown target":               `"nope" does not exist`,
+		"empty target":                 "account ID is empty",
+		"source in a mirrored account": "is in a mirrored wallet",
+		"refused in mirror_refusals":   "unmirrored from wallet",
+		"rule with two sources":        "exactly one mirrored row",
+		"rule pattern not matching":    "doesn't match",
+	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l := pairLedger(t)
@@ -168,8 +186,8 @@ func TestAddMirrorRowsRefuses(t *testing.T) {
 				tt.setup(t, l, r)
 			}
 			pairsBefore, gicBefore, chqBefore := mustPairs(t, l), mustTxns(t, l, "gic"), row(t, l, r.chq)
-			if n, err := l.AddMirrorRows(tt.account, tt.ids(r), tt.rule, at); err == nil || n != 0 {
-				t.Fatalf("AddMirrorRows = %d, %v; want a refusal", n, err)
+			if n, err := l.AddMirrorRows(tt.account, tt.ids(r), tt.rule, at); err == nil || n != 0 || phrase[tt.name] == "" || !strings.Contains(err.Error(), phrase[tt.name]) {
+				t.Fatalf("AddMirrorRows = %d, %v; want a refusal containing %q", n, err, phrase[tt.name])
 			}
 			if got := mustPairs(t, l); !reflect.DeepEqual(got, pairsBefore) {
 				t.Errorf("Pairs = %+v", got)
@@ -296,6 +314,72 @@ func TestRemoveAccountWithPairs(t *testing.T) {
 	}
 	if ps := mustPairs(t, l); len(ps) != 0 {
 		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+// A refused pair's other side may have been recategorized since; removing
+// the account leaves it alone.
+func TestRemoveAccountKeepsRefusedPairSide(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	setCat(t, l, v, TransferCategory)
+	if err := l.RemoveAccount("chq"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, v).Category; got != TransferCategory {
+		t.Errorf("visa Category = %q, want it kept", got)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+// Currency is locked once an account has a live pair, and once a mirrored
+// account has rows; each refusal says which.
+func TestCurrencyLockedByPairsAndMirrors(t *testing.T) {
+	reg := sampleRegistry()
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	chq, _, _ := l.Account("chq")
+	chq.Currency = "USD"
+	if err := l.UpdateAccount(reg, chq); err == nil || !strings.Contains(err.Error(), "paired") {
+		t.Errorf("chq currency change error = %v, want one naming its pairs", err)
+	}
+	gicPurchase(t, l)
+	if err := l.Unpair(mustPairs(t, l)[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	// The mirror is undone, so gic has no rows and its currency is free.
+	gic, _, _ := l.Account("gic")
+	gic.Currency = "USD"
+	if err := l.UpdateAccount(reg, gic); err != nil {
+		t.Fatalf("gic without rows: %v", err)
+	}
+	gic.Currency = "CAD"
+	if err := l.UpdateAccount(reg, gic); err != nil {
+		t.Fatal(err)
+	}
+	// A mirrored account with rows keeps its currency, paired or not.
+	addRow(t, l, "gic", day(2024, 6, 3), 100, "SAMPLE", "")
+	gic.Currency = "USD"
+	if err := l.UpdateAccount(reg, gic); err == nil || !strings.Contains(err.Error(), "has rows") {
+		t.Errorf("gic currency change error = %v, want one naming its rows", err)
+	}
+	// Unpaired, chq's currency is free again.
+	if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.UpdateAccount(reg, chq); err != nil {
+		t.Errorf("chq without live pairs: %v", err)
 	}
 }
 

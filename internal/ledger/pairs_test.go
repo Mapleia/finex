@@ -222,13 +222,32 @@ func TestAddPairsRefuses(t *testing.T) {
 		}, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, ByAmount}} }},
 		{"zero ID", nil, func(r rows) []NewPair { return []NewPair{{0, r.visaIn, ByAmount}} }},
 		{"unknown ID", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, 9999, ByAmount}} }},
-		{"ByMirror", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.gicIn, ByMirror}} }},
+		{"ByMirror", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, ByMirror}} }},
 		{"unknown How", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.visaIn, "guess"}} }},
 		{"a mirrored account's row", nil, func(r rows) []NewPair { return []NewPair{{r.chqOut, r.gicIn, ByUser}} }},
 		{"empty list", nil, func(r rows) []NewPair { return nil }},
 		{"one row in two pairs of the call", nil, func(r rows) []NewPair {
 			return []NewPair{{r.chqOut, r.visaIn, ByAmount}, {r.chqOut, r.visaIn2, ByAmount}}
 		}},
+	}
+	// Each case's refusal names its reason.
+	phrase := map[string]string{
+		"same account":                     "both rows are in account",
+		"both positive":                    "out side must be negative",
+		"amounts differ":                   "not equal and opposite",
+		"currencies differ":                "not equal and opposite",
+		"ByID with empty ids":              "don't share a transaction id",
+		"ByID with different ids":          "don't share a transaction id",
+		"out already paired":               "already paired",
+		"refused pair":                     "unpaired before",
+		"both exported":                    "already in Spendee",
+		"zero ID":                          "is zero",
+		"unknown ID":                       "does not exist",
+		"ByMirror":                         "only by AddMirrorRows",
+		"unknown How":                      "is not id, amount or user",
+		"a mirrored account's row":         "mirrored wallet's row",
+		"empty list":                       "no pairs given",
+		"one row in two pairs of the call": "listed more than once",
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -250,8 +269,8 @@ func TestAddPairsRefuses(t *testing.T) {
 			}
 			pairsBefore, catsBefore := mustPairs(t, l), mustCategories(t, l)
 			chqBefore := row(t, l, r.chqOut)
-			if err := l.AddPairs(tt.pairs(r), nil, at); err == nil {
-				t.Fatal("AddPairs succeeded")
+			if err := l.AddPairs(tt.pairs(r), nil, at); err == nil || phrase[tt.name] == "" || !strings.Contains(err.Error(), phrase[tt.name]) {
+				t.Fatalf("AddPairs error = %v, want one containing %q", err, phrase[tt.name])
 			}
 			if got := mustPairs(t, l); !reflect.DeepEqual(got, pairsBefore) {
 				t.Errorf("Pairs = %+v, want %+v", got, pairsBefore)
@@ -270,6 +289,15 @@ func TestAddPairsRule(t *testing.T) {
 	l := pairLedger(t)
 	c, v := visaPayment(t, l)
 	p := []NewPair{{OutID: c, InID: v, How: ByUser}}
+	phrase := map[string]string{
+		"pattern not matching": "doesn't match",
+		"other not the side":   "is not the other side",
+		"blank pattern":        "Pattern is empty",
+		"bad mode":             `Mode "regex"`,
+		"account not a side":   "is not the account of transaction",
+		"empty account":        "account is empty",
+		"same accounts":        "both sides",
+	}
 	for name, r := range map[string]PairRule{
 		"pattern not matching": {AccountID: "chq", Mode: Contains, Pattern: "SAMPLE GIC", OtherAccountID: "visa"},
 		"other not the side":   {AccountID: "chq", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "wise-cad"},
@@ -279,8 +307,8 @@ func TestAddPairsRule(t *testing.T) {
 		"empty account":        {AccountID: "", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "visa"},
 		"same accounts":        {AccountID: "chq", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "chq"},
 	} {
-		if err := l.AddPairs(p, &r, at); err == nil {
-			t.Errorf("%s: AddPairs succeeded", name)
+		if err := l.AddPairs(p, &r, at); err == nil || phrase[name] == "" || !strings.Contains(err.Error(), phrase[name]) {
+			t.Errorf("%s: AddPairs error = %v, want one containing %q", name, err, phrase[name])
 		}
 		if ps := mustPairs(t, l); len(ps) != 0 {
 			t.Fatalf("%s: a pair was stored: %+v", name, ps)
@@ -297,6 +325,21 @@ func TestAddPairsRule(t *testing.T) {
 	want := PairRule{ID: rules[0].ID, AccountID: "chq", Mode: Contains, Pattern: "PAYMENT SAMPLE VISA", OtherAccountID: "visa"}
 	if len(rules) != 1 || rules[0] != want || want.ID == 0 {
 		t.Fatalf("PairRules = %+v, want [%+v]", rules, want)
+	}
+	// The same rule again is refused, with the pair it came with.
+	c2 := addRow(t, l, "chq", day(2024, 7, 3), -35000, "PAYMENT SAMPLE VISA", "")
+	v2 := addRow(t, l, "visa", day(2024, 7, 4), 35000, "SAMPLE PAYMENT RECEIVED", "")
+	if err := l.AddPairs([]NewPair{{OutID: c2, InID: v2, How: ByUser}}, &rule, at); err == nil || !strings.Contains(err.Error(), "already stored") {
+		t.Errorf("duplicate rule error = %v, want one saying it is already stored", err)
+	}
+	if ps := mustPairs(t, l); len(ps) != 1 {
+		t.Errorf("Pairs = %+v, want the first one only", ps)
+	}
+	if _, err := l.db.Exec(`INSERT INTO pair_rules (account_id, mode, pattern, other_account_id) VALUES ('chq', 'contains', 'PAYMENT SAMPLE VISA', 'visa')`); err == nil {
+		t.Error("the schema took a duplicate pair rule")
+	}
+	if err := l.RemovePairRule(0); err == nil || !strings.Contains(err.Error(), "is zero") {
+		t.Errorf("RemovePairRule(0) error = %v", err)
 	}
 	if err := l.RemovePairRule(want.ID); err != nil {
 		t.Fatal(err)

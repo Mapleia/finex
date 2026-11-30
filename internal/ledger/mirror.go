@@ -38,16 +38,6 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 	if rule != nil && len(sourceIDs) != 1 {
 		return 0, errors.New("a pair rule goes with exactly one mirrored row")
 	}
-	a, ok, err := l.Account(accountID)
-	if err != nil {
-		return 0, err
-	}
-	if !ok {
-		return 0, fmt.Errorf("account ID %q does not exist", accountID)
-	}
-	if a.Kind != statement.Mirrored {
-		return 0, fmt.Errorf("wallet %q is not a mirrored wallet", a.Wallet)
-	}
 	ids := slices.Clone(sourceIDs)
 	slices.Sort(ids)
 	if slices.Contains(ids, 0) {
@@ -62,6 +52,17 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 		return 0, err
 	}
 	defer tx.Rollback()
+	var a Account
+	err = tx.QueryRow(`SELECT kind, currency, wallet FROM accounts WHERE id=?`, accountID).Scan(&a.Kind, &a.Currency, &a.Wallet)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, fmt.Errorf("account ID %q does not exist", accountID)
+	}
+	if err != nil {
+		return 0, err
+	}
+	if a.Kind != statement.Mirrored {
+		return 0, fmt.Errorf("wallet %q is not a mirrored wallet", a.Wallet)
+	}
 	srcs := make([]pairRow, len(ids))
 	for i, id := range ids {
 		r, err := loadRow(tx, id)
