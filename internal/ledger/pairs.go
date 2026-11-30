@@ -151,38 +151,44 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 			}
 			seen[id] = true
 		}
-		out, err := loadRow(tx, p.OutID)
-		if err != nil {
-			return err
-		}
-		in, err := loadRow(tx, p.InID)
-		if err != nil {
-			return err
-		}
-		if err := checkPair(tx, p, out, in); err != nil {
-			return err
-		}
-		if rule != nil {
-			src, other := out, in
-			if in.account == rule.AccountID {
-				src, other = in, out
-			}
-			r, err := checkRule(tx, *rule, src, other.account)
-			if err != nil {
-				return err
-			}
-			if err := insertRule(tx, r); err != nil {
-				return err
-			}
-		}
-		if err := insertPair(tx, p.OutID, p.InID, p.How, at); err != nil {
-			return err
-		}
-		if err := setTransfer(tx, p.OutID, p.InID); err != nil {
+		if err := storePair(tx, p, rule, at); err != nil {
 			return err
 		}
 	}
 	return tx.Commit()
+}
+
+// storePair checks p and stores it with rule (when non-nil), giving each
+// unexported, uncategorized side TransferCategory.
+func storePair(tx *sql.Tx, p NewPair, rule *PairRule, at time.Time) error {
+	out, err := loadRow(tx, p.OutID)
+	if err != nil {
+		return err
+	}
+	in, err := loadRow(tx, p.InID)
+	if err != nil {
+		return err
+	}
+	if err := checkPair(tx, p, out, in); err != nil {
+		return err
+	}
+	if rule != nil {
+		src, other := out, in
+		if in.account == rule.AccountID {
+			src, other = in, out
+		}
+		r, err := checkRule(tx, *rule, src, other.account)
+		if err != nil {
+			return err
+		}
+		if err := insertRule(tx, r); err != nil {
+			return err
+		}
+	}
+	if err := insertPair(tx, p.OutID, p.InID, p.How, at); err != nil {
+		return err
+	}
+	return setTransfer(tx, p.OutID, p.InID)
 }
 
 func insertPair(tx *sql.Tx, out, in int64, how PairHow, at time.Time) error {

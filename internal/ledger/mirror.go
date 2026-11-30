@@ -152,6 +152,75 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 	return len(srcs), nil
 }
 
+// ReplaceMirror undoes the ByMirror pair mirrorPairID and stores p in its place, in one SQL transaction:
+// the generated row is deleted (with its statement and file once empty), a mirror_refusals row is added,
+// then p is checked and stored as AddPairs would (How ByUser). One side of p must be that pair's source row.
+// Refused, writing nothing, when the pair isn't an unrefused ByMirror pair or its generated row is exported.
+// A side of p categorized other than TransferCategory is refused too.
+func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at time.Time) error {
+	if mirrorPairID == 0 {
+		return errors.New("pair id is zero")
+	}
+	if p.How != ByUser {
+		return fmt.Errorf("a pair that replaces a mirror is made by the user, not %q", p.How)
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var m Pair
+	err = tx.QueryRow(`SELECT out_id, in_id, how, refused FROM pairs WHERE id=?`, mirrorPairID).Scan(&m.OutID, &m.InID, &m.How, &m.Refused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("pair %d does not exist", mirrorPairID)
+	}
+	if err != nil {
+		return err
+	}
+	if m.How != ByMirror || m.Refused {
+		return fmt.Errorf("pair %d is not a mirror", mirrorPairID)
+	}
+	gen, err := loadRow(tx, m.InID)
+	if err != nil {
+		return err
+	}
+	srcID := m.OutID
+	if gen.kind != statement.Mirrored {
+		if gen, err = loadRow(tx, m.OutID); err != nil {
+			return err
+		}
+		srcID = m.InID
+	}
+	if gen.exported {
+		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so it can't be replaced", gen.wallet)
+	}
+	if p.OutID != srcID && p.InID != srcID {
+		return fmt.Errorf("pair %d/%d doesn't include transaction %d, the mirrored row's source", p.OutID, p.InID, srcID)
+	}
+	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, mirrorPairID); err != nil {
+		return err
+	}
+	if err := deleteGenerated(tx, gen.id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, srcID, gen.account); err != nil {
+		return err
+	}
+	for _, id := range []int64{p.OutID, p.InID} {
+		r, err := loadRow(tx, id)
+		if err != nil {
+			return err
+		}
+		if r.cat != "" && r.cat != TransferCategory {
+			return fmt.Errorf("transaction %d is categorized %q", id, r.cat)
+		}
+	}
+	if err := storePair(tx, p, rule, at); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // deleteGenerated deletes generated row id, then its statement and file once
 // they hold nothing.
 func deleteGenerated(tx *sql.Tx, id int64) error {
