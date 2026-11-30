@@ -62,6 +62,7 @@ Ask the user in chat before adding anything else. Put this list in every impleme
 
 - Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Load only the area you work in.
 - Diagnosed problems go in `docs/debugging/<area>.md`: [`docs/debugging/README.md`](docs/debugging/README.md). Look there first when an area misbehaves.
+- An agent whose work changes the layout, import graph, data flow or state updates `docs/architecture.md` in the same branch. Each brief names the sections that agent owns, so parallel agents never edit the same section.
 - Each entry stands alone and states what is true now. When a decision is overridden, rewrite the entry; never write "was X, now Y".
 - When reviewing, check that entries are standalone and describe the current state.
 
