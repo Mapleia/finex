@@ -1,5 +1,6 @@
 // The wallets screen: one row per wallet, a wallet view with every statement,
 // a statement detail with Accept, and the export panel. Text from Go goes in via textContent only.
+import { el } from "./dom.ts";
 import { errorText } from "./toast.ts";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
@@ -9,10 +10,14 @@ import type { StatementBlock, WalletDetailView, WalletView } from "./models.d.ts
 
 let App: GoApp, root: HTMLElement, title: HTMLHeadingElement, list: HTMLTableElement, panel: HTMLDivElement, view: HTMLDivElement, error: HTMLParagraphElement;
 
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
-  return n;
+// statePill is the coloured tag for a wallet's state.
+function statePill(state: WalletState) {
+  return el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: stateLabel(state) });
+}
+
+// headRow is a table head with one th per column; Amount is right-aligned.
+function headRow(cols: string[]) {
+  return el("thead", {}, el("tr", {}, ...cols.map((t) => el("th", { textContent: t, className: t === "Amount" ? "num" : "" }))));
 }
 
 function fail(err: unknown) {
@@ -87,7 +92,7 @@ function walletRows(w: WalletView) {
   const rows = [el("tr", {},
     el("td", {}, nameBtn),
     el("td", { textContent: covers }),
-    el("td", {}, el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: stateLabel(state) })),
+    el("td", {}, statePill(state)),
     el("td", { textContent: String(w.Unexported) }),
     el("td", { textContent: String(w.Uncategorized) }),
     el("td", {}, exportBtn))];
@@ -103,7 +108,7 @@ async function openDetail(w: WalletView, id: number) {
   const d = await call(() => App.StatementDetail(w.AccountID, id));
   if (!d) return;
   const rows = el("table", { className: "wallets-rows" },
-    el("thead", {}, el("tr", {}, ...["Date", "Description", "Amount", "Category"].map((t) => el("th", { textContent: t, className: t === "Amount" ? "num" : "" })))),
+    headRow(["Date", "Description", "Amount", "Category"]),
     el("tbody", {}, ...d.Rows.map((r) => el("tr", {},
       el("td", { textContent: r.Date }), el("td", { textContent: r.Description }),
       el("td", { className: "num", textContent: r.Amount }), el("td", { textContent: r.Category })))));
@@ -185,7 +190,7 @@ async function openWallet(w: WalletView) {
   const span = coverage(d.Statements);
   view.replaceChildren(back,
     el("header", { className: "wallet-head" }, heading,
-      el("span", { className: `pill wallets-${state.replace(" ", "-")}`, textContent: stateLabel(state) }),
+      statePill(state),
       el("p", { className: "wallet-sub", textContent: span ? `${d.Currency} · ${span}` : d.Currency })),
     filters, blocks);
   draw();
@@ -201,7 +206,7 @@ function blockView(b: StatementBlock, filter: RowFilter): HTMLElement {
   let table: HTMLElement;
   if (rows.length > 0) {
     table = el("table", { className: "wallet-rows" },
-      el("thead", {}, el("tr", {}, ...["Date", "Description", "Amount", "Category · Labels", "Spendee"].map((t) => el("th", { textContent: t, className: t === "Amount" ? "num" : "" })))),
+      headRow(["Date", "Description", "Amount", "Category · Labels", "Spendee"]),
       el("tbody", {}, ...rows.map((r) => el("tr", {},
         el("td", { className: "wallet-date", textContent: r.Date }),
         el("td", { textContent: r.Description }),

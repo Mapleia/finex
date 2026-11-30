@@ -2,20 +2,14 @@
 // the page sends account picks and dates only.
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
-import { toast, errorText } from "./toast.ts";
+import { el } from "./dom.ts";
+import { toastError, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { FileView, StatementView } from "./models.d.ts";
 
 let App: GoApp;
 let list: FileView[] = [];
 let cards: HTMLDivElement;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  Object.assign(e, props);
-  e.append(...children);
-  return e;
-}
 
 export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
@@ -70,7 +64,7 @@ function card(view: FileView) {
         replace(view, await App.EditFile(view.SHA, edits));
       } catch (err) {
         (e.target as HTMLElement).focus(); // the field just changed is the one to fix
-        toast(errorText(err), { error: true });
+        toastError(err);
       }
     });
   }

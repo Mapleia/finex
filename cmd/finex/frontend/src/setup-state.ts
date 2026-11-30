@@ -1,4 +1,5 @@
 // Setup screen logic with no DOM and no Go calls.
+import { count } from "./count.ts";
 import type { AccountForm, AccountView, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
 
 /** The step onboarding opens on. */
@@ -52,8 +53,6 @@ export function onboardingStep(accounts: AccountView[], categories: string[]): O
   return categories?.length ? "done" : "categories";
 }
 
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-
 /** The delete confirmation's question for a LabelUsage row. */
 export function deleteLabelText(u: LabelView): string {
   return `Delete '${u.Name}' from ${count(u.Rows, "row", "rows")} and ${count(u.Rules, "rule", "rules")}?`;
@@ -67,8 +66,7 @@ export function exportedNote(u: LabelView): string {
 // spendeeNote reminds the user to change rows already exported in Spendee too.
 function spendeeNote(n: number, verb: string): string {
   if (!n) return "";
-  const rows = n === 1 ? "1 row" : `${n} rows`;
-  return `${rows} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
+  return `${count(n, "row", "rows")} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
 }
 
 /** The toast after RemoveLabel, from its {Rows, InSpendee, Rules, RulesDeleted} result. */

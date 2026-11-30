@@ -11,6 +11,11 @@ export function errorText(err: unknown): string {
   return text.split("\n")[0];
 }
 
+// toastError shows an error toast with err's own message.
+export function toastError(err: unknown) {
+  toast(errorText(err), { error: true });
+}
+
 let region: HTMLDivElement | undefined;
 
 // toast shows text; error toasts are announced at once (role="alert").

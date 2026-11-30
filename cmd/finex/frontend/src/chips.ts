@@ -2,18 +2,13 @@
 // (an ARIA combobox) and a prompt when a label nearly repeats a known one.
 // Text goes in via textContent only.
 import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
+import { el } from "./dom.ts";
 
 /** What chipField needs: the input id, the known labels and a change hook. */
 export interface ChipOptions {
   id: string;
   known: () => string[];
   onChange: () => void;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
-  return n;
 }
 
 // chipField builds the field. known() returns the labels used before;
