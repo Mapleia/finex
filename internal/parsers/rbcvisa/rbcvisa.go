@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -68,19 +67,16 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("rbcvisa: no STATEMENT FROM ... TO ... line")
 	}
-	toYear, _ := strconv.Atoi(m[6])
-	st.To, err = civil(toYear, m[4], m[5])
-	if err != nil {
-		return nil, err
-	}
-	if m[3] != "" {
-		fromYear, _ := strconv.Atoi(m[3])
-		st.From, err = civil(fromYear, m[1], m[2])
-	} else if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
+	if st.To, err = statement.CivilDate(m[6], m[4], m[5]); err != nil {
 		return nil, fmt.Errorf("rbcvisa: %w", err)
 	}
+	if m[3] != "" {
+		st.From, err = statement.CivilDate(m[3], m[1], m[2])
+	} else {
+		st.From, err = statement.YearlessDate(st.To, m[1], m[2])
+	}
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("rbcvisa: %w", err)
 	}
 
 	if st.Opening, err = balance(text, openingRe, "PREVIOUS ACCOUNT BALANCE"); err != nil {
@@ -117,11 +113,7 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 				continue
 			}
 			done = -1
-			date, err := statement.YearlessDate(to, m[1], m[2])
-			if err != nil {
-				return nil, fmt.Errorf("rbcvisa: %w", err)
-			}
-			posted, err := statement.YearlessDate(to, m[3], m[4])
+			date, posted, err := statement.YearlessDates(to, m[1], m[2], m[3], m[4])
 			if err != nil {
 				return nil, fmt.Errorf("rbcvisa: %w", err)
 			}
@@ -167,15 +159,16 @@ func extra(tx *statement.Txn, line string) error {
 		tx.SourceID = line
 	case fxRe.MatchString(line):
 		m := fxRe.FindStringSubmatch(line)
-		amount, err := foreignAmount(m[2], m[1])
+		// A currency money does not know is an error: its decimals would be a guess.
+		decimals, err := money.DecimalsOf(m[1])
+		if err != nil {
+			return fmt.Errorf("rbcvisa: %w", err)
+		}
+		amount, err := money.Parse(m[2], decimals)
 		if err != nil {
 			return err
 		}
-		tx.ForeignCurrency, tx.ForeignAmount = m[1], amount
-		tx.Rate = m[3]
-		if strings.HasPrefix(tx.Rate, ".") {
-			tx.Rate = "0" + tx.Rate
-		}
+		tx.SetForeign(m[1], amount, m[3])
 	}
 	return nil
 }
@@ -194,29 +187,5 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	if m == nil {
 		return nil, fmt.Errorf("rbcvisa: no %s line", label)
 	}
-	v, err := money.Parse(m[1], 2)
-	if err != nil {
-		return nil, err
-	}
-	v = -v
-	return &v, nil
-}
-
-// foreignAmount parses a foreign currency amount as printed. A currency
-// money does not know is an error, since its decimals would be a guess.
-func foreignAmount(s, currency string) (money.Minor, error) {
-	decimals, ok := money.Decimals(currency)
-	if !ok {
-		return 0, fmt.Errorf("rbcvisa: unsupported foreign currency %s", currency)
-	}
-	return money.Parse(s, decimals)
-}
-
-// civil turns a year, "MMM" and "DD" into a date at UTC midnight.
-func civil(year int, month, day string) (time.Time, error) {
-	t, err := time.Parse("Jan 02 2006", fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("rbcvisa: bad date %s %s: %w", month, day, err)
-	}
-	return t, nil
+	return money.Owed(m[1], 2)
 }

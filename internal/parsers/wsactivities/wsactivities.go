@@ -144,9 +144,9 @@ func parseRow(rec []string, col map[string]int, w wallet) (statement.Txn, error)
 	if w.account == "" {
 		return statement.Txn{}, fmt.Errorf("empty %s", colAccount)
 	}
-	decimals, ok := money.Decimals(w.currency)
-	if !ok {
-		return statement.Txn{}, fmt.Errorf("unsupported currency %q", w.currency)
+	decimals, err := money.DecimalsOf(w.currency)
+	if err != nil {
+		return statement.Txn{}, err
 	}
 	date, err := time.Parse(time.DateOnly, rec[col[colDate]]) // shape assumed
 	if err != nil {

@@ -31,6 +31,29 @@ func Decimals(currency string) (int, bool) {
 	return d, ok
 }
 
+// DecimalsOf returns the number of decimal places of a currency code, and an
+// error naming the code if the currency is not supported.
+func DecimalsOf(currency string) (int, error) {
+	d, ok := currencyDecimals[currency]
+	if !ok {
+		return 0, fmt.Errorf("unsupported currency %q", currency)
+	}
+	return d, nil
+}
+
+// Ptr returns a pointer to a copy of m.
+func (m Minor) Ptr() *Minor { return &m }
+
+// Owed parses a printed card balance and negates it: an owed balance is money
+// out of the wallet.
+func Owed(s string, decimals int) (*Minor, error) {
+	v, err := Parse(s, decimals)
+	if err != nil {
+		return nil, err
+	}
+	return (-v).Ptr(), nil
+}
+
 // Currencies returns every supported currency code, sorted.
 func Currencies() []string {
 	return slices.Sorted(maps.Keys(currencyDecimals))

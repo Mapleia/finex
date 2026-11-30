@@ -130,9 +130,9 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 // parseRow turns one CSV record into a Txn.
 func parseRow(rec []string, col map[string]int, currency string) (statement.Txn, error) {
-	decimals, ok := money.Decimals(currency)
-	if !ok {
-		return statement.Txn{}, fmt.Errorf("unsupported currency %q", currency)
+	decimals, err := money.DecimalsOf(currency)
+	if err != nil {
+		return statement.Txn{}, err
 	}
 	date, err := time.Parse("02-01-2006", rec[col["Date"]])
 	if err != nil {
