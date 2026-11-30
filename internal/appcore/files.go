@@ -84,21 +84,29 @@ func (c *Core) entry(sha string) (int, *fileEntry) {
 }
 
 // AddFiles reads and prepares the files at paths, at most maxExtract at a
-// time, and adds them to the list. It emits "file:prepared" with each view as
-// it is ready and returns the views in paths' order.
+// time, and adds them to the list. A .zip is opened in memory and each file in
+// it is added as if it had been dropped. It emits "file:prepared" with each
+// view as it is ready and returns the views in paths' order, a zip's files in
+// its entry order.
 func (c *Core) AddFiles(paths []string) []FileView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	views := make([]FileView, len(paths))
+	if err := c.ready(); err != nil {
+		views := make([]FileView, len(paths))
+		for i, p := range paths {
+			views[i] = FileView{Name: filepath.Base(p), Status: "error", Message: err.Error(), Statements: []StatementView{}}
+			c.emit("file:prepared", views[i])
+		}
+		return views
+	}
+	var items []intake
+	for _, p := range paths {
+		items = append(items, c.intake(p)...)
+	}
+	views := make([]FileView, len(items))
 	done := func(i int, v FileView) {
 		views[i] = v
 		c.emit("file:prepared", v)
-	}
-	if err := c.ready(); err != nil {
-		for i, p := range paths {
-			done(i, FileView{Name: filepath.Base(p), Status: "error", Message: err.Error(), Statements: []StatementView{}})
-		}
-		return views
 	}
 
 	// A committed entry doesn't block a re-drop: Prepare asks the ledger.
@@ -109,19 +117,19 @@ func (c *Core) AddFiles(paths []string) []FileView {
 		}
 	}
 	type job struct {
-		i int
-		f statement.File
+		i    int
+		name string // the view's name
+		f    statement.File
 	}
 	var jobs []job
-	for i, p := range paths {
-		v := FileView{Name: filepath.Base(p), Statements: []StatementView{}}
-		data, err := c.readFile(p)
-		if err != nil {
-			v.Status, v.Message = "error", err.Error()
+	for i, it := range items {
+		v := FileView{Name: it.name, Statements: []StatementView{}}
+		if it.err != "" {
+			v.Status, v.Message = "error", it.err
 			done(i, v)
 			continue
 		}
-		sum := sha256.Sum256(data)
+		sum := sha256.Sum256(it.data)
 		sha := hex.EncodeToString(sum[:])
 		if first, ok := seen[sha]; ok {
 			v.Status, v.Message = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first)
@@ -129,7 +137,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 			continue
 		}
 		seen[sha] = v.Name
-		jobs = append(jobs, job{i, statement.NewFile(v.Name, data, c.cfg.PDF)})
+		jobs = append(jobs, job{i, it.name, statement.NewFile(it.file, it.data, c.cfg.PDF)})
 	}
 	if len(jobs) == 0 {
 		return views
@@ -138,19 +146,21 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	if err != nil {
 		msg := c.fail("add files", err).Error()
 		for _, j := range jobs {
-			done(j.i, FileView{Name: j.f.Name, Status: "error", Message: msg, Statements: []StatementView{}})
+			done(j.i, FileView{Name: j.name, Status: "error", Message: msg, Statements: []StatementView{}})
 		}
 		return views
 	}
 
-	previews := make([]ingest.Preview, len(paths))
+	previews := make([]ingest.Preview, len(items))
 	ch := make(chan job)
 	var wg sync.WaitGroup
 	for range min(maxExtract, len(jobs)) {
 		wg.Go(func() {
 			for j := range ch {
 				previews[j.i] = ingest.Prepare(c.reg, c.led, j.f)
-				done(j.i, c.fileView(previews[j.i], accounts))
+				v := c.fileView(previews[j.i], accounts)
+				v.Name = j.name // a zip entry shows "<zip> › <entry>"
+				done(j.i, v)
 			}
 		})
 	}
@@ -342,7 +352,9 @@ func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 	if err != nil {
 		return FileView{}, c.fail("edit file", err)
 	}
+	name := e.view.Name
 	e.preview, e.view = p, c.fileView(p, accounts)
+	e.view.Name = name
 	return e.view, nil
 }
 
@@ -443,6 +455,8 @@ func (c *Core) reviseFiles() {
 			c.fail("revise file", errors.New(p.Err))
 			continue
 		}
+		name := e.view.Name
 		e.preview, e.view = p, c.fileView(p, accounts)
+		e.view.Name = name
 	}
 }
