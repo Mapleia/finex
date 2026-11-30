@@ -160,8 +160,8 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 
 // UpdateAccount replaces every field of the account with a.ID, which never
 // changes. It fails if there is no such account. Once the account has been
-// exported, Currency is locked, since exported amounts depend on it. Once it
-// has rows, Kind can't change to or from Mirrored.
+// exported, has a live pair or, when mirrored, has rows, Currency is locked
+// (see currencyLock). Once it has rows, Kind can't change to or from Mirrored.
 func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
@@ -174,12 +174,10 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	if !exists {
 		return fmt.Errorf("account ID %q does not exist", a.ID)
 	}
-	exported, err := l.HasBatch(a.ID)
-	if err != nil {
-		return err
-	}
-	if exported && a.Currency != old.Currency {
-		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, old.Currency)
+	if a.Currency != old.Currency {
+		if err := l.currencyLock(old); err != nil {
+			return err
+		}
 	}
 	if (a.Kind == statement.Mirrored) != (old.Kind == statement.Mirrored) {
 		var hasRows bool
@@ -198,6 +196,28 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 		WHERE id=?`,
 		a.Institution, a.Kind, string(formats), a.Currency, a.Wallet, a.Match, formatDate(a.Start), a.ID)
 	return err
+}
+
+// currencyLock refuses a currency change of account a once it has been
+// exported, has a live pair, or, when mirrored, has rows: their amounts and
+// pairs were made in the old currency.
+func (l *Ledger) currencyLock(a Account) error {
+	var exported, paired, rows bool
+	if err := l.db.QueryRow(`SELECT
+		EXISTS (SELECT 1 FROM batches WHERE account_id=?1),
+		EXISTS (SELECT 1 FROM pairs p JOIN txns t ON t.id IN (p.out_id, p.in_id) WHERE p.refused = 0 AND t.account_id=?1),
+		EXISTS (SELECT 1 FROM txns WHERE account_id=?1)`, a.ID).Scan(&exported, &paired, &rows); err != nil {
+		return err
+	}
+	switch {
+	case exported:
+		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, a.Currency)
+	case paired:
+		return fmt.Errorf("account Currency can't change: account %q has rows paired as transfers in %s", a.ID, a.Currency)
+	case rows && a.Kind == statement.Mirrored:
+		return fmt.Errorf("account Currency can't change: mirrored account %q has rows in %s", a.ID, a.Currency)
+	}
+	return nil
 }
 
 // RemoveAccount deletes an account that has never been exported, with its

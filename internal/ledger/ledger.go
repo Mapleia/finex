@@ -129,6 +129,7 @@ var migrations = []func(*sql.Tx) error{
 				other_account_id TEXT NOT NULL REFERENCES accounts(id),
 				CHECK (account_id <> other_account_id)
 			);
+			CREATE UNIQUE INDEX pair_rule_once ON pair_rules(account_id, mode, pattern, other_account_id);
 			CREATE TABLE mirror_refusals (
 				txn_id     INTEGER NOT NULL REFERENCES txns(id),
 				account_id TEXT NOT NULL REFERENCES accounts(id),
