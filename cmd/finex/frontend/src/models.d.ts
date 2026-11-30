@@ -37,6 +37,7 @@ export interface ApplyView {
   Exported: number;
   RuleSaved: boolean;
   Message: string;
+  Warning: string;
 }
 
 export interface RuleView {
@@ -72,6 +73,7 @@ export interface FileView {
   AlreadyKnown: number;
   Categorized: number;
   Paired: number;
+  Warning: string;
 }
 
 export interface StatementEdit {
@@ -168,6 +170,10 @@ export interface MirrorRequest {
   TxnID: number;
   AccountID: string;
   Pattern: string;
+}
+
+export interface WriteResult {
+  Warning: string;
 }
 
 export interface StatementView {

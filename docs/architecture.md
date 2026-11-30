@@ -148,7 +148,7 @@ Pairing runs over every open row in the ledger after each change that can create
 
 ## State
 
-Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, settings (such as the debug-log switch) and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (such as the debug-log switch) and export batches. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram
@@ -168,7 +168,7 @@ erDiagram
     }
     pairs {
         int id PK
-        int out_id FK "one live pair per row"
+        int out_id FK "a row is in one live pair, as out_id or in_id"
         int in_id FK
         text how "id, amount, user or mirror"
         int refused "1 once unpaired"
@@ -190,7 +190,7 @@ erDiagram
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
-- **Start over:** `appcore.StartOver` copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy to check it reads, then deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
+- **Start over:** `appcore.StartOver` copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`, then deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
 - **All-or-nothing writes:** a file's statements and transactions are committed in one SQL transaction. A conflict or error writes nothing.
 
 ## Concurrency

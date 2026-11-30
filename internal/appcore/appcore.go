@@ -18,6 +18,7 @@ import (
 	"finex/internal/debuglog"
 	"finex/internal/ledger"
 	"finex/internal/money"
+	"finex/internal/pairing"
 	"finex/internal/statement"
 )
 
@@ -41,7 +42,8 @@ type Core struct {
 	cfg  Config
 	reg  *statement.Registry
 	led  *ledger.Ledger
-	boot *BootState // nil until Boot runs
+	boot *BootState                                              // nil until Boot runs
+	auto func(*ledger.Ledger, time.Time) (pairing.Result, error) // pairing.Auto; a test swaps it
 
 	files   []*fileEntry              // the files screen's list, in drop order
 	exports map[string]*walletsExport // the last export build per account ID
@@ -62,7 +64,7 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, exports: map[string]*walletsExport{}}
+	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, auto: pairing.Auto, exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log

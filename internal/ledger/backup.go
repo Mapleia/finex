@@ -26,8 +26,8 @@ func (l *Ledger) Backup(dir string, now time.Time) (string, error) {
 }
 
 // BackupReset writes a copy of the ledger to dir/finex-reset-YYYYMMDD-HHMMSS.db
-// for Start over, then opens the copy and reads its accounts, so a copy that
-// can't be read is an error before anything is emptied. Pruning never matches
+// for Start over, then checks that the copy opens, passes SQLite's quick check
+// and reads, so a bad copy is an error before anything is emptied. Pruning never matches
 // this name, so the copy stays until the user deletes it.
 func (l *Ledger) BackupReset(dir string, now time.Time) (string, error) {
 	path, err := l.snapshot(dir, "finex-reset-", now)
@@ -41,13 +41,21 @@ func (l *Ledger) BackupReset(dir string, now time.Time) (string, error) {
 	return path, nil
 }
 
-// checkReadable opens the ledger copy at path and reads its accounts.
+// checkReadable opens the ledger copy at path, runs SQLite's quick integrity
+// check over every table and index, and reads its accounts.
 func checkReadable(path string) error {
 	b, err := Open(path)
 	if err != nil {
 		return err
 	}
 	defer b.Close()
+	var res string
+	if err := b.db.QueryRow("PRAGMA quick_check").Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return fmt.Errorf("integrity check: %s", res)
+	}
 	_, err = b.Accounts()
 	return err
 }

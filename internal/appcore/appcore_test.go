@@ -15,6 +15,7 @@ import (
 	"finex/internal/ingest"
 	"finex/internal/ledger"
 	"finex/internal/money"
+	"finex/internal/pairing"
 	"finex/internal/parsers"
 	"finex/internal/statement"
 
@@ -101,6 +102,11 @@ func ingestFixture(t *testing.T, c *Core, path string) {
 	if _, err := ingest.Commit(c.reg, c.led, p, c.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// failingAuto stands in for pairing.Auto and fails.
+func failingAuto(*ledger.Ledger, time.Time) (pairing.Result, error) {
+	return pairing.Result{}, errors.New("boom")
 }
 
 func TestBootLeavesCategoriesEmpty(t *testing.T) {

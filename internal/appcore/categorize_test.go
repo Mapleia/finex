@@ -85,6 +85,25 @@ func TestCoreApplyMessageWarnsExported(t *testing.T) {
 	}
 }
 
+func TestCoreApplyKeepsChangeWhenPairingFails(t *testing.T) {
+	c := categorizeCore(t)
+	if err := c.AddCategory("Food"); err != nil {
+		t.Fatal(err)
+	}
+	c.auto = failingAuto
+	m := onlyMatch(t, c, "Sample Cafe")
+	got, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "contains", IDs: []int64{m.ID}, Category: "Food"})
+	if err != nil {
+		t.Fatalf("Apply returned %v; Wails would drop the view", err)
+	}
+	if got.Changed != 1 || !strings.HasPrefix(got.Warning, "The change is saved, but pairing couldn't finish: ") {
+		t.Errorf("view = %+v, want one change and the pairing warning", got)
+	}
+	if onlyMatch(t, c, "Sample Cafe").Category != "Food" {
+		t.Error("the category was not stored")
+	}
+}
+
 func TestCoreApplyUnknownMode(t *testing.T) {
 	c := categorizeCore(t)
 	if err := c.AddCategory("Food"); err != nil {

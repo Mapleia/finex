@@ -79,7 +79,9 @@ function card(view: FileView) {
   commit.addEventListener("click", async () => {
     commit.disabled = true;
     try {
-      replace(view, await App.CommitFile(view.SHA));
+      const done = await App.CommitFile(view.SHA);
+      replace(view, done);
+      if (done.Warning) toast(done.Warning, { error: true });
     } catch (err) {
       commit.disabled = false;
       fail(err);
