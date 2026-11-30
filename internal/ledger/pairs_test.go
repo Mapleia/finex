@@ -430,6 +430,46 @@ func TestUnpairResetsCategory(t *testing.T) {
 	}
 }
 
+// TestHeldRowsAreTreatedAsExported: a row in a saved, unconfirmed export is
+// reported Held, keeps its category on Unpair, and blocks DropAutoPairs.
+func TestHeldRowsAreTreatedAsExported(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Hold([]int64{c}); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, l, c).Held || row(t, l, v).Held {
+		t.Fatalf("Held = %v, %v; want only the held row", row(t, l, c).Held, row(t, l, v).Held)
+	}
+	id := mustPairs(t, l)[0].ID
+	if err := l.DropAutoPairs([]int64{id}); err == nil {
+		t.Error("DropAutoPairs of a held row's pair: no error")
+	}
+	if err := l.Unpair(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, c).Category; got != TransferCategory {
+		t.Errorf("held row Category = %q, want %q", got, TransferCategory)
+	}
+	if got := row(t, l, v).Category; got != "" {
+		t.Errorf("other row Category = %q, want empty", got)
+	}
+	if err := l.Hold(nil); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, l, c).Held {
+		t.Error("Hold(nil) kept the row held")
+	}
+	for _, ids := range [][]int64{{0}, {c + 1000}} {
+		if err := l.Hold(ids); err == nil {
+			t.Errorf("Hold(%v): no error", ids)
+		}
+	}
+}
+
 func TestUnpairRefuses(t *testing.T) {
 	l := pairLedger(t)
 	if err := l.Unpair(0); err == nil {

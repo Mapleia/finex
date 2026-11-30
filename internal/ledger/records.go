@@ -231,6 +231,7 @@ type Txn struct {
 	Category        string
 	Labels          []string
 	BatchID         int64  // 0 = not exported
+	Held            bool   // in a saved export not yet confirmed; see Hold
 	Format          string // parser ID of the file the row came from
 }
 
@@ -238,14 +239,14 @@ type Txn struct {
 // position.
 func (l *Ledger) Txns(accountID string) ([]Txn, error) {
 	return queryAll(l.db, `SELECT t.id, t.statement_id, t.account_id, t.position, t.date, t.posted, t.amount, t.description,
-		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.batch_id, f.parser_id
+		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.batch_id, t.held, f.parser_id
 		FROM txns t JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
 		WHERE t.account_id=? ORDER BY t.date, t.statement_id, t.position`, func(r scanner) (Txn, error) {
 		var x Txn
 		var date, posted, labels string
 		var batch sql.NullInt64
 		err := r.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
-			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch, &x.Format)
+			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch, &x.Held, &x.Format)
 		if err != nil {
 			return x, err
 		}
@@ -397,6 +398,35 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 		return 0, err
 	}
 	return batch, nil
+}
+
+// Hold marks ids as the rows of saved exports the user hasn't confirmed yet,
+// replacing the earlier set; nil clears it. Pairing treats a held row as
+// exported: its category and pairs stay as they are in the saved file. Open
+// clears the set, since a saved export lives only as long as the app. A zero
+// or unknown id is refused, and nothing is written.
+func (l *Ledger) Hold(ids []int64) error {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE txns SET held=0 WHERE held=1`); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if id == 0 {
+			return errors.New("transaction id is zero")
+		}
+		res, err := tx.Exec(`UPDATE txns SET held=1 WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if err := mustAffect(res, fmt.Sprintf("transaction %d does not exist", id)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // mustAffect returns an error with text msg when res changed no row.

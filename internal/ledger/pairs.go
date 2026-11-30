@@ -90,7 +90,7 @@ func loadRow(tx *sql.Tx, id int64) (pairRow, error) {
 	}
 	r := pairRow{id: id}
 	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category,
-		t.batch_id IS NOT NULL, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
+		t.batch_id IS NOT NULL OR t.held = 1, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
 		t.statement_id, t.date, t.posted, f.parser_id
 		FROM txns t JOIN accounts a ON a.id = t.account_id
 			JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
@@ -236,11 +236,11 @@ func insertPair(tx *sql.Tx, out, in int64, how PairHow, at time.Time) error {
 	return err
 }
 
-// setTransfer gives each listed row that is unexported and uncategorized
-// TransferCategory, and adds it to the category list when missing.
+// setTransfer gives each listed row that is unexported, not held and
+// uncategorized TransferCategory, and adds it to the category list when missing.
 func setTransfer(tx *sql.Tx, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND batch_id IS NULL`, TransferCategory, id); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND batch_id IS NULL AND held = 0`, TransferCategory, id); err != nil {
 			return err
 		}
 	}
@@ -249,10 +249,11 @@ func setTransfer(tx *sql.Tx, ids ...int64) error {
 	return err
 }
 
-// clearTransfer blanks TransferCategory on each listed row that is unexported.
+// clearTransfer blanks TransferCategory on each listed row that is unexported
+// and not held.
 func clearTransfer(tx *sql.Tx, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND batch_id IS NULL`, id, TransferCategory); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND batch_id IS NULL AND held = 0`, id, TransferCategory); err != nil {
 			return err
 		}
 	}
@@ -465,8 +466,8 @@ func (l *Ledger) RemovePairRule(id int64) error {
 // DropAutoPairs deletes the listed ByAmount pairs without refusing them, in
 // one SQL transaction, so pairing can ask about them again: a rival row has
 // arrived. TransferCategory is blanked on both sides. A zero or unknown id, a
-// pair that isn't a live ByAmount pair, and one with an exported side are
-// refused, and nothing is written.
+// pair that isn't a live ByAmount pair, and one with an exported or held side
+// are refused, and nothing is written.
 func (l *Ledger) DropAutoPairs(ids []int64) error {
 	if len(ids) == 0 {
 		return errors.New("no pairs given")
@@ -487,7 +488,7 @@ func (l *Ledger) DropAutoPairs(ids []int64) error {
 		if p.How != ByAmount || p.Refused {
 			return fmt.Errorf("pair %d is not an automatic amount pair", id)
 		}
-		exported, err := exists(tx, `SELECT 1 FROM txns WHERE id IN (?, ?) AND batch_id IS NOT NULL`, p.OutID, p.InID)
+		exported, err := exists(tx, `SELECT 1 FROM txns WHERE id IN (?, ?) AND (batch_id IS NOT NULL OR held = 1)`, p.OutID, p.InID)
 		if err != nil {
 			return err
 		}

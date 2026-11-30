@@ -768,6 +768,54 @@ func TestIDPairLeavesExportedAmountPair(t *testing.T) {
 	}
 }
 
+// TestRecategorizedSideUndoesAutoPair: pairing owns only uncategorized and
+// Transfer rows, so giving one side of an automatic amount pair another
+// category drops the pair and blanks the other side. A user's pair stays.
+func TestRecategorizedSideUndoesAutoPair(t *testing.T) {
+	l := newLedger(t, false)
+	ids := commit(t, l, r{"chq", "2024-05-01", "", -30000, "SAMPLE OUT", ""}, r{"visa", "2024-05-02", "", 30000, "SAMPLE IN", ""},
+		r{"chq", "2024-06-01", "", -40000, "SAMPLE OUT 2", ""}, r{"chq", "2024-06-02", "", -40000, "SAMPLE OUT 3", ""},
+		r{"tfsa", "2024-06-03", "", 40000, "SAMPLE IN 2", ""})
+	auto(t, l)
+	if err := Confirm(l, ids[2], ids[4], nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.SetCategories([]string{"Rent"}); err != nil {
+		t.Fatal(err)
+	}
+	ledgertest.SetCategory(t, l, ids[0], "Rent")
+	ledgertest.SetCategory(t, l, ids[2], "Rent")
+	auto(t, l)
+	if ps := live(t, l); len(ps) != 1 || ps[0].How != ledger.ByUser {
+		t.Errorf("Pairs = %+v, want only the user's pair", ps)
+	}
+	if c := txn(t, l, ids[1]).Category; c != "" {
+		t.Errorf("other side Category = %q, want none", c)
+	}
+	if c := txn(t, l, ids[0]).Category; c != "Rent" {
+		t.Errorf("recategorized side Category = %q, want Rent", c)
+	}
+}
+
+// TestHeldRowKeepsAutoPair: a rival doesn't reopen an automatic pair whose
+// side sits in a saved, unconfirmed export.
+func TestHeldRowKeepsAutoPair(t *testing.T) {
+	l := newLedger(t, false)
+	ids := commit(t, l, r{"chq", "2024-05-01", "", -30000, "SAMPLE OUT", ""}, r{"visa", "2024-05-02", "", 30000, "SAMPLE IN", ""})
+	auto(t, l)
+	if err := l.Hold([]int64{ids[0]}); err != nil {
+		t.Fatal(err)
+	}
+	commit(t, l, r{"tfsa", "2024-05-03", "", 30000, "SAMPLE RIVAL", ""})
+	auto(t, l)
+	if ps := live(t, l); len(ps) != 1 || ps[0].OutID != ids[0] || ps[0].InID != ids[1] {
+		t.Errorf("Pairs = %+v, want the held pair kept", ps)
+	}
+	if c := txn(t, l, ids[0]).Category; c != ledger.TransferCategory {
+		t.Errorf("held row Category = %q", c)
+	}
+}
+
 func TestLateRivalTurnsAutoPairIntoQuestion(t *testing.T) {
 	l := newLedger(t, false)
 	ids := commit(t, l, r{"chq", "2024-04-11", "", -30000, "SAMPLE OUT B", ""}, r{"tfsa", "2024-04-12", "", 30000, "SAMPLE IN", ""})

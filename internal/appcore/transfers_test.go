@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -602,5 +603,41 @@ func TestCoreWiseConversionPairsByID(t *testing.T) {
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "id" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise u" {
 		t.Errorf("Pairs = %+v, want the conversion paired by id", ps)
+	}
+}
+
+// TestCoreSavedExportHoldsItsRows: after SaveExport and before ConfirmExport,
+// a rival row doesn't change a paired row of the saved file.
+func TestCoreSavedExportHoldsItsRows(t *testing.T) {
+	c := xferCore(t)
+	ingestFixture(t, c, walletsFixture(walletsJan)) // account a; "Sent money to Sample Person" is -50.00
+	xferAdd(t, c, xrow{"b", "2024-01-11", 5000, "SAMPLE IN"})
+	xferAuto(t, c)
+	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+		t.Fatal(err)
+	}
+	out := xferID(t, c, "Sent money to Sample Person")
+	for _, x := range ledgertest.Txns(t, c.led, "a") {
+		if x.Category == "" {
+			ledgertest.SetCategory(t, c.led, x.ID, "Food")
+		}
+	}
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "a.csv")
+	if _, err := c.SaveExport("a", true, func(string) string { return path }); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c, xrow{"c", "2024-01-12", 5000, "SAMPLE RIVAL"})
+	xferAuto(t, c)
+	if got := ledgertest.Txns(t, c.led, "a"); !slices.ContainsFunc(got, func(x ledger.Txn) bool { return x.ID == out && x.Category == "Transfer" }) {
+		t.Errorf("saved row lost its Transfer category: %+v", got)
+	}
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	if ps := ledgertest.Pairs(t, c.led); len(ps) != 1 || ps[0].OutID != out {
+		t.Errorf("Pairs = %+v, want the saved row's pair kept", ps)
 	}
 }

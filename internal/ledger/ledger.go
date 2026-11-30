@@ -138,6 +138,12 @@ var migrations = []func(*sql.Tx) error{
 			);`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		// held marks a row in a saved export the user hasn't confirmed yet;
+		// see Hold. Open clears it.
+		_, err := tx.Exec(`ALTER TABLE txns ADD COLUMN held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1))`)
+		return err
+	},
 }
 
 // Open opens the ledger at path, creating it if needed, and runs any pending
@@ -153,6 +159,11 @@ func Open(path string) (*Ledger, error) {
 	}
 	db.SetMaxOpenConns(1) // one writer at a time
 	if err := migrate(db); err != nil {
+		db.Close()
+		return nil, err
+	}
+	// A saved export lives only as long as the app; see Hold.
+	if _, err := db.Exec(`UPDATE txns SET held=0 WHERE held=1`); err != nil {
 		db.Close()
 		return nil, err
 	}

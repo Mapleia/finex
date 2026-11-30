@@ -120,7 +120,7 @@ func load(led *ledger.Ledger) (*state, error) {
 		}
 		o, i := s.rows[p.OutID], s.rows[p.InID]
 		o.open, i.open = false, false
-		if p.How == ledger.ByAmount && o.Txn.BatchID == 0 && i.Txn.BatchID == 0 {
+		if p.How == ledger.ByAmount && !exported(o.Txn) && !exported(i.Txn) {
 			o.autoPair, i.autoPair = p.ID, p.ID
 		}
 		if p.How == ledger.ByMirror {
@@ -128,7 +128,7 @@ func load(led *ledger.Ledger) (*state, error) {
 			if o.mirrored {
 				gen, src = o, i
 			}
-			if gen.Txn.BatchID == 0 {
+			if !exported(gen.Txn) {
 				src.mirrorPair, src.mirrorWallet = p.ID, gen.Wallet
 			}
 		}
@@ -146,6 +146,10 @@ func load(led *ledger.Ledger) (*state, error) {
 	s.graph()
 	return s, nil
 }
+
+// exported reports whether x is in Spendee, or in a saved export the user
+// hasn't confirmed yet (ledger.Hold); pairing changes neither.
+func exported(x ledger.Txn) bool { return x.BatchID != 0 || x.Held }
 
 // movable reports whether pairing may give n category Transfer.
 func movable(n *node) bool {
@@ -188,7 +192,7 @@ func (s *state) graph() {
 		for _, i := range ins[key{o.Currency, -o.Txn.Amount}] {
 			switch {
 			case o.Txn.AccountID == i.Txn.AccountID, !ledger.Near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
-				o.Txn.BatchID != 0 && i.Txn.BatchID != 0, o.mirrorPair != 0 && i.mirrorPair != 0:
+				exported(o.Txn) && exported(i.Txn), o.mirrorPair != 0 && i.mirrorPair != 0:
 				continue
 			}
 			raw[o.Txn.ID] = append(raw[o.Txn.ID], i)
@@ -247,7 +251,7 @@ func (s *state) graph() {
 	}
 
 	for _, n := range s.order {
-		if !n.open || n.Txn.BatchID != 0 || !movable(n) || n.Txn.Amount == 0 {
+		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 {
 			continue
 		}
 		var others []string
@@ -311,7 +315,7 @@ func (s *state) offers(qs []Question) []Offer {
 	}
 	var out []Offer
 	for _, n := range s.order {
-		if !n.open || n.Txn.BatchID != 0 || !movable(n) || n.Txn.Amount == 0 || asked[n.Txn.ID] {
+		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 || asked[n.Txn.ID] {
 			continue
 		}
 		o := Offer{Row: n.Side}
@@ -494,7 +498,7 @@ func (s *state) idPairs(shared []string) (ps []ledger.NewPair, drop []int64) {
 		}
 		o, i := g.outs[0], g.ins[0]
 		if o.Txn.AccountID == i.Txn.AccountID || !ledger.Near(o.Txn, i.Txn) || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] ||
-			(o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
+			(exported(o.Txn) && exported(i.Txn)) {
 			continue
 		}
 		ps = append(ps, ledger.NewPair{OutID: o.Txn.ID, InID: i.Txn.ID, How: ledger.ByID})
@@ -638,7 +642,7 @@ func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	var out []Pairing
 	for _, p := range slices.Backward(s.pairs) {
 		o, i := s.rows[p.OutID], s.rows[p.InID]
-		if p.Refused || (o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
+		if p.Refused || (exported(o.Txn) && exported(i.Txn)) {
 			continue
 		}
 		out = append(out, Pairing{p.ID, p.How, o.Side, i.Side})
