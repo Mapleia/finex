@@ -78,7 +78,8 @@ type pairRow struct {
 	amount               money.Minor
 	desc, source, cat    string
 	format               string // parser ID of the row's file
-	exported, paired     bool
+	exported, paired     bool   // exported: in a batch or held
+	held                 bool   // held and in no batch
 	statementID          int64
 	date, posted, wallet string
 }
@@ -90,13 +91,13 @@ func loadRow(tx *sql.Tx, id int64) (pairRow, error) {
 	}
 	r := pairRow{id: id}
 	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category,
-		t.batch_id IS NOT NULL OR t.held = 1, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
+		t.batch_id IS NOT NULL OR t.held = 1, t.batch_id IS NULL AND t.held = 1, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
 		t.statement_id, t.date, t.posted, f.parser_id
 		FROM txns t JOIN accounts a ON a.id = t.account_id
 			JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
 		WHERE t.id = ?`, id).
 		Scan(&r.account, &r.currency, &r.kind, &r.wallet, &r.amount, &r.desc, &r.source, &r.cat,
-			&r.exported, &r.paired, &r.statementID, &r.date, &r.posted, &r.format)
+			&r.exported, &r.held, &r.paired, &r.statementID, &r.date, &r.posted, &r.format)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pairRow{}, fmt.Errorf("transaction %d does not exist", id)
 	}
@@ -325,8 +326,11 @@ func scanPair(s scanner) (Pair, error) {
 	return p, err
 }
 
-// loadPair reads pair id. An unknown id is an error.
+// loadPair reads pair id. A zero or unknown id is an error.
 func loadPair(tx *sql.Tx, id int64) (Pair, error) {
+	if id == 0 {
+		return Pair{}, errors.New("pair id is zero")
+	}
 	p, err := scanPair(tx.QueryRow(`SELECT `+pairCols+` FROM pairs WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Pair{}, fmt.Errorf("pair %d does not exist", id)
@@ -378,17 +382,35 @@ func unpairRefusal(p Pair, out, in pairRow) string {
 	case p.Refused:
 		return fmt.Sprintf("pair %d is already unpaired", p.ID)
 	case out.exported && in.exported:
-		return fmt.Sprintf("both rows of pair %d are already in Spendee, so it can't be unpaired", p.ID)
+		return fmt.Sprintf("both rows of pair %d are %s, so it can't be unpaired", p.ID, whereExported(out, in))
 	case p.How == ByMirror:
 		if gen, _ := mirrorSides(out, in); gen.exported {
-			return fmt.Sprintf("the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired", gen.wallet)
+			return fmt.Sprintf("the mirrored row in wallet %q is %s, so this transfer can't be unpaired", gen.wallet, whereExported(gen))
 		}
 	}
 	return ""
 }
 
+// whereExported says where the exported rows are: "already in Spendee", "in
+// a saved export" when every one is only held, or both when they differ.
+func whereExported(rows ...pairRow) string {
+	held := 0
+	for _, r := range rows {
+		if r.held {
+			held++
+		}
+	}
+	switch held {
+	case 0:
+		return "already in Spendee"
+	case len(rows):
+		return "in a saved export"
+	}
+	return "in Spendee or a saved export"
+}
+
 // UnpairRefusal returns why Unpair would refuse pair id, or "" when it would
-// go ahead. An unknown id is an error.
+// go ahead. A zero or unknown id is an error.
 func (l *Ledger) UnpairRefusal(id int64) (string, error) {
 	tx, err := l.db.Begin()
 	if err != nil {
@@ -408,9 +430,6 @@ func (l *Ledger) UnpairRefusal(id int64) (string, error) {
 // An unknown or refused pair, one exported on both sides, and a mirror whose
 // generated row is exported are refused.
 func (l *Ledger) Unpair(id int64) error {
-	if id == 0 {
-		return errors.New("pair id is zero")
-	}
 	tx, err := l.db.Begin()
 	if err != nil {
 		return err

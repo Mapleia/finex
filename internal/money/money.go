@@ -24,13 +24,6 @@ var currencyDecimals = map[string]int{
 	"JPY": 0, "KRW": 0, "VND": 0,
 }
 
-// Decimals returns the number of decimal places of a currency code, and false
-// if the currency is not supported.
-func Decimals(currency string) (int, bool) {
-	d, ok := currencyDecimals[currency]
-	return d, ok
-}
-
 // DecimalsOf returns the number of decimal places of a currency code, and an
 // error naming the code if the currency is not supported.
 func DecimalsOf(currency string) (int, error) {

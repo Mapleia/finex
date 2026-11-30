@@ -1227,6 +1227,22 @@ func TestPendingSkipsBothExported(t *testing.T) {
 	}
 }
 
+// TestPendingKeepsHeldPairs: a pair held in a saved export on both sides isn't
+// in Spendee yet, so it stays listed.
+func TestPendingKeepsHeldPairs(t *testing.T) {
+	l := newLedger(t, false)
+	ids := commit(t, l, r{"chq", "2024-03-04", "", -35000, "SAMPLE A", ""}, r{"visa", "2024-03-05", "", 35000, "SAMPLE A", ""})
+	if got := auto(t, l); got != (Result{ByAmount: 1}) {
+		t.Fatalf("Auto = %+v", got)
+	}
+	if err := l.Hold(ids); err != nil {
+		t.Fatal(err)
+	}
+	if p := pending(t, l); len(p) != 1 || !p[0].Out.Txn.Held || !p[0].In.Txn.Held {
+		t.Errorf("Pending = %+v, want the held pair", p)
+	}
+}
+
 func TestEmptyLedger(t *testing.T) {
 	l := newLedger(t, true)
 	if got := auto(t, l); got != (Result{}) {

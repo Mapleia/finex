@@ -47,8 +47,12 @@ type AccountForm struct {
 // AccountView is a stored account plus its export and statement state.
 type AccountView struct {
 	AccountForm
-	Exported   bool // Currency is fixed and Remove is refused; Start can still change
-	Statements int
+	Exported     bool   // Remove is refused; Start can still change
+	CurrencyLock string // "" or the sentence saying why Currency can't change
+	Statements   int
+	// Warning is "" or, from SaveAccount only, a sentence shown as a toast:
+	// the account is saved, but the pairing run after it failed.
+	Warning string
 }
 
 // SetupOptions lists the institutions, kinds and formats the parsers read.
@@ -105,15 +109,24 @@ func (c *Core) view(a ledger.Account) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, err
 	}
+	lock, err := c.led.CurrencyLock(a)
+	if err != nil {
+		return AccountView{}, err
+	}
+	if lock != "" {
+		lock = sentence(errors.New(lock)).Error()
+	}
 	return AccountView{
 		AccountForm: AccountForm{ID: a.ID, Institution: a.Institution, Kind: a.Kind, Formats: slices.Clone(a.Formats),
 			Currency: a.Currency, Wallet: a.Wallet, Match: a.Match, Start: day(a.Start)},
-		Exported: exported, Statements: len(sts),
+		Exported: exported, CurrencyLock: lock, Statements: len(sts),
 	}, nil
 }
 
 // SaveAccount adds the account when f.ID is empty, with an ID that is a slug
 // of Wallet, and otherwise edits the account f.ID, whose ID never changes.
+// An edit of Currency or Kind changes which rows can pair, so pairing runs
+// after it; its failure is the view's Warning.
 func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -129,6 +142,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 		}
 		a.Start = t
 	}
+	var old ledger.Account // the account before an edit; zero when adding
 	if strings.TrimSpace(a.ID) == "" {
 		id, err := c.newAccountID(a.Wallet)
 		if err != nil {
@@ -138,8 +152,19 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 		if err := c.led.AddAccount(c.reg, a); err != nil {
 			return AccountView{}, c.fail("add account", err)
 		}
-	} else if err := c.led.UpdateAccount(c.reg, a); err != nil {
-		return AccountView{}, c.fail("update account", err)
+	} else {
+		var err error
+		if old, _, err = c.led.Account(strings.TrimSpace(a.ID)); err != nil {
+			return AccountView{}, c.fail("update account", err)
+		}
+		if err := c.led.UpdateAccount(c.reg, a); err != nil {
+			return AccountView{}, c.fail("update account", err)
+		}
+	}
+	warning := ""
+	if old.ID != "" && (a.Currency != old.Currency || a.Kind != old.Kind) {
+		_, err := c.pairAll()
+		warning = c.pairWarning("The account is saved", err)
 	}
 	stored, ok, err := c.led.Account(strings.TrimSpace(a.ID))
 	if err == nil && !ok {
@@ -152,6 +177,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, c.fail("save account view", err)
 	}
+	v.Warning = warning
 	return v, nil
 }
 
@@ -192,9 +218,17 @@ func slugify(s string) string {
 	return b.String()
 }
 
-// RemoveAccount deletes an unexported account with its statements and rows.
-func (c *Core) RemoveAccount(id string) error {
-	return callErr(c, "remove account", func() error { return c.led.RemoveAccount(id) })
+// RemoveAccount deletes an unexported account with its statements and rows,
+// and forgets its built export. Pairing then runs, since the other side of a
+// removed row may now have one candidate.
+func (c *Core) RemoveAccount(id string) (WriteResult, error) {
+	return c.pairedWrite("remove account", "The account is removed", func() error {
+		if err := c.led.RemoveAccount(id); err != nil {
+			return err
+		}
+		delete(c.exports, id)
+		return nil
+	})
 }
 
 // Categories returns the user's category list; it starts empty.

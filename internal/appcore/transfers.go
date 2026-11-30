@@ -10,11 +10,12 @@ import (
 )
 
 // TransferSide is one row of a transfer, with its amount in its account's decimals.
+// Exported means in Spendee; Held means in a saved export not yet confirmed.
 // Out is true for the side money leaves: the negative amount.
 type TransferSide struct {
 	TxnID                             int64
 	Wallet, Date, Description, Amount string
-	Exported, Out                     bool
+	Exported, Held, Out               bool
 }
 
 // TransferCandidate is a row that could be the other side of a question's row.
@@ -95,6 +96,19 @@ func (c *Core) pairAll() (int, error) {
 	return res.ByID + res.ByAmount + res.Mirrored, err
 }
 
+// pairedWrite runs write under c.mu once the app is ready, then pairing. An
+// error from write is logged under step and returned, and nothing was
+// written. A pairing failure comes back as a Warning that starts with saved.
+func (c *Core) pairedWrite(step, saved string, write func() error) (WriteResult, error) {
+	return call(c, step, func() (WriteResult, error) {
+		if err := write(); err != nil {
+			return WriteResult{}, err
+		}
+		_, err := c.pairAll()
+		return WriteResult{c.pairWarning(saved, err)}, nil
+	})
+}
+
 // pairWarning is the Warning for an Auto run that failed after the user's
 // write was stored: what says what was saved. "" when err is nil. The caller
 // holds c.mu.
@@ -124,7 +138,8 @@ func transferSide(s pairing.Side) (TransferSide, error) {
 		return TransferSide{}, err
 	}
 	return TransferSide{TxnID: s.Txn.ID, Wallet: s.Wallet, Date: s.Txn.Date.Format(time.DateOnly),
-		Description: s.Txn.Description, Amount: amount, Exported: s.Txn.BatchID != 0, Out: s.Txn.Amount < 0}, nil
+		Description: s.Txn.Description, Amount: amount, Exported: s.Txn.BatchID != 0,
+		Held: s.Txn.Held && s.Txn.BatchID == 0, Out: s.Txn.Amount < 0}, nil
 }
 
 // Transfers returns what the Transfers screen shows: the questions, the rows
@@ -224,91 +239,50 @@ func (c *Core) transfers() (TransfersView, error) {
 // takes the mirror's place. RuleTxnID, when set, remembers Pattern as a pair
 // rule on that row's account. An error means nothing was written.
 func (c *Core) ConfirmPair(r PairRequest) (WriteResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WriteResult{}, err
-	}
-	if r.OutID == 0 || r.InID == 0 {
-		return WriteResult{}, errors.New("Pick the two rows to pair.")
-	}
-	var remember *pairing.Remember
-	if r.RuleTxnID != 0 {
-		if r.RuleTxnID != r.OutID && r.RuleTxnID != r.InID {
-			return WriteResult{}, errors.New("The row to remember isn't one of the pair.")
+	return c.pairedWrite("confirm pair", "The pair is saved", func() error {
+		if r.OutID == 0 || r.InID == 0 {
+			return errors.New("Pick the two rows to pair.")
 		}
-		if strings.TrimSpace(r.Pattern) == "" {
-			return WriteResult{}, errors.New("Write the words to remember.")
+		var remember *pairing.Remember
+		if r.RuleTxnID != 0 {
+			if r.RuleTxnID != r.OutID && r.RuleTxnID != r.InID {
+				return errors.New("The row to remember isn't one of the pair.")
+			}
+			if strings.TrimSpace(r.Pattern) == "" {
+				return errors.New("Write the words to remember.")
+			}
+			remember = &pairing.Remember{TxnID: r.RuleTxnID, Pattern: r.Pattern}
 		}
-		remember = &pairing.Remember{TxnID: r.RuleTxnID, Pattern: r.Pattern}
-	}
-	if err := pairing.Confirm(c.led, r.OutID, r.InID, remember, c.cfg.Now()); err != nil {
-		return WriteResult{}, c.fail("confirm pair", err)
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning("The pair is saved", err)}, nil
+		return pairing.Confirm(c.led, r.OutID, r.InID, remember, c.cfg.Now())
+	})
 }
 
 // MirrorTo sends a row to a mirrored wallet from its offer. With Remember it
 // also saves Pattern as a pair rule, and a blank Pattern is refused; without it
 // no rule is saved and Pattern is ignored. An error means nothing was written.
 func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WriteResult{}, err
-	}
-	if _, err := c.walletsAccount(r.AccountID); err != nil {
-		return WriteResult{}, err
-	}
-	if err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Remember, r.Pattern, c.cfg.Now()); err != nil {
-		return WriteResult{}, c.fail("mirror to", err)
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning("The row is sent", err)}, nil
+	return c.pairedWrite("mirror to", "The row is sent", func() error {
+		if _, err := c.walletsAccount(r.AccountID); err != nil {
+			return err
+		}
+		return pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Remember, r.Pattern, c.cfg.Now())
+	})
 }
 
 // NoneOfThese answers a question with "none of these": its candidates are
 // refused and the row stays unpaired.
 func (c *Core) NoneOfThese(rowID int64) (WriteResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WriteResult{}, err
-	}
-	if err := pairing.Reject(c.led, rowID, c.cfg.Now()); err != nil {
-		return WriteResult{}, c.fail("none of these", err)
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning("The answer is saved", err)}, nil
+	return c.pairedWrite("none of these", "The answer is saved", func() error { return pairing.Reject(c.led, rowID, c.cfg.Now()) })
 }
 
-// Unpair undoes a pair. The ledger refuses one already in Spendee on both
-// sides, or a mirrored row that is. Pairing then runs again over the ledger.
+// Unpair undoes a pair. The ledger refuses one already in Spendee or a saved
+// export on both sides, or a mirrored row that is. Pairing then runs again.
 func (c *Core) Unpair(id int64) (WriteResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WriteResult{}, err
-	}
-	if err := c.led.Unpair(id); err != nil {
-		return WriteResult{}, c.fail("unpair", err)
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning("The pair is undone", err)}, nil
+	return c.pairedWrite("unpair", "The pair is undone", func() error { return c.led.Unpair(id) })
 }
 
 // RemovePairRule deletes a pair rule and runs pairing again, since rows the
 // rule held back may now pair. Pairs made with the rule stay.
 func (c *Core) RemovePairRule(id int64) (WriteResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WriteResult{}, err
-	}
-	if err := c.led.RemovePairRule(id); err != nil {
-		return WriteResult{}, c.fail("remove pair rule", err)
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning("The rule is removed", err)}, nil
+	return c.pairedWrite("remove pair rule", "The rule is removed", func() error { return c.led.RemovePairRule(id) })
 }

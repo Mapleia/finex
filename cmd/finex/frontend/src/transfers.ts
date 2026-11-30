@@ -5,7 +5,7 @@ import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
-import { answer, candidateMeta, howLabel, runWrite } from "./transfers-state.ts";
+import { answer, candidateMeta, howLabel, rememberByDefault, runWrite, sendRequest } from "./transfers-state.ts";
 import type { Pick } from "./transfers-state.ts";
 import type { GoApp } from "./api.d.ts";
 import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide, WriteResult } from "./models.d.ts";
@@ -28,7 +28,7 @@ function column(node: HTMLElement, out: boolean) {
 // side is one row in its column: Out for the side money leaves, else In. It
 // reads date and wallet over the description, with the amount on the right.
 function side(s: TransferSide) {
-  const where = [s.Date, s.Wallet, ...(s.Exported ? ["In Spendee"] : [])].join(" · ");
+  const where = [s.Date, s.Wallet, ...(s.Exported ? ["In Spendee"] : []), ...(s.Held ? ["Saved export"] : [])].join(" · ");
   return column(el("div", { className: "tf-side" },
     el("span", { className: "tf-meta", text: where }), el("span", { className: "tf-desc", text: s.Description }),
     el("span", { className: "num", text: s.Amount })), s.Out);
@@ -87,20 +87,22 @@ function question(q: TransferQuestion) {
       el("span", { className: "tf-buttons" }, none, pairBtn)));
 }
 
-// offer is a row with a dashed slot for the Send form. Its pattern is always
-// remembered as a rule, as the slot says.
+// offer is a row with a dashed slot for the Send form. Ticked, Remember saves
+// the pattern as a rule; it starts ticked only when the row has a description.
 function offer(o: MirrorOffer) {
   const id = `tf-o-${o.Row.TxnID}`;
   const select = el("select", { id: `${id}-w` }, ...o.Wallets.map((w) => el("option", { value: w.AccountID, text: w.Wallet })));
+  const remember = el("input", { type: "checkbox", checked: rememberByDefault(o.Row) });
   const pattern = el("input", { type: "text", id: `${id}-p`, value: o.Row.Description });
   const send = el("button", { type: "button", text: "Send" });
   send.addEventListener("click", () =>
-    run(() => app.MirrorTo({ TxnID: o.Row.TxnID, AccountID: select.value, Remember: true, Pattern: pattern.value })));
+    run(() => app.MirrorTo(sendRequest(o.Row, select.value, remember.checked, pattern.value))));
   const slot = el("div", { className: "tf-slot" },
     el("div", { className: "tf-slot-form" },
       el("label", { htmlFor: select.id, text: "Send to" }), select,
-      el("label", { htmlFor: pattern.id, text: "Contains" }), pattern, send),
-    el("p", { className: "tf-muted tf-small", text: `Your choice is remembered as a rule for ${o.Row.Wallet} rows that contain this text.` }));
+      el("label", { htmlFor: pattern.id, text: "Contains" }), pattern,
+      el("label", { className: "tf-check" }, remember, " Remember as a rule"), send),
+    el("p", { className: "tf-muted tf-small", text: `Ticked, Remember saves a rule for ${o.Row.Wallet} rows that contain this text.` }));
   return line(o.Row, tag("tag-send", "Send"), slot);
 }
 
@@ -117,11 +119,12 @@ function pairLine(p: PairView) {
       ? "The mirrored row is deleted and the other row goes back to unpaired."
       : "Both rows go back to unpaired.";
     const confirm = confirmBox({
-      label: `Unpair ${p.Out.Description}`, opener: open, className: "confirm-box tf-confirm", action: "Unpair",
+      label: `Unpair ${p.Out.Description}`, opener: open, action: "Unpair",
       body: [el("p", {}, el("strong", { text: `Unpair ${p.Out.Description} and ${p.In.Description}?` })),
         el("p", { className: "tf-muted tf-small", text: `${effect} Rows already in a Spendee export are not changed.` })],
       onConfirm: () => run(() => app.Unpair(p.ID)),
     });
+    confirm.box.classList.add("tf-confirm");
     open.addEventListener("click", confirm.open);
     act = el("span", { className: "tf-act" }, open);
     extra.push(confirm.box);

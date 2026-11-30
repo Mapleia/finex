@@ -1,6 +1,6 @@
 // The Transfers screen's logic, without the DOM.
 import { toastError, toastWarning } from "./toast.ts";
-import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, WriteResult } from "./models.d.ts";
+import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, TransferSide, WriteResult } from "./models.d.ts";
 
 const HOW: Record<string, string> = {
   id: "By id",
@@ -32,15 +32,27 @@ const NO_PICK = "Pick the row it pairs with.";
  */
 export function answer(q: TransferQuestion, pick: Pick, remember: boolean, pattern: string):
   { pair: PairRequest } | { mirror: MirrorRequest } | { error: string } {
-  const kept = remember ? pattern : "";
   if (pick === "send") {
     if (!q.SendTo.AccountID) return { error: NO_PICK };
-    return { mirror: { TxnID: q.Row.TxnID, AccountID: q.SendTo.AccountID, Remember: remember, Pattern: kept } };
+    return { mirror: sendRequest(q.Row, q.SendTo.AccountID, remember, pattern) };
   }
   const other = q.Candidates.find((c) => c.TxnID === pick);
   if (!other) return { error: NO_PICK };
   const [out, inn] = q.Row.Out ? [q.Row, other] : [other, q.Row];
-  return { pair: { OutID: out.TxnID, InID: inn.TxnID, RuleTxnID: remember ? q.Row.TxnID : 0, Pattern: kept } };
+  return { pair: { OutID: out.TxnID, InID: inn.TxnID, RuleTxnID: remember ? q.Row.TxnID : 0, Pattern: remember ? pattern : "" } };
+}
+
+/** sendRequest sends row to a mirrored wallet; without remember the pattern is not sent. */
+export function sendRequest(row: TransferSide, accountID: string, remember: boolean, pattern: string): MirrorRequest {
+  return { TxnID: row.TxnID, AccountID: accountID, Remember: remember, Pattern: remember ? pattern : "" };
+}
+
+/**
+ * rememberByDefault is whether an offer's Remember box starts ticked: only when
+ * the row has a description, since a blank pattern can't be saved as a rule.
+ */
+export function rememberByDefault(row: TransferSide): boolean {
+  return row.Description.trim() !== "";
 }
 
 /** How runWrite tells the user: a saved write's Warning, or an error. */

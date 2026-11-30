@@ -49,9 +49,9 @@ export function formFromAccount(view: AccountView): AccountForm {
   return { ID, Institution, Kind, Formats: [...Formats], Currency, Wallet, Match, Start };
 }
 
-/** Fields the form must not let the user change. */
-export function lockedFields(view: { Exported?: boolean }): string[] {
-  return view.Exported ? ["currency"] : [];
+/** Fields the form must not let the user change: Currency when Go gives a CurrencyLock reason. */
+export function lockedFields(view: { CurrencyLock?: string }): string[] {
+  return view.CurrencyLock ? ["currency"] : [];
 }
 
 export function canRemove(view: AccountView): boolean {

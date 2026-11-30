@@ -78,10 +78,9 @@ func (c *Core) unzip(zipName string, data []byte) []intake {
 			continue
 		}
 		it := intake{name: zipName + " › " + base, file: base}
-		switch {
-		case strings.EqualFold(path.Ext(base), ".zip"):
+		if strings.EqualFold(path.Ext(base), ".zip") {
 			it.err = "A zip inside a zip isn't opened. Unzip it first."
-		default:
+		} else {
 			it.data, it.err = c.zipEntry(f)
 		}
 		items = append(items, it)
@@ -101,10 +100,9 @@ func (c *Core) zipEntry(f *zip.File) ([]byte, string) {
 		return nil, c.fail("open zip entry", err).Error()
 	}
 	defer rc.Close()
-	var buf bytes.Buffer
-	buf.Grow(int(f.UncompressedSize64)) // within maxZipBytes, checked by unzip
-	if _, err := io.Copy(&buf, io.LimitReader(rc, int64(f.UncompressedSize64)+1)); err != nil {
+	data, err := io.ReadAll(io.LimitReader(rc, int64(f.UncompressedSize64)+1))
+	if err != nil {
 		return nil, c.fail("read zip entry", err).Error()
 	}
-	return buf.Bytes(), ""
+	return data, ""
 }

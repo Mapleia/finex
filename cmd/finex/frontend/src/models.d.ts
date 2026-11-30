@@ -72,7 +72,6 @@ export interface FileView {
   New: number;
   AlreadyKnown: number;
   Categorized: number;
-  Paired: number;
   Warning: string;
 }
 
@@ -101,7 +100,9 @@ export interface AccountForm {
 
 export interface AccountView extends AccountForm {
   Exported: boolean;
+  CurrencyLock: string;
   Statements: number;
+  Warning: string;
 }
 
 export interface WalletView {
@@ -150,6 +151,11 @@ export interface ExportView {
   NewCategories: string[];
   MaybeTransfers: string;
   Saved: boolean;
+}
+
+export interface SaveExportResult {
+  Saved: boolean;
+  Warning: string;
 }
 
 export interface TransfersView {
@@ -290,6 +296,7 @@ export interface TransferSide {
   Description: string;
   Amount: string;
   Exported: boolean;
+  Held: boolean;
   Out: boolean;
 }
 

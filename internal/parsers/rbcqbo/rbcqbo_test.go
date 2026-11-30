@@ -196,7 +196,7 @@ func TestRealStatements(t *testing.T) {
 		var want money.Minor
 		ok := false
 		if m := ledgerBal.FindSubmatch(s.Data); m != nil {
-			decimals, _ := money.Decimals(sts[0].Currency)
+			decimals, _ := money.DecimalsOf(sts[0].Currency)
 			var err error
 			want, err = money.Parse(strings.TrimPrefix(string(m[1]), "+"), decimals)
 			ok = err == nil

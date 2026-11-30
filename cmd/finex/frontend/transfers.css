@@ -70,7 +70,8 @@
 #transfers .tf-slot { padding: 8px 10px; border: 1px dashed var(--control); }
 #transfers .tf-slot-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; }
 #transfers .tf-slot-form :is(select, input) { width: 100%; }
-#transfers .tf-slot-form button { grid-column: 2; justify-self: start; }
+#transfers .tf-slot-form :is(button, .tf-check) { grid-column: 2; justify-self: start; }
+#transfers .tf-slot-form input[type="checkbox"] { width: auto; }
 #transfers .tf-slot p { margin: 6px 0 0; }
 
 #transfers .tf-confirm { padding: 8px 10px 12px; background: var(--hover); border-bottom: 1px solid var(--line); }

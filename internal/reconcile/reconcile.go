@@ -19,7 +19,7 @@ import (
 // holds by construction. ProofNone gives nothing to test here.
 func Check(st statement.Statement, proof statement.Proof) []string {
 	decimals := 2 // unknown or empty currency
-	if d, ok := money.Decimals(st.Currency); ok {
+	if d, err := money.DecimalsOf(st.Currency); err == nil {
 		decimals = d
 	}
 	switch proof {

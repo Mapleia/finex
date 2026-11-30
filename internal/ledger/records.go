@@ -143,7 +143,7 @@ func alreadyKnown(tx *sql.Tx, account, currency string, x statement.Txn) (bool, 
 	if date == formatDate(x.Date) && amount == x.Amount && desc == x.Description {
 		return true, nil
 	}
-	d, _ := money.Decimals(currency)
+	d, _ := money.DecimalsOf(currency)
 	return false, fmt.Errorf("%w: id %q is stored as %s on %s and now reads %s on %s",
 		ErrConflict, x.SourceID, money.Format(amount, d), date, money.Format(x.Amount, d), formatDate(x.Date))
 }

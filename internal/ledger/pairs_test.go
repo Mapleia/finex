@@ -633,6 +633,28 @@ func TestUnpairRefusal(t *testing.T) {
 			export(t, l, mustTxns(t, l, "gic")[0].ID)
 			return mustPairs(t, l)[0].ID
 		}, `the mirrored row in wallet "Wallet gic" is already in Spendee`},
+		"both sides held": {func(t *testing.T, l *Ledger) int64 {
+			c, v, id := amountPair(t, l)
+			if err := l.Hold([]int64{c, v}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}, "both rows of pair 1 are in a saved export"},
+		"one side held, one exported": {func(t *testing.T, l *Ledger) int64 {
+			c, v, id := amountPair(t, l)
+			export(t, l, c)
+			if err := l.Hold([]int64{v}); err != nil {
+				t.Fatal(err)
+			}
+			return id
+		}, "in Spendee or a saved export"},
+		"mirror, generated row held": {func(t *testing.T, l *Ledger) int64 {
+			gicPurchase(t, l)
+			if err := l.Hold([]int64{mustTxns(t, l, "gic")[0].ID}); err != nil {
+				t.Fatal(err)
+			}
+			return mustPairs(t, l)[0].ID
+		}, `the mirrored row in wallet "Wallet gic" is in a saved export`},
 		"already unpaired": {func(t *testing.T, l *Ledger) int64 {
 			_, _, id := amountPair(t, l)
 			if err := l.Unpair(id); err != nil {
@@ -662,5 +684,9 @@ func TestUnpairRefusal(t *testing.T) {
 		if got, err := l.UnpairRefusal(id); err == nil {
 			t.Errorf("UnpairRefusal(%d) = %q, no error", id, got)
 		}
+	}
+	// A zero id is refused before any query.
+	if _, err := l.UnpairRefusal(0); err == nil || err.Error() != "pair id is zero" {
+		t.Errorf("UnpairRefusal(0) error = %v, want \"pair id is zero\"", err)
 	}
 }

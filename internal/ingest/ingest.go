@@ -270,10 +270,11 @@ func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 		pl.Candidates, _ = match(accounts, p.ParserID, pl.St)
 		pl.Problems = reconcile.Check(pl.St, parser.Proof)
 		pl.Refused = ""
+		mirror := mirrored(accounts, pl.AccountID)
 		switch {
 		case pl.AccountID == "":
-		case mirrored(accounts, pl.AccountID) != "":
-			pl.Refused = mirrored(accounts, pl.AccountID)
+		case mirror != "":
+			pl.Refused = mirror
 		case !slices.Contains(pl.Candidates, pl.AccountID):
 			pl.Refused = fmt.Sprintf("this file doesn't fit account %q", pl.AccountID)
 		default:
@@ -321,11 +322,12 @@ func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.S
 	var recs []ledger.StatementRecord
 	for i, pl := range p.Statements {
 		cands, auto := match(accounts, p.ParserID, pl.St)
+		mirror := mirrored(accounts, pl.AccountID)
 		switch {
 		case pl.AccountID == "":
 			return nil, fmt.Errorf("statement %d has no account; pick one", i+1)
-		case mirrored(accounts, pl.AccountID) != "":
-			return nil, fmt.Errorf("statement %d: %s", i+1, mirrored(accounts, pl.AccountID))
+		case mirror != "":
+			return nil, fmt.Errorf("statement %d: %s", i+1, mirror)
 		case !slices.Contains(cands, pl.AccountID):
 			return nil, fmt.Errorf("statement %d doesn't fit account %q", i+1, pl.AccountID)
 		case pl.St.From.IsZero() || pl.St.To.IsZero():
