@@ -46,7 +46,7 @@ In the same transaction it removes the account's transfers: the rows generated i
 
 ## Rules
 
-*Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-27
+*Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-29
 
 The `rules` table stores each rule's mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority order. `MatchMode.Matches` compares a pattern with a description; applying rules belongs to `internal/categorize` (see `categorization.md`). `AddRule` trims the pattern and category, and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. The `rules` table also has `CHECK (pattern <> '')` and a `CHECK` on the mode. `RemoveRule` of an unknown id is an error. `SetLabelsEach(txns, rules, drop)` writes the label lists of transactions and rules verbatim and deletes the rules in `drop`, in one SQL transaction. It writes only labels, so exported transactions are allowed and keep their `batch_id` and category. It refuses an empty call, an unknown id, and a blank label or one containing `,`, and then writes nothing.
 
