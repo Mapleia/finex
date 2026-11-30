@@ -26,6 +26,7 @@ type File struct {
 	Opening                 *money.Minor // non-nil when this file carries the opening-balance row
 	Anchor                  time.Time    // first export only: From of the statement whose Opening it used
 	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
+	MaybeTransfers          int          // rows that could still be transfers; information only (see MaybeTransfers)
 }
 
 // Blocker is one statement that keeps the account from exporting.
@@ -100,8 +101,8 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 	}
 	if !hasBatch {
 		opening, anchor, err := openingBalance(sts, all)
-		if err != nil && acct.Kind == statement.Investment {
-			// An investment wallet counts net contributions, so it starts at 0.
+		if err != nil && (acct.Kind == statement.Investment || acct.Kind == statement.Mirrored) {
+			// Investment and mirrored wallets count net contributions, so they start at 0.
 			opening, anchor, err = 0, sts[0].From, nil
 		}
 		if err != nil {
@@ -113,8 +114,30 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 			rows = append(rows, spendee.Row{Date: picked[0].Date, Amount: opening, Category: openingLabel, Note: openingLabel})
 		}
 	}
+	partners, err := led.PairPartners(acct.ID)
+	if err != nil {
+		return File{}, err
+	}
+	f.MaybeTransfers = countMaybeTransfers(all, partners)
+	wallets := map[string]string{} // other account ID -> wallet
 	for _, x := range picked {
 		note := x.Description
+		if other, ok := partners[x.ID]; ok && strings.TrimSpace(note) == "" {
+			if _, seen := wallets[other]; !seen {
+				a, ok, err := led.Account(other)
+				if err != nil {
+					return File{}, err
+				}
+				if !ok {
+					return File{}, fmt.Errorf("export %s: transaction %d: no account %q", acct.ID, x.ID, other)
+				}
+				wallets[other] = a.Wallet
+			}
+			note = "Transfer from " + wallets[other]
+			if x.Amount < 0 {
+				note = "Transfer to " + wallets[other]
+			}
+		}
 		if x.ForeignCurrency != "" {
 			d, ok := money.Decimals(x.ForeignCurrency)
 			if !ok {
@@ -330,4 +353,42 @@ func Confirm(led *ledger.Ledger, backupDir string, f File, now time.Time) error 
 		return fmt.Errorf("export %s: confirming: %w", f.AccountID, err)
 	}
 	return nil
+}
+
+// MaybeTransfers counts the account's rows that could still be transfers to a
+// wallet not imported yet: unexported, in no unrefused pair, and uncategorized
+// or TransferCategory. It is information only. A blank or unknown account ID
+// is an error.
+func MaybeTransfers(led *ledger.Ledger, accountID string) (int, error) {
+	if accountID == "" {
+		return 0, errors.New("export: account ID is empty")
+	}
+	_, ok, err := led.Account(accountID)
+	if err != nil {
+		return 0, err
+	}
+	if !ok {
+		return 0, fmt.Errorf("export: no account %q", accountID)
+	}
+	all, err := led.Txns(accountID)
+	if err != nil {
+		return 0, err
+	}
+	partners, err := led.PairPartners(accountID)
+	if err != nil {
+		return 0, err
+	}
+	return countMaybeTransfers(all, partners), nil
+}
+
+// countMaybeTransfers is MaybeTransfers over loaded rows and pair partners.
+func countMaybeTransfers(all []ledger.Txn, partners map[int64]string) int {
+	n := 0
+	for _, x := range all {
+		_, paired := partners[x.ID]
+		if x.BatchID == 0 && !paired && (x.Category == "" || x.Category == ledger.TransferCategory) {
+			n++
+		}
+	}
+	return n
 }

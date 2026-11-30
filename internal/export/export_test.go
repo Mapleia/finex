@@ -627,3 +627,189 @@ func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
 	}
 }
+
+// xferLedger holds chq (CAD chequing "Sample Chequing"), visa (CAD credit
+// "Sample Visa") and gic (CAD mirrored "Sample GIC").
+func xferLedger(t *testing.T) *ledger.Ledger {
+	t.Helper()
+	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { led.Close() })
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-csv", Institution: "Sample Bank", Kinds: []statement.Kind{statement.Chequing, statement.Credit}})
+	for _, a := range []ledger.Account{
+		{ID: "chq", Kind: statement.Chequing, Formats: []string{"sample-csv"}, Match: "1111", Wallet: "Sample Chequing"},
+		{ID: "visa", Kind: statement.Credit, Formats: []string{"sample-csv"}, Match: "2222", Wallet: "Sample Visa"},
+		{ID: "gic", Kind: statement.Mirrored, Wallet: "Sample GIC"},
+	} {
+		a.Institution, a.Currency = "Sample Bank", "CAD"
+		if err := led.AddAccount(reg, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return led
+}
+
+var xferSeq int
+
+// xferRow stores one row in account, in its own statement that opens at 0,
+// and returns its id.
+func xferRow(t *testing.T, led *ledger.Ledger, account string, date time.Time, amount money.Minor, desc string) int64 {
+	t.Helper()
+	a := xferAccount(t, led, account)
+	xferSeq++
+	sha := fmt.Sprintf("xfer-%d", xferSeq)
+	st := statement.Statement{Currency: "CAD", Kind: a.Kind, From: date, To: date, Opening: minor(0),
+		Txns: []statement.Txn{{Date: date, Amount: amount, Description: desc}}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "sample-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	for _, x := range xferTxns(t, led, account) {
+		id = max(id, x.ID)
+	}
+	return id
+}
+
+func xferAccount(t *testing.T, led *ledger.Ledger, id string) ledger.Account {
+	t.Helper()
+	a, ok, err := led.Account(id)
+	if err != nil || !ok {
+		t.Fatalf("Account(%q) = %v, %v", id, ok, err)
+	}
+	return a
+}
+
+func xferTxns(t *testing.T, led *ledger.Ledger, account string) []ledger.Txn {
+	t.Helper()
+	txns, err := led.Txns(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return txns
+}
+
+func xferBuild(t *testing.T, led *ledger.Ledger, account string) File {
+	t.Helper()
+	return mustBuild(t, led, xferAccount(t, led, account))
+}
+
+func setCategory(t *testing.T, led *ledger.Ledger, id int64, cat string) {
+	t.Helper()
+	if err := led.SetCategory([]int64{id}, cat, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func mirror(t *testing.T, led *ledger.Ledger, ids ...int64) {
+	t.Helper()
+	if _, err := led.AddMirrorRows("gic", ids, nil, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildMirroredOpensAtZero(t *testing.T) {
+	led := xferLedger(t)
+	buy := xferRow(t, led, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE")
+	redeem := xferRow(t, led, "chq", day(2024, 9, 3), 51000, "SAMPLE GIC REDEMPTION")
+	mirror(t, led, buy, redeem)
+
+	f := xferBuild(t, led, "gic")
+	want := []string{
+		"Date,Type,Category,Amount,Labels,Note",
+		"2024/06/03,Income,Transfer,500.00,,SAMPLE GIC PURCHASE",
+		"2024/09/03,Expense,Transfer,-510.00,,SAMPLE GIC REDEMPTION",
+	}
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 6, 3)) || !slices.Equal(csvLines(f), want) {
+		t.Fatalf("Opening = %v, Anchor = %v, CSV\n%s\nwant nil, 2024-06-03 and\n%s", show(f.Opening), f.Anchor, f.CSV, strings.Join(want, "\n"))
+	}
+}
+
+func TestBuildMirroredLaterOlderRow(t *testing.T) {
+	led := xferLedger(t)
+	mirror(t, led, xferRow(t, led, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE"))
+	if err := Confirm(led, t.TempDir(), xferBuild(t, led, "gic"), now); err != nil {
+		t.Fatal(err)
+	}
+	mirror(t, led, xferRow(t, led, "chq", day(2024, 5, 1), -10000, "SAMPLE GIC TOP UP"))
+
+	f := xferBuild(t, led, "gic")
+	want := []string{"Date,Type,Category,Amount,Labels,Note", "2024/05/01,Income,Transfer,100.00,,SAMPLE GIC TOP UP"}
+	if f.Opening != nil || !slices.Equal(csvLines(f), want) || len(f.TxnIDs) != 1 {
+		t.Fatalf("Opening = %v, TxnIDs = %v, CSV\n%s\nwant nil, one row and\n%s", show(f.Opening), f.TxnIDs, f.CSV, strings.Join(want, "\n"))
+	}
+}
+
+// pairChqVisa stores chq -35000 and visa +35000 with the given descriptions
+// and pairs them ByAmount.
+func pairChqVisa(t *testing.T, led *ledger.Ledger, chqDesc, visaDesc string) (out, in int64) {
+	t.Helper()
+	out = xferRow(t, led, "chq", day(2024, 6, 10), -35000, chqDesc)
+	in = xferRow(t, led, "visa", day(2024, 6, 11), 35000, visaDesc)
+	if err := led.AddPairs([]ledger.NewPair{{OutID: out, InID: in, How: ledger.ByAmount}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	return out, in
+}
+
+func TestBuildPairedRows(t *testing.T) {
+	led := xferLedger(t)
+	pairChqVisa(t, led, "PAYMENT SAMPLE VISA", "PAYMENT THANK YOU")
+
+	chq := xferBuild(t, led, "chq")
+	visa := xferBuild(t, led, "visa")
+	if got := csvLines(chq)[1]; got != "2024/06/10,Expense,Transfer,-350.00,,PAYMENT SAMPLE VISA" {
+		t.Errorf("chq line %q", got)
+	}
+	if got := csvLines(visa)[1]; got != "2024/06/11,Income,Transfer,350.00,,PAYMENT THANK YOU" {
+		t.Errorf("visa line %q", got)
+	}
+	if len(chq.NewCategories)+len(visa.NewCategories) != 0 {
+		t.Errorf("NewCategories = %v, %v; want none", chq.NewCategories, visa.NewCategories)
+	}
+}
+
+func TestBuildPairedEmptyDescription(t *testing.T) {
+	led := xferLedger(t)
+	pairChqVisa(t, led, "", " ")
+	alone := xferRow(t, led, "chq", day(2024, 6, 12), -500, "")
+	setCategory(t, led, alone, "Food")
+
+	if got := csvLines(xferBuild(t, led, "chq"))[1:]; !slices.Equal(got, []string{
+		"2024/06/10,Expense,Transfer,-350.00,,Transfer to Sample Visa",
+		"2024/06/12,Expense,Food,-5.00,,",
+	}) {
+		t.Errorf("chq lines %q", got)
+	}
+	if got := csvLines(xferBuild(t, led, "visa"))[1]; got != "2024/06/11,Income,Transfer,350.00,,Transfer from Sample Chequing" {
+		t.Errorf("visa line %q", got)
+	}
+}
+
+func TestMaybeTransfers(t *testing.T) {
+	led := xferLedger(t)
+	open := xferRow(t, led, "chq", day(2024, 6, 1), -50000, "SAMPLE WITHDRAWAL")
+	setCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 2), -20000, "SAMPLE TRANSFER"), ledger.TransferCategory)
+	pairChqVisa(t, led, "PAYMENT SAMPLE VISA", "PAYMENT THANK YOU")
+	setCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 4), -1000, "SAMPLE CAFE"), "Coffee")
+	exported := xferRow(t, led, "chq", day(2024, 6, 5), -7000, "SAMPLE OLD")
+	if _, err := led.ConfirmBatch("chq", []int64{exported}, nil, day(2024, 6, 1), now); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := MaybeTransfers(led, "chq"); n != 2 || err != nil {
+		t.Fatalf("MaybeTransfers = %d, %v; want 2", n, err)
+	}
+	setCategory(t, led, open, "Rent")
+	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 1 {
+		t.Fatalf("File.MaybeTransfers = %d, want 1", f.MaybeTransfers)
+	}
+	for _, id := range []string{"", "nope"} {
+		if _, err := MaybeTransfers(led, id); err == nil || !strings.Contains(err.Error(), "account") {
+			t.Errorf("MaybeTransfers(%q) err = %v, want one naming the account", id, err)
+		}
+	}
+}
