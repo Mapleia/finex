@@ -107,7 +107,8 @@ var migrations = []func(*sql.Tx) error{
 	func(tx *sql.Tx) error {
 		// Transfers: pairs of rows, the rules that remember a destination, and
 		// the mirrors the user undid (their generated row is gone, so the
-		// refusal can't live in pairs).
+		// refusal can't live in pairs). It creates tables and their indexes
+		// only, so existing rows are untouched.
 		_, err := tx.Exec(`
 			CREATE TABLE pairs (
 				id      INTEGER PRIMARY KEY,

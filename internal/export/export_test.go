@@ -658,11 +658,17 @@ var xferSeq int
 // and returns its id.
 func xferRow(t *testing.T, led *ledger.Ledger, account string, date time.Time, amount money.Minor, desc string) int64 {
 	t.Helper()
+	return xferStore(t, led, account, statement.Txn{Date: date, Amount: amount, Description: desc})
+}
+
+// xferStore stores x in account, in its own statement that opens at 0, and
+// returns its id.
+func xferStore(t *testing.T, led *ledger.Ledger, account string, x statement.Txn) int64 {
+	t.Helper()
 	a := xferAccount(t, led, account)
 	xferSeq++
 	sha := fmt.Sprintf("xfer-%d", xferSeq)
-	st := statement.Statement{Currency: "CAD", Kind: a.Kind, From: date, To: date, Opening: minor(0),
-		Txns: []statement.Txn{{Date: date, Amount: amount, Description: desc}}}
+	st := statement.Statement{Currency: "CAD", Kind: a.Kind, From: x.Date, To: x.Date, Opening: minor(0), Txns: []statement.Txn{x}}
 	if _, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "sample-csv", IngestedAt: now},
 		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
 		t.Fatal(err)
@@ -807,9 +813,22 @@ func TestMaybeTransfers(t *testing.T) {
 	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 1 {
 		t.Fatalf("File.MaybeTransfers = %d, want 1", f.MaybeTransfers)
 	}
-	for _, id := range []string{"", "nope"} {
-		if _, err := MaybeTransfers(led, id); err == nil || !strings.Contains(err.Error(), "account") {
-			t.Errorf("MaybeTransfers(%q) err = %v, want one naming the account", id, err)
+	for id, want := range map[string]string{"": "export: account ID is empty", "nope": `export: no account "nope"`} {
+		if _, err := MaybeTransfers(led, id); err == nil || err.Error() != want {
+			t.Errorf("MaybeTransfers(%q) err = %v, want %q", id, err, want)
 		}
+	}
+}
+
+func TestBuildPairedEmptyDescriptionForeign(t *testing.T) {
+	led := xferLedger(t)
+	out := xferStore(t, led, "chq", statement.Txn{Date: day(2024, 6, 10), Amount: -30000,
+		ForeignAmount: 20000, ForeignCurrency: "EUR", Rate: "1.500000"})
+	in := xferRow(t, led, "visa", day(2024, 6, 11), 30000, "PAYMENT THANK YOU")
+	if err := led.AddPairs([]ledger.NewPair{{OutID: out, InID: in, How: ledger.ByAmount}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := csvLines(xferBuild(t, led, "chq"))[1], "2024/06/10,Expense,Transfer,-300.00,,Transfer to Sample Visa (EUR 200.00 @ 1.500000)"; got != want {
+		t.Fatalf("chq line %q, want %q", got, want)
 	}
 }
