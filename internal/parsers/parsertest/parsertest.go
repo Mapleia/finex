@@ -147,8 +147,9 @@ type reporter interface {
 
 // Chain sorts all by period start, in place, and reports each statement whose
 // opening balance is not the one before its closing balance, by file name. It
-// also reports when it was given two or more statements and compared no pair,
-// so a parse that broke every period or balance cannot pass unnoticed.
+// also reports each adjacent pair reconcile.Chain would skip (overlapping
+// periods or a missing balance), so a parse that broke one period or balance
+// cannot pass unnoticed.
 func Chain(t reporter, all []Named) {
 	t.Helper()
 	sort.Slice(all, func(i, j int) bool { return all[i].Statement.From.Before(all[j].Statement.From) })
@@ -157,14 +158,10 @@ func Chain(t reporter, all []Named) {
 		st := n.Statement
 		links[i] = reconcile.Link{From: st.From, To: st.To, Opening: st.Opening, Closing: st.Closing}
 	}
-	compared := 0
 	for i := 1; i < len(links); i++ {
-		if reconcile.Comparable(links[i-1], links[i]) {
-			compared++
+		if !reconcile.Comparable(links[i-1], links[i]) {
+			t.Errorf("%s and %s were not compared: their periods overlap or a balance is missing", all[i-1].Name, all[i].Name)
 		}
-	}
-	if len(all) >= 2 && compared == 0 {
-		t.Errorf("chained %d statements but compared no pair", len(all))
 	}
 	for _, b := range reconcile.Chain(links) {
 		t.Errorf("%s does not chain to %s", all[b.Index-1].Name, all[b.Index].Name)
