@@ -49,7 +49,7 @@ Only these are allowed:
 - `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run` in `go generate`; not in go.mod)
 - `typescript` (npm, dev-only compiler, pinned in package-lock.json)
 
-Ask the user in chat before adding anything else. Put this list in every implementation agent's brief. The policy is recorded in `docs/changelog/build.md`.
+Ask the user in chat before adding anything else. Briefs point here instead of repeating the list. The policy is recorded in `docs/changelog/build.md`.
 
 ## Code
 
@@ -62,7 +62,7 @@ Ask the user in chat before adding anything else. Put this list in every impleme
 
 ## Changelog and debugging
 
-- Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Load only the area you work in.
+- Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Don't read the whole file: grep its headings and read only the entries you touch. An entry records a decision and its reason; leave out detail the code already shows.
 - Diagnosed problems go in `docs/debugging/<area>.md`: [`docs/debugging/README.md`](docs/debugging/README.md). Look there first when an area misbehaves.
 - An agent whose work changes the layout, import graph, data flow or state updates `docs/architecture.md` in the same branch. Each brief names the sections that agent owns, so parallel agents never edit the same section.
 - Each entry stands alone and states what is true now. When a decision is overridden, rewrite the entry; never write "was X, now Y".
@@ -70,7 +70,7 @@ Ask the user in chat before adding anything else. Put this list in every impleme
 
 ## Defect checklist
 
-Put this checklist in every agent brief, and check it in every review.
+Briefs point to this checklist; every review checks it.
 
 - Real personal or financial values appear nowhere: code, tests, fixtures, docs and comments use synthetic values.
 - Every check can fail. A check that passes when nothing was checked is a bug.
