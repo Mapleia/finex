@@ -5,7 +5,6 @@ package appcore
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -203,9 +202,9 @@ func sentence(err error) error {
 
 // currencyText returns a formatter for currency's decimal places.
 func currencyText(currency string) (func(money.Minor) string, error) {
-	d, ok := money.Decimals(currency)
-	if !ok {
-		return nil, fmt.Errorf("unknown currency %q", currency)
+	d, err := money.DecimalsOf(currency)
+	if err != nil {
+		return nil, err
 	}
 	return func(m money.Minor) string { return money.Format(m, d) }, nil
 }

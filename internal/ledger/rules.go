@@ -16,6 +16,9 @@ const (
 	Exact    MatchMode = "exact"    // case-insensitive, whole description, surrounding spaces ignored
 )
 
+// Valid reports whether m is a known mode.
+func (m MatchMode) Valid() bool { return m == Contains || m == Exact }
+
 // Matches reports whether description fits pattern under m, ignoring case
 // and surrounding spaces. A blank pattern or an unknown mode matches nothing.
 func (m MatchMode) Matches(pattern, description string) bool {
@@ -51,7 +54,7 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	if r.Pattern == "" {
 		return 0, errors.New("rule Pattern is empty")
 	}
-	if r.Mode != Contains && r.Mode != Exact {
+	if !r.Mode.Valid() {
 		return 0, fmt.Errorf("rule Mode %q is not supported", r.Mode)
 	}
 	if r.Category == "" && len(r.Labels) == 0 {

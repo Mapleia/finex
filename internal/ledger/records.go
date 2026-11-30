@@ -1,7 +1,9 @@
 package ledger
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -16,6 +18,12 @@ import (
 type FileRecord struct {
 	SHA, Name, ParserID string
 	IngestedAt          time.Time
+}
+
+// FileSHA returns the hex SHA-256 of a file's bytes: the key of its FileRecord.
+func FileSHA(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
 }
 
 // StatementRecord is one parsed statement ready to store: the account it was
@@ -401,9 +409,14 @@ func mustAffect(res sql.Result, msg string) error {
 	return nil
 }
 
-// queryAll runs query on db and returns one value per row, made by scan. No
+// rowsQuerier is the Query method shared by *sql.DB and *sql.Tx.
+type rowsQuerier interface {
+	Query(query string, args ...any) (*sql.Rows, error)
+}
+
+// queryAll runs query on db (or a transaction) and returns one value per row, made by scan. No
 // rows gives nil.
-func queryAll[T any](db *sql.DB, query string, scan func(scanner) (T, error), args ...any) ([]T, error) {
+func queryAll[T any](db rowsQuerier, query string, scan func(scanner) (T, error), args ...any) ([]T, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -422,7 +435,7 @@ func queryAll[T any](db *sql.DB, query string, scan func(scanner) (T, error), ar
 
 // queryMap runs query on db and returns a map with one entry per row, made by
 // scan. No rows gives an empty, non-nil map.
-func queryMap[K comparable, V any](db *sql.DB, query string, scan func(scanner) (K, V, error), args ...any) (map[K]V, error) {
+func queryMap[K comparable, V any](db rowsQuerier, query string, scan func(scanner) (K, V, error), args ...any) (map[K]V, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err

@@ -54,3 +54,30 @@ func TestAddRuleRejectsBlank(t *testing.T) {
 		t.Errorf("Rules = %+v, %v; want none", got, err)
 	}
 }
+
+func TestMatchModeMatches(t *testing.T) {
+	for _, c := range []struct {
+		mode          MatchMode
+		pattern, desc string
+		want          bool
+	}{
+		{Contains, "CAFE", "Sample cafe visit", true},
+		{Exact, "sample cafe", " Sample Cafe ", true},
+		{Exact, "cafe", "Sample Cafe", false},
+		{Contains, "", "anything", false},
+		{Exact, " ", "", false},
+		{"regex", "a", "a", false},
+	} {
+		if got := c.mode.Matches(c.pattern, c.desc); got != c.want {
+			t.Errorf("Matches(%q, %q, %q) = %v, want %v", c.mode, c.pattern, c.desc, got, c.want)
+		}
+	}
+}
+
+func TestMatchModeValid(t *testing.T) {
+	for m, want := range map[MatchMode]bool{Contains: true, Exact: true, "regex": false, "": false} {
+		if got := m.Valid(); got != want {
+			t.Errorf("%q.Valid() = %v, want %v", m, got, want)
+		}
+	}
+}

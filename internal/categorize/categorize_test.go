@@ -366,22 +366,3 @@ func TestApplyRulesStaleCategory(t *testing.T) {
 		t.Errorf("second run = %d, want 0: the labels are already there", n)
 	}
 }
-
-func TestMatches(t *testing.T) {
-	for _, c := range []struct {
-		mode          ledger.MatchMode
-		pattern, desc string
-		want          bool
-	}{
-		{ledger.Contains, "CAFE", "Sample cafe visit", true},
-		{ledger.Exact, "sample cafe", " Sample Cafe ", true},
-		{ledger.Exact, "cafe", "Sample Cafe", false},
-		{ledger.Contains, "", "anything", false},
-		{ledger.Exact, " ", "", false},
-		{"regex", "a", "a", false},
-	} {
-		if got := matches(c.mode, c.pattern, c.desc); got != c.want {
-			t.Errorf("matches(%q, %q, %q) = %v, want %v", c.mode, c.pattern, c.desc, got, c.want)
-		}
-	}
-}

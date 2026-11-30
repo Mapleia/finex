@@ -4,8 +4,6 @@
 package ledgertest
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -175,8 +173,7 @@ func IngestWise(t *testing.T, l *ledger.Ledger, accountID, name string, data []b
 	for _, st := range sts {
 		recs = append(recs, ledger.StatementRecord{AccountID: accountID, IDMethod: "content", St: st, Problems: reconcile.Check(st, p.Proof)})
 	}
-	sum := sha256.Sum256(data)
-	if _, err := l.Ingest(ledger.FileRecord{SHA: hex.EncodeToString(sum[:]), Name: name, ParserID: p.ID, IngestedAt: at}, recs); err != nil {
+	if _, err := l.Ingest(ledger.FileRecord{SHA: ledger.FileSHA(data), Name: name, ParserID: p.ID, IngestedAt: at}, recs); err != nil {
 		t.Fatal(err)
 	}
 }

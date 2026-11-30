@@ -5,15 +5,10 @@ import {
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
 } from "./setup-state.ts";
 import { count } from "./count.ts";
+import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
-
-/** el's props: "text" sets textContent, on<event> adds a listener, an element property is set, anything else is an attribute. */
-interface Props {
-  [key: `on${string}`]: (e: Event) => void;
-  [key: string]: unknown;
-}
 
 type Step = "accounts" | "categories" | "labels" | "done";
 
@@ -28,18 +23,6 @@ let formError = "";
 let confirmingRemove = "";
 let confirmingLabel = "";
 let deleting = false;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const e = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (k === "text") e.textContent = v as string;
-    else if (k.startsWith("on")) e.addEventListener(k.slice(2), v as EventListener);
-    else if (k in e) (e as unknown as Record<string, unknown>)[k] = v;
-    else e.setAttribute(k, v as string);
-  }
-  e.append(...kids);
-  return e;
-}
 
 function field(label: string, control: Node, note?: string) {
   return el("label", { className: "field" }, el("span", { text: label }), control, note ? el("small", { text: note }) : "");
@@ -193,7 +176,7 @@ function accountForm() {
 
 // One text field per category; the rows live in the DOM until Save.
 function categoryRow(name = ""): HTMLDivElement {
-  const row = el("div", { className: "category-row" },
+  const row: HTMLDivElement = el("div", { className: "category-row" },
     el("input", {
       type: "text", value: name, "aria-label": "Category name",
       onkeydown: (e) => {

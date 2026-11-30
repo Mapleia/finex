@@ -142,9 +142,9 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 			}
 		}
 		if x.ForeignCurrency != "" {
-			d, ok := money.Decimals(x.ForeignCurrency)
-			if !ok {
-				return File{}, fmt.Errorf("export %s: transaction %d: unsupported currency %q", acct.ID, x.ID, x.ForeignCurrency)
+			d, err := money.DecimalsOf(x.ForeignCurrency)
+			if err != nil {
+				return File{}, fmt.Errorf("export %s: transaction %d: %w", acct.ID, x.ID, err)
 			}
 			note += fmt.Sprintf(" (%s %s @ %s)", x.ForeignCurrency, money.Format(x.ForeignAmount, d), x.Rate)
 		}
@@ -156,9 +156,9 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 		return File{}, err
 	}
 
-	decimals, ok := money.Decimals(acct.Currency)
-	if !ok {
-		return File{}, fmt.Errorf("export %s: unsupported currency %q", acct.ID, acct.Currency)
+	decimals, err := money.DecimalsOf(acct.Currency)
+	if err != nil {
+		return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 	}
 	var buf bytes.Buffer
 	if err := spendee.Write(&buf, rows, decimals); err != nil {
@@ -181,9 +181,9 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 	if !ok {
 		return nil, fmt.Errorf("export: no account %q", accountID)
 	}
-	decimals, ok := money.Decimals(acct.Currency)
-	if !ok {
-		return nil, fmt.Errorf("export %s: unsupported currency %q", acct.ID, acct.Currency)
+	decimals, err := money.DecimalsOf(acct.Currency)
+	if err != nil {
+		return nil, fmt.Errorf("export %s: %w", acct.ID, err)
 	}
 	sts, err := led.Statements(accountID)
 	if err != nil {
@@ -239,7 +239,7 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 		bal, counts = opening, func(time.Time) bool { return true }
 	}
 	for _, x := range all {
-		if d := txnDay(x); counts(d) && !d.After(to) {
+		if d := statement.Day(x.Date, x.Posted); counts(d) && !d.After(to) {
 			bal += x.Amount
 		}
 	}
@@ -282,15 +282,6 @@ func baseline(sts []ledger.Statement, to time.Time) (bal money.Minor, counts fun
 	}
 }
 
-// txnDay is the row's posting date, or its date when it has none: the day
-// statement periods are counted in.
-func txnDay(x ledger.Txn) time.Time {
-	if x.Posted.IsZero() {
-		return x.Date
-	}
-	return x.Posted
-}
-
 // newCategories returns the rows' categories missing from the ledger's list,
 // sorted and each once.
 func newCategories(led *ledger.Ledger, rows []spendee.Row) ([]string, error) {
@@ -325,7 +316,7 @@ func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, time
 		}
 		bal := *s.Opening
 		for _, x := range all {
-			if txnDay(x).Before(s.From) {
+			if statement.Day(x.Date, x.Posted).Before(s.From) {
 				bal -= x.Amount
 			}
 		}
