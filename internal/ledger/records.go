@@ -230,20 +230,22 @@ type Txn struct {
 	Rate            string
 	Category        string
 	Labels          []string
-	BatchID         int64 // 0 = not exported
+	BatchID         int64  // 0 = not exported
+	Format          string // parser ID of the file the row came from
 }
 
 // Txns returns the account's transactions ordered by Date, then statement and
 // position.
 func (l *Ledger) Txns(accountID string) ([]Txn, error) {
-	return queryAll(l.db, `SELECT id, statement_id, account_id, position, date, posted, amount, description, source_id,
-		foreign_amount, foreign_currency, rate, category, labels, batch_id
-		FROM txns WHERE account_id=? ORDER BY date, statement_id, position`, func(r scanner) (Txn, error) {
+	return queryAll(l.db, `SELECT t.id, t.statement_id, t.account_id, t.position, t.date, t.posted, t.amount, t.description,
+		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.batch_id, f.parser_id
+		FROM txns t JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
+		WHERE t.account_id=? ORDER BY t.date, t.statement_id, t.position`, func(r scanner) (Txn, error) {
 		var x Txn
 		var date, posted, labels string
 		var batch sql.NullInt64
 		err := r.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
-			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch)
+			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch, &x.Format)
 		if err != nil {
 			return x, err
 		}

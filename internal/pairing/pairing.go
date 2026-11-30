@@ -1,8 +1,8 @@
 // Package pairing decides which stored rows are the two sides of one transfer.
 //
 // Candidates come only from the amount, its sign, the accounts and the dates,
-// never from a description; a source id both sides share is the one
-// exception. Every call reads the whole ledger, and an automatic decision is
+// never from a description; a source id both sides share, in a format that
+// declares shared ids, is the one exception. Every call reads the whole ledger, and an automatic decision is
 // asked about again when a later row contradicts it, until a side is exported.
 package pairing
 
@@ -17,10 +17,6 @@ import (
 	"finex/internal/money"
 	"finex/internal/statement"
 )
-
-// Window is how many days apart, inclusive, the two sides of a transfer may
-// be, on Date and Posted.
-const Window = 5
 
 // Side is one row of a transfer with its wallet and currency.
 type Side struct {
@@ -156,21 +152,6 @@ func movable(n *node) bool {
 	return n.Txn.Category == "" || n.Txn.Category == ledger.TransferCategory
 }
 
-// near reports whether a and b are within Window on any of their dates.
-func near(a, b ledger.Txn) bool {
-	for _, x := range []time.Time{a.Date, a.Posted} {
-		for _, y := range []time.Time{b.Date, b.Posted} {
-			if x.IsZero() || y.IsZero() {
-				continue
-			}
-			if diff := x.Sub(y).Abs(); diff <= Window*24*time.Hour {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // matching returns the rules that match n on its own account.
 func (s *state) matching(n *node) []ledger.PairRule {
 	var out []ledger.PairRule
@@ -206,7 +187,7 @@ func (s *state) graph() {
 	for _, o := range outs {
 		for _, i := range ins[key{o.Currency, -o.Txn.Amount}] {
 			switch {
-			case o.Txn.AccountID == i.Txn.AccountID, !near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
+			case o.Txn.AccountID == i.Txn.AccountID, !ledger.Near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
 				o.Txn.BatchID != 0 && i.Txn.BatchID != 0, o.mirrorPair != 0 && i.mirrorPair != 0:
 				continue
 			}
@@ -346,20 +327,21 @@ func (s *state) offers(qs []Question) []Offer {
 	return out
 }
 
-// Auto stores every unambiguous pair: id pairs, then rows a pair rule sends
+// Auto stores every unambiguous pair: id pairs among the rows of the formats
+// listed in shared (parser IDs whose Parser.SharedIDs is set), then rows a pair rule sends
 // to a mirrored wallet, then amount pairs. Before the mirrors it drops each
 // automatic amount pair (both sides unexported) that a rival row has made
 // ambiguous, without refusing it, so it is asked about. It reads the whole
 // ledger. A write the ledger refuses is skipped and reported; the others are
 // still stored.
-func Auto(led *ledger.Ledger, now time.Time) (Result, error) {
+func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 	var res Result
 	var errs []error
 	s, err := load(led)
 	if err != nil {
 		return res, err
 	}
-	if ps := s.idPairs(); len(ps) > 0 {
+	if ps := s.idPairs(shared); len(ps) > 0 {
 		n, err := storeEach(ps, func(b []ledger.NewPair) error { return led.AddPairs(b, nil, now) })
 		res.ByID = n
 		errs = append(errs, wrap("pairing by id", err))
@@ -466,22 +448,25 @@ func (s *state) ambiguousAutoPairs() []int64 {
 	return out
 }
 
-// idPairs returns the open rows that share a bare source id, exactly one out
-// and one in per id, in different accounts and not refused.
-func (s *state) idPairs() []ledger.NewPair {
+// idPairs returns the open rows of a shared format that share a bare source
+// id within that format, exactly one out and one in per id, in different
+// accounts, within the window, and not refused. Amounts may differ: the two
+// sides of a conversion are in different currencies.
+func (s *state) idPairs(shared []string) []ledger.NewPair {
+	type key struct{ format, id string }
 	type group struct{ outs, ins []*node }
-	groups := map[string]*group{}
-	var ids []string
+	groups := map[key]*group{}
+	var keys []key
 	for _, n := range s.order {
-		b := ledger.BareSourceID(n.Txn.SourceID)
-		if !n.open || b == "" || n.Txn.Amount == 0 || !movable(n) {
+		k := key{n.Txn.Format, ledger.BareSourceID(n.Txn.SourceID)}
+		if !n.open || k.id == "" || n.Txn.Amount == 0 || !movable(n) || !slices.Contains(shared, k.format) {
 			continue
 		}
-		g := groups[b]
+		g := groups[k]
 		if g == nil {
 			g = &group{}
-			groups[b] = g
-			ids = append(ids, b)
+			groups[k] = g
+			keys = append(keys, k)
 		}
 		if n.Txn.Amount < 0 {
 			g.outs = append(g.outs, n)
@@ -490,13 +475,14 @@ func (s *state) idPairs() []ledger.NewPair {
 		}
 	}
 	var ps []ledger.NewPair
-	for _, b := range ids {
-		g := groups[b]
+	for _, k := range keys {
+		g := groups[k]
 		if len(g.outs) != 1 || len(g.ins) != 1 {
 			continue
 		}
 		o, i := g.outs[0], g.ins[0]
-		if o.Txn.AccountID == i.Txn.AccountID || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] || (o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
+		if o.Txn.AccountID == i.Txn.AccountID || !ledger.Near(o.Txn, i.Txn) || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] ||
+			(o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
 			continue
 		}
 		ps = append(ps, ledger.NewPair{OutID: o.Txn.ID, InID: i.Txn.ID, How: ledger.ByID})

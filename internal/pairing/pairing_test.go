@@ -12,6 +12,8 @@ import (
 
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
+	"finex/internal/money"
+	"finex/internal/parsers"
 	"finex/internal/statement"
 )
 
@@ -110,7 +112,7 @@ func live(t *testing.T, l *ledger.Ledger) []ledger.Pair {
 
 func auto(t *testing.T, l *ledger.Ledger) Result {
 	t.Helper()
-	res, err := Auto(l, now)
+	res, err := Auto(l, []string{"sample-csv"}, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -902,6 +904,35 @@ func TestIDPairChecks(t *testing.T) {
 	}
 }
 
+// TestIDPairNeedsDeclaredFormatAndWindow: a shared id pairs only rows of one
+// format that declares shared ids, within the window. Amounts may differ.
+func TestIDPairNeedsDeclaredFormatAndWindow(t *testing.T) {
+	cases := []struct {
+		name            string
+		outFmt, inFmt   string
+		outDate, inDate string
+		outAmt, inAmt   int64
+		want            Result
+	}{
+		{"declared, same day, other currency", "sample-csv", "sample-csv", "2024-01-10", "2024-01-10", -10000, 7350, Result{ByID: 1}},
+		{"declared, 5 days apart", "sample-csv", "sample-csv", "2024-01-10", "2024-01-15", -10000, 7350, Result{ByID: 1}},
+		{"declared, 6 days apart", "sample-csv", "sample-csv", "2024-01-10", "2024-01-16", -10000, 7350, Result{}},
+		{"declared, months and amounts apart", "sample-csv", "sample-csv", "2024-01-10", "2024-06-30", -12345, 99, Result{}},
+		{"two formats", "sample-csv", "other-csv", "2024-01-10", "2024-01-10", -10000, 7350, Result{}},
+		{"undeclared format", "other-csv", "other-csv", "2024-01-10", "2024-01-10", -10000, 7350, Result{}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := newLedger(t, false)
+			ledgertest.StoreFormat(t, l, now, tc.outFmt, ledgertest.Row{Account: "wise-cad", Date: tc.outDate, Amount: money.Minor(tc.outAmt), Desc: "SAMPLE", Source: "90000001/out"})
+			ledgertest.StoreFormat(t, l, now, tc.inFmt, ledgertest.Row{Account: "wise-usd", Date: tc.inDate, Amount: money.Minor(tc.inAmt), Desc: "SAMPLE", Source: "90000001/in"})
+			if got := auto(t, l); got != tc.want {
+				t.Errorf("Auto = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestZeroAmountRowsNeverPair(t *testing.T) {
 	l := newLedger(t, true)
 	if err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -1000, "SAMPLE ZERO", ""}), "gic", true, "SAMPLE ZERO", now); err != nil {
@@ -1176,14 +1207,20 @@ func TestRealLedgerPairInvariants(t *testing.T) {
 		return m
 	}
 	before := all()
-	res, err := Auto(l, now)
+	var shared []string
+	for _, p := range parsers.Registry().All() {
+		if p.SharedIDs {
+			shared = append(shared, p.ID)
+		}
+	}
+	res, err := Auto(l, shared, now)
 	if err != nil {
 		t.Fatal("Auto failed")
 	}
 	if res.ByAmount < 1 {
 		t.Error("pair invariant broken: the planted transfer was not paired")
 	}
-	if again, err := Auto(l, now); err != nil || again != (Result{}) {
+	if again, err := Auto(l, shared, now); err != nil || again != (Result{}) {
 		t.Error("pair invariant broken: a second Auto changed something")
 	}
 	after := all()
@@ -1210,11 +1247,12 @@ func TestRealLedgerPairInvariants(t *testing.T) {
 			t.Errorf("pair invariant broken: pair %d is within one account", p.ID)
 		case !(o.Amount < 0 && i.Amount > 0):
 			t.Errorf("pair invariant broken: pair %d signs", p.ID)
-		case p.How == ledger.ByID && (ledger.BareSourceID(o.SourceID) == "" || ledger.BareSourceID(o.SourceID) != ledger.BareSourceID(i.SourceID)):
-			t.Errorf("pair invariant broken: id pair %d shares no id", p.ID)
+		case p.How == ledger.ByID && (ledger.BareSourceID(o.SourceID) == "" || ledger.BareSourceID(o.SourceID) != ledger.BareSourceID(i.SourceID) ||
+			o.Format != i.Format || !slices.Contains(shared, o.Format) || !ledger.Near(o, i)):
+			t.Errorf("pair invariant broken: id pair %d shares no id in one shared format within the window", p.ID)
 		case p.How != ledger.ByID && o.Amount != -i.Amount:
 			t.Errorf("pair invariant broken: pair %d magnitudes", p.ID)
-		case (p.How == ledger.ByAmount || p.How == ledger.ByUser) && (currency[o.AccountID] != currency[i.AccountID] || !near(o, i)):
+		case (p.How == ledger.ByAmount || p.How == ledger.ByUser) && (currency[o.AccountID] != currency[i.AccountID] || !ledger.Near(o, i)):
 			t.Errorf("pair invariant broken: pair %d currency or window", p.ID)
 		case used[p.OutID] || used[p.InID]:
 			t.Errorf("pair invariant broken: pair %d reuses a row", p.ID)
@@ -1232,7 +1270,7 @@ func TestRealLedgerPairInvariants(t *testing.T) {
 	for _, q := range qs {
 		for _, c := range q.Candidates {
 			a, b := q.Row.Txn, c.Txn
-			if a.Amount != -b.Amount || a.Amount == 0 || a.AccountID == b.AccountID || q.Row.Currency != c.Currency || !near(a, b) {
+			if a.Amount != -b.Amount || a.Amount == 0 || a.AccountID == b.AccountID || q.Row.Currency != c.Currency || !ledger.Near(a, b) {
 				t.Errorf("pair invariant broken: question on row %d has a bad candidate", a.ID)
 			}
 		}

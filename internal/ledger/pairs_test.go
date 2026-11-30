@@ -190,6 +190,33 @@ func TestAddPairsByID(t *testing.T) {
 	}
 }
 
+// TestAddPairsByIDNeedsFormatAndWindow: a shared id pairs only two rows of
+// one format within PairWindow days.
+func TestAddPairsByIDNeedsFormatAndWindow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inDate time.Time
+		format string
+		phrase string
+	}{
+		"6 days apart": {day(2024, 6, 9), "sample-csv", "days apart"},
+		"other format": {day(2024, 6, 3), "other-csv", "don't share a transaction id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := pairLedger(t)
+			o := addRow(t, l, "wise-cad", day(2024, 6, 3), -10000, "SAMPLE CONVERSION", "BALANCE-4/out")
+			i := addRow(t, l, "wise-usd", tc.inDate, 7350, "SAMPLE CONVERSION", "BALANCE-4/in")
+			if _, err := l.db.Exec(`UPDATE files SET parser_id=? WHERE sha=(SELECT s.file_sha FROM txns t
+				JOIN statements s ON s.id = t.statement_id WHERE t.id=?)`, tc.format, i); err != nil {
+				t.Fatal(err)
+			}
+			err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByID}}, nil, at)
+			if err == nil || !strings.Contains(err.Error(), tc.phrase) {
+				t.Errorf("AddPairs = %v, want an error containing %q", err, tc.phrase)
+			}
+		})
+	}
+}
+
 func TestAddPairsRefuses(t *testing.T) {
 	type rows struct{ chqOut, chqIn, visaIn, visaIn2, visaOff, usdIn, wiseOut, wiseIn5, gicIn int64 }
 	tests := []struct {

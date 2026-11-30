@@ -20,12 +20,29 @@ func BareSourceID(id string) string {
 	return strings.TrimSuffix(strings.TrimSuffix(id, "/in"), "/out")
 }
 
+// PairWindow is how many days apart, inclusive, the two sides of a transfer
+// may be, on Date or Posted.
+const PairWindow = 5
+
+// Near reports whether a and b are within PairWindow days on any of their
+// dates. A zero date is skipped.
+func Near(a, b Txn) bool {
+	for _, x := range []time.Time{a.Date, a.Posted} {
+		for _, y := range []time.Time{b.Date, b.Posted} {
+			if !x.IsZero() && !y.IsZero() && x.Sub(y).Abs() <= PairWindow*24*time.Hour {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // PairHow says how a pair was made.
 type PairHow string
 
 // The ways a pair is made.
 const (
-	ByID     PairHow = "id"     // both rows carry the same shared id
+	ByID     PairHow = "id"     // both rows carry the same shared id, in one format, within PairWindow
 	ByAmount PairHow = "amount" // the only equal-and-opposite candidate in the window
 	ByUser   PairHow = "user"   // the user picked it from a question's candidates
 	ByMirror PairHow = "mirror" // a row sent to a mirrored wallet and its generated row
@@ -60,6 +77,7 @@ type pairRow struct {
 	kind                 statement.Kind
 	amount               money.Minor
 	desc, source, cat    string
+	format               string // parser ID of the row's file
 	exported, paired     bool
 	statementID          int64
 	date, posted, wallet string
@@ -73,14 +91,26 @@ func loadRow(tx *sql.Tx, id int64) (pairRow, error) {
 	r := pairRow{id: id}
 	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category,
 		t.batch_id IS NOT NULL, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
-		t.statement_id, t.date, t.posted
-		FROM txns t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?`, id).
+		t.statement_id, t.date, t.posted, f.parser_id
+		FROM txns t JOIN accounts a ON a.id = t.account_id
+			JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
+		WHERE t.id = ?`, id).
 		Scan(&r.account, &r.currency, &r.kind, &r.wallet, &r.amount, &r.desc, &r.source, &r.cat,
-			&r.exported, &r.paired, &r.statementID, &r.date, &r.posted)
+			&r.exported, &r.paired, &r.statementID, &r.date, &r.posted, &r.format)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pairRow{}, fmt.Errorf("transaction %d does not exist", id)
 	}
 	return r, err
+}
+
+// dates returns r's Date and Posted as a Txn, for Near.
+func (r pairRow) dates() (Txn, error) {
+	d, err := parseDate(r.date)
+	if err != nil {
+		return Txn{}, err
+	}
+	p, err := parseDate(r.posted)
+	return Txn{Date: d, Posted: p}, err
 }
 
 // checkPair refuses a pair that breaks an invariant of AddPairs.
@@ -100,8 +130,19 @@ func checkPair(tx *sql.Tx, p NewPair, out, in pairRow) error {
 			return fmt.Errorf("pair %d/%d: the amounts are not equal and opposite in one currency", p.OutID, p.InID)
 		}
 	case ByID:
-		if b := BareSourceID(out.source); b == "" || b != BareSourceID(in.source) {
-			return fmt.Errorf("pair %d/%d: the rows don't share a transaction id", p.OutID, p.InID)
+		if b := BareSourceID(out.source); b == "" || b != BareSourceID(in.source) || out.format != in.format {
+			return fmt.Errorf("pair %d/%d: the rows don't share a transaction id in one format", p.OutID, p.InID)
+		}
+		o, err := out.dates()
+		if err != nil {
+			return err
+		}
+		i, err := in.dates()
+		if err != nil {
+			return err
+		}
+		if !Near(o, i) {
+			return fmt.Errorf("pair %d/%d: the rows are more than %d days apart", p.OutID, p.InID, PairWindow)
 		}
 	default:
 		return fmt.Errorf("pair %d/%d: how %q is not id, amount or user", p.OutID, p.InID, p.How)

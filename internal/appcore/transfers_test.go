@@ -576,3 +576,31 @@ func TestCoreTransferWritesKeepChoiceWhenPairingFails(t *testing.T) {
 		})
 	}
 }
+
+// TestCoreWiseConversionPairsByID: the two sides of a Wise conversion, in two
+// balances and currencies, pair by their shared id through the real registry.
+func TestCoreWiseConversionPairsByID(t *testing.T) {
+	c := xferCore(t)
+	u := walletsAccount("u", "77777777")
+	u.Currency = "USD"
+	addTestAccount(t, c, u)
+	header := strings.SplitN(xferOutCSV, "\n", 2)[0]
+	files := map[string]string{
+		"statement_33333333_CAD_2024-01-01_2024-01-31.csv": "BALANCE-9,02-01-2024,02-01-2024 09:00:00.000,-100.00,CAD,Converted 100.00 CAD to 73.50 USD,,0.00,,,,,,,,,,,,0.00,,,",
+		"statement_77777777_USD_2024-01-01_2024-01-31.csv": "BALANCE-9,02-01-2024,02-01-2024 09:00:00.000,73.50,USD,Converted 100.00 CAD to 73.50 USD,,73.50,,,,,,,,,,,,0.00,,,",
+	}
+	dir := t.TempDir()
+	for name, row := range files {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(header+"\n"+row+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		v := c.AddFiles([]string{path})[0]
+		if _, err := c.CommitFile(v.SHA); err != nil {
+			t.Fatalf("%s (%s): %v", name, v.Message, err)
+		}
+	}
+	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "id" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise u" {
+		t.Errorf("Pairs = %+v, want the conversion paired by id", ps)
+	}
+}

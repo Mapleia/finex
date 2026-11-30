@@ -68,10 +68,16 @@ type Row struct {
 
 var fileSeq atomic.Int64
 
-// Store ingests rows at time at as one file, one statement per account, each
-// in the account's own currency and kind. It returns the new row ids in the
-// order of rows.
+// Store ingests rows at time at as one file of parser "sample-csv", one
+// statement per account, each in the account's own currency and kind. It
+// returns the new row ids in the order of rows.
 func Store(t *testing.T, l *ledger.Ledger, at time.Time, rows ...Row) []int64 {
+	t.Helper()
+	return StoreFormat(t, l, at, "sample-csv", rows...)
+}
+
+// StoreFormat is Store for a file read by parser parserID.
+func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, rows ...Row) []int64 {
 	t.Helper()
 	var recs []ledger.StatementRecord
 	idx := map[string]int{}
@@ -98,7 +104,7 @@ func Store(t *testing.T, l *ledger.Ledger, at time.Time, rows ...Row) []int64 {
 		}
 	}
 	sha := fmt.Sprintf("file-%d", fileSeq.Add(1))
-	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: at}, recs); err != nil {
+	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: parserID, IngestedAt: at}, recs); err != nil {
 		t.Fatal(err)
 	}
 	// Each statement's rows are stored in order, so the ids of an account's
