@@ -2,8 +2,9 @@
 //
 // Candidates come only from the amount, its sign, the accounts and the dates,
 // never from a description; a source id both sides share, in a format that
-// declares shared ids, is the one exception. Every call reads the whole ledger, and an automatic decision is
-// asked about again when a later row contradicts it, until a side is exported.
+// declares shared ids, is the one exception. Every call reads the whole
+// ledger, and an automatic decision is asked about again when a later row
+// contradicts it, until a side is exported or held in a saved export.
 package pairing
 
 import (
@@ -335,10 +336,10 @@ func (s *state) offers(qs []Question) []Offer {
 // listed in shared (parser IDs whose Parser.SharedIDs is set), then rows a
 // pair rule sends to a mirrored wallet, then amount pairs. An id pair takes
 // precedence: an automatic amount pair holding one of its rows is dropped
-// first, so the order files arrive in doesn't matter. Before the mirrors it drops each
-// automatic amount pair (both sides unexported) that a rival row has made
-// ambiguous, without refusing it, so it is asked about. It reads the whole
-// ledger. A write the ledger refuses is skipped and reported; the others are
+// first, so the order files arrive in doesn't matter. Before the mirrors it
+// drops each automatic amount pair (both sides unexported) that a rival row
+// has made ambiguous, without refusing it, so it is asked about. It reads
+// the whole ledger. A write the ledger refuses is skipped and reported; the others are
 // still stored.
 func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 	var res Result
