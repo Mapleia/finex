@@ -328,8 +328,10 @@ func (s *state) offers(qs []Question) []Offer {
 }
 
 // Auto stores every unambiguous pair: id pairs among the rows of the formats
-// listed in shared (parser IDs whose Parser.SharedIDs is set), then rows a pair rule sends
-// to a mirrored wallet, then amount pairs. Before the mirrors it drops each
+// listed in shared (parser IDs whose Parser.SharedIDs is set), then rows a
+// pair rule sends to a mirrored wallet, then amount pairs. An id pair takes
+// precedence: an automatic amount pair holding one of its rows is dropped
+// first, so the order files arrive in doesn't matter. Before the mirrors it drops each
 // automatic amount pair (both sides unexported) that a rival row has made
 // ambiguous, without refusing it, so it is asked about. It reads the whole
 // ledger. A write the ledger refuses is skipped and reported; the others are
@@ -341,7 +343,17 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 	if err != nil {
 		return res, err
 	}
-	if ps := s.idPairs(shared); len(ps) > 0 {
+	ps, drop := s.idPairs(shared)
+	if len(drop) > 0 {
+		_, err := storeEach(drop, led.DropAutoPairs)
+		errs = append(errs, wrap("dropping amount pairs for id pairs", err))
+		if s, err = load(led); err != nil {
+			return res, errors.Join(append(errs, err)...)
+		}
+		// An id pair whose amount pair couldn't be dropped waits.
+		ps = slices.DeleteFunc(ps, func(p ledger.NewPair) bool { return !s.rows[p.OutID].open || !s.rows[p.InID].open })
+	}
+	if len(ps) > 0 {
 		n, err := storeEach(ps, func(b []ledger.NewPair) error { return led.AddPairs(b, nil, now) })
 		res.ByID = n
 		errs = append(errs, wrap("pairing by id", err))
@@ -380,7 +392,7 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 			return res, errors.Join(append(errs, err)...)
 		}
 	}
-	var ps []ledger.NewPair
+	ps = nil
 	for _, o := range s.order {
 		cs := s.cands[o.Txn.ID]
 		if o.Txn.Amount >= 0 || len(cs) != 1 {
@@ -448,18 +460,19 @@ func (s *state) ambiguousAutoPairs() []int64 {
 	return out
 }
 
-// idPairs returns the open rows of a shared format that share a bare source
-// id within that format, exactly one out and one in per id, in different
-// accounts, within the window, and not refused. Amounts may differ: the two
-// sides of a conversion are in different currencies.
-func (s *state) idPairs(shared []string) []ledger.NewPair {
+// idPairs returns the id pairs among the rows of a shared format: rows that
+// share a bare source id within that format, exactly one out and one in per
+// id, in different accounts, within the window, and not refused. Amounts may
+// differ: the two sides of a conversion are in different currencies. A row
+// may be open or in an automatic amount pair; drop lists those amount pairs.
+func (s *state) idPairs(shared []string) (ps []ledger.NewPair, drop []int64) {
 	type key struct{ format, id string }
 	type group struct{ outs, ins []*node }
 	groups := map[key]*group{}
 	var keys []key
 	for _, n := range s.order {
 		k := key{n.Txn.Format, ledger.BareSourceID(n.Txn.SourceID)}
-		if !n.open || k.id == "" || n.Txn.Amount == 0 || !movable(n) || !slices.Contains(shared, k.format) {
+		if !(n.open || n.autoPair != 0) || k.id == "" || n.Txn.Amount == 0 || !movable(n) || !slices.Contains(shared, k.format) {
 			continue
 		}
 		g := groups[k]
@@ -474,7 +487,6 @@ func (s *state) idPairs(shared []string) []ledger.NewPair {
 			g.ins = append(g.ins, n)
 		}
 	}
-	var ps []ledger.NewPair
 	for _, k := range keys {
 		g := groups[k]
 		if len(g.outs) != 1 || len(g.ins) != 1 {
@@ -486,8 +498,13 @@ func (s *state) idPairs(shared []string) []ledger.NewPair {
 			continue
 		}
 		ps = append(ps, ledger.NewPair{OutID: o.Txn.ID, InID: i.Txn.ID, How: ledger.ByID})
+		for _, p := range []int64{o.autoPair, i.autoPair} {
+			if p != 0 && !slices.Contains(drop, p) {
+				drop = append(drop, p)
+			}
+		}
 	}
-	return ps
+	return ps, drop
 }
 
 // Questions returns the rows whose other side the user must pick, newest

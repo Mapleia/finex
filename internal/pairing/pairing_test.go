@@ -724,6 +724,50 @@ func TestImportOrderDoesNotMatter(t *testing.T) {
 	}
 }
 
+// TestIDPairBeatsAmountPairInAnyOrder: the CAD side of a conversion first
+// meets an unrelated deposit of the same amount. When the USD side arrives,
+// the id pair replaces the automatic amount pair, whatever the order.
+func TestIDPairBeatsAmountPairInAnyOrder(t *testing.T) {
+	cad := []r{{"wise-cad", "2024-01-10", "", -10000, "SAMPLE CONVERSION OUT", "BALANCE-4/out"}}
+	usd := []r{{"wise-usd", "2024-01-10", "", 7350, "SAMPLE CONVERSION IN", "BALANCE-4/in"}}
+	chq := []r{{"chq", "2024-01-11", "", 10000, "SAMPLE DEPOSIT", ""}}
+	want := []string{"SAMPLE CONVERSION OUT > SAMPLE CONVERSION IN id"}
+	for _, order := range [][][]r{{cad, usd, chq}, {cad, chq, usd}, {usd, cad, chq}, {usd, chq, cad}, {chq, cad, usd}, {chq, usd, cad}} {
+		pairs, qs := outcome(t, false, order...)
+		if !reflect.DeepEqual(pairs, want) || len(qs) != 0 {
+			t.Errorf("order %s, %s, %s: pairs %q, questions %q; want %q and none",
+				order[0][0].Desc, order[1][0].Desc, order[2][0].Desc, pairs, qs, want)
+		}
+	}
+	// The dropped partner is open again: no longer a Transfer.
+	l := newLedger(t, false)
+	commit(t, l, cad...)
+	deposit := commit(t, l, chq...)[0]
+	auto(t, l)
+	commit(t, l, usd...)
+	auto(t, l)
+	if c := txn(t, l, deposit).Category; c != "" {
+		t.Errorf("deposit Category = %q, want none", c)
+	}
+}
+
+// TestIDPairLeavesExportedAmountPair: an amount pair with an exported side
+// stays, and the id pair is not made.
+func TestIDPairLeavesExportedAmountPair(t *testing.T) {
+	l := newLedger(t, false)
+	ids := commit(t, l, r{"wise-cad", "2024-01-10", "", -10000, "SAMPLE CONVERSION OUT", "BALANCE-4/out"},
+		r{"chq", "2024-01-11", "", 10000, "SAMPLE DEPOSIT", ""})
+	auto(t, l)
+	export(t, l, ids[1])
+	commit(t, l, r{"wise-usd", "2024-01-10", "", 7350, "SAMPLE CONVERSION IN", "BALANCE-4/in"})
+	if got := auto(t, l); got != (Result{}) {
+		t.Errorf("Auto = %+v, want nothing", got)
+	}
+	if ps := live(t, l); len(ps) != 1 || ps[0].How != ledger.ByAmount || ps[0].OutID != ids[0] {
+		t.Errorf("Pairs = %+v, want the amount pair kept", ps)
+	}
+}
+
 func TestLateRivalTurnsAutoPairIntoQuestion(t *testing.T) {
 	l := newLedger(t, false)
 	ids := commit(t, l, r{"chq", "2024-04-11", "", -30000, "SAMPLE OUT B", ""}, r{"tfsa", "2024-04-12", "", 30000, "SAMPLE IN", ""})
