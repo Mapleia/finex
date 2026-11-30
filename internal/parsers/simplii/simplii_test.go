@@ -7,21 +7,16 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"finex/internal/money"
-	"finex/internal/pdftext"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
-
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
 
 // pdfFile builds a PDF File whose -raw text is text. Any other mode fails.
 // calls counts the extractions.
 func pdfFile(text string, calls *int) statement.File {
-	return statement.NewFile("onlineStatement-1.pdf", []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
+	return parsertest.PDFWith("onlineStatement-1.pdf", func(mode string) (string, error) {
 		*calls++
 		if mode != "-raw" {
 			return "", errors.New("unexpected mode " + mode)
@@ -42,14 +37,7 @@ func fixture(t *testing.T, stem string) statement.File {
 
 func parseFixture(t *testing.T, stem string) statement.Statement {
 	t.Helper()
-	sts, err := Parser().Parse(fixture(t, stem))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	return sts[0]
+	return parsertest.ParseOne(t, Parser(), fixture(t, stem))
 }
 
 func amounts(st statement.Statement) []money.Minor {
@@ -90,7 +78,7 @@ func TestParseChequing(t *testing.T) {
 	if st.Account != "555123456" || st.IDMethod != "content" || st.Kind != statement.Chequing || st.Currency != "CAD" {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2024, 1, 1)) || !st.To.Equal(date(2024, 1, 31)) {
+	if !st.From.Equal(parsertest.Date(2024, 1, 1)) || !st.To.Equal(parsertest.Date(2024, 1, 31)) {
 		t.Fatalf("period %v..%v", st.From, st.To)
 	}
 	if st.Opening == nil || *st.Opening != 50000 || st.Closing == nil || *st.Closing != 166975 {
@@ -102,7 +90,7 @@ func TestParseChequing(t *testing.T) {
 	if got := balances(t, st); !slices.Equal(got, []money.Minor{175000, 166975}) {
 		t.Fatalf("balances %v", got)
 	}
-	if !st.Txns[1].Date.Equal(date(2024, 1, 10)) || !st.Txns[1].Posted.Equal(date(2024, 1, 10)) {
+	if !st.Txns[1].Date.Equal(parsertest.Date(2024, 1, 10)) || !st.Txns[1].Posted.Equal(parsertest.Date(2024, 1, 10)) {
 		t.Fatalf("dates %v %v", st.Txns[1].Date, st.Txns[1].Posted)
 	}
 	if st.Txns[0].Description != "SAMPLE PAYROLL" || st.Txns[1].Description != "SAMPLE HYDRO" {
@@ -233,39 +221,13 @@ func TestDetect(t *testing.T) {
 // TestRealStatements checks every real statement in
 // FINEX_PRIVATE_SAMPLES/simplii. It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "simplii", "*.pdf"))
-	if len(paths) == 0 {
-		t.Skip("no simplii samples")
-	}
-	exe, err := pdftext.Find(os.Getenv, "")
-	if err != nil {
-		t.Skip(err)
-	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, pdftext.Extract(exe))
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil || len(sts) == 0 {
-			t.Errorf("%s: parse failed", name) // the error text may quote statement lines
-			continue
-		}
-		for _, st := range sts {
+	for _, s := range parsertest.Samples(t, "simplii", "*.pdf", true) {
+		for _, st := range parsertest.MustParse(t, Parser(), s) {
 			if !chains(st) {
-				t.Errorf("%s: does not reconcile", name)
+				t.Errorf("%s: does not reconcile", s.Name)
 			}
 		}
-		t.Logf("%s: ok", name)
+		t.Logf("%s: ok", s.Name)
 	}
 }
 
@@ -304,10 +266,10 @@ func TestParseEffectiveDateAfterPeriod(t *testing.T) {
 	if len(txns) != 2 {
 		t.Fatalf("got %d txns, want 2", len(txns))
 	}
-	if !txns[0].Posted.Equal(date(2024, 1, 31)) {
+	if !txns[0].Posted.Equal(parsertest.Date(2024, 1, 31)) {
 		t.Errorf("in-period row Posted = %v, want 2024-01-31", txns[0].Posted)
 	}
-	if !txns[1].Date.Equal(date(2024, 1, 31)) || !txns[1].Posted.IsZero() {
+	if !txns[1].Date.Equal(parsertest.Date(2024, 1, 31)) || !txns[1].Posted.IsZero() {
 		t.Errorf("last row Date %v Posted %v, want 2024-01-31 and zero", txns[1].Date, txns[1].Posted)
 	}
 }

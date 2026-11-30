@@ -9,20 +9,16 @@ import (
 	"time"
 
 	"finex/internal/money"
-	"finex/internal/pdftext"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
 const janName = "Chequing-monthly-statement-WK0000TEST1CAD-2024-01-v_0.pdf"
 
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
-
 // fixture builds a PDF File whose -raw text is testdata/<stem>.txt and whose
 // -table text is testdata/<stem>.table.txt. Other modes fail.
 func fixture(name, stem string) statement.File {
-	return statement.NewFile(name, []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
+	return parsertest.PDFWith(name, func(mode string) (string, error) {
 		suffix := map[string]string{"-raw": ".txt", "-table": ".table.txt"}[mode]
 		if suffix == "" {
 			return "", errors.New("unexpected mode " + mode)
@@ -34,24 +30,7 @@ func fixture(name, stem string) statement.File {
 
 // textFile builds a PDF File whose -raw text is text.
 func textFile(name, text string) statement.File {
-	return statement.NewFile(name, []byte("%PDF-1.4 synthetic"), func(_ []byte, mode string) (string, error) {
-		if mode != "-raw" {
-			return "", errors.New("unexpected mode " + mode)
-		}
-		return text, nil
-	})
-}
-
-func parseOne(t *testing.T, f statement.File) statement.Statement {
-	t.Helper()
-	sts, err := Parser().Parse(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	return sts[0]
+	return parsertest.PDF(name, map[string]string{"-raw": text})
 }
 
 func TestParserInfo(t *testing.T) {
@@ -69,11 +48,11 @@ func TestParseJan(t *testing.T) {
 	if c := Parser().Detect(f); c != statement.Content {
 		t.Fatalf("detect %v, want Content", c)
 	}
-	st := parseOne(t, f)
+	st := parsertest.ParseOne(t, Parser(), f)
 	if st.Account != "WK0000TEST1" || st.IDMethod != "filename" || st.Kind != statement.Chequing || st.Currency != "CAD" {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2024, 1, 1)) || !st.To.Equal(date(2024, 1, 31)) {
+	if !st.From.Equal(parsertest.Date(2024, 1, 1)) || !st.To.Equal(parsertest.Date(2024, 1, 31)) {
 		t.Fatalf("period %v - %v", st.From, st.To)
 	}
 	if st.Opening == nil || st.Closing == nil || *st.Opening != 10000 || *st.Closing != 13000 {
@@ -81,7 +60,7 @@ func TestParseJan(t *testing.T) {
 	}
 	wantAmounts := []money.Minor{5000, -2000}
 	wantBalances := []money.Minor{15000, 13000}
-	wantDates := []time.Time{date(2024, 1, 3), date(2024, 1, 10)}
+	wantDates := []time.Time{parsertest.Date(2024, 1, 3), parsertest.Date(2024, 1, 10)}
 	// The ® is dropped; the en dash before the second amount is its minus sign.
 	wantDescs := []string{"Interac e-Transfer from SAMPLE PERSON", "Sample transfer to account ∙∙∙∙12 (executed at 2024-01-10)"}
 	if len(st.Txns) != len(wantAmounts) {
@@ -98,11 +77,11 @@ func TestParseJan(t *testing.T) {
 }
 
 func TestPeriodAcrossYearEnd(t *testing.T) {
-	st := parseOne(t, fixture("x.pdf", "decjan"))
-	if !st.From.Equal(date(2023, 12, 15)) || !st.To.Equal(date(2024, 1, 14)) {
+	st := parsertest.ParseOne(t, Parser(), fixture("x.pdf", "decjan"))
+	if !st.From.Equal(parsertest.Date(2023, 12, 15)) || !st.To.Equal(parsertest.Date(2024, 1, 14)) {
 		t.Fatalf("period %v - %v", st.From, st.To)
 	}
-	if len(st.Txns) != 1 || !st.Txns[0].Date.Equal(date(2023, 12, 20)) {
+	if len(st.Txns) != 1 || !st.Txns[0].Date.Equal(parsertest.Date(2023, 12, 20)) {
 		t.Fatalf("%+v", st.Txns)
 	}
 	if d := st.Txns[0].Description; d != "Sample deposit" {
@@ -124,7 +103,7 @@ func TestRowAcrossPageBreak(t *testing.T) {
 		"Jan 1 - Jan 31, 2024\n" +
 		"account 12\n" +
 		"-$20.00 $80.00\n"
-	st := parseOne(t, textFile("x.pdf", text))
+	st := parsertest.ParseOne(t, Parser(), textFile("x.pdf", text))
 	if len(st.Txns) != 1 || st.Txns[0].Description != "Sample transfer to account 12" {
 		t.Fatalf("%+v", st.Txns)
 	}
@@ -135,7 +114,7 @@ func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 	if c := Parser().Detect(f); c != statement.Content {
 		t.Errorf("detect %v, want Content", c)
 	}
-	st := parseOne(t, f)
+	st := parsertest.ParseOne(t, Parser(), f)
 	if st.Account != "" || st.IDMethod != "" {
 		t.Fatalf("account %q method %q", st.Account, st.IDMethod)
 	}
@@ -196,39 +175,10 @@ func TestDetect(t *testing.T) {
 // TestRealStatements checks every real statement in
 // FINEX_PRIVATE_SAMPLES/wscash. It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "wscash", "*.pdf"))
-	if len(paths) == 0 {
-		t.Skip("no wscash samples")
-	}
-	exe, err := pdftext.Find(os.Getenv, "")
-	if err != nil {
-		t.Skip(err)
-	}
+	samples := parsertest.Samples(t, "wscash", "*.pdf", true)
 	rows := 0
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, pdftext.Extract(exe))
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil {
-			t.Errorf("%s: parse failed", name) // the error text may quote statement lines
-			continue
-		}
-		if len(sts) == 0 {
-			t.Errorf("%s: no statements", name)
-			continue
-		}
-		for _, st := range sts {
+	for _, s := range samples {
+		for _, st := range parsertest.MustParse(t, Parser(), s) {
 			running := *st.Opening
 			ok := true
 			for _, tx := range st.Txns {
@@ -239,7 +189,7 @@ func TestRealStatements(t *testing.T) {
 				}
 			}
 			if !ok || running != *st.Closing {
-				t.Errorf("%s: does not reconcile", name)
+				t.Errorf("%s: does not reconcile", s.Name)
 			}
 			rows += len(st.Txns)
 		}
@@ -250,6 +200,6 @@ func TestRealStatements(t *testing.T) {
 		t.Error("no rows read from any sample")
 	}
 	if !t.Failed() {
-		t.Logf("%d statements reconciled", len(paths))
+		t.Logf("%d statements reconciled", len(samples))
 	}
 }

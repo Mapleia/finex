@@ -279,3 +279,11 @@ Each kept row's SourceID is `account|currency|date|amountMinor|description#n`, f
 The parser declares `ProofNone` and leaves Opening and Closing nil. The TFSA and RRSP wallets open at 0, since the export starts with the accounts.
 
 **Why:** the export prints no balances, and the wallets hold net contributed cash rather than market value, so there is nothing to reconcile against.
+
+## Parser tests share `internal/parsers/parsertest`
+
+*Where:* `internal/parsers/parsertest` · *Updated:* 2026-11-30
+
+`parsertest` holds what every parser's tests repeated: `Date`, `PDF`/`PDFWith` (a PDF-looking `File` with scripted text per mode), `ParseOne`, `RowsSum`, and for real statements `Samples`, `MustParse` and `Chain`. `Samples` skips the test when `FINEX_PRIVATE_SAMPLES`, `pdftotext` (for PDFs) or the files are missing. `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines. `Chain` sorts statements by period and checks them with `reconcile.Chain`. Only `_test.go` files import the package.
+
+**Why:** eight real-statement loops and six sets of builders had drifted apart, and the privacy rule (file names only) had to be kept in each copy. A shared helper keeps it in one place. Checks that differ per format, such as what "reconciles" means, stay in each parser's test.

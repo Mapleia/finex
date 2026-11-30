@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"finex/internal/money"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
@@ -123,19 +124,10 @@ func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 }
 
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "wise", "*.csv"))
-	if len(paths) == 0 {
-		t.Skip("no Wise samples")
-	}
-	for _, path := range paths {
-		f := load(t, path)
-		stmts, err := Parser().Parse(f)
+	for _, smp := range parsertest.Samples(t, "wise", "*.csv", false) {
+		stmts, err := Parser().Parse(smp.File)
 		if err != nil {
-			t.Errorf("%s: %v", filepath.Base(path), err)
+			t.Errorf("%s: parse failed", smp.Name) // the error text may quote rows
 			continue
 		}
 		for _, s := range stmts {
@@ -143,12 +135,12 @@ func TestRealStatements(t *testing.T) {
 			running := *s.Opening
 			for i, tx := range s.Txns {
 				if seen[tx.SourceID] {
-					t.Errorf("%s: row %d repeats a SourceID", filepath.Base(path), i)
+					t.Errorf("%s: row %d repeats a SourceID", smp.Name, i)
 				}
 				seen[tx.SourceID] = true
 				running += tx.Amount
 				if tx.Balance == nil || *tx.Balance != running {
-					t.Errorf("%s: row %d balance does not follow the previous balance", filepath.Base(path), i)
+					t.Errorf("%s: row %d balance does not follow the previous balance", smp.Name, i)
 					break
 				}
 			}

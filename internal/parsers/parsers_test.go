@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
@@ -47,19 +48,18 @@ func fixtureFile(t *testing.T, dir, name string) (statement.File, bool) {
 			return statement.File{}, false
 		}
 	}
-	return statement.NewFile(stem+".pdf", []byte("%PDF-1.4 synthetic"),
-		func(_ []byte, mode string) (string, error) {
-			file := stem + ".txt"
-			switch mode {
-			case "-raw":
-			case "-table":
-				file = stem + ".table.txt"
-			default:
-				return "", errors.New("unexpected pdftotext mode " + mode)
-			}
-			b, err := os.ReadFile(filepath.Join(dir, file))
-			return string(b), err
-		}), true
+	return parsertest.PDFWith(stem+".pdf", func(mode string) (string, error) {
+		file := stem + ".txt"
+		switch mode {
+		case "-raw":
+		case "-table":
+			file = stem + ".table.txt"
+		default:
+			return "", errors.New("unexpected pdftotext mode " + mode)
+		}
+		b, err := os.ReadFile(filepath.Join(dir, file))
+		return string(b), err
+	}), true
 }
 
 func TestEachFixtureHasOneParser(t *testing.T) {
