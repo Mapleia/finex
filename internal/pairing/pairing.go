@@ -528,24 +528,10 @@ func Offers(led *ledger.Ledger) ([]Offer, error) {
 var errStale = errors.New("these two rows aren't a transfer candidate any more; reload")
 
 // Confirm pairs outID and inID as the user chose, ByUser, with a pair rule
-// when remember is set, then runs Auto. The pair must be among the
-// candidates recomputed now. A candidate that was sent to a mirrored wallet
-// takes the mirror's place.
-func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) (AutoRun, error) {
-	return thenAuto(led, now, confirm(led, outID, inID, remember, now))
-}
-
-// thenAuto returns the empty AutoRun and err when the user's write failed,
-// else the result of running Auto after it.
-func thenAuto(led *ledger.Ledger, now time.Time, err error) (AutoRun, error) {
-	if err != nil {
-		return AutoRun{}, err
-	}
-	res, err := Auto(led, now)
-	return AutoRun{res, err}, nil
-}
-
-func confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error {
+// when remember is set. The pair must be among the candidates recomputed now.
+// A candidate that was sent to a mirrored wallet takes the mirror's place.
+// The caller runs Auto after it.
+func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error {
 	if outID == 0 || inID == 0 {
 		return errors.New("transaction id is zero")
 	}
@@ -601,16 +587,12 @@ func (s *state) newRule(src *node, otherAccount, pattern string) (*ledger.PairRu
 	return &r, nil
 }
 
-// MirrorTo sends row txnID to mirrored account accountID, then runs Auto. When
-// remember is true the choice is saved as a pair rule on pattern, which must
-// not be blank; when false, no rule is saved and pattern is ignored. The row
-// must be offered that wallet now, or be a question's Row whose SendTo is
-// accountID.
-func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) (AutoRun, error) {
-	return thenAuto(led, now, mirrorTo(led, txnID, accountID, remember, pattern, now))
-}
-
-func mirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) error {
+// MirrorTo sends row txnID to mirrored account accountID. When remember is
+// true the choice is saved as a pair rule on pattern, which must not be
+// blank; when false, no rule is saved and pattern is ignored. The row must be
+// offered that wallet now, or be a question's Row whose SendTo is accountID.
+// The caller runs Auto after it.
+func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) error {
 	if txnID == 0 {
 		return errors.New("transaction id is zero")
 	}
@@ -661,30 +643,22 @@ func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	return out, nil
 }
 
-// AutoRun is what the Auto run after a user's write made, and its error,
-// kept apart from the write's own result: the user's choice is stored even
-// when Err is set.
-type AutoRun struct {
-	Result Result
-	Err    error
-}
-
 // Reject answers row rowID's question with "none of these". Each current
 // candidate pair, and the SendTo mirror when set, is refused so the question
-// doesn't come back, and the row stays unpaired. Then it runs Auto, since a
-// refused edge may leave another match unambiguous.
-func Reject(led *ledger.Ledger, rowID int64, now time.Time) (AutoRun, error) {
+// doesn't come back, and the row stays unpaired. The caller runs Auto after
+// it, since a refused edge may leave another match unambiguous.
+func Reject(led *ledger.Ledger, rowID int64, now time.Time) error {
 	if rowID == 0 {
-		return AutoRun{}, errors.New("transaction id is zero")
+		return errors.New("transaction id is zero")
 	}
 	s, err := load(led)
 	if err != nil {
-		return AutoRun{}, err
+		return err
 	}
 	qs := s.questions()
 	i := slices.IndexFunc(qs, func(q Question) bool { return q.Row.Txn.ID == rowID })
 	if i < 0 {
-		return AutoRun{}, fmt.Errorf("transaction %d isn't asked about any more; reload", rowID)
+		return fmt.Errorf("transaction %d isn't asked about any more; reload", rowID)
 	}
 	q := qs[i]
 	var ps []ledger.NewPair
@@ -699,5 +673,5 @@ func Reject(led *ledger.Ledger, rowID int64, now time.Time) (AutoRun, error) {
 	if q.SendTo != "" {
 		ms = append(ms, ledger.MirrorRefusal{TxnID: rowID, AccountID: q.SendTo})
 	}
-	return thenAuto(led, now, led.Refuse(ps, ms, now))
+	return led.Refuse(ps, ms, now)
 }

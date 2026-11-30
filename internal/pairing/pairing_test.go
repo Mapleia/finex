@@ -332,9 +332,10 @@ func TestQuestionsOnePerGroup(t *testing.T) {
 func TestConfirmThenAutoPairsRest(t *testing.T) {
 	l := newLedger(t, false)
 	out1, out2, in1, in2 := group(t, l)
-	if _, err := Confirm(l, out1, in2, nil, now); err != nil {
+	if err := Confirm(l, out1, in2, nil, now); err != nil {
 		t.Fatal(err)
 	}
+	auto(t, l) // as appcore does after each write
 	if q := questions(t, l); len(q) != 0 {
 		t.Errorf("Questions = %+v", q)
 	}
@@ -351,7 +352,7 @@ func TestConfirmThenAutoPairsRest(t *testing.T) {
 func TestConfirmRemembersRule(t *testing.T) {
 	l := newLedger(t, false)
 	invest, _, deposit := ambiguous(t, l, "04")
-	if _, err := Confirm(l, invest, deposit, &Remember{TxnID: invest, Pattern: "SAMPLE INVEST"}, now); err != nil {
+	if err := Confirm(l, invest, deposit, &Remember{TxnID: invest, Pattern: "SAMPLE INVEST"}, now); err != nil {
 		t.Fatal(err)
 	}
 	rules, err := l.PairRules()
@@ -427,7 +428,7 @@ func TestConfirmRefusesNonCandidate(t *testing.T) {
 				o, i = tt.pick(x)
 			}
 			before := ledgertest.Pairs(t, l)
-			if _, err := Confirm(l, o, i, nil, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+			if err := Confirm(l, o, i, nil, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("Confirm error = %v, want one containing %q", err, tt.phrase)
 			}
 			if got := ledgertest.Pairs(t, l); !reflect.DeepEqual(got, before) {
@@ -488,7 +489,7 @@ func TestOffers(t *testing.T) {
 func mirrorGIC(t *testing.T, l *ledger.Ledger) int64 {
 	t.Helper()
 	id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	if _, err := MirrorTo(l, id, "gic", true, "SAMPLE GIC", now); err != nil {
+	if err := MirrorTo(l, id, "gic", true, "SAMPLE GIC", now); err != nil {
 		t.Fatal(err)
 	}
 	return id
@@ -546,7 +547,7 @@ func TestMirrorToRefuses(t *testing.T) {
 			auto(t, l)
 			x := rows{gic: ids[0], usd: ids[1], coffee: ids[2], paired: ids[3]}
 			before := ledgertest.Pairs(t, l)
-			if _, err := MirrorTo(l, tt.pick(x), tt.account, true, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+			if err := MirrorTo(l, tt.pick(x), tt.account, true, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("MirrorTo error = %v, want one containing %q", err, tt.phrase)
 			}
 			if got := ledgertest.Pairs(t, l); !reflect.DeepEqual(got, before) {
@@ -595,7 +596,7 @@ func TestAutoMirrorYieldsToTrackedCandidate(t *testing.T) {
 				}
 			}
 			if choice == "mirror" {
-				if _, err := MirrorTo(l, c, "gic", true, "SAMPLE GIC", now); err != nil {
+				if err := MirrorTo(l, c, "gic", true, "SAMPLE GIC", now); err != nil {
 					t.Fatal(err)
 				}
 				if n := len(ledgertest.Txns(t, l, "gic")); n != 2 {
@@ -603,7 +604,7 @@ func TestAutoMirrorYieldsToTrackedCandidate(t *testing.T) {
 				}
 				return
 			}
-			if _, err := Confirm(l, c, tf, nil, now); err != nil {
+			if err := Confirm(l, c, tf, nil, now); err != nil {
 				t.Fatal(err)
 			}
 			ps := live(t, l)
@@ -626,7 +627,7 @@ func TestMirrorOtherSideAsks(t *testing.T) {
 		q[0].Candidates[0].MirrorPairID == 0 || q[0].Candidates[0].MirrorWallet != "Sample GIC" {
 		t.Fatalf("Questions = %+v", q)
 	}
-	if _, err := Confirm(l, c, tf, nil, now); err != nil {
+	if err := Confirm(l, c, tf, nil, now); err != nil {
 		t.Fatal(err)
 	}
 	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
@@ -728,7 +729,7 @@ func TestLateRivalTurnsAutoPairIntoQuestion(t *testing.T) {
 		t.Fatalf("Auto = %+v", got)
 	}
 	rival := one(t, l, r{"chq", "2024-04-07", "", -30000, "SAMPLE OUT A", ""})
-	if _, err := Confirm(l, rival, ids[1], nil, now); err == nil || !strings.Contains(err.Error(), "reload") {
+	if err := Confirm(l, rival, ids[1], nil, now); err == nil || !strings.Contains(err.Error(), "reload") {
 		t.Errorf("Confirm against a row still auto-paired: %v", err)
 	}
 	if got := auto(t, l); got != (Result{}) {
@@ -752,7 +753,7 @@ func TestLateRivalTurnsAutoPairIntoQuestion(t *testing.T) {
 		l := newLedger(t, false)
 		ids := commit(t, l, r{"chq", "2024-04-11", "", -30000, "SAMPLE OUT B", ""}, r{"tfsa", "2024-04-12", "", 30000, "SAMPLE IN", ""})
 		if keep == "user" {
-			if _, err := Confirm(l, ids[0], ids[1], nil, now); err != nil {
+			if err := Confirm(l, ids[0], ids[1], nil, now); err != nil {
 				t.Fatal(err)
 			}
 		} else {
@@ -786,7 +787,7 @@ func TestMirrorRuleBothOrdersAsk(t *testing.T) {
 			t.Fatalf("Questions = %+v", q)
 		}
 		c, tf := ledgertest.Txns(t, l, "chq")[1].ID, ledgertest.Txns(t, l, "tfsa")[0].ID
-		if _, err := Confirm(l, c, tf, nil, now); err != nil {
+		if err := Confirm(l, c, tf, nil, now); err != nil {
 			t.Fatal(err)
 		}
 		p, qs := describe(t, l)
@@ -803,7 +804,7 @@ func TestMirrorRuleBothOrdersAsk(t *testing.T) {
 func TestReject(t *testing.T) {
 	l := newLedger(t, false)
 	invest, online, deposit := ambiguous(t, l, "04")
-	if _, err := Reject(l, deposit, now); err != nil {
+	if err := Reject(l, deposit, now); err != nil {
 		t.Fatal(err)
 	}
 	if q := questions(t, l); len(q) != 0 {
@@ -823,7 +824,7 @@ func TestReject(t *testing.T) {
 	mirrorGIC(t, l)
 	ids := commit(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""}, r{"tfsa", "2024-07-05", "", 50000, "SAMPLE DEPOSIT", ""})
 	auto(t, l)
-	if _, err := Reject(l, ids[0], now); err != nil {
+	if err := Reject(l, ids[0], now); err != nil {
 		t.Fatal(err)
 	}
 	if got := auto(t, l); got != (Result{}) {
@@ -843,7 +844,7 @@ func TestReject(t *testing.T) {
 	phrase := map[string]string{"zero id": "is zero", "not asked": "isn't asked about any more; reload"}
 	for name, id := range map[string]int64{"zero id": 0, "not asked": ids[1]} {
 		before := ledgertest.Pairs(t, l)
-		if _, err := Reject(l, id, now); err == nil || !strings.Contains(err.Error(), phrase[name]) {
+		if err := Reject(l, id, now); err == nil || !strings.Contains(err.Error(), phrase[name]) {
 			t.Errorf("%s: Reject error = %v, want one containing %q", name, err, phrase[name])
 		}
 		if !reflect.DeepEqual(ledgertest.Pairs(t, l), before) {
@@ -903,7 +904,7 @@ func TestIDPairChecks(t *testing.T) {
 
 func TestZeroAmountRowsNeverPair(t *testing.T) {
 	l := newLedger(t, true)
-	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -1000, "SAMPLE ZERO", ""}), "gic", true, "SAMPLE ZERO", now); err != nil {
+	if err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -1000, "SAMPLE ZERO", ""}), "gic", true, "SAMPLE ZERO", now); err != nil {
 		t.Fatal(err)
 	}
 	ids := commit(t, l, r{"chq", "2024-07-03", "", 0, "SAMPLE ZERO", ""}, r{"visa", "2024-07-03", "", 0, "SAMPLE ZERO", ""})
@@ -996,7 +997,7 @@ func TestConfirmChecksItsInput(t *testing.T) {
 			if tt.remember != nil {
 				rem = tt.remember(invest, deposit)
 			}
-			if _, err := Confirm(l, o, i, rem, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
+			if err := Confirm(l, o, i, rem, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("Confirm error = %v, want one containing %q", err, tt.phrase)
 			}
 			if ps := ledgertest.Pairs(t, l); len(ps) != 0 {
@@ -1008,7 +1009,7 @@ func TestConfirmChecksItsInput(t *testing.T) {
 	// Remembering the in side puts the rule on its account.
 	l := newLedger(t, false)
 	invest, _, deposit := ambiguous(t, l, "04")
-	if _, err := Confirm(l, invest, deposit, &Remember{TxnID: deposit, Pattern: "SAMPLE BANK"}, now); err != nil {
+	if err := Confirm(l, invest, deposit, &Remember{TxnID: deposit, Pattern: "SAMPLE BANK"}, now); err != nil {
 		t.Fatal(err)
 	}
 	rules, _ := l.PairRules()
@@ -1020,11 +1021,11 @@ func TestConfirmChecksItsInput(t *testing.T) {
 func TestMirrorToChecksRow(t *testing.T) {
 	l := newLedger(t, true)
 	g := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	if _, err := MirrorTo(l, g, "gic", true, "SAMPLE NOPE", now); err == nil || !strings.Contains(err.Error(), "doesn't match") {
+	if err := MirrorTo(l, g, "gic", true, "SAMPLE NOPE", now); err == nil || !strings.Contains(err.Error(), "doesn't match") {
 		t.Errorf("MirrorTo with a pattern that doesn't match: %v", err)
 	}
 	export(t, l, g)
-	if _, err := MirrorTo(l, g, "gic", true, "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
+	if err := MirrorTo(l, g, "gic", true, "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
 		t.Errorf("MirrorTo of an exported row: %v", err)
 	}
 	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
@@ -1051,7 +1052,7 @@ func TestStoreEachSkipsTheOffender(t *testing.T) {
 func TestUnpairMirrorStaysUnpaired(t *testing.T) {
 	l := newLedger(t, true)
 	addMirrored(t, l, "gic2", "Sample GIC 2")
-	if _, err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""}), "gic", true, "SAMPLE GIC", now); err != nil {
+	if err := MirrorTo(l, one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""}), "gic", true, "SAMPLE GIC", now); err != nil {
 		t.Fatal(err)
 	}
 	id := one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
@@ -1241,7 +1242,7 @@ func TestRealLedgerPairInvariants(t *testing.T) {
 func TestRuleKeepsItsAccount(t *testing.T) {
 	l := newLedger(t, false)
 	invest, _, deposit := ambiguous(t, l, "04")
-	if _, err := Confirm(l, invest, deposit, &Remember{TxnID: invest, Pattern: "SAMPLE INVEST"}, now); err != nil {
+	if err := Confirm(l, invest, deposit, &Remember{TxnID: invest, Pattern: "SAMPLE INVEST"}, now); err != nil {
 		t.Fatal(err)
 	}
 	// The rule sends the chq row to tfsa, so the visa row is no candidate.
@@ -1265,7 +1266,7 @@ func TestMirrorToWithoutRemembering(t *testing.T) {
 	for _, pattern := range []string{"", "SAMPLE GIC", "SAMPLE NOPE"} {
 		l := newLedger(t, true)
 		id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-		if _, err := MirrorTo(l, id, "gic", false, pattern, now); err != nil {
+		if err := MirrorTo(l, id, "gic", false, pattern, now); err != nil {
 			t.Fatalf("pattern %q: %v", pattern, err)
 		}
 		if p := pending(t, l); len(p) != 1 || p[0].How != ledger.ByMirror || p[0].Out.Txn.ID != id {

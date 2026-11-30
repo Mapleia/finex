@@ -537,3 +537,42 @@ func TestCorePairRefusal(t *testing.T) {
 		t.Errorf("Unpair error = %v, want %q", err, want)
 	}
 }
+
+// TestCoreTransferWritesKeepChoiceWhenPairingFails: ConfirmPair, MirrorTo and
+// NoneOfThese store the user's answer, then pairing fails: no error, a Warning.
+func TestCoreTransferWritesKeepChoiceWhenPairingFails(t *testing.T) {
+	cases := []struct {
+		name, want string
+		write      func(t *testing.T, c *Core) (WriteResult, error)
+		stored     func(v TransfersView) bool
+	}{
+		{"ConfirmPair", "The pair is saved", func(t *testing.T, c *Core) (WriteResult, error) {
+			out1, _, in := xferAmbiguous(t, c)
+			c.auto = failingAuto
+			return c.ConfirmPair(PairRequest{OutID: out1, InID: in})
+		}, func(v TransfersView) bool { return len(v.Pairs) == 1 }},
+		{"MirrorTo", "The row is sent", func(t *testing.T, c *Core) (WriteResult, error) {
+			xferGIC(t, c)
+			xferAdd(t, c, xrow{"a", "2024-06-03", -50000, "SAMPLE GIC PURCHASE"})
+			c.auto = failingAuto
+			return c.MirrorTo(MirrorRequest{TxnID: xferID(t, c, "SAMPLE GIC PURCHASE"), AccountID: "gic"})
+		}, func(v TransfersView) bool { return len(v.Pairs) == 1 }},
+		{"NoneOfThese", "The answer is saved", func(t *testing.T, c *Core) (WriteResult, error) {
+			_, _, in := xferAmbiguous(t, c)
+			c.auto = failingAuto
+			return c.NoneOfThese(in)
+		}, func(v TransfersView) bool { return len(v.Questions) == 0 }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := xferCore(t)
+			res, err := tc.write(t, c)
+			if err != nil || !strings.HasPrefix(res.Warning, tc.want+", but pairing couldn't finish: ") {
+				t.Errorf("%s = %+v, %v; want a nil error and the warning", tc.name, res, err)
+			}
+			if v := xferTransfers(t, c); !tc.stored(v) {
+				t.Errorf("view = %+v, want the answer stored", v)
+			}
+		})
+	}
+}
