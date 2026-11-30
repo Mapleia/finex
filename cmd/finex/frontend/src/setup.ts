@@ -2,8 +2,9 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, MIRRORED,
+  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
+import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
@@ -20,8 +21,6 @@ let accounts: AccountView[] = [], categories: string[] = [], labelUsage: LabelVi
 let step: Step = "accounts";
 let form = blankForm();
 let formError = "";
-let confirmingRemove = "";
-let confirmingLabel = "";
 let deleting = false;
 
 function field(label: string, control: Node, note?: string) {
@@ -49,7 +48,7 @@ export async function show() {
     accounts ??= [];
     categories ??= [];
     labelUsage ??= [];
-    confirmingLabel = "";
+    form = keepForm(form, accounts);
     step = onboardingStep(accounts, categories);
     if (step === "done") step = "accounts";
     formError = "";
@@ -81,7 +80,7 @@ function accountsStep() {
     el("td", { text: a.Start }),
     el("td", { className: "actions" },
       el("button", { type: "button", text: "Edit", onclick: () => { form = formFromAccount(a); formError = ""; render(); } }),
-      removeButton(a)),
+      ...removeButton(a)),
   ));
   const table = accounts.length
     ? el("table", {}, el("thead", {}, el("tr", {}, ...["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start", ""].map((h) => el("th", { text: h })))),
@@ -90,24 +89,25 @@ function accountsStep() {
   return el("div", { className: "accounts" }, table, accountForm());
 }
 
-function removeButton(a: AccountView) {
-  if (confirmingRemove === a.ID) {
-    const msg = a.Statements
-      ? `Remove ${a.Wallet}? Its ${count(a.Statements, "ingested statement", "ingested statements")} and their rows will be deleted.`
-      : `Remove ${a.Wallet}?`;
-    return el("span", { className: "confirm" }, el("span", { text: msg }),
-      el("button", { type: "button", text: "Remove", onclick: () => doRemove(a.ID) }),
-      el("button", { type: "button", text: "Cancel", onclick: () => { confirmingRemove = ""; render(); } }));
-  }
-  return el("button", {
+// removeButton is the Remove button and its hidden confirm; the confirm takes
+// the button's place while open.
+function removeButton(a: AccountView): HTMLElement[] {
+  const open = el("button", {
     type: "button", text: "Remove", disabled: !canRemove(a),
     title: canRemove(a) ? "" : "This account has been exported and can't be removed.",
-    onclick: () => { confirmingRemove = a.ID; render(); },
   });
+  const msg = a.Statements
+    ? `Remove ${a.Wallet}? Its ${count(a.Statements, "ingested statement", "ingested statements")} and their rows will be deleted.`
+    : `Remove ${a.Wallet}?`;
+  const confirm = confirmBox({
+    label: `Remove ${a.Wallet}`, opener: open, hideOpener: true, action: "Remove",
+    body: [el("p", { text: msg })], onConfirm: () => doRemove(a.ID),
+  });
+  open.addEventListener("click", confirm.open);
+  return [open, confirm.box];
 }
 
 async function doRemove(id: string) {
-  confirmingRemove = "";
   try {
     await app.RemoveAccount(id);
     accounts = await app.Accounts();
@@ -138,7 +138,7 @@ function accountForm() {
 
   return el("form", {
     className: "account-form",
-    onsubmit: async (e) => {
+    onsubmit: async (e: SubmitEvent) => {
       e.preventDefault();
       try {
         await app.SaveAccount(form);
@@ -266,16 +266,14 @@ function labelsStep() {
     return el("div", { className: "labels" }, el("h2", { text: "Labels" }), el("p", { className: "empty", text: EMPTY_LABELS }));
   }
   const rows = labelUsage.flatMap((u) => {
+    const del = el("button", { type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}` });
     const row = el("tr", {},
       el("td", { text: u.Name }),
       el("td", { className: "num", text: String(u.Rows) }),
       el("td", { className: "num", text: String(u.Rules) }),
       el("td", { className: "num", text: String(u.Exported) }),
-      el("td", { className: "actions" }, el("button", {
-        type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}`, id: `label-del-${u.Name}`,
-        onclick: () => { confirmingLabel = u.Name; render(); document.getElementById(`label-cancel`)?.focus(); },
-      })));
-    return confirmingLabel === u.Name ? [row, deleteConfirm(u)] : [row];
+      el("td", { className: "actions" }, del));
+    return [row, deleteConfirm(u, del)];
   });
   return el("div", { className: "labels" },
     el("h2", { text: "Labels" }),
@@ -286,23 +284,22 @@ function labelsStep() {
       el("tbody", {}, ...rows)));
 }
 
-// deleteConfirm is the in-page confirm row under a label; Cancel has focus first.
-function deleteConfirm(u: LabelView) {
+// deleteConfirm is the confirm row under a label, shown by the Delete button.
+function deleteConfirm(u: LabelView, opener: HTMLElement) {
   const note = exportedNote(u);
-  const close = () => { confirmingLabel = ""; render(); document.getElementById(`label-del-${u.Name}`)?.focus(); };
-  return el("tr", { className: "label-confirm" }, el("td", { colSpan: 5 },
-    el("div", { role: "group", "aria-label": `Delete label ${u.Name}`, onkeydown: (e) => { if ((e as KeyboardEvent).key === "Escape") close(); } },
-      el("p", { text: deleteLabelText(u) }),
-      note ? el("p", { className: "note", text: note }) : "",
-      el("div", { className: "buttons" },
-        el("button", { type: "button", className: "primary", text: "Delete", onclick: () => doDelete(u.Name) }),
-        el("button", { type: "button", id: "label-cancel", text: "Cancel", onclick: close })))));
+  const host = el("tr", { className: "label-confirm" });
+  const confirm = confirmBox({
+    label: `Delete label ${u.Name}`, opener, host, action: "Delete", onConfirm: () => doDelete(u.Name),
+    body: [el("p", { text: deleteLabelText(u) }), ...(note ? [el("p", { className: "note", text: note })] : [])],
+  });
+  host.append(el("td", { colSpan: 5 }, confirm.box));
+  opener.addEventListener("click", confirm.open);
+  return host;
 }
 
 async function doDelete(name: string) {
   if (!name.trim() || deleting) return;
   deleting = true;
-  confirmingLabel = "";
   try {
     toast(deletedText(name, await app.RemoveLabel(name)));
   } catch (err) {

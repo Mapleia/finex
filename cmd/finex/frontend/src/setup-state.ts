@@ -35,6 +35,14 @@ export function blankForm(): AccountForm {
   return { ID: "", Institution: "", Kind: "", Formats: [], Currency: "", Wallet: "", Match: "", Start: "" };
 }
 
+/**
+ * keepForm is form when it is for a new account or for an account that still
+ * exists, else a blank form: Start over can delete the account being edited.
+ */
+export function keepForm(form: AccountForm, accounts: { ID: string }[]): AccountForm {
+  return !form.ID || accounts.some((a) => a.ID === form.ID) ? form : blankForm();
+}
+
 /** The editable fields of an AccountView. */
 export function formFromAccount(view: AccountView): AccountForm {
   const { ID, Institution, Kind, Formats, Currency, Wallet, Match, Start } = view;

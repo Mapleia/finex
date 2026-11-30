@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, MIRRORED,
+  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
 
 const options = {
@@ -87,4 +87,21 @@ test("leaving mirrored keeps Institution only when it is a supported one", () =>
   const mirrored = { ...blankForm(), Kind: MIRRORED };
   assert.equal(formFor(options, { ...mirrored, Institution: "Cash jar" }, "").Institution, "");
   assert.equal(formFor(options, { ...mirrored, Institution: "RBC" }, "credit").Institution, "RBC");
+});
+
+test("formFor keeps Currency, Wallet, Start and ID, for a mirrored form and any other", () => {
+  const form = { ...blankForm(), ID: "a1", Wallet: "Cash jar", Currency: "CAD", Start: "2026-01-01", Institution: "RBC" };
+  for (const kind of [MIRRORED, "credit"]) {
+    const f = formFor(options, form, kind);
+    assert.deepEqual([f.ID, f.Wallet, f.Currency, f.Start], ["a1", "Cash jar", "CAD", "2026-01-01"], kind);
+  }
+});
+
+test("keepForm keeps a form for a new account or for an account still there, and blanks any other", () => {
+  const acct = { ...blankForm(), ID: "a1" };
+  const draft = { ...blankForm(), Wallet: "Draft" };
+  assert.equal(keepForm(draft, []), draft);
+  assert.equal(keepForm(acct, [{ ID: "a1" }]), acct);
+  assert.deepEqual(keepForm(acct, [{ ID: "a2" }]), blankForm());
+  assert.deepEqual(keepForm(acct, []), blankForm());
 });

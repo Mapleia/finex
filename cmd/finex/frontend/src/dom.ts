@@ -1,7 +1,7 @@
 // Small helpers the page modules share. Text goes in via textContent only.
 
-/** el's props: element properties, plus "text" (textContent) and "aria-*" attributes. */
-type Props<K extends keyof HTMLElementTagNameMap> = Partial<HTMLElementTagNameMap[K]> & {
+/** el's props: element properties, plus "text" (the text content) and "aria-*" attributes. Text is never passed as textContent. */
+type Props<K extends keyof HTMLElementTagNameMap> = Partial<Omit<HTMLElementTagNameMap[K], "textContent">> & {
   text?: string;
   [attr: `aria-${string}`]: string;
 };

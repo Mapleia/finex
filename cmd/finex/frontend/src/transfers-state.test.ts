@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { howLabel, unpairNote, answer, isOut } from "./transfers-state.ts";
+import { howLabel, answer, candidateMeta, runWrite } from "./transfers-state.ts";
 
-const side = (over) => ({ TxnID: 1, Wallet: "Chequing", Date: "2026-10-14", Description: "SAMPLE TRANSFER", Amount: "-500.00 CAD", Exported: false, ...over });
+// side is an out row by default; Out is Go's word for the side, never read from Amount.
+const side = (over) => ({ TxnID: 1, Wallet: "Chequing", Date: "2026-10-14", Description: "SAMPLE TRANSFER", Amount: "-500.00 CAD", Exported: false, Out: true, ...over });
+const inSide = (over) => side({ Amount: "500.00", Out: false, ...over });
 const question = (over) => ({
   Row: side({ TxnID: 10, Amount: "-500.00" }),
-  Candidates: [side({ TxnID: 20, Amount: "500.00", MirrorWallet: "" }), side({ TxnID: 21, Amount: "500.00", MirrorWallet: "" })],
+  Candidates: [inSide({ TxnID: 20, MirrorWallet: "" }), inSide({ TxnID: 21, MirrorWallet: "" })],
   SendTo: { AccountID: "", Wallet: "" },
   Note: "",
   ...over,
@@ -19,30 +21,21 @@ test("howLabel names the four kinds and passes others through", () => {
   assert.equal(howLabel("other"), "other");
 });
 
-test("isOut is the negative side", () => {
-  assert.equal(isOut(side({ Amount: "-1,200.00" })), true);
-  assert.equal(isOut(side({ Amount: "1,200.00" })), false);
-});
-
-test("unpairNote refuses only a mirror pair whose mirrored side is exported", () => {
-  const mirrored = new Set(["TFSA"]);
-  const pair = (how, inSide) => ({ ID: 1, How: how, Out: side({ Amount: "-250.00" }), In: inSide });
-  const exported = side({ Wallet: "TFSA", Amount: "250.00", Exported: true });
-  assert.equal(unpairNote(pair("mirror", exported), mirrored), "The mirrored row is already in Spendee, so this can't be unpaired.");
-  assert.equal(unpairNote(pair("mirror", { ...exported, Exported: false }), mirrored), "");
-  assert.equal(unpairNote(pair("amount", exported), mirrored), "");
-  // An exported tracked side doesn't block a mirror pair.
-  const out = side({ Amount: "-250.00", Exported: true });
-  assert.equal(unpairNote({ ID: 1, How: "mirror", Out: out, In: { ...exported, Exported: false } }, mirrored), "");
+test("candidateMeta shows date and wallet, and says when pairing undoes a send", () => {
+  assert.equal(candidateMeta(inSide({ MirrorWallet: "" })), "2026-10-14 · Chequing");
+  assert.equal(candidateMeta(inSide({ MirrorWallet: "TFSA" })), "2026-10-14 · Chequing · Sent to TFSA");
 });
 
 test("answer without a pick asks for one", () => {
   assert.deepEqual(answer(question(), null, true, "X"), { error: "Pick the row it pairs with." });
 });
 
-test("answer with a pick that is no candidate, or a send with no wallet, is an error", () => {
+test("answer with a pick that is no candidate is an error", () => {
   assert.deepEqual(answer(question(), 99, false, ""), { error: "Pick the row it pairs with." });
-  assert.deepEqual(answer(question(), "send", false, ""), { error: "Pick the row it pairs with." });
+});
+
+test("answer send with no SendTo wallet is an error", () => {
+  assert.deepEqual(answer(question(), "send", true, "X"), { error: "Pick the row it pairs with." });
 });
 
 test("answer pairs an out Row with the picked in candidate, and remembers it", () => {
@@ -50,12 +43,40 @@ test("answer pairs an out Row with the picked in candidate, and remembers it", (
     { pair: { OutID: 10, InID: 21, RuleTxnID: 10, Pattern: "SAMPLE TRANSFER" } });
 });
 
-test("answer puts an in Row on the in side", () => {
-  const q = question({ Row: side({ TxnID: 10, Amount: "500.00" }), Candidates: [side({ TxnID: 30, Amount: "-500.00", MirrorWallet: "" })] });
+test("answer puts an in Row on the in side, and drops the pattern when not remembering", () => {
+  const q = question({ Row: inSide({ TxnID: 10 }), Candidates: [side({ TxnID: 30, MirrorWallet: "" })] });
   assert.deepEqual(answer(q, 30, false, "ignored"), { pair: { OutID: 30, InID: 10, RuleTxnID: 0, Pattern: "" } });
 });
 
-test("answer send gives the mirror request", () => {
+test("answer takes the side from Out, not from the Amount text", () => {
+  // An amount shown with its own sign or format must not decide the side.
+  const q = question({ Row: side({ TxnID: 10, Amount: "500.00", Out: true }), Candidates: [inSide({ TxnID: 20, Amount: "-500.00" })] });
+  assert.deepEqual(answer(q, 20, false, ""), { pair: { OutID: 10, InID: 20, RuleTxnID: 0, Pattern: "" } });
+});
+
+test("answer send remembers the rule only when asked", () => {
   const q = question({ SendTo: { AccountID: "tfsa", Wallet: "TFSA" } });
-  assert.deepEqual(answer(q, "send", true, "SAMPLE"), { mirror: { TxnID: 10, AccountID: "tfsa", Pattern: "SAMPLE" } });
+  assert.deepEqual(answer(q, "send", true, "SAMPLE"),
+    { mirror: { TxnID: 10, AccountID: "tfsa", Remember: true, Pattern: "SAMPLE" } });
+  assert.deepEqual(answer(q, "send", false, "SAMPLE"),
+    { mirror: { TxnID: 10, AccountID: "tfsa", Remember: false, Pattern: "" } });
+});
+
+// recorder returns the notify functions runWrite takes, logging what they were called with.
+function recorder(log) {
+  return { warning: (res) => log.push(["warning", res.Warning]), error: (err) => log.push(["error", err.message]) };
+}
+
+test("runWrite reloads after a write and passes its result on", async () => {
+  const log = [];
+  await runWrite(async () => { log.push(["write"]); return { Warning: "The pair is saved, but pairing couldn't finish: busy." }; },
+    async () => { log.push(["reload"]); }, recorder(log));
+  assert.deepEqual(log, [["write"], ["warning", "The pair is saved, but pairing couldn't finish: busy."], ["reload"]]);
+});
+
+test("runWrite reloads the view, then shows the error, when the write fails", async () => {
+  const log = [];
+  await runWrite(async () => { throw new Error("Transaction 5 can't be sent to account X; reload."); },
+    async () => { log.push(["reload"]); }, recorder(log));
+  assert.deepEqual(log, [["reload"], ["error", "Transaction 5 can't be sent to account X; reload."]]);
 });

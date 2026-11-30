@@ -66,9 +66,9 @@ Before counting candidates, pair rules filter the edges, and an edge must surviv
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet, and a non-blank pattern ("the pattern to remember is empty"). It sends the row with a contains pair rule naming the wallet, then runs `Auto`. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
+A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet. Its `remember` argument says whether to save a rule: when true it needs a non-blank pattern ("the pattern to remember is empty") and sends the row with a contains pair rule naming the wallet; when false it sends the row alone and ignores the pattern. Then it runs `Auto`. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
 
-**Why:** what goes to a GIC or similar wallet is the user's pick, not a heuristic. The rule repeats the pick for rows like it.
+**Why:** what goes to a GIC or similar wallet is the user's pick, not a heuristic. The rule, when the user asks for it, repeats the pick for rows like it.
 
 ## Import order and late rows
 

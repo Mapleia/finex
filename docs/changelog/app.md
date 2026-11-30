@@ -36,7 +36,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-28
 
-An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step and any step is reachable at any time.
+An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step and any step is reachable at any time. The edit form survives leaving and returning, unless the account it edits no longer exists (Start over deletes every account); then `show` blanks it (`keepForm`).
 
 The "Match (optional)" field takes several comma-separated identifiers (Wise balance ids from the file name, or the last digits of a card or account number). The page only sends the text; Go normalises and validates it and its error is toasted.
 
@@ -70,7 +70,7 @@ Go supplies every figure as text (`RowsSum` and `OffBy` come from `statementFigu
 
 *Where:* `cmd/finex/frontend/src/toast.ts` · *Updated:* 2026-11-27
 
-A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors. `toastError(err)` is the one way screens show an error toast.
+A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors. `toastError(err)` is the one way screens show an error toast, and `toastWarning(res)` the one way to show a write result's `Warning` (a saved write whose follow-up step failed) as an error toast, doing nothing when it is "".
 
 - Setup and Categorize errors are toasted as-is; focus stays put and the page doesn't guess a field from the message. A period or date error on a Files card focuses the field just changed.
 - Categorize enables Apply whenever `canApply` allows; a Category not in the user's list is cleared, focused and toasted. Text left in Labels becomes a label on Apply as typed (an existing spelling wins on a case-only match).
@@ -78,13 +78,15 @@ A problem the user can fix shows as a toast in the bottom-right corner with Go's
 
 **Why:** a disabled button with no reason leaves the user guessing. Go's message is shown unedited, because rewording it or guessing a field from its text can point the user at the wrong thing.
 
-## Page helpers: `dom.ts`, `count.ts`
+## Page helpers: `dom.ts`, `count.ts`, `confirm.ts`
 
-*Where:* `cmd/finex/frontend/src/dom.ts`, `count.ts` · *Updated:* 2026-11-30
+*Where:* `cmd/finex/frontend/src/dom.ts`, `count.ts`, `confirm.ts` · *Updated:* 2026-11-30
 
-The page has one `el(tag, props, ...children)`. Props are assigned as DOM properties (so `onclick` and `textContent` work), except `aria-*`, which use `setAttribute`; a `text` prop sets text content and string children become text nodes. `count(n, "row", "rows")` returns "1 row" or "3 rows".
+The page has one `el(tag, props, ...children)`. Props are assigned as DOM properties (so `onclick` works), except `aria-*`, which use `setAttribute`; the `text` prop sets text content (the type refuses `textContent`, so every screen spells it the same way) and string children become text nodes. `count(n, "row", "rows")` returns "1 row" or "3 rows".
 
-**Why:** `setup.ts` had its own `el` and each screen its own plural code. One copy each keeps wording and behaviour the same everywhere.
+`confirmBox` is the one in-page confirm, used by Start over, Unpair, Setup's account removal and Setup's label deletion. It builds a hidden `role="group"` box holding the question and a confirming button and Cancel. The caller wires its opener's click to `open`, which shows the box (or its `host`, such as a table row), can hide the opener while open, sets the opener's `aria-expanded` and focuses Cancel. Cancel and Escape close it and focus the opener; the confirming button runs `onConfirm`, which closes the box or re-renders. `close(false)` closes without moving focus, for a screen being left.
+
+**Why:** `setup.ts` had its own `el` and each screen its own plural code and confirm. One copy each keeps wording, focus and keyboard behaviour the same everywhere.
 
 ## Label chips with suggestions
 
@@ -132,9 +134,9 @@ The page's two row filters ("Only not in Spendee", "Only uncategorized") hide ro
 
 `appcore` only orchestrates; `pairing` makes every decision, and Go recomputes the candidates and offers, so the page sends IDs and a pattern only. Methods, each bound as one call and listed in `api.d.ts`:
 
-- `Transfers()` returns `TransfersView`: the questions, the rows offered to a mirrored wallet, the pairs with an unexported side and the pair rules. A row's amount uses its account currency's decimals.
+- `Transfers()` returns `TransfersView`: the questions, the rows offered to a mirrored wallet, the pairs with an unexported side and the pair rules. A row's amount uses its account currency's decimals, and `TransferSide.Out` is true for the side money leaves (the negative amount), so the page never reads the sign from the text. `PairView.Refusal` is the sentence `Unpair` would refuse with, or "" when `Unpair` is allowed; it comes from `Ledger.UnpairRefusal`, the same check `Unpair` runs.
 - `ConfirmPair(PairRequest)` refuses a zero ID, a `RuleTxnID` that isn't 0, `OutID` or `InID`, and a blank pattern with a `RuleTxnID`; `pairing.Confirm` re-checks the pair against the candidates it recomputes. A candidate sent to a mirrored wallet takes the mirror's place.
-- `MirrorTo(MirrorRequest)` sends a row to a mirrored wallet from its offer and remembers the pattern as a pair rule. A blank wallet is refused.
+- `MirrorTo(MirrorRequest)` sends a row to a mirrored wallet from its offer. A blank wallet is refused. With `Remember` set it also saves `Pattern` as a pair rule, and a blank pattern is refused; without it no rule is saved and `Pattern` is ignored, so the row is sent once and later rows like it are not sent by themselves.
 - `NoneOfThese(rowID)` answers a question with "none of these". `Unpair(id)` and `RemovePairRule(id)`.
 
 The writes return `WriteResult`, whose only field is `Warning`. `TransferQuestion.Note` says when a candidate was sent to a mirrored wallet, or when a pair rule names one though a matching row is in a tracked wallet. `WalletView.MaybeTransfers` and `ExportView.MaybeTransfers` are a sentence counting rows that could still be transfers to a wallet not yet imported, or ""; they are information only and never block a build, save or confirm. A mirrored wallet needs no setup method: `SaveAccount` with kind `mirrored`, a free-text institution and no formats or match is validated by the ledger.
@@ -147,10 +149,12 @@ The writes return `WriteResult`, whose only field is `Warning`. `TransferQuestio
 
 ## Transfers screen: Out and In side by side
 
-*Where:* `cmd/finex/frontend/src/transfers.ts`, `transfers-state.ts`, `transfers.css`, `docs/superpowers/mockups/transfers-option-d.html` · *Updated:* 2026-11-30
+*Where:* `cmd/finex/frontend/src/transfers.ts`, `transfers-state.ts`, `transfers.css`, `index.html`, `docs/superpowers/mockups/transfers-option-d.html` · *Updated:* 2026-11-30
 
-One grid (Out, How, In, action) is shared by every line, so a pair reads across; under 640px the columns stack Out, How, In. A question's candidates are radio rows on the other side, one Pair button acts on the pick, and "None of these" calls `NoneOfThese`. `answer` builds the request in the state module: out and in come from the amounts' signs, and a pick that isn't one of the question's rows is the same "Pick the row it pairs with." toast as no pick. The Remember box sends the pattern with `RuleTxnID` set; unticked it sends neither. Offers hold the Send form in a dashed slot; "Waiting for the other side" is hidden when no mirrored wallet appears in the offers or a `SendTo`. Unpair opens an in-page confirm row, and each write reloads `Transfers()` and toasts a `Warning`.
+One grid (Out, How, In, action) is shared by every line, so a pair reads across; under 640px the columns stack Out, How, In. `index.html` links `transfers.css`, and `page.test.ts` fails when any `*.css` in the frontend folder isn't linked. A side's column comes from Go's `TransferSide.Out`, not from the amount text.
 
-`PairView` doesn't say which side is the generated mirrored row, so `unpairNote` takes the mirrored wallet names the view mentions (offers, `SendTo`, rule targets). A pair whose exported side is in none of them still shows Unpair, and Go's refusal arrives as a toast.
+A question's candidates are radio rows on the other side, one Pair button acts on the pick, and "None of these" calls `NoneOfThese`. A candidate that was a row sent to a mirrored wallet shows "Sent to <wallet>" in its meta line (`MirrorWallet`), beside the question's `Note`. `answer` builds the request in the state module: a pick that isn't one of the question's rows is the same "Pick the row it pairs with." toast as no pick. The Remember box decides whether a rule is saved, for a pair and for Send alike: ticked, the request carries the pattern (`RuleTxnID` for a pair, `Remember` for a send); unticked, it carries no pattern and Go saves no rule. Offers hold the Send form in a dashed slot, which always remembers its pattern as the slot says; "Waiting for the other side" is hidden when no mirrored wallet appears in the offers or a `SendTo`.
 
-**Why:** option D keeps In next to Out, so the user sees the whole transfer on one line. Leaving Go to decide an unclear Unpair avoids hiding an Unpair Go would allow, such as an exported tracked row beside an unexported mirrored one.
+Each pair shows Unpair, or `PairView.Refusal` in its place when Go says Unpair would be refused; the page decides nothing about which side is the mirrored row. Unpair opens the shared in-page confirm. Every write goes through `runWrite`: a `Warning` is toasted and the view reloaded; a failed write reloads the view first and then toasts the error, so a question made stale by another change disappears instead of failing again.
+
+**Why:** option D keeps In next to Out, so the user sees the whole transfer on one line. Go owns every rule the page would otherwise guess (which side leaves, which pair can be undone), so the page can't disagree with it, and the reload after a refusal puts the screen back in step with what Go holds.

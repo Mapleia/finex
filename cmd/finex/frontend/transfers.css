@@ -75,7 +75,7 @@
 
 #transfers .tf-confirm { padding: 8px 10px 12px; background: var(--hover); border-bottom: 1px solid var(--line); }
 #transfers .tf-confirm p { margin: 0 0 6px; }
-#transfers .tf-confirm .tf-buttons { margin-top: 8px; }
+#transfers .tf-confirm .buttons { display: flex; gap: 8px; margin-top: 8px; }
 
 #transfers .tf-rules { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); }
 #transfers .tf-rules summary { font: 600 15px var(--head); cursor: pointer; }

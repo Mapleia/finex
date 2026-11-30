@@ -16,7 +16,8 @@
 #setup table { width: 100%; margin-bottom: 20px; }
 #setup td.actions { white-space: nowrap; }
 #setup td.actions > * + * { margin-left: 6px; }
-#setup .confirm { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#setup .actions .confirm-box { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+#setup .actions .confirm-box p { margin: 0; }
 
 #setup .empty { color: var(--muted); }
 #setup .error { border: 1.5px solid var(--error); padding: 8px 10px; }

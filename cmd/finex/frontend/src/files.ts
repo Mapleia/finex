@@ -3,7 +3,7 @@
 import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, errorText } from "./toast.ts";
+import { toastError, toastWarning, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { FileView, StatementView } from "./models.d.ts";
 
@@ -13,9 +13,9 @@ let cards: HTMLDivElement;
 
 export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
-  const pick = el("button", { type: "button", textContent: "or pick files" });
+  const pick = el("button", { type: "button", text: "or pick files" });
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
-  const zone = el("div", { className: "dropzone" }, el("p", { textContent: "Drop statements here" }), pick);
+  const zone = el("div", { className: "dropzone" }, el("p", { text: "Drop statements here" }), pick);
   cards = el("div", { className: "file-cards" });
   section.append(zone, cards);
   on("file:prepared", (view) => {
@@ -47,12 +47,12 @@ function card(view: FileView) {
 
   form.append(
     el("header", {},
-      el("strong", { className: "name", textContent: view.Name }),
-      el("span", { className: "parser", textContent: view.Parser }),
-      el("span", { className: "pill", textContent: statusText(view.Status) })),
+      el("strong", { className: "name", text: view.Name }),
+      el("span", { className: "parser", text: view.Parser }),
+      el("span", { className: "pill", text: statusText(view.Status) })),
   );
   form.querySelector<HTMLElement>(".pill")!.dataset.status = view.Status;
-  if (view.Message) form.append(el("p", { className: "message", textContent: view.Message }));
+  if (view.Message) form.append(el("p", { className: "message", text: view.Message }));
 
   const editable = needsInput(view);
   for (const s of view.Statements) form.append(statement(s, editable));
@@ -69,19 +69,19 @@ function card(view: FileView) {
     });
   }
 
-  const commit = el("button", { type: "button", className: "primary", textContent: commitLabel(view), disabled: !canCommit(view) });
+  const commit = el("button", { type: "button", className: "primary", text: commitLabel(view), disabled: !canCommit(view) });
   commit.addEventListener("click", async () => {
     commit.disabled = true;
     try {
       const done = await App.CommitFile(view.SHA);
       replace(view, done);
-      if (done.Warning) toast(done.Warning, { error: true });
+      toastWarning(done);
     } catch (err) {
       commit.disabled = false;
       fail(err);
     }
   });
-  const discard = el("button", { type: "button", textContent: view.SHA ? "Discard" : "Dismiss" });
+  const discard = el("button", { type: "button", text: view.SHA ? "Discard" : "Dismiss" });
   discard.addEventListener("click", async () => {
     try {
       if (view.SHA) await App.DiscardFile(view.SHA);
@@ -101,29 +101,29 @@ function statement(s: StatementView, editable: boolean) {
   const cands = s.Candidates;
 
   if (editable && (cands.length > 1 || !s.AccountID)) {
-    const select = el("select", { name: `account-${i}` }, el("option", { value: "", textContent: "Pick an account" }));
-    for (const c of cands) select.append(el("option", { value: c.ID, textContent: c.Wallet, selected: c.ID === s.AccountID }));
+    const select = el("select", { name: `account-${i}` }, el("option", { value: "", text: "Pick an account" }));
+    for (const c of cands) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
     box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
-    if (cands.length === 0) box.append(el("p", { className: "hint", textContent: "No account fits this statement. Add one on the Setup screen." }));
+    if (cands.length === 0) box.append(el("p", { className: "hint", text: "No account fits this statement. Add one on the Setup screen." }));
   } else {
     const wallet = cands.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;
-    box.append(el("p", { textContent: `Account: ${wallet}${s.Account ? ` (${s.Account})` : ""}` }));
+    box.append(el("p", { text: `Account: ${wallet}${s.Account ? ` (${s.Account})` : ""}` }));
   }
 
   if (editable && s.NeedsPeriod) {
     box.append(el("label", {}, "From ", el("input", { type: "date", name: `from-${i}`, value: s.From })),
       el("label", {}, " to ", el("input", { type: "date", name: `to-${i}`, value: s.To })));
   } else {
-    box.append(el("p", { textContent: `Period: ${s.From || "?"} to ${s.To || "?"}` }));
+    box.append(el("p", { text: `Period: ${s.From || "?"} to ${s.To || "?"}` }));
   }
 
-  box.append(el("p", { className: "hint", textContent:
+  box.append(el("p", { className: "hint", text:
     `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}` }));
   const lines = sumLines(s);
   if (lines.length) box.append(sumsTable(lines));
   const problems = s.Problems;
-  if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { textContent: p }))));
-  if (s.Refused) box.append(el("p", { className: "refused", textContent: s.Refused }));
+  if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { text: p }))));
+  if (s.Refused) box.append(el("p", { className: "refused", text: s.Refused }));
   return box;
 }
 

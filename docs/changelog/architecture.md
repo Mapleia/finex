@@ -55,3 +55,11 @@ Only `internal/ledger` opens the database. A dropped file's statements and trans
 `ledgertest` and `parsertest` are imported only from `_test.go` files and may import any package their tests need, even one above them in the layer list (`parsertest` uses `reconcile.Chain`). `docs/architecture.md` states the exemption.
 
 **Why:** tests sit above every layer, so the rule that production code never imports upward doesn't apply to them. Reusing `reconcile.Chain` keeps one chain rule instead of a copy in the helper.
+
+## `repocheck` guards tracked files against form feeds
+
+*Where:* `internal/repocheck` · *Updated:* 2026-11-30
+
+`internal/repocheck` has only test files. `TestNoFormFeedsInTrackedFiles` reads every file `git ls-files` lists, skipping `testdata`, `node_modules` and `js` directories and binary files (any with a NUL byte), and fails on a form feed byte (0x0C), naming the file and line. For `.go` and `.ts` files it also fails on a backslash-f escape outside a `//` comment line, which a string literal turns into a form feed. `TestScanFindsFormFeeds` feeds `scan` known-bad input, so the check can fail.
+
+**Why:** a Windows path such as the backup folder joined to `finex-reset-` loses its backslash when a tool or a string literal reads backslash-f as a form feed. It reached the docs twice and a page string once, and each time the text looked right in review. A check over the whole tree catches it wherever it lands.
