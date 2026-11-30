@@ -1,6 +1,7 @@
 // The arithmetic stack on a statement: Opening, In, Out, then a total.
 // Go supplies every figure as text; the page does no money maths, it only
 // picks which lines to show.
+import { count } from "./count.ts";
 import type { StatementView } from "./models.d.ts";
 
 /** The figures sumLines reads. A StatementDetail has no In or Out. */
@@ -14,8 +15,6 @@ export interface Line {
   value: string;
 }
 
-const rows = (n: number | undefined) => `${n ?? 0} row${n === 1 ? "" : "s"}`;
-
 // sumLines lists the lines for one statement, skipping empty values.
 // Kinds: "line"; "muted" (a working line); "total" (a proven closing);
 // "off" (the difference on a statement that doesn't add up). A closing is
@@ -24,8 +23,8 @@ export function sumLines(s: Sums): Line[] {
   const out: Line[] = [];
   const add = (kind: Line["kind"], label: string, value: string | undefined) => { if (value) out.push({ kind, label, value }); };
   add("line", "Opening", s.Opening);
-  add("line", `In, ${rows(s.InRows)}`, s.In);
-  add("line", `Out, ${rows(s.OutRows)}`, s.Out);
+  add("line", `In, ${count(s.InRows ?? 0, "row", "rows")}`, s.In);
+  add("line", `Out, ${count(s.OutRows ?? 0, "row", "rows")}`, s.Out);
   if (s.OffBy) {
     add("line", "Closing, from rows", s.RowsSum);
     add("muted", "Closing, as printed", s.Closing);

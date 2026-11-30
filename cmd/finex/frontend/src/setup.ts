@@ -4,7 +4,8 @@ import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
   cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
 } from "./setup-state.ts";
-import { toast, errorText } from "./toast.ts";
+import { count } from "./count.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
 
@@ -109,7 +110,7 @@ function accountsStep() {
 function removeButton(a: AccountView) {
   if (confirmingRemove === a.ID) {
     const msg = a.Statements
-      ? `Remove ${a.Wallet}? Its ${a.Statements} ingested statement${a.Statements === 1 ? "" : "s"} and their rows will be deleted.`
+      ? `Remove ${a.Wallet}? Its ${count(a.Statements, "ingested statement", "ingested statements")} and their rows will be deleted.`
       : `Remove ${a.Wallet}?`;
     return el("span", { className: "confirm" }, el("span", { text: msg }),
       el("button", { type: "button", text: "Remove", onclick: () => doRemove(a.ID) }),
@@ -165,7 +166,7 @@ function accountForm() {
       } catch (err) {
         formError = "";
         render();
-        toast(errorText(err), { error: true });
+        toastError(err);
       }
     },
   },
@@ -243,10 +244,10 @@ function categoriesStep() {
           fill(categories);
           setHint();
           status.className = "";
-          status.textContent = `Saved ${categories.length} categor${categories.length === 1 ? "y" : "ies"}.`;
+          status.textContent = `Saved ${count(categories.length, "category", "categories")}.`;
         } catch (err) {
           status.textContent = "";
-          toast(errorText(err), { error: true });
+          toastError(err);
         }
       },
     })),
@@ -259,7 +260,7 @@ async function loadLabels() {
   try {
     labelUsage = await app.LabelUsage();
   } catch (err) {
-    toast(errorText(err), { error: true });
+    toastError(err);
   }
 }
 
@@ -308,7 +309,7 @@ async function doDelete(name: string) {
   try {
     toast(deletedText(name, await app.RemoveLabel(name)));
   } catch (err) {
-    toast(errorText(err), { error: true });
+    toastError(err);
   }
   deleting = false;
   await loadLabels();

@@ -5,17 +5,12 @@ import {
   emptyMatchesText,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
-import { toast, errorText } from "./toast.ts";
+import { el } from "./dom.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { ApplyRequest, MatchView } from "./models.d.ts";
 
 const SEARCH_DELAY_MS = 200;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 
 // check is a checkbox with its label text after it.
 function check(text: string, input: HTMLInputElement) {
@@ -227,7 +222,7 @@ async function addCategory() {
     await app.AddCategory(name);
   } catch (err) {
     ui.category.focus();
-    toast(errorText(err), { error: true });
+    toastError(err);
     return;
   }
   ui.category.value = name;
@@ -264,7 +259,7 @@ async function apply() {
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
     if (res.Warning) toast(res.Warning, { error: true });
   } catch (err) {
-    toast(errorText(err), { error: true });
+    toastError(err);
   } finally {
     await Promise.all([loadQueue(), loadRules(), loadLabels(), search()]);
   }
