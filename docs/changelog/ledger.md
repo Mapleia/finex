@@ -137,3 +137,11 @@ An account of kind `mirrored` is a Spendee wallet finex has no statements for (a
 A generated statement keeps the From and To it was written with when one of its rows is unpaired and deleted, so its period can be wider than its remaining rows. It has no opening or closing balance, so reconciliation never reads that period.
 
 **Why:** a generated file and statement mean every reader of `txns` (the wallet view, export, the opening-balance logic) handles mirrored rows unchanged, and `txns.statement_id` stays `NOT NULL` with no table rebuild. The `mirror:` prefix keeps the generated SHA apart from any real file's hash.
+
+## Query helpers keep the empty-result contract
+
+*Where:* `internal/ledger/records.go` · *Updated:* 2026-11-30
+
+List reads (`Accounts`, `Txns`, `Pairs` and the rest) go through `queryAll`, which returns nil when there are no rows. Map reads (`Labels`, `PairPartners`, `StatementFiles`, `BatchDates`) go through `queryMap`, which returns an empty, non-nil map. Per-row decoding stays in each read's scan function. `exists` runs a `SELECT EXISTS` check on a `*sql.DB` or `*sql.Tx`. `loadPair` reads one pair inside a transaction and words the unknown-id error; `unmirror` is the delete-pair, delete-generated-row, record-refusal sequence shared by `Unpair` and `ReplaceMirror`. `TestEmptyReadsNilSlicesEmptyMaps` pins the empty results.
+
+**Why:** the same query loop was written twelve times. Two typed generic helpers keep each read's SQL in plain view; a reflection-based scanner was rejected as harder to read.

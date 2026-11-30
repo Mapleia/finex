@@ -72,24 +72,18 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 
 // Rules returns every rule by ID, oldest first.
 func (l *Ledger) Rules() ([]Rule, error) {
-	rows, err := l.db.Query(`SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []Rule
-	for rows.Next() {
+	return queryAll(l.db, `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, func(s scanner) (Rule, error) {
 		var r Rule
 		var labels string
-		if err := rows.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels); err != nil {
-			return nil, err
+		err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
+		if err != nil {
+			return r, err
 		}
 		if r.Labels, err = parseList(labels); err != nil {
-			return nil, fmt.Errorf("rule %d labels: %w", r.ID, err)
+			return r, fmt.Errorf("rule %d labels: %w", r.ID, err)
 		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+		return r, nil
+	})
 }
 
 // RemoveRule deletes a rule. An unknown id is an error.
@@ -161,22 +155,9 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 // Labels returns every label spelling used on a transaction or a rule, with
 // the number of uses. It is never nil.
 func (l *Ledger) Labels() (map[string]int, error) {
-	rows, err := l.db.Query(`SELECT value, COUNT(*) FROM (
+	return queryMap(l.db, `SELECT value, COUNT(*) FROM (
 		SELECT j.value FROM txns, json_each(txns.labels) j
 		UNION ALL
-		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var name string
-		var n int
-		if err := rows.Scan(&name, &n); err != nil {
-			return nil, err
-		}
-		out[name] = n
-	}
-	return out, rows.Err()
+		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`,
+		func(r scanner) (name string, n int, err error) { err = r.Scan(&name, &n); return name, n, err })
 }

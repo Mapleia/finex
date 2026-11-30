@@ -112,9 +112,8 @@ func checkPair(tx *sql.Tx, p NewPair, out, in pairRow) error {
 	if out.exported && in.exported {
 		return fmt.Errorf("pair %d/%d: both rows are already in Spendee", p.OutID, p.InID)
 	}
-	var refused bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pairs WHERE out_id=? AND in_id=? AND refused=1)`,
-		p.OutID, p.InID).Scan(&refused); err != nil {
+	refused, err := exists(tx, `SELECT 1 FROM pairs WHERE out_id=? AND in_id=? AND refused=1`, p.OutID, p.InID)
+	if err != nil {
 		return err
 	}
 	if refused {
@@ -236,8 +235,8 @@ func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRu
 		return r, errors.New("pair rule names one account on both sides")
 	}
 	for _, id := range []string{r.AccountID, r.OtherAccountID} {
-		var ok bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM accounts WHERE id=?)`, id).Scan(&ok); err != nil {
+		ok, err := exists(tx, `SELECT 1 FROM accounts WHERE id=?`, id)
+		if err != nil {
 			return r, err
 		}
 		if !ok {
@@ -258,35 +257,39 @@ func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRu
 
 // insertRule stores r, refusing one already stored.
 func insertRule(tx *sql.Tx, r PairRule) error {
-	var dup bool
-	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pair_rules WHERE account_id=? AND mode=? AND pattern=? AND other_account_id=?)`,
-		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID).Scan(&dup); err != nil {
+	dup, err := exists(tx, `SELECT 1 FROM pair_rules WHERE account_id=? AND mode=? AND pattern=? AND other_account_id=?`,
+		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID)
+	if err != nil {
 		return err
 	}
 	if dup {
 		return fmt.Errorf("pair rule %q is already stored", r.Pattern)
 	}
-	_, err := tx.Exec(`INSERT INTO pair_rules (account_id, mode, pattern, other_account_id) VALUES (?, ?, ?, ?)`,
+	_, err = tx.Exec(`INSERT INTO pair_rules (account_id, mode, pattern, other_account_id) VALUES (?, ?, ?, ?)`,
 		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID)
 	return err
 }
 
 // Pairs returns every pair, paired and refused, by ID.
 func (l *Ledger) Pairs() ([]Pair, error) {
-	rows, err := l.db.Query(`SELECT id, out_id, in_id, how, refused FROM pairs ORDER BY id`)
-	if err != nil {
-		return nil, err
+	return queryAll(l.db, `SELECT `+pairCols+` FROM pairs ORDER BY id`, scanPair)
+}
+
+const pairCols = `id, out_id, in_id, how, refused`
+
+func scanPair(s scanner) (Pair, error) {
+	var p Pair
+	err := s.Scan(&p.ID, &p.OutID, &p.InID, &p.How, &p.Refused)
+	return p, err
+}
+
+// loadPair reads pair id. An unknown id is an error.
+func loadPair(tx *sql.Tx, id int64) (Pair, error) {
+	p, err := scanPair(tx.QueryRow(`SELECT `+pairCols+` FROM pairs WHERE id=?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Pair{}, fmt.Errorf("pair %d does not exist", id)
 	}
-	defer rows.Close()
-	var out []Pair
-	for rows.Next() {
-		var p Pair
-		if err := rows.Scan(&p.ID, &p.OutID, &p.InID, &p.How, &p.Refused); err != nil {
-			return nil, err
-		}
-		out = append(out, p)
-	}
-	return out, rows.Err()
+	return p, err
 }
 
 // PairPartners maps each of the account's paired transaction IDs to the
@@ -295,26 +298,14 @@ func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) {
 	if accountID == "" {
 		return nil, errors.New("account ID is empty")
 	}
-	rows, err := l.db.Query(`
+	return queryMap(l.db, `
 		SELECT o.id, i.account_id FROM pairs p JOIN txns o ON o.id = p.out_id JOIN txns i ON i.id = p.in_id
 			WHERE p.refused = 0 AND o.account_id = ?
 		UNION ALL
 		SELECT i.id, o.account_id FROM pairs p JOIN txns o ON o.id = p.out_id JOIN txns i ON i.id = p.in_id
-			WHERE p.refused = 0 AND i.account_id = ?`, accountID, accountID)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[int64]string{}
-	for rows.Next() {
-		var id int64
-		var other string
-		if err := rows.Scan(&id, &other); err != nil {
-			return nil, err
-		}
-		out[id] = other
-	}
-	return out, rows.Err()
+			WHERE p.refused = 0 AND i.account_id = ?`,
+		func(r scanner) (id int64, other string, err error) { err = r.Scan(&id, &other); return id, other, err },
+		accountID, accountID)
 }
 
 // Unpair undoes pair id, in one SQL transaction. A mirror pair loses its
@@ -331,12 +322,7 @@ func (l *Ledger) Unpair(id int64) error {
 		return err
 	}
 	defer tx.Rollback()
-	var p Pair
-	err = tx.QueryRow(`SELECT id, out_id, in_id, how, refused FROM pairs WHERE id=?`, id).
-		Scan(&p.ID, &p.OutID, &p.InID, &p.How, &p.Refused)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("pair %d does not exist", id)
-	}
+	p, err := loadPair(tx, id)
 	if err != nil {
 		return err
 	}
@@ -370,13 +356,7 @@ func (l *Ledger) Unpair(id int64) error {
 	if gen.exported {
 		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired", gen.wallet)
 	}
-	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, id); err != nil {
-		return err
-	}
-	if err := deleteGenerated(tx, gen.id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, src.id, gen.account); err != nil {
+	if err := unmirror(tx, id, gen, src.id); err != nil {
 		return err
 	}
 	if err := clearTransfer(tx, src.id); err != nil {
@@ -387,20 +367,11 @@ func (l *Ledger) Unpair(id int64) error {
 
 // PairRules returns every pair rule by ID, oldest first.
 func (l *Ledger) PairRules() ([]PairRule, error) {
-	rows, err := l.db.Query(`SELECT id, account_id, mode, pattern, other_account_id FROM pair_rules ORDER BY id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []PairRule
-	for rows.Next() {
-		var r PairRule
-		if err := rows.Scan(&r.ID, &r.AccountID, &r.Mode, &r.Pattern, &r.OtherAccountID); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(l.db, `SELECT id, account_id, mode, pattern, other_account_id FROM pair_rules ORDER BY id`,
+		func(s scanner) (r PairRule, err error) {
+			err = s.Scan(&r.ID, &r.AccountID, &r.Mode, &r.Pattern, &r.OtherAccountID)
+			return r, err
+		})
 }
 
 // RemovePairRule deletes a pair rule. A zero or unknown id is an error.
@@ -433,20 +404,15 @@ func (l *Ledger) DropAutoPairs(ids []int64) error {
 		if id == 0 {
 			return errors.New("pair id is zero")
 		}
-		var p Pair
-		err := tx.QueryRow(`SELECT out_id, in_id, how, refused FROM pairs WHERE id=?`, id).Scan(&p.OutID, &p.InID, &p.How, &p.Refused)
-		if errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("pair %d does not exist", id)
-		}
+		p, err := loadPair(tx, id)
 		if err != nil {
 			return err
 		}
 		if p.How != ByAmount || p.Refused {
 			return fmt.Errorf("pair %d is not an automatic amount pair", id)
 		}
-		var exported bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM txns WHERE id IN (?, ?) AND batch_id IS NOT NULL)`,
-			p.OutID, p.InID).Scan(&exported); err != nil {
+		exported, err := exists(tx, `SELECT 1 FROM txns WHERE id IN (?, ?) AND batch_id IS NOT NULL`, p.OutID, p.InID)
+		if err != nil {
 			return err
 		}
 		if exported {

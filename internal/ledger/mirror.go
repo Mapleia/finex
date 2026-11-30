@@ -83,8 +83,8 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 		case r.paired:
 			return 0, fmt.Errorf("transaction %d is already paired", id)
 		}
-		var refused bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM mirror_refusals WHERE txn_id=? AND account_id=?)`, id, accountID).Scan(&refused); err != nil {
+		refused, err := exists(tx, `SELECT 1 FROM mirror_refusals WHERE txn_id=? AND account_id=?`, id, accountID)
+		if err != nil {
 			return 0, err
 		}
 		if refused {
@@ -169,11 +169,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 		return err
 	}
 	defer tx.Rollback()
-	var m Pair
-	err = tx.QueryRow(`SELECT out_id, in_id, how, refused FROM pairs WHERE id=?`, mirrorPairID).Scan(&m.OutID, &m.InID, &m.How, &m.Refused)
-	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("pair %d does not exist", mirrorPairID)
-	}
+	m, err := loadPair(tx, mirrorPairID)
 	if err != nil {
 		return err
 	}
@@ -197,13 +193,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 	if p.OutID != srcID && p.InID != srcID {
 		return fmt.Errorf("pair %d/%d doesn't include transaction %d, the mirrored row's source", p.OutID, p.InID, srcID)
 	}
-	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, mirrorPairID); err != nil {
-		return err
-	}
-	if err := deleteGenerated(tx, gen.id); err != nil {
-		return err
-	}
-	if _, err := tx.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, srcID, gen.account); err != nil {
+	if err := unmirror(tx, mirrorPairID, gen, srcID); err != nil {
 		return err
 	}
 	for _, id := range []int64{p.OutID, p.InID} {
@@ -219,6 +209,19 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 		return err
 	}
 	return tx.Commit()
+}
+
+// unmirror deletes mirror pair pairID and its generated row gen, and records
+// that source row srcID must not be mirrored into gen's wallet again.
+func unmirror(tx *sql.Tx, pairID int64, gen pairRow, srcID int64) error {
+	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, pairID); err != nil {
+		return err
+	}
+	if err := deleteGenerated(tx, gen.id); err != nil {
+		return err
+	}
+	_, err := tx.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, srcID, gen.account)
+	return err
 }
 
 // deleteGenerated deletes generated row id, then its statement and file once
@@ -247,18 +250,6 @@ func deleteGenerated(tx *sql.Tx, id int64) error {
 
 // MirrorRefusals returns every mirror the user undid, by transaction and account.
 func (l *Ledger) MirrorRefusals() ([]MirrorRefusal, error) {
-	rows, err := l.db.Query(`SELECT txn_id, account_id FROM mirror_refusals ORDER BY txn_id, account_id`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []MirrorRefusal
-	for rows.Next() {
-		var r MirrorRefusal
-		if err := rows.Scan(&r.TxnID, &r.AccountID); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
-	}
-	return out, rows.Err()
+	return queryAll(l.db, `SELECT txn_id, account_id FROM mirror_refusals ORDER BY txn_id, account_id`,
+		func(r scanner) (m MirrorRefusal, err error) { err = r.Scan(&m.TxnID, &m.AccountID); return m, err })
 }
