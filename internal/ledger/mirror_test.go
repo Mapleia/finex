@@ -402,8 +402,12 @@ func TestReplaceMirror(t *testing.T) {
 	c := gicPurchase(t, l)
 	tf := addRow(t, l, "tfsa", day(2024, 6, 5), 50000, "SAMPLE DEPOSIT", "")
 	mp := mustPairs(t, l)[0].ID
-	if err := l.ReplaceMirror(mp, NewPair{OutID: c, InID: tf, How: ByUser}, nil, at); err != nil {
+	rule := &PairRule{AccountID: "chq", Mode: Contains, Pattern: "SAMPLE GIC", OtherAccountID: "tfsa"}
+	if err := l.ReplaceMirror(mp, NewPair{OutID: c, InID: tf, How: ByUser}, rule, at); err != nil {
 		t.Fatal(err)
+	}
+	if rules, _ := l.PairRules(); len(rules) != 2 || rules[1].OtherAccountID != "tfsa" || rules[1].Pattern != "SAMPLE GIC" {
+		t.Errorf("PairRules = %+v", rules)
 	}
 	if n := len(mustTxns(t, l, "gic")); n != 0 {
 		t.Errorf("gic has %d rows", n)
@@ -454,6 +458,15 @@ func TestReplaceMirrorRefuses(t *testing.T) {
 		}, func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "not equal and opposite"},
 		{"zero pair id", nil, func(r rows) int64 { return 0 },
 			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "pair id is zero"},
+		{"not by user", nil, func(r rows) int64 { return r.mirror },
+			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByAmount} }, "made by the user"},
+		{"unknown pair", nil, func(r rows) int64 { return 9999 },
+			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "does not exist"},
+		{"refused mirror", func(t *testing.T, l *Ledger, r rows) {
+			if _, err := l.db.Exec(`UPDATE pairs SET refused=1 WHERE id=?`, r.mirror); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "is not a mirror"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
