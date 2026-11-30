@@ -20,7 +20,7 @@ Amounts in the sentences use the statement currency's decimals, and 2 when the c
 
 *Where:* `internal/reconcile` · *Updated:* 2026-11-26
 
-`reconcile.Chain(links)` takes one account's statements as `Link`s (period plus optional opening and closing balance), sorted by `From`. It returns a `Break` for each place where `Links[i].Opening` differs from `Links[i-1].Closing`, with the wanted and the actual figure. A pair is skipped when the periods overlap (`From` is not after the previous `To`, as with range exports such as Wise) or when either balance is missing.
+`reconcile.Chain(links)` takes one account's statements as `Link`s (period plus optional opening and closing balance), sorted by `From`. It returns a `Break` for each place where `Links[i].Opening` differs from `Links[i-1].Closing`, with the wanted and the actual figure. A pair is skipped when the periods overlap (`From` is not after the previous `To`, as with range exports such as Wise) or when either balance is missing; `reconcile.Comparable(prev, cur)` is that test, so a caller can tell a pair that was checked from one that was skipped.
 
 **Why:** A statement can add up by itself while a whole statement is missing before it. Matching each opening to the previous closing finds that gap. Overlapping range exports can't be compared this way, and a missing balance gives nothing to compare, so neither is reported as a break.
 

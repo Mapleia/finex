@@ -42,7 +42,7 @@ docs/
 
 ## Layers and import direction
 
-Imports only point downward in this list. A package never imports one above it.
+Imports only point downward in this list. A package never imports one above it. The test-helper packages (`ledgertest`, `parsertest`), imported only from `_test.go` files, may import any package their tests need, because tests sit above every layer.
 
 1. `cmd/finex`: Wails glue only. Each bound method is one call into `appcore`.
 2. `appcore`: the page's API. It holds no business rules, only orchestration, events and turning errors into plain sentences.

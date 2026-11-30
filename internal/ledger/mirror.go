@@ -1,9 +1,7 @@
 package ledger
 
 import (
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -108,8 +106,7 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 		key = append(key, strconv.FormatInt(s.id, 10))
 		from, to = min(from, s.date), max(to, s.date)
 	}
-	sum := sha256.Sum256([]byte(strings.Join(key, "\n")))
-	sha := "mirror:" + hex.EncodeToString(sum[:])
+	sha := "mirror:" + FileSHA([]byte(strings.Join(key, "\n")))
 	if _, err := tx.Exec(`INSERT INTO files (sha, name, parser_id, ingested_at) VALUES (?, 'Mirrored rows', 'mirror', ?)`,
 		sha, formatInstant(at)); err != nil {
 		return 0, err

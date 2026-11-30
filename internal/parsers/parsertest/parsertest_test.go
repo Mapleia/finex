@@ -1,6 +1,9 @@
 package parsertest
 
 import (
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -9,12 +12,19 @@ import (
 )
 
 // recorder stands in for *testing.T so a test can see whether a check fired.
-type recorder struct{ msgs []string }
+type recorder struct {
+	msgs    []string
+	skipped bool
+	fatal   string
+}
 
 func (r *recorder) Helper() {}
 func (r *recorder) Errorf(format string, args ...any) {
 	r.msgs = append(r.msgs, strings.TrimSpace(format))
 }
+
+func (r *recorder) Skip(args ...any)  { r.skipped = true }
+func (r *recorder) Fatal(args ...any) { r.fatal = fmt.Sprint(args...) }
 
 func named(name string, from int, opening, closing money.Minor) Named {
 	return Named{name, statement.Statement{From: Date(2024, 1, from), To: Date(2024, 1, from+9), Opening: &opening, Closing: &closing}}
@@ -35,11 +45,48 @@ func TestChainSortsAndFindsBreak(t *testing.T) {
 	}
 }
 
-func TestRowsSum(t *testing.T) {
+// TestChainFailsWhenNothingCompared: two statements whose periods overlap are
+// skipped by reconcile.Chain, so Chain must report that it checked nothing.
+func TestChainFailsWhenNothingCompared(t *testing.T) {
+	var rec recorder
+	Chain(&rec, []Named{named("a", 1, 0, 100), named("b", 5, 100, 150)})
+	if len(rec.msgs) != 1 {
+		t.Fatalf("overlapping pair reported %v, want one message", rec.msgs)
+	}
+
+	var one recorder
+	Chain(&one, []Named{named("a", 1, 0, 100)})
+	if len(one.msgs) != 0 {
+		t.Fatalf("a single statement reported %v", one.msgs)
+	}
+}
+
+func TestClosingFromRows(t *testing.T) {
 	open := money.Minor(100)
 	st := statement.Statement{Opening: &open, Txns: []statement.Txn{{Amount: -30}, {Amount: 5}}}
-	if got := RowsSum(st); got != 75 {
-		t.Fatalf("RowsSum = %d, want 75", got)
+	if got := ClosingFromRows(st); got != 75 {
+		t.Fatalf("ClosingFromRows = %d, want 75", got)
+	}
+}
+
+// TestSamplesFailsOnBadPdftotextPath: a set but wrong FINEX_PDFTOTEXT is a
+// failure, not a skip.
+func TestSamplesFailsOnBadPdftotextPath(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(dir, "pkg"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "pkg", "a.pdf"), []byte("%PDF-1.4"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FINEX_PRIVATE_SAMPLES", dir)
+	t.Setenv("FINEX_PDFTOTEXT", filepath.Join(dir, "missing.exe"))
+	var rec recorder
+	if got := Samples(&rec, "pkg", "*.pdf", true); got != nil {
+		t.Fatalf("got %d samples, want none", len(got))
+	}
+	if rec.skipped || !strings.Contains(rec.fatal, "FINEX_PDFTOTEXT") {
+		t.Fatalf("skipped %v, fatal %q; want a fatal naming FINEX_PDFTOTEXT", rec.skipped, rec.fatal)
 	}
 }
 

@@ -130,14 +130,20 @@ type Break struct {
 	Want, Got money.Minor
 }
 
+// Comparable reports whether Chain checks cur against prev: their periods do
+// not overlap (range exports such as Wise do) and both balances are present.
+func Comparable(prev, cur Link) bool {
+	return cur.From.After(prev.To) && prev.Closing != nil && cur.Opening != nil
+}
+
 // Chain checks that each link opens where the one before it closed. Links
-// must be sorted by From. A link is skipped when its period overlaps the
-// previous one (range exports such as Wise) or when either balance is missing.
+// must be sorted by From. A link that is not Comparable with the one before
+// it is skipped.
 func Chain(links []Link) []Break {
 	var breaks []Break
 	for i := 1; i < len(links); i++ {
 		prev, cur := links[i-1], links[i]
-		if !cur.From.After(prev.To) || prev.Closing == nil || cur.Opening == nil {
+		if !Comparable(prev, cur) {
 			continue
 		}
 		if *cur.Opening != *prev.Closing {

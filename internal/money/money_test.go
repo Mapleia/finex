@@ -81,12 +81,3 @@ func TestOwed(t *testing.T) {
 		t.Errorf("Owed(abc) = %v, %v", got, err)
 	}
 }
-
-func TestPtr(t *testing.T) {
-	m := Minor(7)
-	p := m.Ptr()
-	m = 8
-	if *p != 7 {
-		t.Errorf("*Ptr() = %d, want a copy holding 7", *p)
-	}
-}

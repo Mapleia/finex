@@ -162,7 +162,7 @@ func extra(tx *statement.Txn, line string) error {
 		// A currency money does not know is an error: its decimals would be a guess.
 		decimals, err := money.DecimalsOf(m[1])
 		if err != nil {
-			return fmt.Errorf("rbcvisa: %w", err)
+			return fmt.Errorf("rbcvisa: foreign currency: %w", err)
 		}
 		amount, err := money.Parse(m[2], decimals)
 		if err != nil {

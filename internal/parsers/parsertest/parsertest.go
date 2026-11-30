@@ -54,13 +54,17 @@ func ParseOne(t *testing.T, p statement.Parser, f statement.File) statement.Stat
 	return sts[0]
 }
 
-// RowsSum returns the opening balance plus every row's amount.
-func RowsSum(st statement.Statement) money.Minor {
-	total := *st.Opening
-	for _, tx := range st.Txns {
-		total += tx.Amount
-	}
-	return total
+// ClosingFromRows returns the closing balance the rows imply: the opening
+// balance plus the net of all rows.
+func ClosingFromRows(st statement.Statement) money.Minor {
+	return *st.Opening + st.RowsSum()
+}
+
+// skipper is the part of *testing.T that Samples uses.
+type skipper interface {
+	Helper()
+	Skip(args ...any)
+	Fatal(args ...any)
 }
 
 // Sample is one real statement file from FINEX_PRIVATE_SAMPLES.
@@ -72,8 +76,9 @@ type Sample struct {
 
 // Samples returns the files matching glob in FINEX_PRIVATE_SAMPLES/pkg. When
 // pdf is true each File extracts text with the real pdftotext. It skips the
-// test when the variable, pdftotext (if pdf) or the files are missing.
-func Samples(t *testing.T, pkg, glob string, pdf bool) []Sample {
+// test when FINEX_PRIVATE_SAMPLES, the files or (if pdf) pdftotext are missing,
+// but fails it when FINEX_PDFTOTEXT is set to a path that does not exist.
+func Samples(t skipper, pkg, glob string, pdf bool) []Sample {
 	t.Helper()
 	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
 	if dir == "" {
@@ -87,7 +92,12 @@ func Samples(t *testing.T, pkg, glob string, pdf bool) []Sample {
 	if pdf {
 		exe, err := pdftext.Find(os.Getenv, "")
 		if err != nil {
+			if os.Getenv("FINEX_PDFTOTEXT") != "" {
+				t.Fatal(err)
+				return nil
+			}
 			t.Skip(err)
+			return nil
 		}
 		extract = pdftext.Extract(exe)
 	}
@@ -96,6 +106,7 @@ func Samples(t *testing.T, pkg, glob string, pdf bool) []Sample {
 		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
+			return nil
 		}
 		name := filepath.Base(path)
 		out = append(out, Sample{name, statement.NewFile(name, data, extract), data})
@@ -135,7 +146,9 @@ type reporter interface {
 }
 
 // Chain sorts all by period start, in place, and reports each statement whose
-// opening balance is not the one before its closing balance, by file name.
+// opening balance is not the one before its closing balance, by file name. It
+// also reports when it was given two or more statements and compared no pair,
+// so a parse that broke every period or balance cannot pass unnoticed.
 func Chain(t reporter, all []Named) {
 	t.Helper()
 	sort.Slice(all, func(i, j int) bool { return all[i].Statement.From.Before(all[j].Statement.From) })
@@ -143,6 +156,15 @@ func Chain(t reporter, all []Named) {
 	for i, n := range all {
 		st := n.Statement
 		links[i] = reconcile.Link{From: st.From, To: st.To, Opening: st.Opening, Closing: st.Closing}
+	}
+	compared := 0
+	for i := 1; i < len(links); i++ {
+		if reconcile.Comparable(links[i-1], links[i]) {
+			compared++
+		}
+	}
+	if len(all) >= 2 && compared == 0 {
+		t.Errorf("chained %d statements but compared no pair", len(all))
 	}
 	for _, b := range reconcile.Chain(links) {
 		t.Errorf("%s does not chain to %s", all[b.Index-1].Name, all[b.Index].Name)
