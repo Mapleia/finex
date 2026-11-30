@@ -41,9 +41,6 @@ func DecimalsOf(currency string) (int, error) {
 	return d, nil
 }
 
-// Ptr returns a pointer to a copy of m.
-func (m Minor) Ptr() *Minor { return &m }
-
 // Owed parses a printed card balance and negates it: an owed balance is money
 // out of the wallet.
 func Owed(s string, decimals int) (*Minor, error) {
@@ -51,7 +48,8 @@ func Owed(s string, decimals int) (*Minor, error) {
 	if err != nil {
 		return nil, err
 	}
-	return (-v).Ptr(), nil
+	owed := -v
+	return &owed, nil
 }
 
 // Currencies returns every supported currency code, sorted.

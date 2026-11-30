@@ -47,3 +47,11 @@ Only `internal/ledger` opens the database. A dropped file's statements and trans
 `cmd/finex`, `appcore` and `categorize` exist. `debuglog` is a foundation (layer 7), because `appcore` imports it. `cmd/finex` builds the parser registry and finds `pdftotext` with `pdftext`, then passes `appcore` the registry and an extract function, so `appcore` imports neither `parsers` nor `pdftext`. The ledger holds `rules` and `settings` tables (migration 3).
 
 **Why:** keeping the file system and program lookups in `cmd/finex` leaves `appcore` testable with a fake PDF reader and any registry.
+
+## Test-helper packages may import upward
+
+*Where:* `internal/ledger/ledgertest`, `internal/parsers/parsertest` · *Updated:* 2026-11-30
+
+`ledgertest` and `parsertest` are imported only from `_test.go` files and may import any package their tests need, even one above them in the layer list (`parsertest` uses `reconcile.Chain`). `docs/architecture.md` states the exemption.
+
+**Why:** tests sit above every layer, so the rule that production code never imports upward doesn't apply to them. Reusing `reconcile.Chain` keeps one chain rule instead of a copy in the helper.

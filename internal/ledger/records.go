@@ -409,14 +409,15 @@ func mustAffect(res sql.Result, msg string) error {
 	return nil
 }
 
-// rowsQuerier is the Query method shared by *sql.DB and *sql.Tx.
-type rowsQuerier interface {
+// querier is the read methods shared by *sql.DB and *sql.Tx.
+type querier interface {
 	Query(query string, args ...any) (*sql.Rows, error)
+	QueryRow(query string, args ...any) *sql.Row
 }
 
-// queryAll runs query on db (or a transaction) and returns one value per row, made by scan. No
-// rows gives nil.
-func queryAll[T any](db rowsQuerier, query string, scan func(scanner) (T, error), args ...any) ([]T, error) {
+// queryAll runs query on db (or a transaction) and returns one value per row,
+// made by scan. No rows gives nil.
+func queryAll[T any](db querier, query string, scan func(scanner) (T, error), args ...any) ([]T, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -435,7 +436,7 @@ func queryAll[T any](db rowsQuerier, query string, scan func(scanner) (T, error)
 
 // queryMap runs query on db and returns a map with one entry per row, made by
 // scan. No rows gives an empty, non-nil map.
-func queryMap[K comparable, V any](db rowsQuerier, query string, scan func(scanner) (K, V, error), args ...any) (map[K]V, error) {
+func queryMap[K comparable, V any](db querier, query string, scan func(scanner) (K, V, error), args ...any) (map[K]V, error) {
 	rows, err := db.Query(query, args...)
 	if err != nil {
 		return nil, err
@@ -452,13 +453,8 @@ func queryMap[K comparable, V any](db rowsQuerier, query string, scan func(scann
 	return out, rows.Err()
 }
 
-// rowQuerier is the QueryRow method shared by *sql.DB and *sql.Tx.
-type rowQuerier interface {
-	QueryRow(query string, args ...any) *sql.Row
-}
-
 // exists reports whether query, a SELECT, returns any row.
-func exists(q rowQuerier, query string, args ...any) (bool, error) {
+func exists(q querier, query string, args ...any) (bool, error) {
 	var ok bool
 	err := q.QueryRow(`SELECT EXISTS (`+query+`)`, args...).Scan(&ok)
 	return ok, err

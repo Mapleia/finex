@@ -142,9 +142,17 @@ A generated statement keeps the From and To it was written with when one of its 
 
 *Where:* `internal/ledger/records.go` · *Updated:* 2026-11-30
 
-`ledger.FileSHA(data)` is the one place a file's SHA-256 key is computed, and `MatchMode.Valid` the one check for a known mode. `statement.Day(date, posted)` is a row's posting date, or its date when it has none. List reads (`Accounts`, `Txns`, `Pairs` and the rest) go through `queryAll`, which returns nil when there are no rows; it and `queryMap` take a `*sql.DB` or a `*sql.Tx`, so the reads inside `RemoveAccount` use them too. Map reads (`Labels`, `PairPartners`, `StatementFiles`, `BatchDates`) go through `queryMap`, which returns an empty, non-nil map. Per-row decoding stays in each read's scan function. `exists` runs a `SELECT EXISTS` check on a `*sql.DB` or `*sql.Tx`. `loadPair` reads one pair inside a transaction and words the unknown-id error; `unmirror` is the delete-pair, delete-generated-row, record-refusal sequence shared by `Unpair` and `ReplaceMirror`. `TestEmptyReadsNilSlicesEmptyMaps` pins the empty results.
+List reads (`Accounts`, `Txns`, `Pairs` and the rest) go through `queryAll`, which returns nil when there are no rows. Map reads (`Labels`, `PairPartners`, `StatementFiles`, `BatchDates`) go through `queryMap`, which returns an empty, non-nil map. Both, and `exists` (a `SELECT EXISTS` check), take one `querier` interface that `*sql.DB` and `*sql.Tx` both satisfy, so the reads inside `RemoveAccount` use them too. Per-row decoding stays in each read's scan function. `loadPair` reads one pair inside a transaction and words the unknown-id error; `unmirror` is the delete-pair, delete-generated-row, record-refusal sequence shared by `Unpair` and `ReplaceMirror`. `TestEmptyReadsNilSlicesEmptyMaps` pins the empty results.
 
 **Why:** the same query loop was written twelve times. Two typed generic helpers keep each read's SQL in plain view; a reflection-based scanner was rejected as harder to read.
+
+## `FileSHA` and `MatchMode.Valid` are the single sources
+
+*Where:* `internal/ledger` · *Updated:* 2026-11-30
+
+`ledger.FileSHA(data)` is the one place a file's SHA-256 key is computed, including the `mirror:` key of a generated file. `MatchMode.Valid` is the one check for a known match mode.
+
+**Why:** each was hand-written in several places, and a second copy could drift from the key the ledger stores.
 
 ## `ledgertest` holds the shared test helpers for packages above ledger
 

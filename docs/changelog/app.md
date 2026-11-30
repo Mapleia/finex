@@ -16,6 +16,14 @@ Every `Core` method holds one mutex for its whole run. When `Boot` couldn't open
 
 **Why:** the ledger has one writer, and one person uses the app. Serialising operations removes every race between, say, a recategorize and an export confirm, at no cost a person would notice.
 
+## Methods go through `call` unless they need their own wording
+
+*Where:* `internal/appcore/appcore.go` · *Updated:* 2026-11-30
+
+`call(c, step, fn)` (and `callErr` for a method that returns only an error) takes the mutex, checks the app is ready, runs `fn` and, on error, logs it under `step` and returns the page's sentence with a zero value. A method uses it when it does one operation under one step with the default wording. A method stays explicit when it words an error itself, runs several steps, or returns a `Warning` next to a result, because `call` drops the value on error.
+
+**Why:** thirteen methods repeated the lock, ready check and log. One helper keeps the lock scope identical, and the exceptions stay visible because they don't use it.
+
 ## Data folder
 
 *Where:* `cmd/finex/paths.go` · *Updated:* 2026-11-27
@@ -130,7 +138,7 @@ Apply still sends `Labels` as a list of strings. A page without `App.Labels` get
 The search row reads "Description [contains | is exactly] [text]" (the mode values are still `contains` and `exact`), with the hint "Finds the rows to update. With Remember as rule, future imports that match get the same category."
 
 **Highlighting:**
-- Search results carry `Before`, `Hit` and `After` from `categorize.Span`, which follows the same rules as `matches()`.
+- Search results carry `Before`, `Hit` and `After` from `categorize.Span`, which follows the same rules as `ledger.MatchMode.Matches`.
 - Each description in the matches table shows the hit in a `<mark>`, built from those strings as text nodes. Without a hit, the description shows plain.
 - The mark uses the `--mark` token, and ink and muted text on it are in the contrast test.
 
@@ -193,3 +201,11 @@ The page draws a block per statement with `sums.ts`. Two checkboxes ("Only not i
 **Setup:** a mirrored wallet needs no new method. `SaveAccount` with kind `mirrored`, a free-text institution and no formats or match is validated by the ledger.
 
 **Why:** the page can show stale questions or send IDs it was never offered, so Go re-checks each choice. Pairing runs over the whole ledger after any change, because import order mustn't decide a pair, and a write the user already made shouldn't be lost to a later pairing error.
+
+## Page helpers: `dom.ts`, `count.ts`, `toastError`
+
+*Where:* `cmd/finex/frontend/src/dom.ts`, `count.ts`, `toast.ts` · *Updated:* 2026-11-30
+
+The page has one `el(tag, props, ...children)` in `dom.ts`. Props are assigned as DOM properties (so `onclick` and `textContent` work), except `aria-*`, which use `setAttribute`; a `text` prop sets the text content, and string children become text nodes. `count(n, "row", "rows")` returns "1 row" or "3 rows". `toastError(err)` shows an error toast with the first line of Go's message. Screens use these instead of local copies.
+
+**Why:** `setup.ts` had its own `el`, and the plural and error-toast code was written in each screen. One copy each keeps wording and behaviour the same everywhere.

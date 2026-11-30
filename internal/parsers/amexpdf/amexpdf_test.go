@@ -87,8 +87,8 @@ func TestParseMay(t *testing.T) {
 	if t2 := st.Txns[2]; !t2.Date.Equal(parsertest.Date(2023, 5, 1)) || !t2.Posted.Equal(parsertest.Date(2023, 5, 1)) {
 		t.Errorf("unpadded day: %v %v", t2.Date, t2.Posted)
 	}
-	if parsertest.RowsSum(st) != *st.Closing {
-		t.Errorf("opening + rows = %d, closing %d", parsertest.RowsSum(st), *st.Closing)
+	if parsertest.ClosingFromRows(st) != *st.Closing {
+		t.Errorf("opening + rows = %d, closing %d", parsertest.ClosingFromRows(st), *st.Closing)
 	}
 }
 
@@ -98,8 +98,8 @@ func TestMayChainsToJun(t *testing.T) {
 	if *may.Closing != *jun.Opening || *jun.Opening != -6128 {
 		t.Fatalf("may closing %d, jun opening %d", *may.Closing, *jun.Opening)
 	}
-	if len(jun.Txns) != 2 || parsertest.RowsSum(jun) != *jun.Closing || *jun.Closing != -1000 {
-		t.Fatalf("jun: %d txns, opening + rows %d, closing %d", len(jun.Txns), parsertest.RowsSum(jun), *jun.Closing)
+	if len(jun.Txns) != 2 || parsertest.ClosingFromRows(jun) != *jun.Closing || *jun.Closing != -1000 {
+		t.Fatalf("jun: %d txns, opening + rows %d, closing %d", len(jun.Txns), parsertest.ClosingFromRows(jun), *jun.Closing)
 	}
 }
 
@@ -203,7 +203,7 @@ func TestRealStatements(t *testing.T) {
 	var all []parsertest.Named
 	for _, s := range parsertest.Samples(t, "amexpdf", "*.pdf", true) {
 		for _, st := range parsertest.MustParse(t, Parser(), s) {
-			if len(st.Txns) == 0 || parsertest.RowsSum(st) != *st.Closing {
+			if len(st.Txns) == 0 || parsertest.ClosingFromRows(st) != *st.Closing {
 				t.Errorf("%s: does not reconcile", s.Name)
 			}
 			all = append(all, parsertest.Named{Name: s.Name, Statement: st})

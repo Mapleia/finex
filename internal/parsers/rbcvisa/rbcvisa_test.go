@@ -3,6 +3,7 @@ package rbcvisa
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"finex/internal/parsers/parsertest"
@@ -112,8 +113,11 @@ func TestParseErrors(t *testing.T) {
 		"row inside a row": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nAPR 04 APR 06 OTHER SHOP\n$1.00\n",
 		"unknown currency": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nForeign Currency-XYZ 1.00 Exchange rate-1.000000\n$1.00\n",
 	} {
-		if _, err := Parser().Parse(textFile("x.pdf", text)); err == nil {
+		_, err := Parser().Parse(textFile("x.pdf", text))
+		if err == nil {
 			t.Errorf("%s: want an error", name)
+		} else if name == "unknown currency" && !strings.Contains(err.Error(), "foreign currency") {
+			t.Errorf("%s: error %q should say foreign currency", name, err)
 		}
 	}
 }
@@ -141,7 +145,7 @@ func TestRealStatementsReconcileAndChain(t *testing.T) {
 	var all []parsertest.Named
 	for _, s := range parsertest.Samples(t, "rbcvisa", "*.pdf", true) {
 		for _, st := range parsertest.MustParse(t, Parser(), s) {
-			if parsertest.RowsSum(st) != *st.Closing || len(st.Txns) == 0 {
+			if parsertest.ClosingFromRows(st) != *st.Closing || len(st.Txns) == 0 {
 				t.Errorf("%s: does not reconcile", s.Name)
 			}
 			all = append(all, parsertest.Named{Name: s.Name, Statement: st})
@@ -176,7 +180,7 @@ func TestParseInlineAmount(t *testing.T) {
 	if t3.Amount != -500 || t3.SourceID != "55134220034000000000007" {
 		t.Fatalf("%+v", t3)
 	}
-	if sum := parsertest.RowsSum(st); sum != *st.Closing {
+	if sum := parsertest.ClosingFromRows(st); sum != *st.Closing {
 		t.Fatalf("opening + sum = %d, closing %d", sum, *st.Closing)
 	}
 }

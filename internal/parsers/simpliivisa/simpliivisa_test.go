@@ -180,10 +180,12 @@ func TestDetect(t *testing.T) {
 func TestRealStatements(t *testing.T) {
 	for _, s := range parsertest.Samples(t, "simpliivisa", "*.pdf", true) {
 		for _, st := range parsertest.MustParse(t, Parser(), s) {
-			if parsertest.RowsSum(st) != *st.Closing {
+			if parsertest.ClosingFromRows(st) != *st.Closing {
 				t.Errorf("%s: does not reconcile", s.Name)
 			}
 		}
-		t.Logf("%s: ok", s.Name)
+		if !t.Failed() {
+			t.Logf("%s: ok", s.Name)
+		}
 	}
 }

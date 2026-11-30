@@ -213,6 +213,8 @@ func TestRealStatements(t *testing.T) {
 				t.Errorf("%s: does not reconcile", s.Name)
 			}
 		}
-		t.Logf("%s: ok", s.Name)
+		if !t.Failed() {
+			t.Logf("%s: ok", s.Name)
+		}
 	}
 }
