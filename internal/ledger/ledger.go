@@ -1,6 +1,7 @@
 // Package ledger is the only package that talks to SQLite. It opens and
 // migrates the database and stores accounts, categories, rules, settings,
-// ingested files, statements, transactions and export batches.
+// ingested files, statements, transactions, export batches, transfer pairs
+// and the rows generated for mirrored wallets.
 package ledger
 
 import (
@@ -101,6 +102,38 @@ var migrations = []func(*sql.Tx) error{
 		// The From of the statement whose Opening the account's first export
 		// used, on that account's first batch; '' on later batches.
 		_, err := tx.Exec(`ALTER TABLE batches ADD COLUMN anchor TEXT NOT NULL DEFAULT ''`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		// Transfers: pairs of rows, the rules that remember a destination, and
+		// the mirrors the user undid (their generated row is gone, so the
+		// refusal can't live in pairs).
+		_, err := tx.Exec(`
+			CREATE TABLE pairs (
+				id      INTEGER PRIMARY KEY,
+				out_id  INTEGER NOT NULL REFERENCES txns(id),
+				in_id   INTEGER NOT NULL REFERENCES txns(id),
+				how     TEXT NOT NULL CHECK (how IN ('id', 'amount', 'user', 'mirror')),
+				refused INTEGER NOT NULL DEFAULT 0 CHECK (refused IN (0, 1)),
+				made_at TEXT NOT NULL, -- RFC 3339, UTC
+				CHECK (out_id <> in_id),
+				UNIQUE (out_id, in_id)
+			);
+			CREATE UNIQUE INDEX pair_out ON pairs(out_id) WHERE refused = 0;
+			CREATE UNIQUE INDEX pair_in  ON pairs(in_id)  WHERE refused = 0;
+			CREATE TABLE pair_rules (
+				id               INTEGER PRIMARY KEY,
+				account_id       TEXT NOT NULL REFERENCES accounts(id),
+				mode             TEXT NOT NULL CHECK (mode IN ('contains', 'exact')),
+				pattern          TEXT NOT NULL CHECK (pattern <> ''),
+				other_account_id TEXT NOT NULL REFERENCES accounts(id),
+				CHECK (account_id <> other_account_id)
+			);
+			CREATE TABLE mirror_refusals (
+				txn_id     INTEGER NOT NULL REFERENCES txns(id),
+				account_id TEXT NOT NULL REFERENCES accounts(id),
+				PRIMARY KEY (txn_id, account_id)
+			);`)
 		return err
 	},
 }

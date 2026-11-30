@@ -96,6 +96,20 @@ func (a Account) validate(reg *statement.Registry) error {
 	if !slices.Contains(kinds, a.Kind) {
 		return fmt.Errorf("account Kind %q is not supported", a.Kind)
 	}
+	if a.Kind == statement.Mirrored {
+		// A mirrored wallet has no statements of its own: its rows are
+		// generated from tracked rows, so no parser or Match applies.
+		if a.Institution == "" {
+			return errors.New("account Institution is empty")
+		}
+		if len(a.Formats) != 0 {
+			return errors.New("account Formats must be empty for a mirrored wallet")
+		}
+		if a.Match != "" {
+			return errors.New("account Match must be empty for a mirrored wallet")
+		}
+		return nil
+	}
 	if len(a.Formats) == 0 {
 		return errors.New("account Formats is empty")
 	}
@@ -146,7 +160,8 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 
 // UpdateAccount replaces every field of the account with a.ID, which never
 // changes. It fails if there is no such account. Once the account has been
-// exported, Currency is locked, since exported amounts depend on it.
+// exported, Currency is locked, since exported amounts depend on it. Once it
+// has rows, Kind can't change to or from Mirrored.
 func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	a = a.trimmed()
 	if err := a.validate(reg); err != nil {
@@ -166,6 +181,15 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 	if exported && a.Currency != old.Currency {
 		return fmt.Errorf("account Currency can't change: account %q has been exported in %s", a.ID, old.Currency)
 	}
+	if (a.Kind == statement.Mirrored) != (old.Kind == statement.Mirrored) {
+		var hasRows bool
+		if err := l.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM txns WHERE account_id=?)`, a.ID).Scan(&hasRows); err != nil {
+			return err
+		}
+		if hasRows {
+			return fmt.Errorf("account Kind can't change to or from %q: account %q has rows", statement.Mirrored, a.ID)
+		}
+	}
 	if err := l.matchConflict(a); err != nil {
 		return err
 	}
@@ -178,7 +202,9 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 
 // RemoveAccount deletes an account that has never been exported, with its
 // ingested statements and transactions and any file left with no statement,
-// in one SQL transaction. An exported account is refused.
+// in one SQL transaction. An exported account is refused. Its pairs, pair
+// rules and mirror refusals go too, with the rows generated from its rows in
+// mirrored wallets; see removePairs.
 func (l *Ledger) RemoveAccount(id string) error {
 	if id == "" {
 		return errors.New("account ID is empty")
@@ -198,6 +224,9 @@ func (l *Ledger) RemoveAccount(id string) error {
 	}
 	if exported {
 		return fmt.Errorf("account %q has been exported and can't be removed", id)
+	}
+	if err := removePairs(tx, id); err != nil {
+		return err
 	}
 	rows, err := tx.Query(`SELECT DISTINCT file_sha FROM statements WHERE account_id=?`, id)
 	if err != nil {
@@ -230,6 +259,75 @@ func (l *Ledger) RemoveAccount(id string) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// removePairs deletes, for account id about to be removed: the generated
+// rows mirror-paired with its rows, every pair touching its rows, the pair
+// rules naming it and its mirror refusals. The other side of each live pair
+// loses TransferCategory when unexported. It refuses when one of those
+// generated rows is already exported.
+func removePairs(tx *sql.Tx, id string) error {
+	var wallet string
+	err := tx.QueryRow(`SELECT a.wallet FROM pairs p
+		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
+		JOIN txns g ON g.id IN (p.out_id, p.in_id) AND g.id <> s.id
+		JOIN accounts a ON a.id = g.account_id AND a.kind = ?
+		WHERE p.how = ? AND g.batch_id IS NOT NULL LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
+	if err == nil {
+		return fmt.Errorf("its rows are mirrored into wallet %q, which is already in Spendee", wallet)
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	// The other side of every pair touching the account's rows, and whether it
+	// is a generated row to delete or a live pair's side to reset.
+	rows, err := tx.Query(`SELECT o.id, p.refused = 0, p.how = ? AND a.kind = ? AND o.account_id <> ? FROM pairs p
+		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
+		JOIN txns o ON o.id IN (p.out_id, p.in_id) AND o.id <> s.id
+		JOIN accounts a ON a.id = o.account_id`, ByMirror, statement.Mirrored, id, id)
+	if err != nil {
+		return err
+	}
+	var generated, reset []int64
+	for rows.Next() {
+		var other int64
+		var live, gen bool
+		if err := rows.Scan(&other, &live, &gen); err != nil {
+			rows.Close()
+			return err
+		}
+		switch {
+		case gen:
+			generated = append(generated, other)
+		case live:
+			reset = append(reset, other)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM pairs WHERE out_id IN (SELECT id FROM txns WHERE account_id=?)
+		OR in_id IN (SELECT id FROM txns WHERE account_id=?)`, id, id); err != nil {
+		return err
+	}
+	for _, g := range generated {
+		if err := deleteGenerated(tx, g); err != nil {
+			return err
+		}
+	}
+	if err := clearTransfer(tx, reset...); err != nil {
+		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM pair_rules WHERE account_id=?1 OR other_account_id=?1`,
+		`DELETE FROM mirror_refusals WHERE account_id=?1 OR txn_id IN (SELECT id FROM txns WHERE account_id=?1)`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 const accountCols = `id, institution, kind, formats, currency, wallet, match, start`

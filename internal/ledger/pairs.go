@@ -1,0 +1,395 @@
+package ledger
+
+import (
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"finex/internal/money"
+	"finex/internal/statement"
+)
+
+// TransferCategory is the category pairing gives both sides of a transfer.
+const TransferCategory = "Transfer"
+
+// BareSourceID returns id without the direction suffix ("/in" or "/out") a
+// parser adds, so both sides of one transfer share it. "" stays "".
+func BareSourceID(id string) string {
+	return strings.TrimSuffix(strings.TrimSuffix(id, "/in"), "/out")
+}
+
+// PairHow says how a pair was made.
+type PairHow string
+
+// The ways a pair is made.
+const (
+	ByID     PairHow = "id"     // both rows carry the same shared id
+	ByAmount PairHow = "amount" // the only equal-and-opposite candidate in the window
+	ByUser   PairHow = "user"   // the user picked it from a question's candidates
+	ByMirror PairHow = "mirror" // a row sent to a mirrored wallet and its generated row
+)
+
+// NewPair is a pair to store. How is ByID, ByAmount or ByUser.
+type NewPair struct {
+	OutID, InID int64
+	How         PairHow
+}
+
+// Pair is a stored pair: the out side is the negative row.
+type Pair struct {
+	ID, OutID, InID int64
+	How             PairHow
+	Refused         bool // the user unpaired it; never made again
+}
+
+// PairRule remembers which wallet the user chose for rows like one.
+type PairRule struct {
+	ID             int64
+	AccountID      string    // the row's account
+	Mode           MatchMode // contains | exact
+	Pattern        string    // on that row's description; trimmed, never empty
+	OtherAccountID string    // the other wallet of the transfer, tracked or mirrored
+}
+
+// pairRow is what the pair checks need of one stored transaction.
+type pairRow struct {
+	id                   int64
+	account, currency    string
+	kind                 statement.Kind
+	amount               money.Minor
+	desc, source, cat    string
+	exported, paired     bool
+	statementID          int64
+	date, posted, wallet string
+}
+
+// loadRow reads transaction id with its account. An unknown id is an error.
+func loadRow(tx *sql.Tx, id int64) (pairRow, error) {
+	if id == 0 {
+		return pairRow{}, errors.New("transaction id is zero")
+	}
+	r := pairRow{id: id}
+	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category,
+		t.batch_id IS NOT NULL, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
+		t.statement_id, t.date, t.posted
+		FROM txns t JOIN accounts a ON a.id = t.account_id WHERE t.id = ?`, id).
+		Scan(&r.account, &r.currency, &r.kind, &r.wallet, &r.amount, &r.desc, &r.source, &r.cat,
+			&r.exported, &r.paired, &r.statementID, &r.date, &r.posted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return pairRow{}, fmt.Errorf("transaction %d does not exist", id)
+	}
+	return r, err
+}
+
+// checkPair refuses a pair that breaks an invariant of AddPairs.
+func checkPair(tx *sql.Tx, p NewPair, out, in pairRow) error {
+	if out.amount >= 0 || in.amount <= 0 {
+		return fmt.Errorf("pair %d/%d: the out side must be negative and the in side positive", p.OutID, p.InID)
+	}
+	if out.account == in.account {
+		return fmt.Errorf("pair %d/%d: both rows are in account %q", p.OutID, p.InID, out.account)
+	}
+	if out.kind == statement.Mirrored || in.kind == statement.Mirrored {
+		return fmt.Errorf("pair %d/%d: a mirrored wallet's row pairs only through its mirror", p.OutID, p.InID)
+	}
+	switch p.How {
+	case ByAmount, ByUser:
+		if out.currency != in.currency || in.amount != -out.amount {
+			return fmt.Errorf("pair %d/%d: the amounts are not equal and opposite in one currency", p.OutID, p.InID)
+		}
+	case ByID:
+		if b := BareSourceID(out.source); b == "" || b != BareSourceID(in.source) {
+			return fmt.Errorf("pair %d/%d: the rows don't share a transaction id", p.OutID, p.InID)
+		}
+	default:
+		return fmt.Errorf("pair %d/%d: how %q is not id, amount or user", p.OutID, p.InID, p.How)
+	}
+	if out.paired || in.paired {
+		return fmt.Errorf("pair %d/%d: a row is already paired", p.OutID, p.InID)
+	}
+	if out.exported && in.exported {
+		return fmt.Errorf("pair %d/%d: both rows are already in Spendee", p.OutID, p.InID)
+	}
+	var refused bool
+	if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM pairs WHERE out_id=? AND in_id=? AND refused=1)`,
+		p.OutID, p.InID).Scan(&refused); err != nil {
+		return err
+	}
+	if refused {
+		return fmt.Errorf("pair %d/%d was unpaired before", p.OutID, p.InID)
+	}
+	return nil
+}
+
+// AddPairs stores ps and, when rule is non-nil, the rule, in one SQL
+// transaction. A rule needs exactly one pair, and its AccountID names the
+// side it was made from. Each side that is unexported and uncategorized gets
+// TransferCategory, which joins the category list if missing. Any refusal
+// writes nothing.
+func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
+	if len(ps) == 0 {
+		return errors.New("no pairs given")
+	}
+	if rule != nil && len(ps) != 1 {
+		return errors.New("a pair rule goes with exactly one pair")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	seen := map[int64]bool{}
+	for _, p := range ps {
+		for _, id := range []int64{p.OutID, p.InID} {
+			if seen[id] {
+				return fmt.Errorf("transaction %d is listed more than once", id)
+			}
+			seen[id] = true
+		}
+		out, err := loadRow(tx, p.OutID)
+		if err != nil {
+			return err
+		}
+		in, err := loadRow(tx, p.InID)
+		if err != nil {
+			return err
+		}
+		if err := checkPair(tx, p, out, in); err != nil {
+			return err
+		}
+		if rule != nil {
+			src, other := out, in
+			if in.account == rule.AccountID {
+				src, other = in, out
+			}
+			r, err := checkRule(tx, *rule, src, other.account)
+			if err != nil {
+				return err
+			}
+			if err := insertRule(tx, r); err != nil {
+				return err
+			}
+		}
+		if err := insertPair(tx, p.OutID, p.InID, p.How, at); err != nil {
+			return err
+		}
+		if err := setTransfer(tx, p.OutID, p.InID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func insertPair(tx *sql.Tx, out, in int64, how PairHow, at time.Time) error {
+	_, err := tx.Exec(`INSERT INTO pairs (out_id, in_id, how, made_at) VALUES (?, ?, ?, ?)`, out, in, how, formatInstant(at))
+	return err
+}
+
+// setTransfer gives each listed row that is unexported and uncategorized
+// TransferCategory, and adds it to the category list when missing.
+func setTransfer(tx *sql.Tx, ids ...int64) error {
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND batch_id IS NULL`, TransferCategory, id); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(`INSERT OR IGNORE INTO categories (position, name)
+		VALUES ((SELECT COALESCE(MAX(position), -1) + 1 FROM categories), ?)`, TransferCategory)
+	return err
+}
+
+// clearTransfer blanks TransferCategory on each listed row that is unexported.
+func clearTransfer(tx *sql.Tx, ids ...int64) error {
+	for _, id := range ids {
+		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND batch_id IS NULL`, id, TransferCategory); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// checkRule returns r trimmed, or an error when it doesn't fit src, the row
+// it was made from, and otherAccount, the wallet the user chose for it.
+func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRule, error) {
+	r.Pattern = strings.TrimSpace(r.Pattern)
+	if r.Pattern == "" {
+		return r, errors.New("pair rule Pattern is empty")
+	}
+	if r.Mode != Contains && r.Mode != Exact {
+		return r, fmt.Errorf("pair rule Mode %q is not supported", r.Mode)
+	}
+	if r.AccountID == "" || r.OtherAccountID == "" {
+		return r, errors.New("pair rule account is empty")
+	}
+	if r.AccountID == r.OtherAccountID {
+		return r, errors.New("pair rule names one account on both sides")
+	}
+	for _, id := range []string{r.AccountID, r.OtherAccountID} {
+		var ok bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM accounts WHERE id=?)`, id).Scan(&ok); err != nil {
+			return r, err
+		}
+		if !ok {
+			return r, fmt.Errorf("pair rule account %q does not exist", id)
+		}
+	}
+	if r.AccountID != src.account {
+		return r, fmt.Errorf("pair rule account %q is not the account of transaction %d", r.AccountID, src.id)
+	}
+	if !r.Mode.Matches(r.Pattern, src.desc) {
+		return r, fmt.Errorf("pair rule pattern %q doesn't match transaction %d", r.Pattern, src.id)
+	}
+	if r.OtherAccountID != otherAccount {
+		return r, fmt.Errorf("pair rule other account %q is not the other side of the transfer", r.OtherAccountID)
+	}
+	return r, nil
+}
+
+func insertRule(tx *sql.Tx, r PairRule) error {
+	_, err := tx.Exec(`INSERT INTO pair_rules (account_id, mode, pattern, other_account_id) VALUES (?, ?, ?, ?)`,
+		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID)
+	return err
+}
+
+// Pairs returns every pair, paired and refused, by ID.
+func (l *Ledger) Pairs() ([]Pair, error) {
+	rows, err := l.db.Query(`SELECT id, out_id, in_id, how, refused FROM pairs ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Pair
+	for rows.Next() {
+		var p Pair
+		if err := rows.Scan(&p.ID, &p.OutID, &p.InID, &p.How, &p.Refused); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// PairPartners maps each of the account's paired transaction IDs to the
+// account of the other side. Refused pairs are left out.
+func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) {
+	if accountID == "" {
+		return nil, errors.New("account ID is empty")
+	}
+	rows, err := l.db.Query(`
+		SELECT o.id, i.account_id FROM pairs p JOIN txns o ON o.id = p.out_id JOIN txns i ON i.id = p.in_id
+			WHERE p.refused = 0 AND o.account_id = ?
+		UNION ALL
+		SELECT i.id, o.account_id FROM pairs p JOIN txns o ON o.id = p.out_id JOIN txns i ON i.id = p.in_id
+			WHERE p.refused = 0 AND i.account_id = ?`, accountID, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[int64]string{}
+	for rows.Next() {
+		var id int64
+		var other string
+		if err := rows.Scan(&id, &other); err != nil {
+			return nil, err
+		}
+		out[id] = other
+	}
+	return out, rows.Err()
+}
+
+// Unpair undoes pair id, in one SQL transaction. A mirror pair loses its
+// generated row, and the mirror is recorded in mirror_refusals; any other pair
+// is kept as refused. TransferCategory is blanked on each unexported side.
+// An unknown or refused pair, one exported on both sides, and a mirror whose
+// generated row is exported are refused.
+func (l *Ledger) Unpair(id int64) error {
+	if id == 0 {
+		return errors.New("pair id is zero")
+	}
+	tx, err := l.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var p Pair
+	err = tx.QueryRow(`SELECT id, out_id, in_id, how, refused FROM pairs WHERE id=?`, id).
+		Scan(&p.ID, &p.OutID, &p.InID, &p.How, &p.Refused)
+	if errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("pair %d does not exist", id)
+	}
+	if err != nil {
+		return err
+	}
+	if p.Refused {
+		return fmt.Errorf("pair %d is already unpaired", id)
+	}
+	out, err := loadRow(tx, p.OutID)
+	if err != nil {
+		return err
+	}
+	in, err := loadRow(tx, p.InID)
+	if err != nil {
+		return err
+	}
+	if out.exported && in.exported {
+		return fmt.Errorf("both rows of pair %d are already in Spendee, so it can't be unpaired", id)
+	}
+	if p.How != ByMirror {
+		if _, err := tx.Exec(`UPDATE pairs SET refused=1 WHERE id=?`, id); err != nil {
+			return err
+		}
+		if err := clearTransfer(tx, p.OutID, p.InID); err != nil {
+			return err
+		}
+		return tx.Commit()
+	}
+	gen, src := out, in
+	if in.kind == statement.Mirrored {
+		gen, src = in, out
+	}
+	if gen.exported {
+		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so this transfer can't be unpaired", gen.wallet)
+	}
+	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, id); err != nil {
+		return err
+	}
+	if err := deleteGenerated(tx, gen.id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, ?)`, src.id, gen.account); err != nil {
+		return err
+	}
+	if err := clearTransfer(tx, src.id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// PairRules returns every pair rule by ID, oldest first.
+func (l *Ledger) PairRules() ([]PairRule, error) {
+	rows, err := l.db.Query(`SELECT id, account_id, mode, pattern, other_account_id FROM pair_rules ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []PairRule
+	for rows.Next() {
+		var r PairRule
+		if err := rows.Scan(&r.ID, &r.AccountID, &r.Mode, &r.Pattern, &r.OtherAccountID); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RemovePairRule deletes a pair rule. An unknown id is an error.
+func (l *Ledger) RemovePairRule(id int64) error {
+	res, err := l.db.Exec(`DELETE FROM pair_rules WHERE id=?`, id)
+	if err != nil {
+		return err
+	}
+	return mustAffect(res, fmt.Sprintf("pair rule %d does not exist", id))
+}

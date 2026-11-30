@@ -55,3 +55,11 @@ A file's status is the first that applies: `duplicate`, `unsupported`, `error`, 
 A file whose SHA is already pending, or repeated in the same drop, is shown as a duplicate naming the file already in the list. That view has no SHA and isn't stored, so it can't replace, commit or discard the original. A `committed` entry doesn't count as pending: dropping that file again replaces the entry, and `Prepare` decides. If the ledger still has the file, it is a `duplicate` that names the earlier ingest; if removing its account freed it, it is prepared again. An unreadable path or a folder also gets a view with no SHA.
 
 **Why:** the page is untrusted, so a preview sent there and back could carry a forged account or dropped problems. Keeping it in Go means only edits cross the boundary, and `Commit` re-checks those. `pdftotext` is the slow step, and 4 at once keeps a large drop quick without flooding the machine with processes. Commits run one at a time under the Core's lock. The ledger, not the list, is the authority on what was ingested, so removing an account and re-dropping its file works.
+
+## A mirrored wallet takes no statement
+
+*Where:* `internal/ingest/ingest.go` · *Updated:* 2026-11-29
+
+`Revise` and `Commit` refuse a statement whose chosen account is a mirrored wallet, even one the page names by hand: `wallet "…" is mirrored: it has no statements`. The check runs before the candidate check, so the sentence says why instead of "doesn't fit".
+
+**Why:** a mirrored wallet's rows are only generated from tracked rows by `ledger.AddMirrorRows`. A real statement in it would double those rows.

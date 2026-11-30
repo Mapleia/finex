@@ -131,6 +131,16 @@ func match(accounts []ledger.Account, parserID string, st statement.Statement) (
 	return ids, auto
 }
 
+// mirrored returns why accountID can't take a statement when it is a
+// mirrored wallet, whose rows are only generated from tracked rows; else "".
+func mirrored(accounts []ledger.Account, accountID string) string {
+	i := slices.IndexFunc(accounts, func(a ledger.Account) bool { return a.ID == accountID })
+	if i < 0 || accounts[i].Kind != statement.Mirrored {
+		return ""
+	}
+	return fmt.Sprintf("wallet %q is mirrored: it has no statements", accounts[i].Wallet)
+}
+
 // refusal says why st can't go into the account, or "" when it can. It checks
 // for rows already imported from another file, then for rows inside the
 // account's first exported opening balance.
@@ -269,6 +279,8 @@ func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 		pl.Refused = ""
 		switch {
 		case pl.AccountID == "":
+		case mirrored(accounts, pl.AccountID) != "":
+			pl.Refused = mirrored(accounts, pl.AccountID)
 		case !slices.Contains(pl.Candidates, pl.AccountID):
 			pl.Refused = fmt.Sprintf("this file doesn't fit account %q", pl.AccountID)
 		default:
@@ -319,6 +331,8 @@ func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.S
 		switch {
 		case pl.AccountID == "":
 			return nil, fmt.Errorf("statement %d has no account; pick one", i+1)
+		case mirrored(accounts, pl.AccountID) != "":
+			return nil, fmt.Errorf("statement %d: %s", i+1, mirrored(accounts, pl.AccountID))
 		case !slices.Contains(cands, pl.AccountID):
 			return nil, fmt.Errorf("statement %d doesn't fit account %q", i+1, pl.AccountID)
 		case pl.St.From.IsZero() || pl.St.To.IsZero():

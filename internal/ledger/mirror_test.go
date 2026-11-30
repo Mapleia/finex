@@ -1,0 +1,302 @@
+package ledger
+
+import (
+	"reflect"
+	"strconv"
+	"strings"
+	"testing"
+
+	"finex/internal/statement"
+)
+
+func TestMirroredAccountValidation(t *testing.T) {
+	reg := sampleRegistry()
+	valid := Account{ID: "gic2", Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Sample GIC"}
+	l := pairLedger(t)
+	for name, change := range map[string]func(*Account){
+		"formats":           func(a *Account) { a.Formats = []string{"x"} },
+		"match":             func(a *Account) { a.Match = "1234" },
+		"blank institution": func(a *Account) { a.Institution = "  " },
+	} {
+		a := valid
+		change(&a)
+		if err := l.AddAccount(reg, a); err == nil {
+			t.Errorf("%s: AddAccount succeeded", name)
+		}
+	}
+	if err := l.AddAccount(reg, valid); err != nil {
+		t.Fatal(err)
+	}
+	if got, _, _ := l.Account("gic2"); !reflect.DeepEqual(got, valid) {
+		t.Errorf("stored %+v, want %+v", got, valid)
+	}
+
+	addRow(t, l, "chq", day(2024, 6, 3), -100, "SAMPLE", "")
+	chq, _, _ := l.Account("chq")
+	m := chq
+	m.Kind, m.Formats, m.Match = statement.Mirrored, nil, ""
+	if err := l.UpdateAccount(reg, m); err == nil {
+		t.Error("chq with rows changed to Mirrored")
+	}
+	addRow(t, l, "gic2", day(2024, 6, 3), 100, "SAMPLE", "")
+	back := valid
+	back.Kind, back.Formats, back.Match = statement.Chequing, []string{"sample-csv"}, "9999"
+	if err := l.UpdateAccount(reg, back); err == nil {
+		t.Error("gic2 with rows changed from Mirrored")
+	}
+	// Without rows the kind may change.
+	if err := l.UpdateAccount(reg, Account{ID: "visa", Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Wallet visa"}); err != nil {
+		t.Errorf("visa without rows to Mirrored: %v", err)
+	}
+}
+
+// gicPurchase stores chq 2024-06-03 -50000 "SAMPLE GIC PURCHASE" and mirrors it into gic.
+func gicPurchase(t *testing.T, l *Ledger) (chqRow int64) {
+	t.Helper()
+	chqRow = addRow(t, l, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE", "")
+	n, err := l.AddMirrorRows("gic", []int64{chqRow}, &PairRule{AccountID: "chq", Mode: Contains, Pattern: "SAMPLE GIC", OtherAccountID: "gic"}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 1 {
+		t.Fatalf("AddMirrorRows added %d rows, want 1", n)
+	}
+	return chqRow
+}
+
+func TestAddMirrorRows(t *testing.T) {
+	l := pairLedger(t)
+	c := gicPurchase(t, l)
+	g := mustTxns(t, l, "gic")
+	if len(g) != 1 {
+		t.Fatalf("gic has %d rows, want 1", len(g))
+	}
+	x := g[0]
+	if x.Amount != 50000 || !x.Date.Equal(day(2024, 6, 3)) || x.Description != "SAMPLE GIC PURCHASE" ||
+		x.Category != TransferCategory || x.SourceID != "mirror/"+itoa(c) || x.BatchID != 0 {
+		t.Errorf("gic row = %+v", x)
+	}
+	sts, err := l.Statements("gic")
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("gic statements = %+v, %v", sts, err)
+	}
+	if s := sts[0]; !s.From.Equal(day(2024, 6, 3)) || !s.To.Equal(day(2024, 6, 3)) || s.Opening != nil || s.Closing != nil || s.Problems != nil {
+		t.Errorf("gic statement = %+v", s)
+	}
+	if !strings.HasPrefix(sts[0].FileSHA, "mirror:") {
+		t.Errorf("gic file sha = %q", sts[0].FileSHA)
+	}
+	ps := mustPairs(t, l)
+	if len(ps) != 1 || ps[0].How != ByMirror || ps[0].OutID != c || ps[0].InID != x.ID {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	if got := row(t, l, c).Category; got != TransferCategory {
+		t.Errorf("chq Category = %q", got)
+	}
+	if cats := mustCategories(t, l); !reflect.DeepEqual(cats, []string{TransferCategory}) {
+		t.Errorf("Categories = %v", cats)
+	}
+	rules, err := l.PairRules()
+	if err != nil || len(rules) != 1 || rules[0].Pattern != "SAMPLE GIC" || rules[0].OtherAccountID != "gic" || rules[0].AccountID != "chq" {
+		t.Errorf("PairRules = %+v, %v", rules, err)
+	}
+}
+
+func TestAddMirrorRowsWithdrawal(t *testing.T) {
+	l := pairLedger(t)
+	c := addRow(t, l, "chq", day(2024, 9, 3), 51000, "SAMPLE GIC REDEMPTION", "")
+	setCat(t, l, c, TransferCategory)
+	if _, err := l.AddMirrorRows("gic", []int64{c}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	g := mustTxns(t, l, "gic")
+	if len(g) != 1 || g[0].Amount != -51000 {
+		t.Fatalf("gic rows = %+v", g)
+	}
+	if ps := mustPairs(t, l); len(ps) != 1 || ps[0].OutID != g[0].ID || ps[0].InID != c {
+		t.Errorf("Pairs = %+v, want out = the gic row", ps)
+	}
+}
+
+func TestAddMirrorRowsRefuses(t *testing.T) {
+	type rows struct{ chq, visa, usd, gicRow int64 }
+	rule := func(pattern string) *PairRule {
+		return &PairRule{AccountID: "chq", Mode: Contains, Pattern: pattern, OtherAccountID: "gic"}
+	}
+	tests := []struct {
+		name    string
+		account string
+		setup   func(*testing.T, *Ledger, rows)
+		ids     func(rows) []int64
+		rule    *PairRule
+	}{
+		{"zero id", "gic", nil, func(r rows) []int64 { return []int64{0} }, nil},
+		{"no ids", "gic", nil, func(r rows) []int64 { return nil }, nil},
+		{"unknown id", "gic", nil, func(r rows) []int64 { return []int64{9999} }, nil},
+		{"repeated id", "gic", nil, func(r rows) []int64 { return []int64{r.chq, r.chq} }, nil},
+		{"source in a pair", "gic", func(t *testing.T, l *Ledger, r rows) {
+			if err := l.AddPairs([]NewPair{{r.chq, r.visa, ByAmount}}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"source exported", "gic", func(t *testing.T, l *Ledger, r rows) { export(t, l, r.chq) },
+			func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"source categorized", "gic", func(t *testing.T, l *Ledger, r rows) { setCat(t, l, r.chq, "Rent") },
+			func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"USD source", "gic", nil, func(r rows) []int64 { return []int64{r.usd} }, nil},
+		{"target not mirrored", "visa", nil, func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"unknown target", "nope", nil, func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"empty target", "", nil, func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"source in a mirrored account", "gic", nil, func(r rows) []int64 { return []int64{r.gicRow} }, nil},
+		{"refused in mirror_refusals", "gic", func(t *testing.T, l *Ledger, r rows) {
+			if _, err := l.db.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, 'gic')`, r.chq); err != nil {
+				t.Fatal(err)
+			}
+		}, func(r rows) []int64 { return []int64{r.chq} }, nil},
+		{"rule with two sources", "gic", nil, func(r rows) []int64 { return []int64{r.chq, r.visa} }, rule("SAMPLE")},
+		{"rule pattern not matching", "gic", nil, func(r rows) []int64 { return []int64{r.chq} }, rule("SAMPLE TFSA")},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			l := pairLedger(t)
+			var r rows
+			r.chq = addRow(t, l, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE", "")
+			r.visa = addRow(t, l, "visa", day(2024, 6, 3), 50000, "SAMPLE GIC PURCHASE", "")
+			r.usd = addRow(t, l, "wise-usd", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE", "")
+			r.gicRow = addRow(t, l, "gic", day(2024, 6, 3), 50000, "SAMPLE", "")
+			if tt.setup != nil {
+				tt.setup(t, l, r)
+			}
+			pairsBefore, gicBefore, chqBefore := mustPairs(t, l), mustTxns(t, l, "gic"), row(t, l, r.chq)
+			if n, err := l.AddMirrorRows(tt.account, tt.ids(r), tt.rule, at); err == nil || n != 0 {
+				t.Fatalf("AddMirrorRows = %d, %v; want a refusal", n, err)
+			}
+			if got := mustPairs(t, l); !reflect.DeepEqual(got, pairsBefore) {
+				t.Errorf("Pairs = %+v", got)
+			}
+			if got := mustTxns(t, l, "gic"); !reflect.DeepEqual(got, gicBefore) {
+				t.Errorf("gic rows = %+v", got)
+			}
+			if got := row(t, l, r.chq); !reflect.DeepEqual(got, chqBefore) {
+				t.Errorf("chq row = %+v", got)
+			}
+			if rules, _ := l.PairRules(); len(rules) != 0 {
+				t.Errorf("PairRules = %+v", rules)
+			}
+		})
+	}
+}
+
+func TestUnpairMirror(t *testing.T) {
+	l := pairLedger(t)
+	c := gicPurchase(t, l)
+	if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(mustTxns(t, l, "gic")); n != 0 {
+		t.Errorf("gic has %d rows", n)
+	}
+	if sts, _ := l.Statements("gic"); len(sts) != 0 {
+		t.Errorf("gic statements = %+v", sts)
+	}
+	var files int
+	if err := l.db.QueryRow(`SELECT COUNT(*) FROM files WHERE sha LIKE 'mirror:%'`).Scan(&files); err != nil || files != 0 {
+		t.Errorf("%d mirror files left, %v", files, err)
+	}
+	if got := row(t, l, c).Category; got != "" {
+		t.Errorf("chq Category = %q", got)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	refs, err := l.MirrorRefusals()
+	if err != nil || !reflect.DeepEqual(refs, []MirrorRefusal{{TxnID: c, AccountID: "gic"}}) {
+		t.Errorf("MirrorRefusals = %+v, %v", refs, err)
+	}
+	if _, err := l.AddMirrorRows("gic", []int64{c}, nil, at); err == nil {
+		t.Error("a refused mirror was made again")
+	}
+
+	// With the gic row exported, unpairing is refused and nothing changes.
+	l = pairLedger(t)
+	c = gicPurchase(t, l)
+	export(t, l, mustTxns(t, l, "gic")[0].ID)
+	ps, gic := mustPairs(t, l), mustTxns(t, l, "gic")
+	if err := l.Unpair(ps[0].ID); err == nil || !strings.Contains(err.Error(), "already in Spendee") {
+		t.Fatalf("Unpair of an exported mirror error = %v", err)
+	}
+	if !reflect.DeepEqual(mustPairs(t, l), ps) || !reflect.DeepEqual(mustTxns(t, l, "gic"), gic) || row(t, l, c).Category != TransferCategory {
+		t.Error("a refused Unpair changed the ledger")
+	}
+}
+
+func TestRemoveAccountWithPairs(t *testing.T) {
+	// Removing visa, paired with chq, frees the chq row.
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, &PairRule{AccountID: "chq", Mode: Contains, Pattern: "PAYMENT", OtherAccountID: "visa"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveAccount("visa"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, c).Category; got != "" {
+		t.Errorf("chq Category = %q", got)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	if rules, _ := l.PairRules(); len(rules) != 0 {
+		t.Errorf("PairRules = %+v", rules)
+	}
+
+	// Removing chq deletes its generated gic row, rules and refusals.
+	l = pairLedger(t)
+	gicPurchase(t, l)
+	c2 := addRow(t, l, "chq", day(2024, 6, 10), -100, "SAMPLE", "")
+	if _, err := l.db.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, 'gic')`, c2); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveAccount("chq"); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(mustTxns(t, l, "gic")); n != 0 {
+		t.Errorf("gic has %d rows", n)
+	}
+	if sts, _ := l.Statements("gic"); len(sts) != 0 {
+		t.Errorf("gic statements = %+v", sts)
+	}
+	if rules, _ := l.PairRules(); len(rules) != 0 {
+		t.Errorf("PairRules = %+v", rules)
+	}
+	if refs, _ := l.MirrorRefusals(); len(refs) != 0 {
+		t.Errorf("MirrorRefusals = %+v", refs)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+
+	// Removing chq whose gic row is exported is refused; removing gic frees chq.
+	l = pairLedger(t)
+	c = gicPurchase(t, l)
+	export(t, l, mustTxns(t, l, "gic")[0].ID)
+	if err := l.RemoveAccount("chq"); err == nil || !strings.Contains(err.Error(), `"Wallet gic"`) {
+		t.Errorf("RemoveAccount(chq) error = %v, want one naming the gic wallet", err)
+	}
+	if _, ok, _ := l.Account("chq"); !ok {
+		t.Error("chq removed")
+	}
+	l = pairLedger(t)
+	c = gicPurchase(t, l)
+	if err := l.RemoveAccount("gic"); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, c).Category; got != "" {
+		t.Errorf("chq Category = %q", got)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+func itoa(n int64) string { return strconv.FormatInt(n, 10) }

@@ -640,3 +640,23 @@ func TestPrepareRefusesEmptyKind(t *testing.T) {
 		t.Fatalf("Err = %q, want %q", p.Err, want)
 	}
 }
+
+// A mirrored wallet has no statements: picking it by hand is refused with a
+// sentence that says so, in Revise and in Commit.
+func TestMirroredAccountTakesNoStatement(t *testing.T) {
+	gic := ledger.Account{ID: "gic", Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Sample GIC"}
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "11111111"), gic)
+	reg := parsers.Registry()
+	p := Prepare(reg, led, cadFixture(t, cadName))
+	p.Statements[0].AccountID = "gic"
+	want := `wallet "Sample GIC" is mirrored: it has no statements`
+	if r := Revise(reg, led, p).Statements[0].Refused; r != want {
+		t.Errorf("Refused = %q, want %q", r, want)
+	}
+	if _, err := Commit(reg, led, p, now); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Commit error = %v, want %q", err, want)
+	}
+	if txns, _ := led.Txns("gic"); len(txns) != 0 {
+		t.Errorf("gic got %d rows", len(txns))
+	}
+}
