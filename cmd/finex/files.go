@@ -12,7 +12,7 @@ import (
 func (a *App) PickFiles() []appcore.FileView {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title:   "Add statements",
-		Filters: []runtime.FileFilter{{DisplayName: "Statements (*.pdf, *.csv, *.qbo, *.xlsx)", Pattern: "*.pdf;*.csv;*.qbo;*.xlsx"}},
+		Filters: []runtime.FileFilter{{DisplayName: "Statements (*.pdf, *.csv, *.qbo, *.xlsx, *.zip)", Pattern: "*.pdf;*.csv;*.qbo;*.xlsx;*.zip"}},
 	})
 	if err != nil || len(paths) == 0 {
 		return []appcore.FileView{}

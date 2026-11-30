@@ -19,6 +19,8 @@ Supported formats today:
 - Wealthsimple Cash monthly statements (PDF)
 - Wealthsimple activities exports (CSV), for the TFSA and RRSP wallets
 
+A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
+
 Later plans add more banks, transfer pairing between your own wallets, a backfill guide for missing statements, and the installer.
 
 ## Requirements
