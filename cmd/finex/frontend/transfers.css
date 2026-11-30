@@ -1,0 +1,97 @@
+/* The Transfers screen: Out and In side by side, How in the gutter between them. */
+#transfers { max-width: 1000px; }
+#transfers h1 { margin-bottom: 4px; }
+#transfers .tf-counts { margin: 0 0 6px; color: var(--muted); }
+#transfers .tf-muted { color: var(--muted); }
+#transfers .tf-small { font-size: var(--text-sm); }
+#transfers .tf-empty { color: var(--muted); padding: 10px 6px; margin: 0; }
+#transfers .tf-wallet { font-weight: 600; }
+#transfers .tf-refused { color: var(--warn); font-size: var(--text-sm); }
+#transfers .tag-question { --tone: var(--warn); }
+#transfers .tag-how { --tone: var(--ink); }
+#transfers .tag-send { --tone: var(--muted); }
+
+/* Every line shares one grid: Out, the How gutter, In, then the line's action. */
+#transfers :is(.tf-line, .tf-cols) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 8em minmax(0, 1fr) 6.5em;
+  column-gap: 12px;
+  align-items: start;
+}
+#transfers .tf-cols { margin-top: 14px; padding: 0 0 6px; border-bottom: 1.5px solid var(--ink); font: 600 13px var(--head); }
+#transfers .tf-cols span:nth-child(2) { text-align: center; }
+#transfers .tf-group > h2 {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  margin: 18px 0 0;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 15px;
+}
+#transfers .tf-group > h2 .tf-muted { font: 400 12px var(--body); }
+#transfers .tf-line { padding: 8px 0; border-bottom: 1px solid var(--line); }
+#transfers .tf-gutter { justify-self: center; margin-top: 2px; }
+#transfers .tf-act { justify-self: end; }
+
+/* A side: date and wallet over the description, amount on the right. */
+#transfers .tf-side { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; }
+#transfers .tf-meta { color: var(--muted); font-size: var(--text-sm); }
+#transfers .tf-desc { grid-column: 1; overflow-wrap: anywhere; }
+#transfers .tf-side .num { grid-column: 2; grid-row: 1 / span 2; }
+#transfers .tf-stack { display: grid; gap: 4px; }
+/* A column with no action lets the In side take the action column too. */
+#transfers :is(.tf-stack, .tf-slot).in { grid-column: 3 / span 2; }
+
+/* A question's candidates: each row is a radio's label; one Pair button acts on the pick. */
+#transfers .tf-pick { grid-template-columns: auto minmax(0, 1fr) auto; padding: 4px 6px; cursor: pointer; }
+#transfers .tf-pick input { grid-column: 1; grid-row: 1 / span 2; margin: 3px 0 0; }
+#transfers .tf-pick :is(.tf-meta, .tf-desc) { grid-column: 2; }
+#transfers .tf-pick .num { grid-column: 3; }
+#transfers .tf-pick:hover { background: var(--hover); }
+#transfers .tf-pick:has(:checked) { background: var(--selection); }
+#transfers .tf-question > p { margin: 6px 0 0; }
+#transfers .tf-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 0 10px;
+  border-bottom: 1px solid var(--line);
+}
+#transfers .tf-remember { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+#transfers .tf-remember input[type="text"] { width: 16em; }
+#transfers .tf-check { display: inline-flex; gap: 6px; align-items: center; }
+#transfers .tf-buttons { display: flex; gap: 8px; }
+
+/* A row waiting for its other side: a dashed slot holding the Send form. */
+#transfers .tf-slot { padding: 8px 10px; border: 1px dashed var(--control); }
+#transfers .tf-slot-form { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+#transfers .tf-slot-form :is(select, input) { width: 100%; }
+#transfers .tf-slot-form button { grid-column: 2; justify-self: start; }
+#transfers .tf-slot p { margin: 6px 0 0; }
+
+#transfers .tf-confirm { padding: 8px 10px 12px; background: var(--hover); border-bottom: 1px solid var(--line); }
+#transfers .tf-confirm p { margin: 0 0 6px; }
+#transfers .tf-confirm .tf-buttons { margin-top: 8px; }
+
+#transfers .tf-rules { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); }
+#transfers .tf-rules summary { font: 600 15px var(--head); cursor: pointer; }
+#transfers .tf-rules table { width: 100%; margin-top: 8px; }
+#transfers .tf-rules td:last-child { width: 1%; }
+
+/* Narrow windows: the columns stack, Out above How above In, each side labelled. */
+@media (max-width: 640px) {
+  #transfers .tf-cols { display: none; }
+  #transfers .tf-line { grid-template-columns: minmax(0, 1fr); row-gap: 6px; }
+  #transfers :is(.tf-gutter, .tf-act) { justify-self: start; }
+  #transfers :is(.out, .in)::before { display: block; grid-column: 1 / -1; grid-row: 1; content: attr(data-side); font: 600 12px var(--head); color: var(--muted); }
+  /* Under the label, a side's rows start on row 2. */
+  #transfers .tf-side:is(.out, .in) .tf-meta { grid-row: 2; }
+  #transfers .tf-side:is(.out, .in) .tf-desc { grid-row: 3; }
+  #transfers .tf-side:is(.out, .in) .num { grid-row: 2 / span 2; }
+  #transfers :is(.tf-stack, .tf-slot).in { grid-column: auto; }
+  #transfers .tf-remember input[type="text"] { width: 100%; }
+}
