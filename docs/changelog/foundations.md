@@ -4,9 +4,9 @@
 
 ## Money is integer minor units
 
-*Where:* `internal/money` · *Updated:* 2026-11-26
+*Where:* `internal/money` · *Updated:* 2026-11-30
 
-Every amount in finex is a `money.Minor`, an `int64` count of the currency's smallest unit (cents, sen, yen). The currency's decimal places are not stored in the value. Callers pass them to `Parse` and `Format` and get them from `money.Decimals`.
+Every amount in finex is a `money.Minor`, an `int64` count of the currency's smallest unit (cents, sen, yen). The currency's decimal places are not stored in the value. Callers pass them to `Parse` and `Format` and get them from `money.DecimalsOf`.
 
 **Why:** Floats cannot hold 0.10 exactly, and the balance proofs in reconciliation compare sums for exact equality. Integer arithmetic makes those sums exact. Storing the decimals with each amount was rejected: the currency already lives on the wallet, and a bare `int64` stays easy to sum, sort and store in SQLite.
 
@@ -20,9 +20,9 @@ Every amount in finex is a `money.Minor`, an `int64` count of the currency's sma
 
 ## Currency decimals table
 
-*Where:* `internal/money` · *Updated:* 2026-11-26
+*Where:* `internal/money` · *Updated:* 2026-11-30
 
-`money.Decimals` is a fixed table: `CAD`, `USD`, `MYR`, `SGD`, `EUR`, `GBP`, `AUD`, `NZD`, `HKD`, `CHF`, `CNY`, `THB`, `IDR` and `PHP` have 2 decimals; `JPY`, `KRW` and `VND` have 0. Any other code returns `ok=false`.
+`money.DecimalsOf` reads a fixed table: `CAD`, `USD`, `MYR`, `SGD`, `EUR`, `GBP`, `AUD`, `NZD`, `HKD`, `CHF`, `CNY`, `THB`, `IDR` and `PHP` have 2 decimals; `JPY`, `KRW` and `VND` have 0. Any other code returns an error naming it (`unsupported currency "XYZ"`). Callers that fall back on an unknown code (reconcile uses 2 decimals; the ledger's conflict message prints with the returned 0) ignore that error on purpose.
 
 **Why:** These are the currencies of the wallets finex handles plus the ones card statements show as foreign amounts. An unknown currency is refused instead of defaulting to 2 decimals, because a wrong guess would put every amount off by a factor of 100.
 

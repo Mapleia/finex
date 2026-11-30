@@ -20,23 +20,23 @@ A file whose `user_version` is higher than the slice length is refused with an e
 
 ## Accounts
 
-*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-29
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-30
 
 An account says which parsers read its statements (`Formats`, a JSON array of parser IDs), its currency, and its Spendee wallet. `AddAccount` and `UpdateAccount` trim `ID`, `Institution`, `Wallet` and `Match`, then reject, with an error naming the field, a bad ID, wallet, currency or kind, empty or repeated formats, and any format the registry doesn't know or whose parser doesn't fit the account's kind or institution. The registry is passed in because the ledger must not import the parsers.
 
 `Match` is a comma-separated list of identifier suffixes (`1234, 5678` for a card and its replacement). `MatchItems` trims each item and drops blanks and case-insensitive repeats; the stored list is joined with `, `. Against every other account sharing a format and the currency, an item is refused when it equals one of that account's items ignoring case, or when one of the two ends with the other (`"234"` and `"1234"`).
 
-`Start` is an optional `YYYY-MM-DD` date (read back as midnight UTC), only a backfill hint for how far back statements are expected; it never decides which rows are exported. `UpdateAccount` finds the account by `ID`, so the ID never changes. `Currency` is locked once the account has an export batch, a row in a live pair, or, for a mirrored account, any rows. The refusal names the reason. `Start` stays editable after an export.
+`Start` is an optional `YYYY-MM-DD` date (read back as midnight UTC), only a backfill hint for how far back statements are expected; it never decides which rows are exported. `UpdateAccount` finds the account by `ID`, so the ID never changes. `Currency` is locked once the account has an export batch, a row in a live pair, or, for a mirrored account, any rows. `CurrencyLock(a)` returns that reason as a sentence, or "" when the currency can change; `UpdateAccount` refuses with the same sentence and the setup screen shows it. `Start` stays editable after an export.
 
 **Why:** trimming makes `" rbc-visa"` and `"rbc-visa"` one account and keeps the wallet name equal to Spendee's. The institution check lets the setup screen offer only the chosen bank's formats and still refuse another from the page. Overlapping `Match` items would leave a statement fitting two accounts, so a new card number can't silently compete with an old one. Text keeps `Start` from picking up a time zone in SQLite. Spendee holds amounts in the account's currency, so changing to a currency with other decimals would rescale exported amounts; a pair's amounts were matched in the old currency, and a mirrored account's rows copy their sources' amounts. `Start` changes no exported data.
 
 ## Account removal
 
-*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-29
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-30
 
 `RemoveAccount(id)` deletes an unexported account with its statements and transactions in one SQL transaction. A file record goes too when none of its statements is left; a file also holding another account's statement stays. An empty or unknown ID, or an account with an export batch (`HasBatch`), is refused and nothing is deleted.
 
-The same transaction removes the account's transfers: rows generated in mirrored wallets from its rows (and their generated statement and file once empty), every pair touching its rows, the pair rules naming it on either side, and its `mirror_refusals`. The other side of each live pair goes from `Transfer` back to uncategorized when unexported. When a generated row mirrored from its rows is already exported, removal is refused (`its rows are mirrored into wallet "…", which is already in Spendee`).
+The same transaction removes the account's transfers: rows generated in mirrored wallets from its rows (and their generated statement and file once empty), every pair touching its rows, the pair rules naming it on either side, and its `mirror_refusals`. The other side of each live pair goes from `Transfer` back to uncategorized when unexported. When a generated row mirrored from its rows is exported or held in a saved export, removal is refused (`its rows are mirrored into wallet "…", which is already in Spendee or a saved export`).
 
 **Why:** setup mistakes (wrong currency or match) should be fixable by removing and re-adding the account, and freeing the file records lets the same files be dropped again. Once rows are in Spendee, deleting them here would let a re-ingest export them twice. The other side of a removed pair keeps its category when it already has one, since it may have come from another pair or the user.
 
@@ -106,9 +106,9 @@ A pair rule (`pair_rules`) remembers which wallet the user chose for rows like o
 
 ## Unpairing is remembered
 
-*Where:* `internal/ledger/pairs.go` · *Updated:* 2026-11-29
+*Where:* `internal/ledger/pairs.go` · *Updated:* 2026-11-30
 
-`Unpair(id)` refuses an unknown or already-refused pair and one whose both sides are exported. An `id`, `amount` or `user` pair stays in `pairs` with `refused = 1`, so `AddPairs` never remakes it, and each unexported side goes from `Transfer` back to uncategorized. A `mirror` pair is deleted with its generated row (and the generated statement and file once empty), and `mirror_refusals` records the source row and wallet so `AddMirrorRows` refuses that row for that wallet from then on; the unexported source goes back to uncategorized. When the generated row is exported, unpairing is refused (`the mirrored row in wallet "…" is already in Spendee, so this transfer can't be unpaired`). `unpairRefusal` holds the three refusals of a known pair (already unpaired, exported on both sides, mirror whose generated row is exported); `Unpair` returns its sentence as the error, and `UnpairRefusal(id)` returns it as a string, "" when `Unpair` would go ahead, so the Transfers screen can show the reason without trying.
+`Unpair(id)` refuses an unknown or already-refused pair and one whose both sides are exported. An `id`, `amount` or `user` pair stays in `pairs` with `refused = 1`, so `AddPairs` never remakes it, and each unexported side goes from `Transfer` back to uncategorized. A `mirror` pair is deleted with its generated row (and the generated statement and file once empty), and `mirror_refusals` records the source row and wallet so `AddMirrorRows` refuses that row for that wallet from then on; the unexported source goes back to uncategorized. When the generated row is exported, unpairing is refused (`the mirrored row in wallet "…" is already in Spendee, so this transfer can't be unpaired`). A held row counts as exported here, and the sentence says where the rows are: "already in Spendee", "in a saved export" when every row it names is only held, or "in Spendee or a saved export" for one of each. `unpairRefusal` holds the three refusals of a known pair (already unpaired, exported on both sides, mirror whose generated row is exported); `Unpair` returns its sentence as the error, and `UnpairRefusal(id)` returns it as a string, "" when `Unpair` would go ahead, so the Transfers screen can show the reason without trying. Both refuse a zero pair id ("pair id is zero") before any query.
 
 **Why:** an automatic pair the user undid must not return on the next pairing run. There are two refusal tables because a mirror's generated row is gone after unpairing and a `pairs` row must reference two stored rows.
 

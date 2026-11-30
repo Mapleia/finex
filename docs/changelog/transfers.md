@@ -42,7 +42,7 @@ Id pairing, amount pairing, auto mirroring and mirror offers only consider rows 
 
 ## Questions, pair rules and the rule filter
 
-*Where:* `internal/pairing` · *Updated:* 2026-11-29
+*Where:* `internal/pairing` · *Updated:* 2026-11-30
 
 An ambiguous match becomes a question; pairing never guesses. `Questions` asks about:
 
@@ -53,7 +53,7 @@ An ambiguous match becomes a question; pairing never guesses. `Questions` asks a
 
 `Confirm` recomputes the candidates and refuses an edge that is not among them, with "these two rows aren't a transfer candidate any more; reload". It stores the pair `ByUser` and, when asked, a contains pair rule on one side's description naming the other side's account. An identical stored rule is not stored again. `Reject` answers a question with "none of these": it refuses each current candidate pair of the row, and its `SendTo` mirror, so the question doesn't come back, and the row stays unpaired.
 
-`Confirm`, `MirrorTo` and `Reject` return only the error of the user's write. `appcore` runs `Auto` after each, as after every other write, so a failure there comes back as a Warning and never reads as the user's choice being lost.
+`Confirm`, `MirrorTo` and `Reject` return only the error of the user's write. `appcore` runs `Auto` after each of them and after every other write that can change a candidate (see "Transfers API" in `app.md` for the list), so a failure there comes back as a Warning and never reads as the user's choice being lost.
 
 Before counting candidates, pair rules filter the edges, and an edge must survive from both ends:
 
@@ -64,9 +64,9 @@ Before counting candidates, pair rules filter the edges, and an edge must surviv
 
 ## Mirrored wallets and offers
 
-*Where:* `internal/pairing` · *Updated:* 2026-11-29
+*Where:* `internal/pairing` · *Updated:* 2026-11-30
 
-A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet. Its `remember` argument says whether to save a rule: when true it needs a non-blank pattern ("the pattern to remember is empty") and sends the row with a contains pair rule naming the wallet; when false it sends the row alone and ignores the pattern. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
+A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet. Its `remember` argument says whether to save a rule: when true it needs a non-blank pattern ("the pattern to remember is empty") and sends the row with a contains pair rule naming the wallet; when false it sends the row alone and ignores the pattern, so a row with a blank description can still be sent. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
 
 **Why:** what goes to a GIC or similar wallet is the user's pick, not a heuristic. The rule, when the user asks for it, repeats the pick for rows like it.
 
@@ -79,7 +79,7 @@ A mirrored wallet has no statements: its rows are generated from tracked rows. `
 - An automatic amount pair whose sides are both unexported takes part in every run. When a rival row gives either side another candidate, `Auto` deletes the pair without refusing it (`ledger.DropAutoPairs`), and the rows become a question. `ByUser`, `ByID` and `ByMirror` pairs stay.
 - An id pair takes precedence over an automatic amount pair. When a row in such a pair (both sides unexported) completes an id pair, `Auto` drops the amount pair first; its partner is open again, uncategorized, and may pair by amount or be asked about. An amount pair with an exported side stays, and the id pair is not made. The two Wise sides and an unrelated row give the same pairs in every import order (`TestIDPairBeatsAmountPairInAnyOrder`).
 - Pairing owns only uncategorized and `Transfer` rows. When the user gives one side of an automatic amount pair another category, the next run drops the pair and the other side goes back to uncategorized. `ByID`, `ByUser` and `ByMirror` pairs stay paired when a side is recategorized (`TestRecategorizedSideUndoesAutoPair`).
-- A row of a saved export the user hasn't confirmed yet is held (`ledger.Hold`): pairing treats it as exported, so the ledger still matches the file being imported into Spendee. `appcore` holds the rows when the export is saved and releases them when it is confirmed, rebuilt or the app restarts.
+- A row of a saved export the user hasn't confirmed yet is held (`ledger.Hold`): pairing treats it as exported, so the ledger still matches the file being imported into Spendee. `appcore` holds the rows when the export is saved and releases them when it is confirmed, rebuilt, its account is removed, one of its rows is gone, or the app restarts. A pair with a held side is still listed by `Pending`, and the Transfers screen tags that side "Saved export".
 - A rule to a mirrored wallet yields to a stored tracked candidate: the row becomes a question with `SendTo` instead of being mirrored.
 - A row sent to a mirrored wallet whose generated row is unexported stays a candidate for a late counterpart, which is always asked about, never auto-paired. Choosing it calls `ledger.ReplaceMirror`, which in one SQL transaction deletes the generated row (with its statement and file once empty), records a mirror refusal and stores the user's pair. It refuses when the generated row is exported or the other side is categorized.
 
@@ -89,9 +89,9 @@ With a mirror rule, which row is asked depends on order (the deposit against the
 
 ## Unpairing and refusals are remembered
 
-*Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-29
+*Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-30
 
-An unpaired pair, and a candidate pair the user answered "none of these" to, stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored or declined row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with an unexported side, newest first, for the Transfers screen.
+An unpaired pair, and a candidate pair the user answered "none of these" to, stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored or declined row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with a side not in Spendee (a held side counts as not in Spendee), newest first, for the Transfers screen.
 
 `Auto` writes each stage in one call. When the ledger refuses it, `Auto` writes the items one at a time, skips each one refused and reports them in its error, so one bad pair can't block the rest.
 
