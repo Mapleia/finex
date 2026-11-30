@@ -532,16 +532,17 @@ var errStale = errors.New("these two rows aren't a transfer candidate any more; 
 // candidates recomputed now. A candidate that was sent to a mirrored wallet
 // takes the mirror's place.
 func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) (AutoRun, error) {
-	if err := confirm(led, outID, inID, remember, now); err != nil {
-		return AutoRun{}, err
-	}
-	return runAuto(led, now), nil
+	return thenAuto(led, now, confirm(led, outID, inID, remember, now))
 }
 
-// runAuto runs Auto after a user's write that has already succeeded.
-func runAuto(led *ledger.Ledger, now time.Time) AutoRun {
+// thenAuto returns the empty AutoRun and err when the user's write failed,
+// else the result of running Auto after it.
+func thenAuto(led *ledger.Ledger, now time.Time, err error) (AutoRun, error) {
+	if err != nil {
+		return AutoRun{}, err
+	}
 	res, err := Auto(led, now)
-	return AutoRun{res, err}
+	return AutoRun{res, err}, nil
 }
 
 func confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error {
@@ -604,10 +605,7 @@ func (s *state) newRule(src *node, otherAccount, pattern string) (*ledger.PairRu
 // choice as a pair rule on pattern, then runs Auto. The row must be offered
 // that wallet now, or be a question's Row whose SendTo is accountID.
 func MirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now time.Time) (AutoRun, error) {
-	if err := mirrorTo(led, txnID, accountID, pattern, now); err != nil {
-		return AutoRun{}, err
-	}
-	return runAuto(led, now), nil
+	return thenAuto(led, now, mirrorTo(led, txnID, accountID, pattern, now))
 }
 
 func mirrorTo(led *ledger.Ledger, txnID int64, accountID, pattern string, now time.Time) error {
@@ -697,8 +695,5 @@ func Reject(led *ledger.Ledger, rowID int64, now time.Time) (AutoRun, error) {
 	if q.SendTo != "" {
 		ms = append(ms, ledger.MirrorRefusal{TxnID: rowID, AccountID: q.SendTo})
 	}
-	if err := led.Refuse(ps, ms, now); err != nil {
-		return AutoRun{}, err
-	}
-	return runAuto(led, now), nil
+	return thenAuto(led, now, led.Refuse(ps, ms, now))
 }
