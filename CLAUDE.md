@@ -18,7 +18,8 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 
 ## Review setup
 
-- One reviewer per wave, reading the combined diff, on a mid-tier model. It checks spec compliance and quality by hand. Use opus only for waves that touch money or the ledger.
+- One reviewer per wave, reading the combined diff, on a mid-tier model (sonnet), even for money or ledger waves. It checks spec compliance and quality by hand, and its findings are collected in the plan's ledger file.
+- Opus reviews once per plan, at the final whole-branch review, with every collected finding in hand. Be conservative with opus reviews.
 - Run the `code-review` (high) and `ponytail:ponytail-review` skills once, at the final whole-branch review. Use max or ultra only when the user asks.
 - A one-line fix gets no separate re-review; the next wave's reviewer checks it.
 

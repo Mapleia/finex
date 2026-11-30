@@ -2,9 +2,9 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Pair transfers between the user's own wallets: Wise conversions by shared id, everything else by equal amount within 5 days. Ask about every ambiguous pair and remember the answer as a pair rule. Let the user send a row with no counterpart to a mirrored (no-statement) wallet, which generates the counterpart there. Both sides of every transfer carry the category Transfer, and every wallet still matches its institution.
+**Goal:** Pair transfers between the user's own wallets: Wise conversions by shared id, everything else by equal amount within 5 days. Ask about every ambiguous pair and remember the answer as a pair rule. Let the user send a row with no counterpart to a mirrored (no-statement) wallet, which generates the counterpart there. Both sides of every transfer carry the category Transfer, and every wallet still matches its institution, whatever order the banks' files are imported in. A Settings tab holds the debug log and a Start over that backs the ledger up and empties it.
 
-**Architecture:** One migration adds three tables (`pairs`, `pair_rules`, `mirror_refusals`) and changes no existing table, so a ledger that already holds exported rows keeps them byte for byte. `ledger` owns every write and re-checks each pair's money invariants (opposite signs, equal amounts unless paired by id, different accounts, one pair per row). The new `internal/pairing` package decides which rows pair and builds the questions for the page. A mirrored wallet is just another pairing target: its rows are generated counterparts, stored as ordinary `txns` under a generated statement, so categorize, the wallets screen and export handle them with no special path. Export needs no transfer logic beyond one note rule: a paired row is already an Expense on one wallet and an Income on the other, both in Transfer.
+**Architecture:** One migration adds three tables (`pairs`, `pair_rules`, `mirror_refusals`) and changes no existing table, so a ledger that already holds exported rows keeps them byte for byte. `ledger` owns every write and re-checks each pair's money invariants (opposite signs, equal amounts unless paired by id, different accounts, one pair per row). The new `internal/pairing` package decides which rows pair and builds the questions for the page. A mirrored wallet is just another pairing target: its rows are generated counterparts, stored as ordinary `txns` under a generated statement, so categorize, the wallets screen and export handle them with no special path. Export needs no transfer logic beyond one note rule: a paired row is already an Expense on one wallet and an Income on the other, both in Transfer. Pairing always runs over every open row in the ledger, so importing years of bank A before bank B gives the same pairs as the reverse, and a counterpart that arrives after its row was sent to a mirrored wallet becomes a question.
 
 **Tech Stack:** Go 1.26.2, stdlib only, `modernc.org/sqlite` (already in go.mod), TypeScript page (`tsc`, `node --test`).
 
@@ -36,11 +36,12 @@
 - **The transfer category** is the fixed name `Transfer` (`ledger.TransferCategory`), "one name in the app is enough" (spec, import test). Pairing sets it only on a side that is unexported and uncategorized, never overwrites a category, and adds `Transfer` to the category list in the same SQL transaction the first time a pair is made.
 - **No hand-pairing** of two arbitrary rows: the user pairs only from a question's candidates or by sending a row to a mirrored wallet.
 - **Mirror offers:** the Transfers screen offers a mirrored wallet for any row the user picks that is in a tracked (non-mirrored) account, unpaired, uncategorized or categorized Transfer, and unexported, when a mirrored wallet with the row's currency exists. No heuristic decides what "looks like a transfer"; the user's pick does.
+- **Import order doesn't matter.** Pairing runs over every open row in the ledger, never only the new file's rows. A pair is never decided from what happens to be stored first: an auto-mirror yields to a tracked candidate, and a late counterpart of a mirrored row is asked about. Export warns, without blocking, about rows that could still be transfers to a wallet not yet imported.
 - **Exported rows** are never changed by pairing or unpairing (category, labels, batch). A pair needs at least one unexported side, and a generated mirrored row that has been exported can't be unpaired.
 - **The Spendee note** of a paired row is its bank description, as for any row. Only a paired row with an empty description gets `Transfer to <other wallet>` (out side) or `Transfer from <other wallet>` (in side).
 - **Sign convention:** positive = into the wallet. The out side of a pair is the negative row.
 - **Schema:** numbered migrations, append-only; a shipped migration is never edited. Migration 5 is the only schema change in this plan and creates tables only.
-- **UI** follows `DESIGN.md` ("Double Rule"): a fixable error is a toast with Go's raw text, first line only, never reworded; no control is disabled without a visible reason; status is never shown by colour alone (the tag's words name it); text from Go goes in via `textContent` only. The Transfers tab sits between Files and Categorize. The screen's layout ships only after the user picks it from rendered mockups (Task 2).
+- **UI** follows `DESIGN.md` ("Double Rule"): a fixable error is a toast with Go's raw text, first line only, never reworded; no control is disabled without a visible reason; status is never shown by colour alone (the tag's words name it); text from Go goes in via `textContent` only. The tabs run Setup → Files → Transfers → Categorize → Wallets → Settings. The Transfers screen follows the mockup the user picked (option D, see Task 2).
 - **TDD:** write the test, run it, paste the RED lines into the task report, then implement and run GREEN. Each agent runs `go test`, `go vet` and `gofmt -l` on its own packages (`npm test` for page tasks).
 - **Readable code:** a doc comment on every package and exported identifier, Effective Go names, no `util`/`common` package, short plain comments. Imports point downward only (`docs/architecture.md`): `pairing` imports `ledger`, `money`, `statement` and the stdlib, never `categorize`, `export` or `ingest`.
 - **Changelog:** each task writes the entries for its area (`docs/changelog/README.md` format, standalone, present tense). Where two parallel tasks would share a file, the second writes `docs/changelog/staging/<task>.md` and Task 7 merges it.
@@ -53,44 +54,52 @@
 3. **A coincidental opposite amount on a row the user categorized otherwise** (a Wise top-up to an e-wallet categorized "E-wallet", a refund). Expected: never a candidate, never auto-mirrored. Tests: `TestAutoSkipsCategorized`, `TestAutoMirrorSkipsCategorized` (Task 3).
 4. **A request the page sends that isn't valid now** (a stale pair, same account, different amounts, already paired, refused, both exported; a mirror to a wallet in another currency or to a tracked wallet; a row already paired). Expected: refused, nothing written. Tests: `TestConfirmRefusesNonCandidate`, `TestMirrorToRefuses` (Task 3), `TestAddPairsRefuses`, `TestAddMirrorRowsRefuses` (Task 1).
 5. **A card payment worded differently by each issuer** ("PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"), or a debit that says only "WITHDRAWAL". Expected: it still pairs on amount, sign, accounts and window alone. Tests: `TestCardPaymentPairsWhateverTheWording`, `TestBareWithdrawalPairs` (Task 3).
-6. **Unpair, then commit another file.** Expected: the refused pair or mirror is not made again, the generated row is gone, and the source row is back in the review queue; a mirrored pair whose generated row is exported is refused with a clear error. Tests: `TestUnpairStaysUnpaired`, `TestUnpairMirrorStaysUnpaired` (Task 3), `TestUnpairMirror` (Task 1).
+6. **Years of bank A imported before bank B, or the reverse.** Expected: the same pairs either way. A row already sent to a mirrored wallet whose real counterpart arrives later is asked about, never left as a silent double. Tests: `TestImportOrderDoesNotMatter`, `TestMirrorOtherSideAsks`, `TestAutoMirrorYieldsToTrackedCandidate` (Task 3), `TestMaybeTransfers` (Task 4).
+7. **Unpair, then commit another file.** Expected: the refused pair or mirror is not made again, the generated row is gone, and the source row is back in the review queue; a mirrored pair whose generated row is exported is refused with a clear error. Tests: `TestUnpairStaysUnpaired`, `TestUnpairMirrorStaysUnpaired` (Task 3), `TestUnpairMirror` (Task 1).
 
 ---
 
 ## Waves
 
 ```
-Wave 1 (parallel):  T1 ledger: migration 5, pairs, pair rules, mirrored accounts    T2 mockups of the Transfers screen (user picks)
-Wave 2 (parallel):  T3 pairing: id, amount, mirror, questions, offers               T4 export: mirrored wallets, empty-description note
-Wave 3:             T5 appcore API and bindings
-Wave 4 (parallel):  T6 Transfers screen                                             T7 Setup: mark an account mirrored
-Wave 5:             T8 docs merge
+Wave 1 (done):      T1 ledger: migration 5, pairs, pair rules, mirrored accounts    T2 mockups (the user picked option D)
+Wave 2 (parallel):  T3 pairing: id, amount, mirror, questions, offers, order safeguards    T4 export: mirrored wallets, note, maybe-transfers count
+Wave 3 (parallel):  T5 appcore transfers API and bindings                          T8 appcore Start over
+Wave 4 (parallel):  T6 Transfers screen    T7 Setup: mark an account mirrored    T9 Settings tab and tab wiring
+Wave 5:             T10 docs merge
 Final review
 ```
 
-Task 6 starts only after the user has picked from Task 2's mockups and the main session has written the pick into "Chosen layout" under Task 2.
+Task 1 is merged on `feat/transfers`. Task 2 is done; its pick is recorded under Task 2.
 
 | Model | Tasks | Wave reviewer |
 |---|---|---|
-| Most capable (opus) | T1, T2, T3, T4 | waves 1–2: opus (ledger, money paths) |
-| Standard (sonnet) | T5, T6, T7 | waves 3–4: sonnet |
-| Cheap (haiku) | T8 | wave 5: none; the final review reads it |
+| Most capable (opus) | T1, T2, T3, T4, T8 | wave 2: opus (money paths); wave 3: opus (Start over empties the ledger) |
+| Standard (sonnet) | T5, T6, T7, T9 | wave 4: sonnet |
+| Cheap (haiku) | T10 | wave 5: none; the final review reads it |
 
 | Shared file | Owner |
 |---|---|
-| `internal/ledger/*`, `internal/categorize/categorize.go` (the match helper only), `docs/changelog/ledger.md`, `docs/changelog/categorization.md` | T1 |
-| `internal/pairing/*`, `docs/changelog/transfers.md` | T3 |
+| `internal/ledger/*` (Task 1, merged), `internal/categorize/categorize.go`, `docs/changelog/ledger.md`, `docs/changelog/categorization.md` | T1 |
+| `internal/pairing/*`, `internal/ledger/mirror.go` and `mirror_test.go` (`ReplaceMirror` only), `docs/changelog/transfers.md` | T3 |
 | `internal/export/*`, `docs/changelog/export.md` | T4 |
-| `internal/appcore/*`, `cmd/finex/*.go`, `cmd/finex/frontend/src/models.d.ts`, `api.d.ts`, `docs/changelog/app.md` (wave 3) | T5 |
-| `transfers.ts`, `transfers-state.ts`, `transfers-state.test.ts`, `transfers.css`, `index.html`, `app.ts`, `docs/changelog/app.md` (wave 4) | T6 |
+| `internal/appcore/transfers.go`, `transfers_test.go`, `files.go`, `categorize.go`, `wallets.go`, `tsmodels_test.go`, `cmd/finex/transfers.go`, `cmd/finex/frontend/src/models.d.ts`, `api.d.ts` (transfers methods), `docs/changelog/app.md` (wave 3) | T5 |
+| `internal/appcore/settings.go`, `settings_test.go`, `cmd/finex/settings.go`, `docs/changelog/staging/start-over.md` | T8 |
+| `transfers.ts`, `transfers-state.ts`, `transfers-state.test.ts`, `transfers.css`, `docs/superpowers/mockups/transfers-option-d.html`, `docs/changelog/app.md` (wave 4) | T6 |
 | `setup.ts`, `setup-state.ts`, `setup-state.test.ts`, `setup.css`, `docs/changelog/staging/setup-mirrored.md` | T7 |
-| `DESIGN.md`, `PRODUCT.md`, `README.md`, `docs/architecture.md`, `docs/changelog/staging/` (merge and delete) | T8 |
+| `index.html`, `app.ts`, `settings.ts`, `settings-state.ts`, `settings-state.test.ts`, `settings.css`, `styles.css` (footer rules), `api.d.ts` (`StartOver` line), `docs/changelog/staging/settings.md` | T9 |
+| `DESIGN.md`, `PRODUCT.md`, `README.md`, `docs/architecture.md`, `docs/changelog/staging/` (merge and delete) | T10 |
 
-Waves 1 and 2 share no files within a wave. In wave 4, T6 owns `app.md` and T7 writes staging. T6's DESIGN.md text goes into its report and T8 writes it.
+No two tasks in one wave share a file:
+- In wave 3, T8 adds only new files and touches no Core field T5 changes. T8's test helpers are prefixed `startOver`, so they don't collide with T5's in package `appcore`.
+- In wave 4, T9 owns `index.html` and `app.ts`. It wires the Transfers and Settings tabs, importing `transfers.ts` by the name T6 creates; T9's worktree builds once T6 is merged first, or T9 rebases on it.
+- T6 owns `app.md`. T7 and T9 write staging files. T6's DESIGN.md text goes into its report, and T10 writes it.
 
 ---
 
 ### Task 1: Ledger: migration 5, pairs, pair rules, mirrored accounts and generated rows
+
+Status: merged on `feat/transfers`.
 
 Model: most capable. This is the money path's storage: every pair and every generated mirrored row is written here, in one SQL transaction per call, and the ledger re-checks each pair's invariants whatever the caller decided.
 
@@ -277,21 +286,7 @@ git commit -m "feat(ledger): pairs, pair rules, mirrored accounts (migration 5)"
 
 ### Task 2: Mockups of the Transfers screen
 
-Model: most capable (design). No code in the repo. The tab's place is decided (between Files and Categorize); the one open question is what the screen looks like. The user picks before Task 6 starts.
-
-**Files:**
-- Create: one self-contained HTML file in the agent's scratchpad (not the repo), built from `cmd/finex/frontend/styles.css`'s tokens and `DESIGN.md`'s components, with synthetic rows from this plan.
-
-Render two or three layouts of the whole screen, each holding the same four parts:
-1. **Questions.** The row (date, wallet, description, amount) and its candidates, each with a Pair button, plus "Remember: '<pattern>' in <wallet> goes to <other wallet>" (checkbox, editable pattern, contains). Show one question with 2 candidates, and the empty state "No transfers to confirm."
-2. **Send to a mirrored wallet.** The unpaired, unexported rows that are uncategorized or categorized Transfer of tracked accounts, a mirrored-wallet select per row (same currency only), the pattern prefilled from the description, and a Send button. Say in muted text that the choice is remembered as a rule. Hide the part when the user has no mirrored wallet.
-3. **Paired.** Pairs with an unexported side: out row, in row, and how, as words (By id, By amount, Confirmed by you, Mirrored). Unpair sits behind the in-page confirm. A mirrored pair whose generated row is exported shows why Unpair is refused, instead of a dead button.
-4. **Pair rules,** each with Remove.
-
-- [ ] **Step 1:** Build the file and check it at 800px width. Every tag carries words, and only existing tokens are used.
-- [ ] **Step 2:** Report the file path. The main session publishes it, asks the user, and writes the pick below.
-
-**Chosen layout:** *(the main session fills this in before wave 4)*
+Status: done. The user picked option D, side by side: `C:\Users\kaede\.claude-personal\jobs\e5d4d935\tmp\p4\mockups\option-d.html`. Task 6 copies it into the repo as `docs/superpowers/mockups/transfers-option-d.html` (its values are synthetic) and builds to it; Task 6 describes its structure.
 
 ---
 
