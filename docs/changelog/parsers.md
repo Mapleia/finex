@@ -59,9 +59,9 @@ A header with no rows (a balance that was never used; Wise writes that file with
 
 ## Wise SourceIDs carry a direction suffix
 
-*Where:* `internal/parsers/wise` · *Updated:* 2026-11-27
+*Where:* `internal/parsers/wise` · *Updated:* 2026-11-30
 
-A row's `SourceID` is its `TransferWise ID` plus `/out` for a negative amount or `/in` for a positive one (`CARD-9/out`, `CARD-9/in`). An empty `TransferWise ID` gives an empty `SourceID`, so the ledger keys the row by position. Two rows of one direction sharing an id are a ledger conflict even when identical. Transfer pairing strips the suffix to match a currency conversion's `BALANCE-` id.
+A row's `SourceID` is its `TransferWise ID` plus `/out` for a negative amount or `/in` for a positive one (`CARD-9/out`, `CARD-9/in`). An empty `TransferWise ID` gives an empty `SourceID`, so the ledger keys the row by position. Two rows of one direction sharing an id are a ledger conflict even when identical. The parser sets `statement.Parser.SharedIDs`, so transfer pairing strips the suffix to match a currency conversion's `BALANCE-` id across two Wise balances; it is the only format that does.
 
 **Why:** Wise gives a card charge and its refund the same id. The ledger dedupes on (account, `SourceID`) and fails loudly when one id arrives with different details, so with the raw id a file holding both rows could never be ingested. A suffix on an empty id would give every id-less row of one direction the same key and block the file.
 
@@ -188,7 +188,7 @@ Each kept row's `SourceID` is `account|currency|date|amountMinor|description#n` 
 
 - `Samples` skips the test when `FINEX_PRIVATE_SAMPLES`, the files, or `pdftotext` with `FINEX_PDFTOTEXT` unset are missing, but fails it when `FINEX_PDFTOTEXT` is set to a path that doesn't exist, so a typo can't skip the PDF suite and still print ok.
 - `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines.
-- `Chain` sorts statements by period and checks them with `reconcile.Chain`. Given two or more statements it also fails when no pair was comparable (overlapping periods or missing balances), so a parse that broke every period can't pass having checked nothing.
+- `Chain` sorts statements by period and checks them with `reconcile.Chain`. It also reports, by file name, each adjacent pair `reconcile.Comparable` says can't be compared (overlapping periods or a missing balance), so a parse that broke one period or balance can't pass having checked the rest.
 - A real-sample test logs "ok" only while the test has not failed.
 - Only `_test.go` files import the package, and it may import `reconcile` (`docs/architecture.md`).
 

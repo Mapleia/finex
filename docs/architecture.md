@@ -131,7 +131,7 @@ flowchart TD
     commit --> ledger[("ledger<br/>finex.db")]
 
     ledger --> cat["categorize<br/>category, labels"]
-    ledger --> pair["pairing<br/>Auto: pair by id, by amount, to a mirrored wallet"]
+    ledger --> pair["pairing<br/>Auto: pair by shared id (Wise), by amount, to a mirrored wallet"]
     pair -->|"ambiguous rows, mirror offers"| ask{{"you answer on the Transfers tab"}}
     ask --> pair
     cat --> ledger
@@ -139,13 +139,14 @@ flowchart TD
 
     ledger --> build["export.Build<br/>guards, opening row"]
     build --> csv[/"Spendee CSV"/]
+    csv -->|"rows held until confirmed"| ledger
     csv --> spendee{{"you import it into Spendee"}}
     spendee --> confirm["export.Confirm"]
     confirm -->|"1. backup"| bak[/"backups/finex-timestamp.db"/]
     confirm -->|"2. mark the rows"| ledger
 ```
 
-Pairing runs over every open row in the ledger after each change that can create a candidate: a file commit, a categorize, an unpair. The Transfers tab shows the questions and offers it can't decide, and each answer runs it again. A file that is a `.zip` is opened in memory and each file in it goes through `ingest.Prepare` as if it had been dropped.
+Pairing runs over every open row in the ledger after each change that can create a candidate: a file commit, a categorize, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair and a removed pair rule. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it goes through `ingest.Prepare` as if it had been dropped.
 
 `Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't go into Spendee twice.
 

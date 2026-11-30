@@ -4,23 +4,23 @@
 
 *Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-29
 
-A transfer is two stored rows, one leaving a wallet (negative) and one arriving in another (positive), kept as a pair. Both sides stay in the export with the category `Transfer` (`ledger.TransferCategory`), so each Spendee wallet's balance matches its bank. Pairing sets `Transfer` only on a side that is unexported and uncategorized, and never overwrites a category. A pair needs at least one unexported side, and pairing never changes an exported row.
+A transfer is two stored rows, one leaving a wallet (negative) and one arriving in another (positive), kept as a pair. Both sides stay in the export with the category `Transfer` (`ledger.TransferCategory`), so each Spendee wallet's balance matches its bank. Pairing sets `Transfer` only on a side that is unexported and uncategorized, and never overwrites a category. A pair needs at least one unexported side, and pairing never changes an exported row or a held one (in a saved export not yet confirmed; see "Import order and late rows").
 
 **Why:** dropping one side would break that wallet's balance. One category name is enough to tell Spendee the rows are not spending.
 
 ## Id pairs and the bare id
 
-*Where:* `internal/pairing` · *Updated:* 2026-11-29
+*Where:* `internal/pairing`, `internal/statement`, `internal/ledger/pairs.go` · *Updated:* 2026-11-30
 
-`Auto` first pairs open rows in different accounts that share a non-empty `ledger.BareSourceID` (the source id without `/in` or `/out`), one negative and one positive, unless that pair was refused before. Like amount pairs, both rows must be uncategorized or `Transfer`, and at least one must be unexported. Exactly one row on each side must carry the id; otherwise the id is skipped and not asked about. Currency and amount don't matter, so a Wise conversion pairs across currencies. `FEE-BALANCE-4` never meets `BALANCE-4`: the bare id must be equal, not a prefix. Id pairing is generic: it reads any parser's source id and names no institution.
+Only a format whose parser sets `statement.Parser.SharedIDs` takes part; today that is Wise, whose conversion carries one `TransferWise ID` on both balances' rows. `appcore` passes those parser IDs to `pairing.Auto`. `Auto` first pairs rows of one such format, in different accounts, that share a non-empty `ledger.BareSourceID` (the source id without `/in` or `/out`), one negative and one positive, within `ledger.PairWindow` (5 days, on `Date` or `Posted`), unless that pair was refused before. Ids are compared within one format only (`Txn.Format`, the parser ID of the row's file), so another format's id never meets a Wise one. Like amount pairs, both rows must be uncategorized or `Transfer`, and at least one must be unexported. Exactly one row on each side must carry the id; otherwise the id is skipped and not asked about. The amounts may differ, since the two sides of a conversion are in different currencies. `FEE-BALANCE-4` never meets `BALANCE-4`: the bare id must be equal, not a prefix. `ledger.AddPairs` refuses a `ByID` pair across two formats or outside the window.
 
-**Why:** a shared id on both sides of a move is proof the rows belong together. The category and export checks are the same as for every automatic pair, so a row the user categorized is never taken.
+**Why:** a shared id is proof only where the format says both sides carry it. Other formats' ids (an OFX `FITID`, a card reference) are unique within one account at most, so a coincidental match months apart would otherwise become a pair. The category and export checks are the same as for every automatic pair, so a row the user categorized is never taken.
 
 ## Amount candidates and the window
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-Two open rows are amount candidates when the out is negative and the in is its exact opposite, they are in different accounts with the same currency, both are uncategorized or `Transfer`, they are within `Window` (5 days, inclusive) and the pair was never unpaired. The window compares every date of one row with every date of the other: `Date` and, when set, `Posted`. Rows are indexed by currency and amount, so a large ledger is never compared all against all. `Auto` pairs an edge (`ByAmount`) only when each end has exactly one candidate.
+Two open rows are amount candidates when the out is negative and the in is its exact opposite, they are in different accounts with the same currency, both are uncategorized or `Transfer`, they are within `ledger.PairWindow` (5 days, inclusive) and the pair was never unpaired. The window compares every date of one row with every date of the other: `Date` and, when set, `Posted`. Rows are indexed by currency and amount, so a large ledger is never compared all against all. `Auto` pairs an edge (`ByAmount`) only when each end has exactly one candidate.
 
 **Why 5 days:** the spec says about 5 days, and a card payment posts a few days after the chequing debit. Checking both dates catches a card row whose transaction date is late but whose posting date is close.
 
@@ -28,7 +28,7 @@ Two open rows are amount candidates when the out is negative and the in is its e
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-Pairing never reads a description to decide whether a row is a transfer. Candidates come from amount, sign, accounts and window alone. A source id shared by both sides (as Wise prints) is the one exception, and a pair rule reads the description only to remember which destination the user chose for rows like it. A row saying "TRANSFER" with no counterpart stays an ordinary row.
+Pairing never reads a description to decide whether a row is a transfer. Candidates come from amount, sign, accounts and window alone. A source id shared by both sides, in a format that declares shared ids (Wise), is the one exception, and a pair rule reads the description only to remember which destination the user chose for rows like it. A row saying "TRANSFER" with no counterpart stays an ordinary row.
 
 **Why:** a statement may say only "withdrawal", and each card issuer words a payment its own way ("PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"). Matching words would miss real transfers and catch false ones.
 
@@ -53,7 +53,7 @@ An ambiguous match becomes a question; pairing never guesses. `Questions` asks a
 
 `Confirm` recomputes the candidates and refuses an edge that is not among them, with "these two rows aren't a transfer candidate any more; reload". It stores the pair `ByUser` and, when asked, a contains pair rule on one side's description naming the other side's account. An identical stored rule is not stored again. `Reject` answers a question with "none of these": it refuses each current candidate pair of the row, and its `SendTo` mirror, so the question doesn't come back, and the row stays unpaired.
 
-`Confirm`, `MirrorTo` and `Reject` then run `Auto`. They return the user's write as a success, with the `Auto` run's result and error kept apart in `AutoRun`, so a later failure never reads as the user's choice being lost.
+`Confirm`, `MirrorTo` and `Reject` return only the error of the user's write. `appcore` runs `Auto` after each, as after every other write, so a failure there comes back as a Warning and never reads as the user's choice being lost.
 
 Before counting candidates, pair rules filter the edges, and an edge must survive from both ends:
 
@@ -66,17 +66,20 @@ Before counting candidates, pair rules filter the edges, and an edge must surviv
 
 *Where:* `internal/pairing` · *Updated:* 2026-11-29
 
-A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet. Its `remember` argument says whether to save a rule: when true it needs a non-blank pattern ("the pattern to remember is empty") and sends the row with a contains pair rule naming the wallet; when false it sends the row alone and ignores the pattern. Then it runs `Auto`. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
+A mirrored wallet has no statements: its rows are generated from tracked rows. `Offers` lists every open, unexported row of a tracked account that is uncategorized or `Transfer`, is not a question's row, and has a mirrored wallet in its currency it was never unmirrored from. `MirrorTo` accepts only a row offered that wallet now, or a question's row whose `SendTo` is that wallet. Its `remember` argument says whether to save a rule: when true it needs a non-blank pattern ("the pattern to remember is empty") and sends the row with a contains pair rule naming the wallet; when false it sends the row alone and ignores the pattern. On later runs `Auto` sends each open row whose matching rules name exactly one account, a mirrored one, when the row has no tracked candidate, one `AddMirrorRows` call per wallet.
 
 **Why:** what goes to a GIC or similar wallet is the user's pick, not a heuristic. The rule, when the user asks for it, repeats the pick for rows like it.
 
 ## Import order and late rows
 
-*Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-29
+*Where:* `internal/pairing`, `internal/ledger`, `internal/appcore/wallets.go` · *Updated:* 2026-11-30
 
-`Auto`, `Questions` and `Offers` read every open row in the ledger on each run, never only the last file's. The guarantee: a decision stays open, and is asked about again when a new row contradicts it, until one of its sides is exported. An exported row is never changed.
+`Auto`, `Questions` and `Offers` read every open row in the ledger on each run, never only the last file's. The guarantee: a decision stays open, and is asked about again when a new row contradicts it, until one of its sides is exported or held. An exported or held row is never changed.
 
-- An automatic amount pair whose sides are both unexported takes part in every run. When a rival row gives either side another candidate, `Auto` deletes the pair without refusing it (`ledger.DropAutoPairs`), and the rows become a question. `ByUser` and `ByMirror` pairs are the user's decisions and stay.
+- An automatic amount pair whose sides are both unexported takes part in every run. When a rival row gives either side another candidate, `Auto` deletes the pair without refusing it (`ledger.DropAutoPairs`), and the rows become a question. `ByUser`, `ByID` and `ByMirror` pairs stay.
+- An id pair takes precedence over an automatic amount pair. When a row in such a pair (both sides unexported) completes an id pair, `Auto` drops the amount pair first; its partner is open again, uncategorized, and may pair by amount or be asked about. An amount pair with an exported side stays, and the id pair is not made. The two Wise sides and an unrelated row give the same pairs in every import order (`TestIDPairBeatsAmountPairInAnyOrder`).
+- Pairing owns only uncategorized and `Transfer` rows. When the user gives one side of an automatic amount pair another category, the next run drops the pair and the other side goes back to uncategorized. `ByID`, `ByUser` and `ByMirror` pairs stay paired when a side is recategorized (`TestRecategorizedSideUndoesAutoPair`).
+- A row of a saved export the user hasn't confirmed yet is held (`ledger.Hold`): pairing treats it as exported, so the ledger still matches the file being imported into Spendee. `appcore` holds the rows when the export is saved and releases them when it is confirmed, rebuilt or the app restarts.
 - A rule to a mirrored wallet yields to a stored tracked candidate: the row becomes a question with `SendTo` instead of being mirrored.
 - A row sent to a mirrored wallet whose generated row is unexported stays a candidate for a late counterpart, which is always asked about, never auto-paired. Choosing it calls `ledger.ReplaceMirror`, which in one SQL transaction deletes the generated row (with its statement and file once empty), records a mirror refusal and stores the user's pair. It refuses when the generated row is exported or the other side is categorized.
 
