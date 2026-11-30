@@ -30,6 +30,7 @@ func Parser() statement.Parser {
 		Format:      "CSV",
 		Kinds:       []statement.Kind{statement.Multicurrency},
 		Proof:       statement.ProofRunning,
+		SharedIDs:   true, // a conversion's TransferWise ID is on both balances' rows
 		Detect:      detect,
 		Parse:       parse,
 		Reject:      reject,

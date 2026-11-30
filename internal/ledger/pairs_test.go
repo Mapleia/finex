@@ -190,6 +190,33 @@ func TestAddPairsByID(t *testing.T) {
 	}
 }
 
+// TestAddPairsByIDNeedsFormatAndWindow: a shared id pairs only two rows of
+// one format within PairWindow days.
+func TestAddPairsByIDNeedsFormatAndWindow(t *testing.T) {
+	for name, tc := range map[string]struct {
+		inDate time.Time
+		format string
+		phrase string
+	}{
+		"6 days apart": {day(2024, 6, 9), "sample-csv", "days apart"},
+		"other format": {day(2024, 6, 3), "other-csv", "don't share a transaction id"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := pairLedger(t)
+			o := addRow(t, l, "wise-cad", day(2024, 6, 3), -10000, "SAMPLE CONVERSION", "BALANCE-4/out")
+			i := addRow(t, l, "wise-usd", tc.inDate, 7350, "SAMPLE CONVERSION", "BALANCE-4/in")
+			if _, err := l.db.Exec(`UPDATE files SET parser_id=? WHERE sha=(SELECT s.file_sha FROM txns t
+				JOIN statements s ON s.id = t.statement_id WHERE t.id=?)`, tc.format, i); err != nil {
+				t.Fatal(err)
+			}
+			err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByID}}, nil, at)
+			if err == nil || !strings.Contains(err.Error(), tc.phrase) {
+				t.Errorf("AddPairs = %v, want an error containing %q", err, tc.phrase)
+			}
+		})
+	}
+}
+
 func TestAddPairsRefuses(t *testing.T) {
 	type rows struct{ chqOut, chqIn, visaIn, visaIn2, visaOff, usdIn, wiseOut, wiseIn5, gicIn int64 }
 	tests := []struct {
@@ -400,6 +427,46 @@ func TestUnpairResetsCategory(t *testing.T) {
 	}
 	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err == nil {
 		t.Error("a refused pair was made again")
+	}
+}
+
+// TestHeldRowsAreTreatedAsExported: a row in a saved, unconfirmed export is
+// reported Held, keeps its category on Unpair, and blocks DropAutoPairs.
+func TestHeldRowsAreTreatedAsExported(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Hold([]int64{c}); err != nil {
+		t.Fatal(err)
+	}
+	if !row(t, l, c).Held || row(t, l, v).Held {
+		t.Fatalf("Held = %v, %v; want only the held row", row(t, l, c).Held, row(t, l, v).Held)
+	}
+	id := mustPairs(t, l)[0].ID
+	if err := l.DropAutoPairs([]int64{id}); err == nil {
+		t.Error("DropAutoPairs of a held row's pair: no error")
+	}
+	if err := l.Unpair(id); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, c).Category; got != TransferCategory {
+		t.Errorf("held row Category = %q, want %q", got, TransferCategory)
+	}
+	if got := row(t, l, v).Category; got != "" {
+		t.Errorf("other row Category = %q, want empty", got)
+	}
+	if err := l.Hold(nil); err != nil {
+		t.Fatal(err)
+	}
+	if row(t, l, c).Held {
+		t.Error("Hold(nil) kept the row held")
+	}
+	for _, ids := range [][]int64{{0}, {c + 1000}} {
+		if err := l.Hold(ids); err == nil {
+			t.Errorf("Hold(%v): no error", ids)
+		}
 	}
 }
 

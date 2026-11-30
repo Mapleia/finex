@@ -12,7 +12,8 @@ func (a *App) ConfirmPair(r appcore.PairRequest) (appcore.WriteResult, error) {
 	return a.core.ConfirmPair(r)
 }
 
-// MirrorTo sends a row to a mirrored wallet and remembers the choice.
+// MirrorTo sends a row to a mirrored wallet and, when Remember is set,
+// saves the choice as a pair rule.
 func (a *App) MirrorTo(r appcore.MirrorRequest) (appcore.WriteResult, error) {
 	return a.core.MirrorTo(r)
 }

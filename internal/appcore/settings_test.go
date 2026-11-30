@@ -1,8 +1,10 @@
 package appcore
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,10 +34,11 @@ func TestStartOverBacksUpThenEmpties(t *testing.T) {
 		t.Fatalf("setup stored %d rows, %v", len(before), err)
 	}
 
-	path, err := c.StartOver()
-	if err != nil {
-		t.Fatal(err)
+	res, err := c.StartOver()
+	if err != nil || res.Warning != "" {
+		t.Fatalf("StartOver = %+v, %v", res, err)
 	}
+	path := res.Backup
 	if want := filepath.Join(c.cfg.DataDir, "backups", "finex-reset-20260102-030405.db"); path != want {
 		t.Fatalf("StartOver path = %q, want %q", path, want)
 	}
@@ -130,5 +133,18 @@ func TestStartOverBeforeBoot(t *testing.T) {
 	c := New(func(string, any) {}, nil, nil, cfg)
 	if _, err := c.StartOver(); err == nil || err.Error() != "The app hasn't started yet." {
 		t.Errorf("StartOver before Boot = %v, want \"The app hasn't started yet.\"", err)
+	}
+}
+
+// TestStartOverSettingFailsWarns: the ledger is emptied but the debug-log
+// setting can't be written back, so the backup path comes with a Warning.
+func TestStartOverSettingFailsWarns(t *testing.T) {
+	c := startOverCore(t)
+	c.setSetting = func(*ledger.Ledger, string, string) error { return errors.New("sample failure") }
+	res, err := c.StartOver()
+	want := filepath.Join(c.BackupDir(), "finex-reset-20260102-030405.db")
+	if err != nil || res.Backup != want || !strings.HasPrefix(res.Warning, "finex is empty, but the debug-log setting couldn't be restored: ") ||
+		!strings.HasSuffix(res.Warning, ": Sample failure.") {
+		t.Errorf("StartOver = %+v, %v; want the backup path and a warning", res, err)
 	}
 }

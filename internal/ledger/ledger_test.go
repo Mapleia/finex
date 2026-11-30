@@ -244,8 +244,8 @@ func TestMigrateV4LedgerWithExports(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	if got := userVersion(t, l); got != 5 {
-		t.Fatalf("user_version = %d, want 5", got)
+	if got := userVersion(t, l); got != len(migrations) {
+		t.Fatalf("user_version = %d, want %d", got, len(migrations))
 	}
 	txns, err := l.Txns("chq")
 	if err != nil {
@@ -257,11 +257,36 @@ func TestMigrateV4LedgerWithExports(t *testing.T) {
 	if x := txns[0]; x.Category != "Rent" || !slices.Equal(x.Labels, []string{"home"}) || x.BatchID != 1 || x.Amount != -50000 {
 		t.Errorf("exported row = %+v", x)
 	}
-	if x := txns[1]; x.Category != "" || x.Labels != nil || x.BatchID != 0 {
+	if x := txns[1]; x.Category != "" || x.Labels != nil || x.BatchID != 0 || x.Held {
 		t.Errorf("unexported row = %+v", x)
 	}
 	if ps, err := l.Pairs(); err != nil || len(ps) != 0 {
 		t.Errorf("Pairs = %+v, %v", ps, err)
+	}
+}
+
+// TestOpenClearsHeld: a saved export doesn't outlive the app, so reopening
+// the ledger releases its rows.
+func TestOpenClearsHeld(t *testing.T) {
+	path := v4File(t)
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	txns, err := l.Txns("chq")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Hold([]int64{txns[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	l.Close()
+	if l, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if txns, err = l.Txns("chq"); err != nil || txns[1].Held {
+		t.Errorf("after reopen: %+v, %v; want the row not held", txns, err)
 	}
 }
 
@@ -298,8 +323,8 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 		t.Fatal("Open failed on the copy")
 	}
 	defer l.Close()
-	if userVersion(t, l) != 5 {
-		t.Fatal("the copy did not reach user_version 5")
+	if userVersion(t, l) != len(migrations) {
+		t.Fatal("the copy did not reach the current user_version")
 	}
 	if exported(l.db) != before {
 		t.Fatal("the count of exported rows changed")

@@ -5,7 +5,7 @@
 // comes back as the result's Warning instead, for the page to show as a toast.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
-  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StatementDetail, StatementEdit,
+  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView, WriteResult,
 } from "./models.d.ts";
 
@@ -15,7 +15,7 @@ export interface GoApp {
   SetDebugLog(on: boolean): Promise<void>;
   OpenLogs(): Promise<void>;
   BackupDir(): Promise<string>;
-  StartOver(): Promise<string>;
+  StartOver(): Promise<StartOverResult>;
 
   Queue(): Promise<MatchView[]>;
   Search(text: string, mode: string): Promise<MatchView[]>;

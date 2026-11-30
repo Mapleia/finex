@@ -61,6 +61,16 @@ func TestChainFailsWhenNothingCompared(t *testing.T) {
 	}
 }
 
+// TestChainFailsWhenOneLinkNotCompared: three statements where only the last
+// two overlap still compare one link, and Chain must report the one it skipped.
+func TestChainFailsWhenOneLinkNotCompared(t *testing.T) {
+	var rec recorder
+	Chain(&rec, []Named{named("a", 1, 0, 100), named("b", 11, 100, 150), named("c", 15, 150, 200)})
+	if len(rec.msgs) != 1 {
+		t.Fatalf("one overlapping link reported %v, want one message", rec.msgs)
+	}
+}
+
 func TestClosingFromRows(t *testing.T) {
 	open := money.Minor(100)
 	st := statement.Statement{Opening: &open, Txns: []statement.Txn{{Amount: -30}, {Amount: 5}}}

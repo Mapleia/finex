@@ -407,6 +407,9 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	delete(c.exports, accountID)
+	if err := c.holdSaved(); err != nil {
+		return ExportView{}, c.fail("build export", err)
+	}
 	a, f, err := c.walletsBuild(accountID)
 	if err != nil {
 		return ExportView{}, err
@@ -455,7 +458,22 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 		return false, c.fail("save export", err)
 	}
 	kept.saved = true
+	if err := c.holdSaved(); err != nil {
+		return true, c.fail("save export", err)
+	}
 	return true, nil
+}
+
+// holdSaved marks the rows of every saved, unconfirmed export as held, so
+// pairing leaves them as they are in the file. The caller holds c.mu.
+func (c *Core) holdSaved() error {
+	var ids []int64
+	for _, e := range c.exports {
+		if e.saved {
+			ids = append(ids, e.file.TxnIDs...)
+		}
+	}
+	return c.led.Hold(ids)
 }
 
 // ConfirmExport records the saved build as imported and adds its new
@@ -477,6 +495,9 @@ func (c *Core) ConfirmExport(accountID string) error {
 		return c.fail("confirm export", err)
 	}
 	delete(c.exports, accountID)
+	if err := c.holdSaved(); err != nil {
+		return c.fail("confirm export", err)
+	}
 	if err := c.appendCategories(f.NewCategories...); err != nil {
 		return c.fail("confirm export categories", err)
 	}

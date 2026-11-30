@@ -242,11 +242,11 @@ func (c *Core) ConfirmPair(r PairRequest) (WriteResult, error) {
 		}
 		remember = &pairing.Remember{TxnID: r.RuleTxnID, Pattern: r.Pattern}
 	}
-	run, err := pairing.Confirm(c.led, r.OutID, r.InID, remember, c.cfg.Now())
-	if err != nil {
+	if err := pairing.Confirm(c.led, r.OutID, r.InID, remember, c.cfg.Now()); err != nil {
 		return WriteResult{}, c.fail("confirm pair", err)
 	}
-	return WriteResult{c.pairWarning("The pair is saved", run.Err)}, nil
+	_, err := c.pairAll()
+	return WriteResult{c.pairWarning("The pair is saved", err)}, nil
 }
 
 // MirrorTo sends a row to a mirrored wallet from its offer. With Remember it
@@ -261,11 +261,11 @@ func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
 	if _, err := c.walletsAccount(r.AccountID); err != nil {
 		return WriteResult{}, err
 	}
-	run, err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Remember, r.Pattern, c.cfg.Now())
-	if err != nil {
+	if err := pairing.MirrorTo(c.led, r.TxnID, r.AccountID, r.Remember, r.Pattern, c.cfg.Now()); err != nil {
 		return WriteResult{}, c.fail("mirror to", err)
 	}
-	return WriteResult{c.pairWarning("The row is sent", run.Err)}, nil
+	_, err := c.pairAll()
+	return WriteResult{c.pairWarning("The row is sent", err)}, nil
 }
 
 // NoneOfThese answers a question with "none of these": its candidates are
@@ -276,11 +276,11 @@ func (c *Core) NoneOfThese(rowID int64) (WriteResult, error) {
 	if err := c.ready(); err != nil {
 		return WriteResult{}, err
 	}
-	run, err := pairing.Reject(c.led, rowID, c.cfg.Now())
-	if err != nil {
+	if err := pairing.Reject(c.led, rowID, c.cfg.Now()); err != nil {
 		return WriteResult{}, c.fail("none of these", err)
 	}
-	return WriteResult{c.pairWarning("The answer is saved", run.Err)}, nil
+	_, err := c.pairAll()
+	return WriteResult{c.pairWarning("The answer is saved", err)}, nil
 }
 
 // Unpair undoes a pair. The ledger refuses one already in Spendee on both

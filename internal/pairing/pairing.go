@@ -1,9 +1,10 @@
 // Package pairing decides which stored rows are the two sides of one transfer.
 //
 // Candidates come only from the amount, its sign, the accounts and the dates,
-// never from a description; a source id both sides share is the one
-// exception. Every call reads the whole ledger, and an automatic decision is
-// asked about again when a later row contradicts it, until a side is exported.
+// never from a description; a source id both sides share, in a format that
+// declares shared ids, is the one exception. Every call reads the whole
+// ledger, and an automatic decision is asked about again when a later row
+// contradicts it, until a side is exported or held in a saved export.
 package pairing
 
 import (
@@ -17,10 +18,6 @@ import (
 	"finex/internal/money"
 	"finex/internal/statement"
 )
-
-// Window is how many days apart, inclusive, the two sides of a transfer may
-// be, on Date and Posted.
-const Window = 5
 
 // Side is one row of a transfer with its wallet and currency.
 type Side struct {
@@ -124,7 +121,7 @@ func load(led *ledger.Ledger) (*state, error) {
 		}
 		o, i := s.rows[p.OutID], s.rows[p.InID]
 		o.open, i.open = false, false
-		if p.How == ledger.ByAmount && o.Txn.BatchID == 0 && i.Txn.BatchID == 0 {
+		if p.How == ledger.ByAmount && !exported(o.Txn) && !exported(i.Txn) {
 			o.autoPair, i.autoPair = p.ID, p.ID
 		}
 		if p.How == ledger.ByMirror {
@@ -132,7 +129,7 @@ func load(led *ledger.Ledger) (*state, error) {
 			if o.mirrored {
 				gen, src = o, i
 			}
-			if gen.Txn.BatchID == 0 {
+			if !exported(gen.Txn) {
 				src.mirrorPair, src.mirrorWallet = p.ID, gen.Wallet
 			}
 		}
@@ -151,24 +148,13 @@ func load(led *ledger.Ledger) (*state, error) {
 	return s, nil
 }
 
+// exported reports whether x is in Spendee, or in a saved export the user
+// hasn't confirmed yet (ledger.Hold); pairing changes neither.
+func exported(x ledger.Txn) bool { return x.BatchID != 0 || x.Held }
+
 // movable reports whether pairing may give n category Transfer.
 func movable(n *node) bool {
 	return n.Txn.Category == "" || n.Txn.Category == ledger.TransferCategory
-}
-
-// near reports whether a and b are within Window on any of their dates.
-func near(a, b ledger.Txn) bool {
-	for _, x := range []time.Time{a.Date, a.Posted} {
-		for _, y := range []time.Time{b.Date, b.Posted} {
-			if x.IsZero() || y.IsZero() {
-				continue
-			}
-			if diff := x.Sub(y).Abs(); diff <= Window*24*time.Hour {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // matching returns the rules that match n on its own account.
@@ -206,8 +192,8 @@ func (s *state) graph() {
 	for _, o := range outs {
 		for _, i := range ins[key{o.Currency, -o.Txn.Amount}] {
 			switch {
-			case o.Txn.AccountID == i.Txn.AccountID, !near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
-				o.Txn.BatchID != 0 && i.Txn.BatchID != 0, o.mirrorPair != 0 && i.mirrorPair != 0:
+			case o.Txn.AccountID == i.Txn.AccountID, !ledger.Near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
+				exported(o.Txn) && exported(i.Txn), o.mirrorPair != 0 && i.mirrorPair != 0:
 				continue
 			}
 			raw[o.Txn.ID] = append(raw[o.Txn.ID], i)
@@ -266,7 +252,7 @@ func (s *state) graph() {
 	}
 
 	for _, n := range s.order {
-		if !n.open || n.Txn.BatchID != 0 || !movable(n) || n.Txn.Amount == 0 {
+		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 {
 			continue
 		}
 		var others []string
@@ -330,7 +316,7 @@ func (s *state) offers(qs []Question) []Offer {
 	}
 	var out []Offer
 	for _, n := range s.order {
-		if !n.open || n.Txn.BatchID != 0 || !movable(n) || n.Txn.Amount == 0 || asked[n.Txn.ID] {
+		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 || asked[n.Txn.ID] {
 			continue
 		}
 		o := Offer{Row: n.Side}
@@ -346,20 +332,33 @@ func (s *state) offers(qs []Question) []Offer {
 	return out
 }
 
-// Auto stores every unambiguous pair: id pairs, then rows a pair rule sends
-// to a mirrored wallet, then amount pairs. Before the mirrors it drops each
-// automatic amount pair (both sides unexported) that a rival row has made
-// ambiguous, without refusing it, so it is asked about. It reads the whole
-// ledger. A write the ledger refuses is skipped and reported; the others are
+// Auto stores every unambiguous pair: id pairs among the rows of the formats
+// listed in shared (parser IDs whose Parser.SharedIDs is set), then rows a
+// pair rule sends to a mirrored wallet, then amount pairs. An id pair takes
+// precedence: an automatic amount pair holding one of its rows is dropped
+// first, so the order files arrive in doesn't matter. Before the mirrors it
+// drops each automatic amount pair (both sides unexported) that a rival row
+// has made ambiguous, without refusing it, so it is asked about. It reads
+// the whole ledger. A write the ledger refuses is skipped and reported; the others are
 // still stored.
-func Auto(led *ledger.Ledger, now time.Time) (Result, error) {
+func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 	var res Result
 	var errs []error
 	s, err := load(led)
 	if err != nil {
 		return res, err
 	}
-	if ps := s.idPairs(); len(ps) > 0 {
+	ps, drop := s.idPairs(shared)
+	if len(drop) > 0 {
+		_, err := storeEach(drop, led.DropAutoPairs)
+		errs = append(errs, wrap("dropping amount pairs for id pairs", err))
+		if s, err = load(led); err != nil {
+			return res, errors.Join(append(errs, err)...)
+		}
+		// An id pair whose amount pair couldn't be dropped waits.
+		ps = slices.DeleteFunc(ps, func(p ledger.NewPair) bool { return !s.rows[p.OutID].open || !s.rows[p.InID].open })
+	}
+	if len(ps) > 0 {
 		n, err := storeEach(ps, func(b []ledger.NewPair) error { return led.AddPairs(b, nil, now) })
 		res.ByID = n
 		errs = append(errs, wrap("pairing by id", err))
@@ -398,7 +397,7 @@ func Auto(led *ledger.Ledger, now time.Time) (Result, error) {
 			return res, errors.Join(append(errs, err)...)
 		}
 	}
-	var ps []ledger.NewPair
+	ps = nil
 	for _, o := range s.order {
 		cs := s.cands[o.Txn.ID]
 		if o.Txn.Amount >= 0 || len(cs) != 1 {
@@ -466,22 +465,26 @@ func (s *state) ambiguousAutoPairs() []int64 {
 	return out
 }
 
-// idPairs returns the open rows that share a bare source id, exactly one out
-// and one in per id, in different accounts and not refused.
-func (s *state) idPairs() []ledger.NewPair {
+// idPairs returns the id pairs among the rows of a shared format: rows that
+// share a bare source id within that format, exactly one out and one in per
+// id, in different accounts, within the window, and not refused. Amounts may
+// differ: the two sides of a conversion are in different currencies. A row
+// may be open or in an automatic amount pair; drop lists those amount pairs.
+func (s *state) idPairs(shared []string) (ps []ledger.NewPair, drop []int64) {
+	type key struct{ format, id string }
 	type group struct{ outs, ins []*node }
-	groups := map[string]*group{}
-	var ids []string
+	groups := map[key]*group{}
+	var keys []key
 	for _, n := range s.order {
-		b := ledger.BareSourceID(n.Txn.SourceID)
-		if !n.open || b == "" || n.Txn.Amount == 0 || !movable(n) {
+		k := key{n.Txn.Format, ledger.BareSourceID(n.Txn.SourceID)}
+		if !(n.open || n.autoPair != 0) || k.id == "" || n.Txn.Amount == 0 || !movable(n) || !slices.Contains(shared, k.format) {
 			continue
 		}
-		g := groups[b]
+		g := groups[k]
 		if g == nil {
 			g = &group{}
-			groups[b] = g
-			ids = append(ids, b)
+			groups[k] = g
+			keys = append(keys, k)
 		}
 		if n.Txn.Amount < 0 {
 			g.outs = append(g.outs, n)
@@ -489,19 +492,24 @@ func (s *state) idPairs() []ledger.NewPair {
 			g.ins = append(g.ins, n)
 		}
 	}
-	var ps []ledger.NewPair
-	for _, b := range ids {
-		g := groups[b]
+	for _, k := range keys {
+		g := groups[k]
 		if len(g.outs) != 1 || len(g.ins) != 1 {
 			continue
 		}
 		o, i := g.outs[0], g.ins[0]
-		if o.Txn.AccountID == i.Txn.AccountID || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] || (o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
+		if o.Txn.AccountID == i.Txn.AccountID || !ledger.Near(o.Txn, i.Txn) || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] ||
+			(exported(o.Txn) && exported(i.Txn)) {
 			continue
 		}
 		ps = append(ps, ledger.NewPair{OutID: o.Txn.ID, InID: i.Txn.ID, How: ledger.ByID})
+		for _, p := range []int64{o.autoPair, i.autoPair} {
+			if p != 0 && !slices.Contains(drop, p) {
+				drop = append(drop, p)
+			}
+		}
 	}
-	return ps
+	return ps, drop
 }
 
 // Questions returns the rows whose other side the user must pick, newest
@@ -528,24 +536,10 @@ func Offers(led *ledger.Ledger) ([]Offer, error) {
 var errStale = errors.New("these two rows aren't a transfer candidate any more; reload")
 
 // Confirm pairs outID and inID as the user chose, ByUser, with a pair rule
-// when remember is set, then runs Auto. The pair must be among the
-// candidates recomputed now. A candidate that was sent to a mirrored wallet
-// takes the mirror's place.
-func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) (AutoRun, error) {
-	return thenAuto(led, now, confirm(led, outID, inID, remember, now))
-}
-
-// thenAuto returns the empty AutoRun and err when the user's write failed,
-// else the result of running Auto after it.
-func thenAuto(led *ledger.Ledger, now time.Time, err error) (AutoRun, error) {
-	if err != nil {
-		return AutoRun{}, err
-	}
-	res, err := Auto(led, now)
-	return AutoRun{res, err}, nil
-}
-
-func confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error {
+// when remember is set. The pair must be among the candidates recomputed now.
+// A candidate that was sent to a mirrored wallet takes the mirror's place.
+// The caller runs Auto after it.
+func Confirm(led *ledger.Ledger, outID, inID int64, remember *Remember, now time.Time) error {
 	if outID == 0 || inID == 0 {
 		return errors.New("transaction id is zero")
 	}
@@ -601,16 +595,12 @@ func (s *state) newRule(src *node, otherAccount, pattern string) (*ledger.PairRu
 	return &r, nil
 }
 
-// MirrorTo sends row txnID to mirrored account accountID, then runs Auto. When
-// remember is true the choice is saved as a pair rule on pattern, which must
-// not be blank; when false, no rule is saved and pattern is ignored. The row
-// must be offered that wallet now, or be a question's Row whose SendTo is
-// accountID.
-func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) (AutoRun, error) {
-	return thenAuto(led, now, mirrorTo(led, txnID, accountID, remember, pattern, now))
-}
-
-func mirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) error {
+// MirrorTo sends row txnID to mirrored account accountID. When remember is
+// true the choice is saved as a pair rule on pattern, which must not be
+// blank; when false, no rule is saved and pattern is ignored. The row must be
+// offered that wallet now, or be a question's Row whose SendTo is accountID.
+// The caller runs Auto after it.
+func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, pattern string, now time.Time) error {
 	if txnID == 0 {
 		return errors.New("transaction id is zero")
 	}
@@ -653,7 +643,7 @@ func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	var out []Pairing
 	for _, p := range slices.Backward(s.pairs) {
 		o, i := s.rows[p.OutID], s.rows[p.InID]
-		if p.Refused || (o.Txn.BatchID != 0 && i.Txn.BatchID != 0) {
+		if p.Refused || (exported(o.Txn) && exported(i.Txn)) {
 			continue
 		}
 		out = append(out, Pairing{p.ID, p.How, o.Side, i.Side})
@@ -661,30 +651,22 @@ func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	return out, nil
 }
 
-// AutoRun is what the Auto run after a user's write made, and its error,
-// kept apart from the write's own result: the user's choice is stored even
-// when Err is set.
-type AutoRun struct {
-	Result Result
-	Err    error
-}
-
 // Reject answers row rowID's question with "none of these". Each current
 // candidate pair, and the SendTo mirror when set, is refused so the question
-// doesn't come back, and the row stays unpaired. Then it runs Auto, since a
-// refused edge may leave another match unambiguous.
-func Reject(led *ledger.Ledger, rowID int64, now time.Time) (AutoRun, error) {
+// doesn't come back, and the row stays unpaired. The caller runs Auto after
+// it, since a refused edge may leave another match unambiguous.
+func Reject(led *ledger.Ledger, rowID int64, now time.Time) error {
 	if rowID == 0 {
-		return AutoRun{}, errors.New("transaction id is zero")
+		return errors.New("transaction id is zero")
 	}
 	s, err := load(led)
 	if err != nil {
-		return AutoRun{}, err
+		return err
 	}
 	qs := s.questions()
 	i := slices.IndexFunc(qs, func(q Question) bool { return q.Row.Txn.ID == rowID })
 	if i < 0 {
-		return AutoRun{}, fmt.Errorf("transaction %d isn't asked about any more; reload", rowID)
+		return fmt.Errorf("transaction %d isn't asked about any more; reload", rowID)
 	}
 	q := qs[i]
 	var ps []ledger.NewPair
@@ -699,5 +681,5 @@ func Reject(led *ledger.Ledger, rowID int64, now time.Time) (AutoRun, error) {
 	if q.SendTo != "" {
 		ms = append(ms, ledger.MirrorRefusal{TxnID: rowID, AccountID: q.SendTo})
 	}
-	return thenAuto(led, now, led.Refuse(ps, ms, now))
+	return led.Refuse(ps, ms, now)
 }

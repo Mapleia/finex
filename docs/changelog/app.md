@@ -34,13 +34,13 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 ## Setup screen: accounts and onboarding
 
-*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-28
+*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-30
 
-An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported. Removing an unexported account deletes its statements and rows after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step and any step is reachable at any time. The edit form survives leaving and returning, unless the account it edits no longer exists (Start over deletes every account); then `show` blanks it (`keepForm`).
+An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported, has a live pair, or is mirrored and has rows (`ledger.currencyLock`). Removing an unexported account deletes its statements and rows after a confirmation that says so; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step and any step is reachable at any time. The edit form survives leaving and returning, unless the account it edits no longer exists (Start over deletes every account); then `show` blanks it (`keepForm`).
 
 The "Match (optional)" field takes several comma-separated identifiers (Wise balance ids from the file name, or the last digits of a card or account number). The page only sends the text; Go normalises and validates it and its error is toasted.
 
-**Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what exported amounts depend on (`Currency`) leaves the backfill hint editable.
+**Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what stored amounts depend on (`Currency`) leaves the backfill hint editable.
 
 ## Page visual system
 
@@ -141,9 +141,11 @@ The page's two row filters ("Only not in Spendee", "Only uncategorized") hide ro
 
 The writes return `WriteResult`, whose only field is `Warning`. `TransferQuestion.Note` says when a candidate was sent to a mirrored wallet, or when a pair rule names one though a matching row is in a tracked wallet. `WalletView.MaybeTransfers` and `ExportView.MaybeTransfers` are a sentence counting rows that could still be transfers to a wallet not yet imported, or ""; they are information only and never block a build, save or confirm. A mirrored wallet needs no setup method: `SaveAccount` with kind `mirrored`, a free-text institution and no formats or match is validated by the ledger.
 
-**Automatic pairing:** `pairAll` runs `pairing.Auto` (held in `Core.auto` so a test can swap in a failing run) over the whole ledger after `CommitFile` (after the saved rules), `Apply`, `Unpair` and `RemovePairRule`, since removing a rule can free a row it held back; `ConfirmPair`, `MirrorTo` and `NoneOfThese` run it inside `pairing`. `CommitFile` reports the count in `FileView.Paired` and in its message.
+**Automatic pairing:** `pairAll` runs `pairing.Auto` (held in `Core.auto`, with the parser IDs whose `SharedIDs` is set, so a test can swap in a failing run) over the whole ledger after `CommitFile` (after the saved rules), `Apply`, `ConfirmPair`, `MirrorTo`, `NoneOfThese`, `Unpair` and `RemovePairRule`, since removing a rule can free a row it held back. `CommitFile` reports the count in `FileView.Paired` and in its message.
 
 **A failed follow-up never undoes the write:** the user's write stays stored when the `Auto` run after it fails. Wails drops a returned value when an error comes with it, so these calls return a nil error and put the sentence in a `Warning` field on `FileView`, `ApplyView` and `WriteResult`; the files and categorize screens toast a non-empty `Warning` and keep the result. The sentence says what was saved and that pairing couldn't finish; `CommitFile` joins a rules failure and a pairing failure into one line. An error is returned only when the user's own write failed, and then nothing was written.
+
+**Saved exports hold their rows:** `SaveExport` marks the rows of every saved, unconfirmed build with `ledger.Hold`, and `BuildExport` and `ConfirmExport` reset the marks after they forget a build. Pairing leaves a held row as it is in the saved file.
 
 **Why:** the page can show stale questions or send IDs it was never offered, so Go re-checks each choice. Pairing runs over the whole ledger after any change because import order mustn't decide a pair, and a write the user already made shouldn't be lost to a later pairing error.
 
@@ -181,7 +183,7 @@ The account form has a "No statements (mirrored)" checkbox. Checked, the form se
 
 *Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-11-30
 
-`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, pairs and export history, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns the backup's path; `Core.BackupDir` gives the folder for the confirm text.
+`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, pairs and export history, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns `StartOverResult`: the backup's path, and a `Warning` when the ledger was emptied but the debug-log setting couldn't be written back. The page toasts the path, then any warning. `Core.BackupDir` gives the folder for the confirm text.
 
 The backup comes first. `Ledger.BackupReset` copies the database with `VACUUM INTO` to `backups\finex-reset-YYYYMMDD-HHMMSS.db` (UTC; a second one in the same second gets a `-001` suffix), then opens the copy, runs SQLite's `PRAGMA quick_check` over it and reads its accounts. If the copy can't be made or fails a check, the file is removed, the error is returned and nothing else has happened. Only then does `StartOver` close the ledger, delete `finex.db` (then `-wal` and `-shm` when present) and open a fresh one at the current schema version. If deleting `finex.db` fails, the ledger is reopened with its data intact and the backup stays. Once `finex.db` is deleted, the pending files and built exports are cleared whatever happens next, since they describe accounts that no longer exist. If the ledger can't be reopened after a failure, no database handle is kept and every screen shows that error, as after a failed boot.
 

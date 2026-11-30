@@ -144,8 +144,12 @@ type Parser struct {
 	ID, Institution, Format string // for example "rbc-visa-pdf", "RBC", "PDF"
 	Kinds                   []Kind
 	Proof                   Proof
-	Detect                  func(File) Confidence
-	Parse                   func(File) ([]Statement, error)
+	// SharedIDs is true when the two sides of a transfer between two of this
+	// format's accounts carry the same SourceID, apart from a "/in" or "/out"
+	// suffix. Pairing links such rows by that id.
+	SharedIDs bool
+	Detect    func(File) Confidence
+	Parse     func(File) ([]Statement, error)
 	// Reject is optional. It returns a hint when the file is a wrong export
 	// from this parser's institution, and "" otherwise.
 	Reject func(File) string

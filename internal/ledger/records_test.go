@@ -114,7 +114,7 @@ func TestIngestAndReadBack(t *testing.T) {
 		want := Txn{
 			ID: g.ID, StatementID: st.ID, AccountID: "stub-visa", Position: i,
 			Date: w.Date, Posted: w.Posted, Amount: w.Amount, Description: w.Description, SourceID: w.SourceID,
-			ForeignAmount: w.ForeignAmount, ForeignCurrency: w.ForeignCurrency, Rate: w.Rate,
+			ForeignAmount: w.ForeignAmount, ForeignCurrency: w.ForeignCurrency, Rate: w.Rate, Format: "stub-pdf",
 		}
 		if !reflect.DeepEqual(g, want) {
 			t.Errorf("txn %d:\n got  %+v\n want %+v", i, g, want)
