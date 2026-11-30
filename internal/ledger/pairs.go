@@ -225,7 +225,7 @@ func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRu
 	if r.Pattern == "" {
 		return r, errors.New("pair rule Pattern is empty")
 	}
-	if r.Mode != Contains && r.Mode != Exact {
+	if !r.Mode.Valid() {
 		return r, fmt.Errorf("pair rule Mode %q is not supported", r.Mode)
 	}
 	if r.AccountID == "" || r.OtherAccountID == "" {

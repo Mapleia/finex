@@ -30,8 +30,8 @@ func TestSpanAgreesWithMatches(t *testing.T) {
 	}
 	for _, c := range cases {
 		before, hit, after, ok := Span(c.mode, c.pattern, c.desc)
-		if want := matches(c.mode, c.pattern, c.desc); ok != want {
-			t.Errorf("Span(%q, %q, %q) ok = %v, matches = %v", c.mode, c.pattern, c.desc, ok, want)
+		if want := c.mode.Matches(c.pattern, c.desc); ok != want {
+			t.Errorf("Span(%q, %q, %q) ok = %v, Matches = %v", c.mode, c.pattern, c.desc, ok, want)
 		}
 		if before != c.before || hit != c.hit || after != c.after || ok != c.ok {
 			t.Errorf("Span(%q, %q, %q) = %q|%q|%q, %v; want %q|%q|%q, %v",

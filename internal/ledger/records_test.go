@@ -645,3 +645,11 @@ func TestEmptyReadsNilSlicesEmptyMaps(t *testing.T) {
 		}
 	}
 }
+
+func TestFileSHA(t *testing.T) {
+	// SHA-256 of "abc", a published test vector.
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := FileSHA([]byte("abc")); got != want {
+		t.Errorf("FileSHA = %q, want %q", got, want)
+	}
+}

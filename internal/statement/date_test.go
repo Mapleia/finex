@@ -78,3 +78,14 @@ func TestYearlessDates(t *testing.T) {
 		t.Error("bad second date gave no error")
 	}
 }
+
+func TestDay(t *testing.T) {
+	date := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	posted := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
+	if got := Day(date, posted); !got.Equal(posted) {
+		t.Errorf("Day with posted = %v, want %v", got, posted)
+	}
+	if got := Day(date, time.Time{}); !got.Equal(date) {
+		t.Errorf("Day without posted = %v, want %v", got, date)
+	}
+}

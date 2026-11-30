@@ -31,6 +31,15 @@ func YearlessDate(to time.Time, month, day string) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("bad date %q %q", month, day)
 }
 
+// Day is a row's posting date, or its date when it has none: the day
+// statement periods are counted in.
+func Day(date, posted time.Time) time.Time {
+	if posted.IsZero() {
+		return date
+	}
+	return posted
+}
+
 // CivilDate dates a printed year, month and day at UTC midnight. month is an
 // English month name, short or full, in any case.
 func CivilDate(year, month, day string) (time.Time, error) {

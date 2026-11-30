@@ -248,21 +248,9 @@ func (l *Ledger) RemoveAccount(id string) error {
 	if err := removePairs(tx, id); err != nil {
 		return err
 	}
-	rows, err := tx.Query(`SELECT DISTINCT file_sha FROM statements WHERE account_id=?`, id)
+	shas, err := queryAll(tx, `SELECT DISTINCT file_sha FROM statements WHERE account_id=?`,
+		func(s scanner) (sha string, err error) { err = s.Scan(&sha); return sha, err }, id)
 	if err != nil {
-		return err
-	}
-	var shas []string
-	for rows.Next() {
-		var sha string
-		if err := rows.Scan(&sha); err != nil {
-			rows.Close()
-			return err
-		}
-		shas = append(shas, sha)
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
 		return err
 	}
 	for _, q := range []string{`DELETE FROM txns WHERE account_id=?`, `DELETE FROM statements WHERE account_id=?`} {
@@ -301,31 +289,27 @@ func removePairs(tx *sql.Tx, id string) error {
 	}
 	// The other side of every pair touching the account's rows, and whether it
 	// is a generated row to delete or a live pair's side to reset.
-	rows, err := tx.Query(`SELECT o.id, p.refused = 0, p.how = ? AND a.kind = ? AND o.account_id <> ? FROM pairs p
+	type side struct {
+		id        int64
+		live, gen bool
+	}
+	sides, err := queryAll(tx, `SELECT o.id, p.refused = 0, p.how = ? AND a.kind = ? AND o.account_id <> ? FROM pairs p
 		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
 		JOIN txns o ON o.id IN (p.out_id, p.in_id) AND o.id <> s.id
-		JOIN accounts a ON a.id = o.account_id`, ByMirror, statement.Mirrored, id, id)
+		JOIN accounts a ON a.id = o.account_id`,
+		func(s scanner) (x side, err error) { err = s.Scan(&x.id, &x.live, &x.gen); return x, err },
+		ByMirror, statement.Mirrored, id, id)
 	if err != nil {
 		return err
 	}
 	var generated, reset []int64
-	for rows.Next() {
-		var other int64
-		var live, gen bool
-		if err := rows.Scan(&other, &live, &gen); err != nil {
-			rows.Close()
-			return err
-		}
+	for _, x := range sides {
 		switch {
-		case gen:
-			generated = append(generated, other)
-		case live:
-			reset = append(reset, other)
+		case x.gen:
+			generated = append(generated, x.id)
+		case x.live:
+			reset = append(reset, x.id)
 		}
-	}
-	rows.Close()
-	if err := rows.Err(); err != nil {
-		return err
 	}
 	if _, err := tx.Exec(`DELETE FROM pairs WHERE out_id IN (SELECT id FROM txns WHERE account_id=?)
 		OR in_id IN (SELECT id FROM txns WHERE account_id=?)`, id, id); err != nil {

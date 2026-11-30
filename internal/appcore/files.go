@@ -1,8 +1,6 @@
 package appcore
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -131,8 +129,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 			continue
 		}
 		v := FileView{Name: it.name, Statements: []StatementView{}}
-		sum := sha256.Sum256(it.data)
-		sha := hex.EncodeToString(sum[:])
+		sha := ledger.FileSHA(it.data)
 		if first, ok := seen[sha]; ok {
 			v.Status, v.Message = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first)
 			done(i, v)
@@ -272,14 +269,12 @@ func statementSums(sv *StatementView, st statement.Statement) error {
 	if err != nil {
 		return err
 	}
-	var in, out money.Minor
+	in, out := st.Flow()
 	for _, x := range st.Txns {
 		switch {
 		case x.Amount > 0:
-			in += x.Amount
 			sv.InRows++
 		case x.Amount < 0:
-			out += x.Amount
 			sv.OutRows++
 		}
 	}

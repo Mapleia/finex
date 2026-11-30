@@ -32,16 +32,10 @@ func (q Query) check() error {
 	if strings.TrimSpace(q.Text) == "" {
 		return errors.New("search text is empty")
 	}
-	if q.Mode != ledger.Contains && q.Mode != ledger.Exact {
+	if !q.Mode.Valid() {
 		return fmt.Errorf("search mode %q is not supported", q.Mode)
 	}
 	return nil
-}
-
-// matches reports whether description fits pattern under mode; see
-// ledger.MatchMode.Matches.
-func matches(mode ledger.MatchMode, pattern, description string) bool {
-	return mode.Matches(pattern, description)
 }
 
 // rows returns the transactions of every account that keep accepts, newest first.
@@ -74,7 +68,7 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	if err := q.check(); err != nil {
 		return nil, err
 	}
-	return rows(led, func(x ledger.Txn) bool { return matches(q.Mode, q.Text, x.Description) })
+	return rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
 }
 
 // Queue returns the transactions with no category and no export batch, newest first.
@@ -212,7 +206,7 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 	for _, m := range queue {
 		category, labels := "", m.Txn.Labels
 		for _, r := range rules {
-			if !matches(r.Mode, r.Pattern, m.Txn.Description) {
+			if !r.Mode.Matches(r.Pattern, m.Txn.Description) {
 				continue
 			}
 			if category == "" && slices.Contains(categories, r.Category) {
@@ -234,11 +228,11 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 }
 
 // Span splits description around the part that matches pattern under mode,
-// by the same rules as matches, so before+hit+after == description. hit
-// keeps the description's own case. ok is false where matches is false.
+// by the same rules as ledger.MatchMode.Matches, so before+hit+after == description. hit
+// keeps the description's own case. ok is false where Matches is false.
 func Span(mode ledger.MatchMode, pattern, description string) (before, hit, after string, ok bool) {
 	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	if pattern == "" || (mode != ledger.Contains && mode != ledger.Exact) {
+	if pattern == "" || !mode.Valid() {
 		return "", "", "", false
 	}
 	trimmed := strings.TrimSpace(description)

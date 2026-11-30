@@ -3,8 +3,6 @@
 package ingest
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -42,8 +40,7 @@ type Preview struct {
 // Prepare detects f's format, parses it, matches each statement to the
 // ledger's accounts and checks it. It writes nothing.
 func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Preview {
-	sum := sha256.Sum256(f.Data)
-	p := Preview{SHA: hex.EncodeToString(sum[:]), Name: f.Name}
+	p := Preview{SHA: ledger.FileSHA(f.Data), Name: f.Name}
 
 	if rec, ok, err := led.FileBySHA(p.SHA); err != nil {
 		p.Err = err.Error()
@@ -231,11 +228,7 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 	}
 	n := 0
 	for _, x := range st.Txns {
-		d := x.Posted
-		if d.IsZero() {
-			d = x.Date
-		}
-		if (x.SourceID == "" || !known[x.SourceID]) && d.Before(anchor) {
+		if (x.SourceID == "" || !known[x.SourceID]) && statement.Day(x.Date, x.Posted).Before(anchor) {
 			n++
 		}
 	}
