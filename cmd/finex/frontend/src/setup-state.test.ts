@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
+  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, MIRRORED,
 } from "./setup-state.ts";
 
 const options = {
@@ -75,4 +75,16 @@ test("deletedText reports rows, rules, deleted rules and rows in Spendee", () =>
     "Deleted 'Homs' from 5 rows and 0 rules. Of those rows, 3 rows are already in Spendee; change the label there too.");
   assert.equal(deletedText("Homs", { Rows: 5, InSpendee: 1, Rules: 0 }),
     "Deleted 'Homs' from 5 rows and 0 rules. Of those rows, 1 row is already in Spendee; change the label there too.");
+});
+
+test("a mirrored form keeps the Institution text and clears Formats and Match", () => {
+  const f = formFor(options, { ...blankForm(), Institution: "Cash jar", Kind: "credit", Formats: ["x"], Match: "1234" }, MIRRORED);
+  assert.equal(MIRRORED, "mirrored");
+  assert.deepEqual([f.Kind, f.Institution, f.Formats, f.Match], ["mirrored", "Cash jar", [], ""]);
+});
+
+test("leaving mirrored keeps Institution only when it is a supported one", () => {
+  const mirrored = { ...blankForm(), Kind: MIRRORED };
+  assert.equal(formFor(options, { ...mirrored, Institution: "Cash jar" }, "").Institution, "");
+  assert.equal(formFor(options, { ...mirrored, Institution: "RBC" }, "credit").Institution, "RBC");
 });
