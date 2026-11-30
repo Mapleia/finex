@@ -3,7 +3,7 @@
 import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { toast, toastError } from "./toast.ts";
+import { toast, toastError, toastWarning } from "./toast.ts";
 import { startOverQuestion, startedOver } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
@@ -77,7 +77,9 @@ async function startOver() {
   if (busy) return;
   busy = true;
   try {
-    toast(startedOver(await App.StartOver()));
+    const res = await App.StartOver();
+    toast(startedOver(res.Backup));
+    toastWarning(res);
     closeConfirm();
     document.querySelector<HTMLButtonElement>('[data-screen="setup"]')?.click();
   } catch (err) {

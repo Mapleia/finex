@@ -177,6 +177,11 @@ export interface WriteResult {
   Warning: string;
 }
 
+export interface StartOverResult {
+  Backup: string;
+  Warning: string;
+}
+
 export interface StatementView {
   Index: number;
   Account: string;

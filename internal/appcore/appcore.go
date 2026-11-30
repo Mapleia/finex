@@ -42,6 +42,8 @@ type Core struct {
 	led  *ledger.Ledger
 	boot *BootState                                              // nil until Boot runs
 	auto func(*ledger.Ledger, time.Time) (pairing.Result, error) // pairing.Auto with the shared-id formats; a test swaps it
+	// setSetting is ledger.SetSetting, used by Start over; a test swaps it.
+	setSetting func(l *ledger.Ledger, key, value string) error
 
 	files   []*fileEntry              // the files screen's list, in drop order
 	exports map[string]*walletsExport // the last export build per account ID
@@ -71,7 +73,8 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 		}
 	}
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
-	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, auto: auto, exports: map[string]*walletsExport{}}
+	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
+		exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log

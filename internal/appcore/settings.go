@@ -9,33 +9,42 @@ import (
 // confirm text.
 func (c *Core) BackupDir() string { return filepath.Join(c.cfg.DataDir, "backups") }
 
+// StartOverResult is what Start over did.
+type StartOverResult struct {
+	Backup string // the reset copy's path
+	// Warning is "" or a sentence the page shows as a toast: the ledger is
+	// empty, but the debug-log setting couldn't be written back.
+	Warning string
+}
+
 // StartOver backs the ledger up to backups\finex-reset-<timestamp>.db, checks
 // that the copy reads, and then replaces the ledger with an empty one. It
-// returns the backup's path. The debug-log setting survives. If the backup
-// fails nothing is removed.
-func (c *Core) StartOver() (string, error) {
+// returns the backup's path. The debug-log setting survives; when writing it
+// back fails, the reset still stands and the result carries a Warning. If the
+// backup fails nothing is removed.
+func (c *Core) StartOver() (StartOverResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ready(); err != nil {
-		return "", err
+		return StartOverResult{}, err
 	}
 	backup, err := c.led.BackupReset(c.BackupDir(), c.cfg.Now())
 	if err != nil {
-		return "", c.fail("start over backup", err)
+		return StartOverResult{}, c.fail("start over backup", err)
 	}
 	debug, err := c.led.Setting(debugLogKey)
 	if err != nil {
-		return "", c.fail("start over setting", err)
+		return StartOverResult{}, c.fail("start over setting", err)
 	}
 	if err := c.led.Close(); err != nil {
 		c.reopen()
-		return "", c.fail("start over close", err)
+		return StartOverResult{}, c.fail("start over close", err)
 	}
 	c.led = nil
 	db := filepath.Join(c.cfg.DataDir, "finex.db")
 	if err := os.Remove(db); err != nil && !os.IsNotExist(err) {
 		c.reopen() // finex.db is intact and the backup exists
-		return "", c.fail("start over remove", err)
+		return StartOverResult{}, c.fail("start over remove", err)
 	}
 	// The lists describe the old ledger, whatever happens next.
 	c.files = nil
@@ -44,16 +53,17 @@ func (c *Core) StartOver() (string, error) {
 	// replayed into the new file.
 	for _, ext := range []string{"-wal", "-shm"} {
 		if err := os.Remove(db + ext); err != nil && !os.IsNotExist(err) {
-			return "", c.failClosed("start over remove", err)
+			return StartOverResult{}, c.failClosed("start over remove", err)
 		}
 	}
 	if err := c.open(); err != nil {
-		return "", c.failClosed("start over reopen", err)
+		return StartOverResult{}, c.failClosed("start over reopen", err)
 	}
-	if err := c.led.SetSetting(debugLogKey, debug); err != nil {
-		return "", c.fail("start over setting", err)
+	res := StartOverResult{Backup: backup}
+	if err := c.setSetting(c.led, debugLogKey, debug); err != nil {
+		res.Warning = "finex is empty, but the debug-log setting couldn't be restored: " + c.fail("start over setting", err).Error()
 	}
-	return backup, nil
+	return res, nil
 }
 
 // reopen reopens finex.db after a failed Start over. If that fails too, no
