@@ -1,16 +1,13 @@
 package categorize
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/parsers/wise"
 	"finex/internal/statement"
 )
@@ -26,11 +23,7 @@ const (
 // fixture statement. The first account starts on start.
 func setup(t *testing.T, start time.Time) *ledger.Ledger {
 	t.Helper()
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
+	led := ledgertest.Open(t)
 	reg := &statement.Registry{}
 	reg.Add(wise.Parser())
 	for _, a := range []ledger.Account{
@@ -43,30 +36,9 @@ func setup(t *testing.T, start time.Time) *ledger.Ledger {
 			t.Fatal(err)
 		}
 	}
-	ingest(t, led, "wise-jan", janCSV)
-	ingest(t, led, "wise-feb", febCSV)
+	ledgertest.IngestWise(t, led, "wise-jan", janCSV, ledgertest.WiseFixture(t, janCSV), now)
+	ledgertest.IngestWise(t, led, "wise-feb", febCSV, ledgertest.WiseFixture(t, febCSV), now)
 	return led
-}
-
-// ingest stores the fixture file name for the account.
-func ingest(t *testing.T, led *ledger.Ledger, accountID, name string) {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "parsers", "wise", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sts, err := wise.Parser().Parse(statement.NewFile(name, data, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recs []ledger.StatementRecord
-	for _, st := range sts {
-		recs = append(recs, ledger.StatementRecord{AccountID: accountID, IDMethod: "content", St: st})
-	}
-	sum := sha256.Sum256(data)
-	if _, err := led.Ingest(ledger.FileRecord{SHA: hex.EncodeToString(sum[:]), Name: name, ParserID: "wise-balance-csv", IngestedAt: now}, recs); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func setCategories(t *testing.T, led *ledger.Ledger, names ...string) {

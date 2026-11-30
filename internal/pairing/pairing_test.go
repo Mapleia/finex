@@ -1,7 +1,6 @@
 package pairing
 
 import (
-	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +11,7 @@ import (
 	"time"
 
 	"finex/internal/ledger"
-	"finex/internal/money"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/statement"
 )
 
@@ -34,11 +33,7 @@ func d(s string) time.Time {
 // mirrored is set, gic (CAD mirrored, wallet "Sample GIC").
 func newLedger(t *testing.T, mirrored bool) *ledger.Ledger {
 	t.Helper()
-	l, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
+	l := ledgertest.Open(t)
 	reg := &statement.Registry{}
 	reg.Add(statement.Parser{ID: "sample-csv", Institution: "Sample Bank", Format: "CSV", Kinds: []statement.Kind{
 		statement.Chequing, statement.Credit, statement.Multicurrency, statement.Investment}})
@@ -69,91 +64,22 @@ func addMirrored(t *testing.T, l *ledger.Ledger, id, wallet string) {
 	}
 }
 
-// r is one row to commit.
-type r struct {
-	account, date, posted string
-	amount                money.Minor
-	desc, source          string
-}
+// r is one row to store: account, date, posted, amount, description, source ID.
+type r ledgertest.Row
 
-var fileSeq int
-
-// commit stores rows as one file, one statement per account, and returns
-// their ids in order.
+// commit stores rows as one file at now and returns their ids in order.
 func commit(t *testing.T, l *ledger.Ledger, rows ...r) []int64 {
 	t.Helper()
-	fileSeq++
-	var recs []ledger.StatementRecord
-	idx := map[string]int{}
-	for _, x := range rows {
-		i, ok := idx[x.account]
-		if !ok {
-			a, _, err := l.Account(x.account)
-			if err != nil {
-				t.Fatal(err)
-			}
-			i = len(recs)
-			idx[x.account] = i
-			recs = append(recs, ledger.StatementRecord{AccountID: x.account, IDMethod: "content",
-				St: statement.Statement{Currency: a.Currency, Kind: a.Kind, From: d(x.date), To: d(x.date)}})
-		}
-		st := &recs[i].St
-		st.Txns = append(st.Txns, statement.Txn{Date: d(x.date), Posted: d(x.posted), Amount: x.amount, Description: x.desc, SourceID: x.source})
-		if d(x.date).Before(st.From) {
-			st.From = d(x.date)
-		}
-		if d(x.date).After(st.To) {
-			st.To = d(x.date)
-		}
-	}
-	sha := fmt.Sprintf("file-%d", fileSeq)
-	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: now}, recs); err != nil {
-		t.Fatal(err)
-	}
-	// Each statement's rows are stored in order, so the newest ids per
-	// account are this file's.
-	ids := make([]int64, len(rows))
-	seen := map[string]int{}
+	conv := make([]ledgertest.Row, len(rows))
 	for i, x := range rows {
-		txns := mustTxns(t, l, x.account)
-		var mine []int64
-		for _, tx := range txns {
-			if tx.StatementID == lastStatement(t, l, x.account) {
-				mine = append(mine, tx.ID)
-			}
-		}
-		slices.Sort(mine)
-		ids[i] = mine[seen[x.account]]
-		seen[x.account]++
+		conv[i] = ledgertest.Row(x)
 	}
-	return ids
-}
-
-func lastStatement(t *testing.T, l *ledger.Ledger, account string) int64 {
-	t.Helper()
-	sts, err := l.Statements(account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var id int64
-	for _, s := range sts {
-		id = max(id, s.ID)
-	}
-	return id
+	return ledgertest.Store(t, l, now, conv...)
 }
 
 func one(t *testing.T, l *ledger.Ledger, x r) int64 { t.Helper(); return commit(t, l, x)[0] }
 
-func mustTxns(t *testing.T, l *ledger.Ledger, account string) []ledger.Txn {
-	t.Helper()
-	x, err := l.Txns(account)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return x
-}
-
-// txn returns the stored row id.
+// txn returns the stored row with this id.
 func txn(t *testing.T, l *ledger.Ledger, id int64) ledger.Txn {
 	t.Helper()
 	accts, err := l.Accounts()
@@ -161,7 +87,7 @@ func txn(t *testing.T, l *ledger.Ledger, id int64) ledger.Txn {
 		t.Fatal(err)
 	}
 	for _, a := range accts {
-		for _, x := range mustTxns(t, l, a.ID) {
+		for _, x := range ledgertest.Txns(t, l, a.ID) {
 			if x.ID == id {
 				return x
 			}
@@ -171,19 +97,10 @@ func txn(t *testing.T, l *ledger.Ledger, id int64) ledger.Txn {
 	return ledger.Txn{}
 }
 
-func mustPairs(t *testing.T, l *ledger.Ledger) []ledger.Pair {
-	t.Helper()
-	ps, err := l.Pairs()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return ps
-}
-
 func live(t *testing.T, l *ledger.Ledger) []ledger.Pair {
 	t.Helper()
 	var out []ledger.Pair
-	for _, p := range mustPairs(t, l) {
+	for _, p := range ledgertest.Pairs(t, l) {
 		if !p.Refused {
 			out = append(out, p)
 		}
@@ -225,13 +142,6 @@ func pending(t *testing.T, l *ledger.Ledger) []Pairing {
 		t.Fatal(err)
 	}
 	return p
-}
-
-func setCat(t *testing.T, l *ledger.Ledger, id int64, cat string) {
-	t.Helper()
-	if err := l.SetCategory([]int64{id}, cat, nil); err != nil {
-		t.Fatal(err)
-	}
 }
 
 func export(t *testing.T, l *ledger.Ledger, id int64) {
@@ -314,7 +224,7 @@ func TestDescriptionSayingTransferIsNotEnough(t *testing.T) {
 	if got := auto(t, l); got != (Result{}) {
 		t.Errorf("Auto = %+v", got)
 	}
-	if ps := mustPairs(t, l); len(ps) != 0 {
+	if ps := ledgertest.Pairs(t, l); len(ps) != 0 {
 		t.Errorf("Pairs = %+v", ps)
 	}
 	if c := txn(t, l, id).Category; c != "" {
@@ -349,7 +259,7 @@ func TestWindowUsesPostedDate(t *testing.T) {
 func TestAutoSkipsCategorized(t *testing.T) {
 	l := newLedger(t, false)
 	ids := commit(t, l, r{"wise-cad", "2024-05-01", "", -8000, "SAMPLE EWALLET TOPUP", ""}, r{"chq", "2024-05-03", "", 8000, "SAMPLE", ""})
-	setCat(t, l, ids[0], "E-wallet")
+	ledgertest.SetCategory(t, l, ids[0], "E-wallet")
 	if got := auto(t, l); got != (Result{}) {
 		t.Errorf("Auto = %+v", got)
 	}
@@ -490,12 +400,12 @@ func TestConfirmRefusesNonCandidate(t *testing.T) {
 			if err := l.AddPairs([]ledger.NewPair{{OutID: x.out, InID: x.in, How: ledger.ByUser}}, nil, now); err != nil {
 				t.Fatal(err)
 			}
-			if err := l.Unpair(mustPairs(t, l)[0].ID); err != nil {
+			if err := l.Unpair(ledgertest.Pairs(t, l)[0].ID); err != nil {
 				t.Fatal(err)
 			}
 		}, nil, phrase},
 		{"both exported", nil, func(t *testing.T, l *ledger.Ledger, x rows) { export(t, l, x.out); export(t, l, x.in) }, nil, phrase},
-		{"in categorized Rent", nil, func(t *testing.T, l *ledger.Ledger, x rows) { setCat(t, l, x.in, "Rent") }, nil, phrase},
+		{"in categorized Rent", nil, func(t *testing.T, l *ledger.Ledger, x rows) { ledgertest.SetCategory(t, l, x.in, "Rent") }, nil, phrase},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -516,11 +426,11 @@ func TestConfirmRefusesNonCandidate(t *testing.T) {
 			if tt.pick != nil {
 				o, i = tt.pick(x)
 			}
-			before := mustPairs(t, l)
+			before := ledgertest.Pairs(t, l)
 			if _, err := Confirm(l, o, i, nil, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("Confirm error = %v, want one containing %q", err, tt.phrase)
 			}
-			if got := mustPairs(t, l); !reflect.DeepEqual(got, before) {
+			if got := ledgertest.Pairs(t, l); !reflect.DeepEqual(got, before) {
 				t.Errorf("Pairs = %+v, want %+v", got, before)
 			}
 		})
@@ -556,7 +466,7 @@ func offerRows(t *testing.T, l *ledger.Ledger) (gic int64) {
 		r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""},
 		r{"chq", "2024-06-04", "", -2000, "SAMPLE COFFEE", ""},
 		r{"wise-usd", "2024-06-04", "", -1000, "SAMPLE", ""})
-	setCat(t, l, ids[1], "Coffee")
+	ledgertest.SetCategory(t, l, ids[1], "Coffee")
 	return ids[0]
 }
 
@@ -587,7 +497,7 @@ func mirrorGIC(t *testing.T, l *ledger.Ledger) int64 {
 func TestMirrorTo(t *testing.T) {
 	l := newLedger(t, true)
 	id := mirrorGIC(t, l)
-	g := mustTxns(t, l, "gic")
+	g := ledgertest.Txns(t, l, "gic")
 	if len(g) != 1 || g[0].Amount != 50000 {
 		t.Fatalf("gic rows = %+v", g)
 	}
@@ -602,7 +512,7 @@ func TestMirrorTo(t *testing.T) {
 	if got := auto(t, l); got != (Result{Mirrored: 1}) {
 		t.Errorf("Auto = %+v", got)
 	}
-	if n := len(mustTxns(t, l, "gic")); n != 2 {
+	if n := len(ledgertest.Txns(t, l, "gic")); n != 2 {
 		t.Errorf("gic has %d rows", n)
 	}
 }
@@ -632,17 +542,17 @@ func TestMirrorToRefuses(t *testing.T) {
 				r{"chq", "2024-06-04", "", -2000, "SAMPLE COFFEE", ""},
 				r{"chq", "2024-08-01", "", -3000, "SAMPLE", ""},
 				r{"visa", "2024-08-01", "", 3000, "SAMPLE", ""})
-			setCat(t, l, ids[2], "Coffee")
+			ledgertest.SetCategory(t, l, ids[2], "Coffee")
 			auto(t, l)
 			x := rows{gic: ids[0], usd: ids[1], coffee: ids[2], paired: ids[3]}
-			before := mustPairs(t, l)
+			before := ledgertest.Pairs(t, l)
 			if _, err := MirrorTo(l, tt.pick(x), tt.account, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("MirrorTo error = %v, want one containing %q", err, tt.phrase)
 			}
-			if got := mustPairs(t, l); !reflect.DeepEqual(got, before) {
+			if got := ledgertest.Pairs(t, l); !reflect.DeepEqual(got, before) {
 				t.Errorf("Pairs = %+v", got)
 			}
-			if n := len(mustTxns(t, l, "gic")); n != 0 {
+			if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
 				t.Errorf("gic has %d rows", n)
 			}
 			if rules, _ := l.PairRules(); len(rules) != 0 {
@@ -656,11 +566,11 @@ func TestAutoMirrorSkipsCategorized(t *testing.T) {
 	l := newLedger(t, true)
 	mirrorGIC(t, l)
 	id := one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	setCat(t, l, id, "Investments")
+	ledgertest.SetCategory(t, l, id, "Investments")
 	if got := auto(t, l); got != (Result{}) {
 		t.Errorf("Auto = %+v", got)
 	}
-	if n := len(mustTxns(t, l, "gic")); n != 1 {
+	if n := len(ledgertest.Txns(t, l, "gic")); n != 1 {
 		t.Errorf("gic has %d rows", n)
 	}
 }
@@ -688,7 +598,7 @@ func TestAutoMirrorYieldsToTrackedCandidate(t *testing.T) {
 				if _, err := MirrorTo(l, c, "gic", "SAMPLE GIC", now); err != nil {
 					t.Fatal(err)
 				}
-				if n := len(mustTxns(t, l, "gic")); n != 2 {
+				if n := len(ledgertest.Txns(t, l, "gic")); n != 2 {
 					t.Errorf("gic has %d rows", n)
 				}
 				return
@@ -719,7 +629,7 @@ func TestMirrorOtherSideAsks(t *testing.T) {
 	if _, err := Confirm(l, c, tf, nil, now); err != nil {
 		t.Fatal(err)
 	}
-	if n := len(mustTxns(t, l, "gic")); n != 0 {
+	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
 		t.Errorf("gic has %d rows", n)
 	}
 	refs, err := l.MirrorRefusals()
@@ -739,7 +649,7 @@ func TestMirrorOtherSideAsks(t *testing.T) {
 	// With the gic row exported, the mirror stands and the deposit stays open.
 	l = newLedger(t, true)
 	mirrorGIC(t, l)
-	export(t, l, mustTxns(t, l, "gic")[0].ID)
+	export(t, l, ledgertest.Txns(t, l, "gic")[0].ID)
 	tf = one(t, l, r{"tfsa", "2024-06-05", "", 50000, "SAMPLE DEPOSIT", ""})
 	auto(t, l)
 	if q := questions(t, l); len(q) != 0 {
@@ -824,7 +734,7 @@ func TestLateRivalTurnsAutoPairIntoQuestion(t *testing.T) {
 	if got := auto(t, l); got != (Result{}) {
 		t.Fatalf("Auto with the rival = %+v", got)
 	}
-	if ps := mustPairs(t, l); len(ps) != 0 {
+	if ps := ledgertest.Pairs(t, l); len(ps) != 0 {
 		t.Errorf("Pairs = %+v, want the auto pair gone and no refusal", ps)
 	}
 	q := questions(t, l)
@@ -875,13 +785,13 @@ func TestMirrorRuleBothOrdersAsk(t *testing.T) {
 		if q := questions(t, l); len(q) != 1 {
 			t.Fatalf("Questions = %+v", q)
 		}
-		c, tf := mustTxns(t, l, "chq")[1].ID, mustTxns(t, l, "tfsa")[0].ID
+		c, tf := ledgertest.Txns(t, l, "chq")[1].ID, ledgertest.Txns(t, l, "tfsa")[0].ID
 		if _, err := Confirm(l, c, tf, nil, now); err != nil {
 			t.Fatal(err)
 		}
 		p, qs := describe(t, l)
-		if len(qs) != 0 || len(mustTxns(t, l, "gic")) != 1 {
-			t.Errorf("questions %q, gic rows %d", qs, len(mustTxns(t, l, "gic")))
+		if len(qs) != 0 || len(ledgertest.Txns(t, l, "gic")) != 1 {
+			t.Errorf("questions %q, gic rows %d", qs, len(ledgertest.Txns(t, l, "gic")))
 		}
 		finals = append(finals, p)
 	}
@@ -899,7 +809,7 @@ func TestReject(t *testing.T) {
 	if q := questions(t, l); len(q) != 0 {
 		t.Errorf("Questions = %+v", q)
 	}
-	ps := mustPairs(t, l)
+	ps := ledgertest.Pairs(t, l)
 	if len(ps) != 2 || !ps[0].Refused || !ps[1].Refused || ps[0].InID != deposit || ps[1].InID != deposit ||
 		!slices.Contains([]int64{invest, online}, ps[0].OutID) || ps[0].OutID == ps[1].OutID {
 		t.Errorf("Pairs = %+v", ps)
@@ -926,17 +836,17 @@ func TestReject(t *testing.T) {
 	if !slices.Contains(refs, ledger.MirrorRefusal{TxnID: ids[0], AccountID: "gic"}) {
 		t.Errorf("MirrorRefusals = %+v", refs)
 	}
-	if n := len(mustTxns(t, l, "gic")); n != 1 {
+	if n := len(ledgertest.Txns(t, l, "gic")); n != 1 {
 		t.Errorf("gic has %d rows", n)
 	}
 
 	phrase := map[string]string{"zero id": "is zero", "not asked": "isn't asked about any more; reload"}
 	for name, id := range map[string]int64{"zero id": 0, "not asked": ids[1]} {
-		before := mustPairs(t, l)
+		before := ledgertest.Pairs(t, l)
 		if _, err := Reject(l, id, now); err == nil || !strings.Contains(err.Error(), phrase[name]) {
 			t.Errorf("%s: Reject error = %v, want one containing %q", name, err, phrase[name])
 		}
-		if !reflect.DeepEqual(mustPairs(t, l), before) {
+		if !reflect.DeepEqual(ledgertest.Pairs(t, l), before) {
 			t.Errorf("%s: a refused Reject changed Pairs", name)
 		}
 	}
@@ -976,7 +886,7 @@ func TestIDPairChecks(t *testing.T) {
 					t.Fatal(err)
 				}
 			case "categorized":
-				setCat(t, l, ids[0], "Fees")
+				ledgertest.SetCategory(t, l, ids[0], "Fees")
 			case "both exported":
 				export(t, l, ids[0])
 				export(t, l, ids[1])
@@ -1056,7 +966,7 @@ func TestAutoMirrorsInSide(t *testing.T) {
 	if got := auto(t, l); got != (Result{Mirrored: 1}) {
 		t.Fatalf("Auto = %+v", got)
 	}
-	if g := mustTxns(t, l, "gic"); len(g) != 2 || g[1].Amount != -51000 {
+	if g := ledgertest.Txns(t, l, "gic"); len(g) != 2 || g[1].Amount != -51000 {
 		t.Errorf("gic rows = %+v", g)
 	}
 }
@@ -1089,7 +999,7 @@ func TestConfirmChecksItsInput(t *testing.T) {
 			if _, err := Confirm(l, o, i, rem, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("Confirm error = %v, want one containing %q", err, tt.phrase)
 			}
-			if ps := mustPairs(t, l); len(ps) != 0 {
+			if ps := ledgertest.Pairs(t, l); len(ps) != 0 {
 				t.Errorf("Pairs = %+v", ps)
 			}
 		})
@@ -1117,7 +1027,7 @@ func TestMirrorToChecksRow(t *testing.T) {
 	if _, err := MirrorTo(l, g, "gic", "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
 		t.Errorf("MirrorTo of an exported row: %v", err)
 	}
-	if n := len(mustTxns(t, l, "gic")); n != 0 {
+	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
 		t.Errorf("gic has %d rows", n)
 	}
 }

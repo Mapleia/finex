@@ -137,3 +137,11 @@ An account of kind `mirrored` is a Spendee wallet finex has no statements for (a
 A generated statement keeps the From and To it was written with when one of its rows is unpaired and deleted, so its period can be wider than its remaining rows. It has no opening or closing balance, so reconciliation never reads that period.
 
 **Why:** a generated file and statement mean every reader of `txns` (the wallet view, export, the opening-balance logic) handles mirrored rows unchanged, and `txns.statement_id` stays `NOT NULL` with no table rebuild. The `mirror:` prefix keeps the generated SHA apart from any real file's hash.
+
+## `ledgertest` holds the shared test helpers for packages above ledger
+
+*Where:* `internal/ledger/ledgertest` · *Updated:* 2026-11-30
+
+`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize` and `appcore`. It has `Open` (temp ledger, closed with the test), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), and `WiseFixture` and `IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
+
+**Why:** the same temp-ledger setup and row-storing code was written out in eight test files. One copy keeps a fix in one place.

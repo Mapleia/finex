@@ -110,13 +110,12 @@ func TestCoreApplyUnknownMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	m := onlyMatch(t, c, "Sample Cafe")
-	for _, mode := range []string{"", "regex"} {
-		if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: mode, IDs: []int64{m.ID}, Category: "Food"}); err == nil {
-			t.Errorf("Apply with mode %q: no error", mode)
-		}
-		if _, err := c.Search("Sample Cafe", mode); err == nil {
-			t.Errorf("Search with mode %q: no error", mode)
-		}
+	// categorize.Query.check covers each bad mode; one proves the error surfaces.
+	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "regex", IDs: []int64{m.ID}, Category: "Food"}); err == nil {
+		t.Error("Apply with an unknown mode: no error")
+	}
+	if _, err := c.Search("Sample Cafe", "regex"); err == nil {
+		t.Error("Search with an unknown mode: no error")
 	}
 	if got := onlyMatch(t, c, "Sample Cafe"); got.Category != "" {
 		t.Errorf("a refused Apply left category %q", got.Category)

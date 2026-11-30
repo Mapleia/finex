@@ -24,6 +24,7 @@ internal/
   proc/                    hides child console windows (copied from vid-to-gif)
   debuglog/                the opt-in debug log; writes only values marked Safe
   ledger/                  SQLite: accounts, categories, files, statements, txns, rules, settings, batches; migrations; backups
+    ledgertest/            test-only helpers for packages above ledger (temp ledger, row storing, Wise fixture ingest)
   reconcile/               balance proofs and chains (pure functions)
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
   pairing/                 transfer pairing and mirror rules
