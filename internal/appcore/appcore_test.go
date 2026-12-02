@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -107,6 +109,24 @@ func ingestFixture(t *testing.T, c *Core, path string) {
 // failingAuto stands in for pairing.Auto and fails.
 func failingAuto(*ledger.Ledger, time.Time) (pairing.Result, error) {
 	return pairing.Result{}, errors.New("boom")
+}
+
+// wantRolledBack runs write with pairing failing and fails the test unless
+// write's error says nothing was saved and state reads the same before and
+// after. It puts the real pairing back afterwards.
+func wantRolledBack(t *testing.T, c *Core, state func() any, write func() error) {
+	t.Helper()
+	auto := c.auto
+	c.auto = failingAuto
+	defer func() { c.auto = auto }()
+	before := state()
+	err := write()
+	if want := "Not saved: pairing couldn't finish: boom"; err == nil || !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("error = %v, want it to start %q", err, want)
+	}
+	if after := state(); !reflect.DeepEqual(after, before) {
+		t.Errorf("after the failed write: %+v; want unchanged: %+v", after, before)
+	}
 }
 
 func TestBootLeavesCategoriesEmpty(t *testing.T) {

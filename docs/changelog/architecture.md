@@ -34,9 +34,9 @@ The setup screen's accounts (institution, kind, formats, currency, Spendee walle
 
 ## One writer, all-or-nothing commits, backup before export confirm
 
-*Where:* `internal/ledger`, `internal/export` · *Updated:* 2026-11-26
+*Where:* `internal/ledger`, `internal/appcore` · *Updated:* 2026-12-02
 
-Only `internal/ledger` opens the database. A dropped file's statements and transactions are written in one SQL transaction. `export.Confirm` copies the database to `backups\` with `VACUUM INTO` (keeping the newest 20) before it records a batch. Schema changes are numbered migrations tracked with `PRAGMA user_version`, which is the pattern vid-to-gif's shelf uses.
+Only `internal/ledger` opens the database. Each page write, with the rules and pairing it triggers, is one SQL transaction (`ledger.Atomic`). `ConfirmExport` copies the database to `backups\` with `VACUUM INTO` (keeping the newest 20) before it records a batch. Schema changes are numbered migrations tracked with `PRAGMA user_version`, which is the pattern vid-to-gif's shelf uses.
 
 **Why:** silently dropping, merging or double-exporting a transaction is an anti-goal. Partial commits would allow the first. Losing the export record would allow the last, since Spendee doesn't dedupe imports.
 

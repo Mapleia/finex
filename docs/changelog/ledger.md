@@ -50,6 +50,14 @@ The `rules` table stores mode (`contains` or `exact`), pattern, category and lab
 
 **Why:** an empty pattern would match every transaction, so it is refused in Go with a clear error and again by a schema `CHECK`. Spendee's CSV separates labels with commas, so a label holding one would split on export. Labels are finex's own record and don't affect batching, so `SetLabelsEach` is the one write allowed on an exported row. ID order gives a stable priority without a priority field.
 
+## `Atomic` runs several operations in one transaction
+
+*Where:* `internal/ledger/ledger.go` · *Updated:* 2026-12-02
+
+`Ledger.Atomic(fn)` begins one SQL transaction and passes `fn` a `Ledger` bound to it; it commits when `fn` returns nil and rolls back otherwise. Every method runs on either kind of `Ledger`: reads go through `q()` (the transaction or the database), and writes start with `begin()`, which opens a transaction on a plain `Ledger` and a savepoint inside `Atomic`. A refused operation inside rolls back to its savepoint, so it undoes only its own writes, as it would alone; `pairing.Auto` relies on that when it retries a refused batch one item at a time. The bound `Ledger` has no `*sql.DB`, and backups refuse to run in it.
+
+**Why:** `appcore` stores a user's write and the pairing it triggers together or not at all, and pairing takes a `*Ledger`, so a `Ledger` bound to the transaction lets every existing method and `pairing` join it unchanged. The database has one connection, so a call on the outer `Ledger` inside `fn` would wait forever; the bound `Ledger` carrying no `*sql.DB` keeps that from happening silently. `VACUUM INTO` can't run in a transaction, hence the backup refusal.
+
 ## Settings and categories
 
 *Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27

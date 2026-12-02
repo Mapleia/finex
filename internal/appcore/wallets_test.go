@@ -227,7 +227,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if err != nil || !bytes.Equal(disk, built) {
 		t.Fatalf("file on disk differs from the build (err %v)", err)
 	}
-	if _, err := c.ConfirmExport("a"); err != nil {
+	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
 	backups, _ := os.ReadDir(filepath.Join(c.cfg.DataDir, "backups"))
@@ -237,7 +237,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if w := walletByID(t, c, "a"); w.Unexported != 0 || !w.Exported {
 		t.Errorf("after confirm, WalletView = %+v", w)
 	}
-	if _, err := c.ConfirmExport("a"); err == nil {
+	if err := c.ConfirmExport("a"); err == nil {
 		t.Error("second ConfirmExport: no error")
 	}
 }
@@ -259,7 +259,7 @@ func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 	if err := c.led.SetCategory([]int64{txns[0].ID}, "Groceries", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.ConfirmExport("a"); err != nil {
+	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatalf("ConfirmExport after a recategorization: %v", err)
 	}
 	after, _ := c.led.Txns("a")
@@ -331,7 +331,7 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	if res, err := c.SaveExport("a", true, pick); err != nil || !res.Saved {
 		t.Fatalf("SaveExport(true) = %+v, %v", res, err)
 	}
-	if _, err := c.ConfirmExport("a"); err != nil {
+	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := c.led.Categories()
@@ -373,7 +373,7 @@ func TestSaveExportCancelled(t *testing.T) {
 	if res != (SaveExportResult{}) || err != nil {
 		t.Errorf("SaveExport cancelled = %+v, %v; want nothing saved, nil", res, err)
 	}
-	if _, err := c.ConfirmExport("a"); err == nil {
+	if err := c.ConfirmExport("a"); err == nil {
 		t.Error("ConfirmExport with nothing saved: no error")
 	}
 	if has, _ := c.led.HasBatch("a"); has {
@@ -422,7 +422,7 @@ func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 	// December opens at 20.00 and closes at 0.00, where January opens.
 	ingestFixture(t, c, walletsWiseCSV(t, "2023-12-01", "2023-12-31", "DEC-1", "15-12-2023", "-20.00", "0.00"))
 	walletsCategorizeAll(t, c, "a", "Food")
-	if _, err := c.ConfirmExport("a"); err != nil {
+	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -671,7 +671,7 @@ func TestRemoveAccountForgetsSavedExport(t *testing.T) {
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.RemoveAccount("a"); err != nil {
+	if err := c.RemoveAccount("a"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := c.exports["a"]; ok {
@@ -699,56 +699,122 @@ func TestHoldSavedDropsExportsWithMissingRows(t *testing.T) {
 	}
 }
 
-// TestExportWritesRunPairing: SaveExport and ConfirmExport change which rows
-// are held or exported, so pairing runs after each; a pairing failure is a
-// Warning and the write stays.
-func TestExportWritesRunPairing(t *testing.T) {
+// TestExportWritesRollBackWhenPairingFails: a failed SaveExport writes no
+// file and holds no rows; a failed ConfirmExport records nothing and can be
+// retried.
+func TestExportWritesRollBackWhenPairingFails(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	c.auto = failingAuto
-	path := filepath.Join(t.TempDir(), "out.csv")
-	res, err := c.SaveExport("a", false, func(string) string { return path })
-	if err != nil || !res.Saved || !strings.HasPrefix(res.Warning, "The file is saved, but pairing couldn't finish: ") {
-		t.Errorf("SaveExport = %+v, %v; want saved with the pairing warning", res, err)
+	dir := t.TempDir()
+	state := func() any {
+		txns, err := c.led.Txns("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		has, err := c.led.HasBatch("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, _ := os.ReadDir(dir)
+		return []any{txns, has, len(files)}
 	}
-	if _, err := os.Stat(path); err != nil {
-		t.Errorf("the file wasn't written: %v", err)
+	save := func() error {
+		_, err := c.SaveExport("a", false, func(string) string { return filepath.Join(dir, "out.csv") })
+		return err
 	}
-	w, err := c.ConfirmExport("a")
-	if err != nil || !strings.HasPrefix(w.Warning, "The export is recorded, but pairing couldn't finish: ") {
-		t.Errorf("ConfirmExport = %+v, %v; want the pairing warning", w, err)
+	wantRolledBack(t, c, state, save)
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport after a failed save: no error")
+	}
+	if err := save(); err != nil {
+		t.Fatal(err)
+	}
+	wantRolledBack(t, c, state, func() error { return c.ConfirmExport("a") })
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatalf("retried ConfirmExport: %v", err)
 	}
 	if has, _ := c.led.HasBatch("a"); !has {
-		t.Error("the export wasn't recorded")
+		t.Error("the retried export wasn't recorded")
 	}
 }
 
-// TestSaveExportHoldFailsWarns: when the rows can't be held after the file is
-// written, SaveExport still reports the file saved, with a Warning.
-func TestSaveExportHoldFailsWarns(t *testing.T) {
+// TestSaveExportFailureLeavesNothing: when the rows can't be held, or the
+// file can't be moved into place, SaveExport says so and leaves no file and
+// no held row.
+func TestSaveExportFailureLeavesNothing(t *testing.T) {
+	cases := []struct {
+		name string
+		path func(t *testing.T, c *Core, dir string) string
+		want string
+	}{
+		{"hold refused", func(t *testing.T, c *Core, dir string) string {
+			db, err := sql.Open("sqlite", filepath.Join(c.cfg.DataDir, "finex.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			if _, err := db.Exec(`CREATE TRIGGER no_hold BEFORE UPDATE OF held ON txns WHEN NEW.held = 1
+				BEGIN SELECT RAISE(ABORT, 'hold refused'); END`); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(dir, "out.csv")
+		}, "Not saved: its rows couldn't be held: "},
+		{"rename fails", func(t *testing.T, c *Core, dir string) string {
+			path := filepath.Join(dir, "out.csv")
+			if err := os.Mkdir(path, 0o755); err != nil { // a folder can't be replaced by a file
+				t.Fatal(err)
+			}
+			return path
+		}, "Not saved: "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			if _, err := c.BuildExport("a"); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := tc.path(t, c, dir)
+			before, _ := os.ReadDir(dir)
+			_, err := c.SaveExport("a", false, func(string) string { return path })
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("SaveExport error = %v, want it to start %q", err, tc.want)
+			}
+			if after, _ := os.ReadDir(dir); len(after) != len(before) {
+				t.Errorf("%d entries in the folder, want the %d that were there", len(after), len(before))
+			}
+			txns, err := c.led.Txns("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(txns, func(x ledger.Txn) bool { return x.Held }) {
+				t.Error("rows are held for a file that wasn't saved")
+			}
+		})
+	}
+}
+
+// TestConfirmExportBacksUpFirst: when the backup fails, nothing is recorded.
+func TestConfirmExportBacksUpFirst(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite", filepath.Join(c.cfg.DataDir, "finex.db"))
-	if err != nil {
+	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
-	if _, err := db.Exec(`CREATE TRIGGER no_hold BEFORE UPDATE OF held ON txns WHEN NEW.held = 1
-		BEGIN SELECT RAISE(ABORT, 'hold refused'); END`); err != nil {
+	if err := os.WriteFile(c.BackupDir(), []byte("not a folder"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "out.csv")
-	res, err := c.SaveExport("a", false, func(string) string { return path })
-	if err != nil || !res.Saved || !strings.HasPrefix(res.Warning, "The file is saved, but") {
-		t.Errorf("SaveExport = %+v, %v; want saved with a warning", res, err)
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport without a backup: no error")
 	}
-	if _, err := c.ConfirmExport("a"); err != nil {
-		t.Errorf("ConfirmExport after the warning: %v", err)
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("a failed backup still recorded the batch")
 	}
 }

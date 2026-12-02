@@ -1,6 +1,6 @@
 // The Transfers screen's logic, without the DOM.
-import { toastError, toastWarning } from "./toast.ts";
-import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, TransferSide, WriteResult } from "./models.d.ts";
+import { toastError } from "./toast.ts";
+import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, TransferSide } from "./models.d.ts";
 
 const HOW: Record<string, string> = {
   id: "By id",
@@ -55,27 +55,21 @@ export function rememberByDefault(row: TransferSide): boolean {
   return row.Description.trim() !== "";
 }
 
-/** How runWrite tells the user: a saved write's Warning, or an error. */
-export interface Notify {
-  warning(res: WriteResult): void;
-  error(err: unknown): void;
-}
-
 /**
- * runWrite calls a write, then reloads the view from Go. A failed write may
- * mean the view is stale, so it reloads first and shows the error after. A
- * Warning means the write is saved and a step after it failed.
+ * runWrite calls a write, then reloads the view from Go. A failed write saved
+ * nothing, but the view may be stale, so it reloads first and shows the error
+ * after.
  */
 export async function runWrite(
-  write: () => Promise<WriteResult>,
+  write: () => Promise<void>,
   reload: () => Promise<void>,
-  notify: Notify = { warning: toastWarning, error: toastError },
+  fail: (err: unknown) => void = toastError,
 ) {
   try {
-    notify.warning(await write());
+    await write();
   } catch (err) {
     await reload();
-    notify.error(err);
+    fail(err);
     return;
   }
   await reload();

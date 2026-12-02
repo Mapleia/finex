@@ -3,8 +3,6 @@ package export
 import (
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -127,7 +125,7 @@ func TestBuildSecondExportOnlyNew(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
-	if err := Confirm(led, t.TempDir(), mustBuild(t, led, acct), now); err != nil {
+	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
 		t.Fatal(err)
 	}
 
@@ -244,7 +242,7 @@ func TestBuildNothingNew(t *testing.T) {
 	}
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
-	if err := Confirm(led, t.TempDir(), mustBuild(t, led, acct), now); err != nil {
+	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Build(led, acct, today); !errors.Is(err, ErrNothing) {
@@ -386,30 +384,16 @@ func TestBuildNameReplacesUnsafeChars(t *testing.T) {
 	}
 }
 
-func TestConfirmBacksUpFirst(t *testing.T) {
+func TestConfirmRecordsAnchor(t *testing.T) {
 	led, acct := setup(t, time.Time{})
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
 	f := mustBuild(t, led, acct)
-
-	notDir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+	if err := Confirm(led, f, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(led, notDir, f, now); err == nil {
-		t.Fatal("Confirm with an unwritable backup folder succeeded")
-	}
-	if has, _ := led.HasBatch(acct.ID); has {
-		t.Fatal("a failed backup still recorded the batch")
-	}
-
-	dir := t.TempDir()
-	if err := Confirm(led, dir, f, now); err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := os.ReadDir(dir)
-	if has, _ := led.HasBatch(acct.ID); !has || len(entries) != 1 {
-		t.Fatalf("HasBatch = %v, backups = %d; want true and 1", has, len(entries))
+	if has, _ := led.HasBatch(acct.ID); !has {
+		t.Fatal("HasBatch = false after Confirm")
 	}
 	if a, ok, err := led.ExportAnchor(acct.ID); err != nil || !ok || !a.Equal(f.Anchor) || a.IsZero() {
 		t.Errorf("ExportAnchor = %v, %v, %v; want the file's anchor %v", a, ok, err, f.Anchor)
@@ -686,7 +670,7 @@ func TestBuildMirroredOpensAtZero(t *testing.T) {
 func TestBuildMirroredLaterOlderRow(t *testing.T) {
 	led := xferLedger(t)
 	mirror(t, led, xferRow(t, led, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE"))
-	if err := Confirm(led, t.TempDir(), xferBuild(t, led, "gic"), now); err != nil {
+	if err := Confirm(led, xferBuild(t, led, "gic"), now); err != nil {
 		t.Fatal(err)
 	}
 	mirror(t, led, xferRow(t, led, "chq", day(2024, 5, 1), -10000, "SAMPLE GIC TOP UP"))

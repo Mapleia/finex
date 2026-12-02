@@ -65,7 +65,7 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 			return 0, fmt.Errorf("rule Labels: %q is blank or contains ','", lb)
 		}
 	}
-	res, err := l.db.Exec(`INSERT INTO rules (mode, pattern, category, labels) VALUES (?, ?, ?, ?)`,
+	res, err := l.q().Exec(`INSERT INTO rules (mode, pattern, category, labels) VALUES (?, ?, ?, ?)`,
 		r.Mode, r.Pattern, r.Category, jsonList(r.Labels))
 	if err != nil {
 		return 0, err
@@ -75,7 +75,7 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 
 // Rules returns every rule by ID, oldest first.
 func (l *Ledger) Rules() ([]Rule, error) {
-	return queryAll(l.db, `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, func(s scanner) (Rule, error) {
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, func(s scanner) (Rule, error) {
 		var r Rule
 		var labels string
 		err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
@@ -91,7 +91,7 @@ func (l *Ledger) Rules() ([]Rule, error) {
 
 // RemoveRule deletes a rule. An unknown id is an error.
 func (l *Ledger) RemoveRule(id int64) error {
-	res, err := l.db.Exec(`DELETE FROM rules WHERE id=?`, id)
+	res, err := l.q().Exec(`DELETE FROM rules WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -120,7 +120,7 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 			}
 		}
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -158,7 +158,7 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 // Labels returns every label spelling used on a transaction or a rule, with
 // the number of uses. It is never nil.
 func (l *Ledger) Labels() (map[string]int, error) {
-	return queryMap(l.db, `SELECT value, COUNT(*) FROM (
+	return queryMap(l.q(), `SELECT value, COUNT(*) FROM (
 		SELECT j.value FROM txns, json_each(txns.labels) j
 		UNION ALL
 		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`,

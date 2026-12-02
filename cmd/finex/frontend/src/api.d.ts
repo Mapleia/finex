@@ -1,12 +1,12 @@
 // What Wails gives the page, written by hand from cmd/finex/*.go: the bound
 // App methods (window.go.main.App) and the runtime functions the page uses.
 // A Go error rejects the call's promise with an Error holding its text, and
-// Wails drops any value returned with it. A failure after a write was stored
-// comes back as the result's Warning instead, for the page to show as a toast.
+// Wails drops any value returned with it. A write that fails stores nothing,
+// so after its error the page reloads what it shows.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, ExportView, FileView, LabelChange,
   LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SaveExportResult, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
-  TransfersView, WalletDetailView, WalletView, WriteResult,
+  TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
 /** The bound methods of cmd/finex's App. */
@@ -36,7 +36,7 @@ export interface GoApp {
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;
   SaveAccount(f: AccountForm): Promise<AccountView>;
-  RemoveAccount(id: string): Promise<WriteResult>;
+  RemoveAccount(id: string): Promise<void>;
   Categories(): Promise<string[]>;
   SaveCategories(names: string[]): Promise<void>;
 
@@ -46,15 +46,15 @@ export interface GoApp {
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
   SaveExport(accountID: string, newCategoriesOK: boolean): Promise<SaveExportResult>;
-  ConfirmExport(accountID: string): Promise<WriteResult>;
+  ConfirmExport(accountID: string): Promise<void>;
 
   Transfers(): Promise<TransfersView>;
-  ConfirmPair(r: PairRequest): Promise<WriteResult>;
+  ConfirmPair(r: PairRequest): Promise<void>;
   /** MirrorTo saves a pair rule only when r.Remember is set; without it r.Pattern is ignored. */
-  MirrorTo(r: MirrorRequest): Promise<WriteResult>;
-  NoneOfThese(rowID: number): Promise<WriteResult>;
-  Unpair(id: number): Promise<WriteResult>;
-  RemovePairRule(id: number): Promise<WriteResult>;
+  MirrorTo(r: MirrorRequest): Promise<void>;
+  NoneOfThese(rowID: number): Promise<void>;
+  Unpair(id: number): Promise<void>;
+  RemovePairRule(id: number): Promise<void>;
 }
 
 /** The events Go emits, with their data. */

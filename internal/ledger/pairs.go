@@ -85,7 +85,7 @@ type pairRow struct {
 }
 
 // loadRow reads transaction id with its account. An unknown id is an error.
-func loadRow(tx *sql.Tx, id int64) (pairRow, error) {
+func loadRow(tx *txn, id int64) (pairRow, error) {
 	if id == 0 {
 		return pairRow{}, errors.New("transaction id is zero")
 	}
@@ -115,7 +115,7 @@ func (r pairRow) dates() (Txn, error) {
 }
 
 // checkPair refuses a pair that breaks an invariant of AddPairs.
-func checkPair(tx *sql.Tx, p NewPair, out, in pairRow) error {
+func checkPair(tx *txn, p NewPair, out, in pairRow) error {
 	if out.amount >= 0 || in.amount <= 0 {
 		return fmt.Errorf("pair %d/%d: the out side must be negative and the in side positive", p.OutID, p.InID)
 	}
@@ -176,7 +176,7 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 	if rule != nil && len(ps) != 1 {
 		return errors.New("a pair rule goes with exactly one pair")
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -201,7 +201,7 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 
 // storePair checks p and stores it with rule (when non-nil), giving each
 // unexported, uncategorized side TransferCategory.
-func storePair(tx *sql.Tx, p NewPair, rule *PairRule, at time.Time) error {
+func storePair(tx *txn, p NewPair, rule *PairRule, at time.Time) error {
 	out, err := loadRow(tx, p.OutID)
 	if err != nil {
 		return err
@@ -232,14 +232,14 @@ func storePair(tx *sql.Tx, p NewPair, rule *PairRule, at time.Time) error {
 	return setTransfer(tx, p.OutID, p.InID)
 }
 
-func insertPair(tx *sql.Tx, out, in int64, how PairHow, at time.Time) error {
+func insertPair(tx *txn, out, in int64, how PairHow, at time.Time) error {
 	_, err := tx.Exec(`INSERT INTO pairs (out_id, in_id, how, made_at) VALUES (?, ?, ?, ?)`, out, in, how, formatInstant(at))
 	return err
 }
 
 // setTransfer gives each listed row that is unexported, not held and
 // uncategorized TransferCategory, and adds it to the category list when missing.
-func setTransfer(tx *sql.Tx, ids ...int64) error {
+func setTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
 		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND batch_id IS NULL AND held = 0`, TransferCategory, id); err != nil {
 			return err
@@ -252,7 +252,7 @@ func setTransfer(tx *sql.Tx, ids ...int64) error {
 
 // clearTransfer blanks TransferCategory on each listed row that is unexported
 // and not held.
-func clearTransfer(tx *sql.Tx, ids ...int64) error {
+func clearTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
 		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND batch_id IS NULL AND held = 0`, id, TransferCategory); err != nil {
 			return err
@@ -263,7 +263,7 @@ func clearTransfer(tx *sql.Tx, ids ...int64) error {
 
 // checkRule returns r trimmed, or an error when it doesn't fit src, the row
 // it was made from, and otherAccount, the wallet the user chose for it.
-func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRule, error) {
+func checkRule(tx *txn, r PairRule, src pairRow, otherAccount string) (PairRule, error) {
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	if r.Pattern == "" {
 		return r, errors.New("pair rule Pattern is empty")
@@ -299,7 +299,7 @@ func checkRule(tx *sql.Tx, r PairRule, src pairRow, otherAccount string) (PairRu
 }
 
 // insertRule stores r, refusing one already stored.
-func insertRule(tx *sql.Tx, r PairRule) error {
+func insertRule(tx *txn, r PairRule) error {
 	dup, err := exists(tx, `SELECT 1 FROM pair_rules WHERE account_id=? AND mode=? AND pattern=? AND other_account_id=?`,
 		r.AccountID, r.Mode, r.Pattern, r.OtherAccountID)
 	if err != nil {
@@ -315,7 +315,7 @@ func insertRule(tx *sql.Tx, r PairRule) error {
 
 // Pairs returns every pair, paired and refused, by ID.
 func (l *Ledger) Pairs() ([]Pair, error) {
-	return queryAll(l.db, `SELECT `+pairCols+` FROM pairs ORDER BY id`, scanPair)
+	return queryAll(l.q(), `SELECT `+pairCols+` FROM pairs ORDER BY id`, scanPair)
 }
 
 const pairCols = `id, out_id, in_id, how, refused`
@@ -327,7 +327,7 @@ func scanPair(s scanner) (Pair, error) {
 }
 
 // loadPair reads pair id. A zero or unknown id is an error.
-func loadPair(tx *sql.Tx, id int64) (Pair, error) {
+func loadPair(tx *txn, id int64) (Pair, error) {
 	if id == 0 {
 		return Pair{}, errors.New("pair id is zero")
 	}
@@ -344,7 +344,7 @@ func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) {
 	if accountID == "" {
 		return nil, errors.New("account ID is empty")
 	}
-	return queryMap(l.db, `
+	return queryMap(l.q(), `
 		SELECT o.id, i.account_id FROM pairs p JOIN txns o ON o.id = p.out_id JOIN txns i ON i.id = p.in_id
 			WHERE p.refused = 0 AND o.account_id = ?
 		UNION ALL
@@ -355,7 +355,7 @@ func (l *Ledger) PairPartners(accountID string) (map[int64]string, error) {
 }
 
 // loadPairRows reads pair id with its out and in rows.
-func loadPairRows(tx *sql.Tx, id int64) (p Pair, out, in pairRow, err error) {
+func loadPairRows(tx *txn, id int64) (p Pair, out, in pairRow, err error) {
 	if p, err = loadPair(tx, id); err != nil {
 		return
 	}
@@ -412,7 +412,7 @@ func whereExported(rows ...pairRow) string {
 // UnpairRefusal returns why Unpair would refuse pair id, or "" when it would
 // go ahead. A zero or unknown id is an error.
 func (l *Ledger) UnpairRefusal(id int64) (string, error) {
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return "", err
 	}
@@ -430,7 +430,7 @@ func (l *Ledger) UnpairRefusal(id int64) (string, error) {
 // An unknown or refused pair, one exported on both sides, and a mirror whose
 // generated row is exported are refused.
 func (l *Ledger) Unpair(id int64) error {
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -463,7 +463,7 @@ func (l *Ledger) Unpair(id int64) error {
 
 // PairRules returns every pair rule by ID, oldest first.
 func (l *Ledger) PairRules() ([]PairRule, error) {
-	return queryAll(l.db, `SELECT id, account_id, mode, pattern, other_account_id FROM pair_rules ORDER BY id`,
+	return queryAll(l.q(), `SELECT id, account_id, mode, pattern, other_account_id FROM pair_rules ORDER BY id`,
 		func(s scanner) (r PairRule, err error) {
 			err = s.Scan(&r.ID, &r.AccountID, &r.Mode, &r.Pattern, &r.OtherAccountID)
 			return r, err
@@ -475,7 +475,7 @@ func (l *Ledger) RemovePairRule(id int64) error {
 	if id == 0 {
 		return errors.New("pair rule id is zero")
 	}
-	res, err := l.db.Exec(`DELETE FROM pair_rules WHERE id=?`, id)
+	res, err := l.q().Exec(`DELETE FROM pair_rules WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -491,7 +491,7 @@ func (l *Ledger) DropAutoPairs(ids []int64) error {
 	if len(ids) == 0 {
 		return errors.New("no pairs given")
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -532,7 +532,7 @@ func (l *Ledger) Refuse(ps []NewPair, mirrors []MirrorRefusal, at time.Time) err
 	if len(ps)+len(mirrors) == 0 {
 		return errors.New("nothing to refuse")
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}

@@ -20,8 +20,8 @@ test("toastWarning shows a view's Warning as an error toast, and nothing when it
   t.mock.method(globalThis, "setTimeout", () => 0);
   toastWarning({ Warning: "" });
   assert.equal(made.length, 0);
-  toastWarning({ Warning: "The pair is saved, but pairing couldn't finish: busy." });
-  const texts = made.filter((n) => n.textContent.startsWith("The pair is saved"));
+  toastWarning({ Warning: "finex is empty, but the debug-log setting couldn't be restored: busy." });
+  const texts = made.filter((n) => n.textContent.startsWith("finex is empty"));
   assert.equal(texts.length, 1);
   assert.ok(made.some((n) => n.className === "toast error-toast"));
 });

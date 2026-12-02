@@ -59,7 +59,7 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 			return res, fmt.Errorf("statement %d: IDMethod %q is not content, filename or manual", i, rec.IDMethod)
 		}
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return res, err
 	}
@@ -126,7 +126,7 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 
 // alreadyKnown reports whether account already stores x's SourceID with the
 // same date, amount and description. A stored row that differs is ErrConflict.
-func alreadyKnown(tx *sql.Tx, account, currency string, x statement.Txn) (bool, error) {
+func alreadyKnown(tx *txn, account, currency string, x statement.Txn) (bool, error) {
 	if x.SourceID == "" {
 		return false, nil
 	}
@@ -152,7 +152,7 @@ func alreadyKnown(tx *sql.Tx, account, currency string, x statement.Txn) (bool, 
 func (l *Ledger) FileBySHA(sha string) (FileRecord, bool, error) {
 	var f FileRecord
 	var at string
-	err := l.db.QueryRow(`SELECT sha, name, parser_id, ingested_at FROM files WHERE sha=?`, sha).
+	err := l.q().QueryRow(`SELECT sha, name, parser_id, ingested_at FROM files WHERE sha=?`, sha).
 		Scan(&f.SHA, &f.Name, &f.ParserID, &at)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FileRecord{}, false, nil
@@ -179,7 +179,7 @@ type Statement struct {
 
 // Statements returns the account's statements ordered by From.
 func (l *Ledger) Statements(accountID string) ([]Statement, error) {
-	return queryAll(l.db, `SELECT id, file_sha, account_id, from_date, to_date, opening, closing, problems, accept_note
+	return queryAll(l.q(), `SELECT id, file_sha, account_id, from_date, to_date, opening, closing, problems, accept_note
 		FROM statements WHERE account_id=? ORDER BY from_date, id`, func(r scanner) (Statement, error) {
 		var s Statement
 		var from, to, problems string
@@ -209,7 +209,7 @@ func (l *Ledger) Accept(statementID int64, note string) error {
 	if note == "" {
 		return errors.New("accepting a statement needs a note")
 	}
-	res, err := l.db.Exec(`UPDATE statements SET accept_note=? WHERE id=?`, note, statementID)
+	res, err := l.q().Exec(`UPDATE statements SET accept_note=? WHERE id=?`, note, statementID)
 	if err != nil {
 		return err
 	}
@@ -238,7 +238,7 @@ type Txn struct {
 // Txns returns the account's transactions ordered by Date, then statement and
 // position.
 func (l *Ledger) Txns(accountID string) ([]Txn, error) {
-	return queryAll(l.db, `SELECT t.id, t.statement_id, t.account_id, t.position, t.date, t.posted, t.amount, t.description,
+	return queryAll(l.q(), `SELECT t.id, t.statement_id, t.account_id, t.position, t.date, t.posted, t.amount, t.description,
 		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.batch_id, t.held, f.parser_id
 		FROM txns t JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
 		WHERE t.account_id=? ORDER BY t.date, t.statement_id, t.position`, func(r scanner) (Txn, error) {
@@ -292,7 +292,7 @@ func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
 	if len(changes) == 0 {
 		return errors.New("no category changes given")
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -313,7 +313,7 @@ func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
 // false if the account has never been exported.
 func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
 	var anchor string
-	err := l.db.QueryRow(`SELECT anchor FROM batches WHERE account_id=? ORDER BY id LIMIT 1`, accountID).Scan(&anchor)
+	err := l.q().QueryRow(`SELECT anchor FROM batches WHERE account_id=? ORDER BY id LIMIT 1`, accountID).Scan(&anchor)
 	if errors.Is(err, sql.ErrNoRows) {
 		return time.Time{}, false, nil
 	}
@@ -329,7 +329,7 @@ func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
 
 // HasBatch reports whether any export batch has been confirmed for the account.
 func (l *Ledger) HasBatch(accountID string) (bool, error) {
-	return exists(l.db, `SELECT 1 FROM batches WHERE account_id=?`, accountID)
+	return exists(l.q(), `SELECT 1 FROM batches WHERE account_id=?`, accountID)
 }
 
 // ConfirmBatch records that the listed transactions were exported, with the
@@ -352,7 +352,7 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 		}
 		seen[id] = true
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return 0, err
 	}
@@ -406,7 +406,7 @@ func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.M
 // clears the set, since a saved export lives only as long as the app. A zero
 // or unknown id is refused, and nothing is written.
 func (l *Ledger) Hold(ids []int64) error {
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -441,8 +441,9 @@ func mustAffect(res sql.Result, msg string) error {
 	return nil
 }
 
-// querier is the read methods shared by *sql.DB and *sql.Tx.
+// querier is the methods shared by *sql.DB and *sql.Tx.
 type querier interface {
+	Exec(query string, args ...any) (sql.Result, error)
 	Query(query string, args ...any) (*sql.Rows, error)
 	QueryRow(query string, args ...any) *sql.Row
 }
@@ -545,14 +546,14 @@ func parseList(s string) ([]string, error) {
 // StatementFiles maps each of the account's statement IDs to the name of the
 // file it came from.
 func (l *Ledger) StatementFiles(accountID string) (map[int64]string, error) {
-	return queryMap(l.db, `SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
+	return queryMap(l.q(), `SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
 		func(r scanner) (id int64, name string, err error) { err = r.Scan(&id, &name); return id, name, err }, accountID)
 }
 
 // BatchDates maps each of the account's export batch IDs to the moment it was
 // confirmed.
 func (l *Ledger) BatchDates(accountID string) (map[int64]time.Time, error) {
-	return queryMap(l.db, `SELECT id, confirmed_at FROM batches WHERE account_id=?`,
+	return queryMap(l.q(), `SELECT id, confirmed_at FROM batches WHERE account_id=?`,
 		func(r scanner) (id int64, t time.Time, err error) {
 			var at string
 			if err = r.Scan(&id, &at); err != nil {

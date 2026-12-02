@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"finex/internal/ledger"
 	"finex/internal/pairing"
 )
 
@@ -79,44 +80,58 @@ type MirrorRequest struct {
 	Pattern   string // the words to remember; required when Remember, else ignored
 }
 
-// WriteResult is what a page write returns when it has no data to send back.
-// Wails drops a returned value when an error comes with it, so a failure after
-// the write was stored is a Warning, not an error.
-type WriteResult struct {
-	// Warning is "" or a sentence the page shows as a toast: the write is
-	// saved, but the pairing run after it failed.
-	Warning string
-}
-
 // pairAll runs the automatic pairing over the whole ledger and returns how many
-// rows or pairs it made. Auto may fail after storing some, so the count is
-// valid with an error. The caller holds c.mu.
+// rows or pairs it made. A failure is notSaved, for atomic to roll back. The
+// caller holds c.mu.
 func (c *Core) pairAll() (int, error) {
 	res, err := c.auto(c.led, c.cfg.Now())
-	return res.ByID + res.ByAmount + res.Mirrored, err
-}
-
-// pairedWrite runs write under c.mu once the app is ready, then pairing. An
-// error from write is logged under step and returned, and nothing was
-// written. A pairing failure comes back as a Warning that starts with saved.
-func (c *Core) pairedWrite(step, saved string, write func() error) (WriteResult, error) {
-	return call(c, step, func() (WriteResult, error) {
-		if err := write(); err != nil {
-			return WriteResult{}, err
-		}
-		_, err := c.pairAll()
-		return WriteResult{c.pairWarning(saved, err)}, nil
-	})
-}
-
-// pairWarning is the Warning for an Auto run that failed after the user's
-// write was stored: what says what was saved. "" when err is nil. The caller
-// holds c.mu.
-func (c *Core) pairWarning(what string, err error) string {
-	if err == nil {
-		return ""
+	if err != nil {
+		return 0, notSaved("pairing couldn't finish", err)
 	}
-	return what + ", but pairing couldn't finish: " + c.fail("pairing", err).Error()
+	return res.ByID + res.ByAmount + res.Mirrored, nil
+}
+
+// notSaved is the error for a write rolled back because step failed after
+// it: it says so first, then the step and err's own text.
+func notSaved(step string, err error) error {
+	return fmt.Errorf("Not saved: %s: %w", step, err)
+}
+
+// atomic runs fn in one SQL transaction: all it writes is stored, or none of
+// it. While fn runs, c.led is the transaction's ledger, so every helper fn
+// calls joins it. A failed commit is reported as not saved. The caller holds
+// c.mu.
+func (c *Core) atomic(fn func() error) error {
+	led := c.led
+	defer func() { c.led = led }()
+	ran := false
+	err := led.Atomic(func(tx *ledger.Ledger) error {
+		c.led = tx
+		if err := fn(); err != nil {
+			return err
+		}
+		ran = true
+		return nil
+	})
+	if err != nil && ran {
+		return fmt.Errorf("Not saved: %w", err)
+	}
+	return err
+}
+
+// pairedWrite runs write and then pairing in one transaction, under c.mu once
+// the app is ready. An error, logged under step, means nothing was saved:
+// write's own refusal as it is, or notSaved.
+func (c *Core) pairedWrite(step string, write func() error) error {
+	return callErr(c, step, func() error {
+		return c.atomic(func() error {
+			if err := write(); err != nil {
+				return err
+			}
+			_, err := c.pairAll()
+			return err
+		})
+	})
 }
 
 // maybeTransfersText is the note for n rows that could still be transfers to
@@ -238,8 +253,8 @@ func (c *Core) transfers() (TransfersView, error) {
 // are still a candidate pair; a candidate that was sent to a mirrored wallet
 // takes the mirror's place. RuleTxnID, when set, remembers Pattern as a pair
 // rule on that row's account. An error means nothing was written.
-func (c *Core) ConfirmPair(r PairRequest) (WriteResult, error) {
-	return c.pairedWrite("confirm pair", "The pair is saved", func() error {
+func (c *Core) ConfirmPair(r PairRequest) error {
+	return c.pairedWrite("confirm pair", func() error {
 		if r.OutID == 0 || r.InID == 0 {
 			return errors.New("Pick the two rows to pair.")
 		}
@@ -260,8 +275,8 @@ func (c *Core) ConfirmPair(r PairRequest) (WriteResult, error) {
 // MirrorTo sends a row to a mirrored wallet from its offer. With Remember it
 // also saves Pattern as a pair rule, and a blank Pattern is refused; without it
 // no rule is saved and Pattern is ignored. An error means nothing was written.
-func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
-	return c.pairedWrite("mirror to", "The row is sent", func() error {
+func (c *Core) MirrorTo(r MirrorRequest) error {
+	return c.pairedWrite("mirror to", func() error {
 		if _, err := c.walletsAccount(r.AccountID); err != nil {
 			return err
 		}
@@ -271,18 +286,18 @@ func (c *Core) MirrorTo(r MirrorRequest) (WriteResult, error) {
 
 // NoneOfThese answers a question with "none of these": its candidates are
 // refused and the row stays unpaired.
-func (c *Core) NoneOfThese(rowID int64) (WriteResult, error) {
-	return c.pairedWrite("none of these", "The answer is saved", func() error { return pairing.Reject(c.led, rowID, c.cfg.Now()) })
+func (c *Core) NoneOfThese(rowID int64) error {
+	return c.pairedWrite("none of these", func() error { return pairing.Reject(c.led, rowID, c.cfg.Now()) })
 }
 
 // Unpair undoes a pair. The ledger refuses one already in Spendee or a saved
 // export on both sides, or a mirrored row that is. Pairing then runs again.
-func (c *Core) Unpair(id int64) (WriteResult, error) {
-	return c.pairedWrite("unpair", "The pair is undone", func() error { return c.led.Unpair(id) })
+func (c *Core) Unpair(id int64) error {
+	return c.pairedWrite("unpair", func() error { return c.led.Unpair(id) })
 }
 
 // RemovePairRule deletes a pair rule and runs pairing again, since rows the
 // rule held back may now pair. Pairs made with the rule stay.
-func (c *Core) RemovePairRule(id int64) (WriteResult, error) {
-	return c.pairedWrite("remove pair rule", "The rule is removed", func() error { return c.led.RemovePairRule(id) })
+func (c *Core) RemovePairRule(id int64) error {
+	return c.pairedWrite("remove pair rule", func() error { return c.led.RemovePairRule(id) })
 }

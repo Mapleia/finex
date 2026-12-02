@@ -3,6 +3,7 @@ package ledger
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -328,5 +329,52 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 	}
 	if exported(l.db) != before {
 		t.Fatal("the count of exported rows changed")
+	}
+}
+
+func TestAtomic(t *testing.T) {
+	l := pairLedger(t)
+	c, v := visaPayment(t, l)
+	boom := errors.New("boom")
+	// fn's error rolls back every write in it, and the tx ledger sees its own writes.
+	err := l.Atomic(func(tx *Ledger) error {
+		if err := tx.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
+			t.Fatal(err)
+		}
+		if len(mustPairs(t, tx)) != 1 {
+			t.Error("the transaction doesn't see its own pair")
+		}
+		if err := tx.SetSetting("k", "v"); err != nil {
+			t.Fatal(err)
+		}
+		return boom
+	})
+	if err != boom {
+		t.Fatalf("Atomic = %v, want boom", err)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs after rollback = %+v", ps)
+	}
+	if s, _ := l.Setting("k"); s != "" {
+		t.Errorf("Setting after rollback = %q", s)
+	}
+	// A refused operation inside rolls back only its own writes; the rest commit.
+	err = l.Atomic(func(tx *Ledger) error {
+		if err := tx.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}, {OutID: 0, InID: v, How: ByAmount}}, nil, at); err == nil {
+			t.Error("AddPairs with a zero ID succeeded")
+		}
+		return tx.SetSetting("k", "v")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("the refused AddPairs left %+v", ps)
+	}
+	if got := row(t, l, c).Category; got != "" {
+		t.Errorf("the refused AddPairs left Category %q", got)
+	}
+	if s, _ := l.Setting("k"); s != "v" {
+		t.Errorf("Setting after commit = %q, want v", s)
 	}
 }

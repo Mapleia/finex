@@ -13,7 +13,9 @@ func (c *Core) BackupDir() string { return filepath.Join(c.cfg.DataDir, "backups
 type StartOverResult struct {
 	Backup string // the reset copy's path
 	// Warning is "" or a sentence the page shows as a toast: the ledger is
-	// empty, but the debug-log setting couldn't be written back.
+	// empty, but the debug-log setting couldn't be written back. Start over is
+	// the one write with a Warning: it deletes finex.db, which no transaction
+	// can roll back, so every other write is all or nothing instead.
 	Warning string
 }
 

@@ -37,7 +37,6 @@ type ApplyView struct {
 	Changed, Exported int
 	RuleSaved         bool
 	Message           string
-	Warning           string // "" or shown as a toast: the change is saved, but pairing failed
 }
 
 // RuleView is a saved rule.
@@ -98,29 +97,33 @@ func (c *Core) Search(text, mode string) ([]MatchView, error) {
 	})
 }
 
-// Apply adds the category and labels to the ticked rows, then runs pairing,
-// since a new Transfer category can make a row a candidate. A category must
-// already be in the list; labels are only added. When pairing fails after the
-// change was stored, the error is nil and the view's Warning says so.
+// Apply adds the category and labels to the ticked rows, then runs pairing
+// in the same transaction, since a new Transfer category can make a row a
+// candidate. A category must already be in the list; labels are only added.
+// An error means nothing was saved.
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return ApplyView{}, err
-	}
-	res, err := categorize.Apply(c.led, categorize.Query{Text: r.Text, Mode: ledger.MatchMode(r.Mode)},
-		r.IDs, categorize.Change{Category: r.Category, Labels: r.Labels}, r.Remember)
-	if err != nil {
-		return ApplyView{}, c.fail("apply", err)
-	}
-	v := ApplyView{Changed: res.Changed, Exported: res.Exported, RuleSaved: res.RuleID != 0,
-		Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
-	if res.Exported > 0 {
-		v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
-	}
-	_, err = c.pairAll()
-	v.Warning = c.pairWarning("The change is saved", err)
-	return v, nil
+	return call(c, "apply", func() (ApplyView, error) {
+		var res categorize.Result
+		err := c.atomic(func() error {
+			var err error
+			res, err = categorize.Apply(c.led, categorize.Query{Text: r.Text, Mode: ledger.MatchMode(r.Mode)},
+				r.IDs, categorize.Change{Category: r.Category, Labels: r.Labels}, r.Remember)
+			if err != nil {
+				return err
+			}
+			_, err = c.pairAll()
+			return err
+		})
+		if err != nil {
+			return ApplyView{}, err
+		}
+		v := ApplyView{Changed: res.Changed, Exported: res.Exported, RuleSaved: res.RuleID != 0,
+			Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
+		if res.Exported > 0 {
+			v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
+		}
+		return v, nil
+	})
 }
 
 // Rules lists the saved rules, oldest first.

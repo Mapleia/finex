@@ -42,7 +42,7 @@ Id pairing, amount pairing, auto mirroring and mirror offers only consider rows 
 
 ## Questions, pair rules and the rule filter
 
-*Where:* `internal/pairing` · *Updated:* 2026-11-30
+*Where:* `internal/pairing` · *Updated:* 2026-12-02
 
 An ambiguous match becomes a question; pairing never guesses. `Questions` asks about:
 
@@ -53,7 +53,7 @@ An ambiguous match becomes a question; pairing never guesses. `Questions` asks a
 
 `Confirm` recomputes the candidates and refuses an edge that is not among them, with "these two rows aren't a transfer candidate any more; reload". It stores the pair `ByUser` and, when asked, a contains pair rule on one side's description naming the other side's account. An identical stored rule is not stored again. `Reject` answers a question with "none of these": it refuses each current candidate pair of the row, and its `SendTo` mirror, so the question doesn't come back, and the row stays unpaired.
 
-`Confirm`, `MirrorTo` and `Reject` return only the error of the user's write. `appcore` runs `Auto` after each of them and after every other write that can change a candidate (see "Transfers API" in `app.md` for the list), so a failure there comes back as a Warning and never reads as the user's choice being lost.
+`Confirm`, `MirrorTo` and `Reject` return only the error of the user's write. `appcore` runs `Auto` after each of them and after every other write that can change a candidate (see "Transfers API" in `app.md` for the list), in the same transaction: if `Auto` fails, the user's choice is rolled back too and the error says it wasn't saved.
 
 Before counting candidates, pair rules filter the edges, and an edge must survive from both ends:
 
