@@ -25,6 +25,11 @@ export function upsertFile(list: FileView[] | null, view: FileView): FileView[] 
   return out;
 }
 
+// canRetry: a file that failed or wasn't recognised can be read again.
+export function canRetry(view: FileView): boolean {
+  return view.Status === "error" || view.Status === "unsupported";
+}
+
 export function canCommit(view: FileView): boolean {
   return view.Status === "red" || view.Status === "balanced";
 }

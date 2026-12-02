@@ -207,12 +207,12 @@ func TestAddFilesUnreadable(t *testing.T) {
 	c, _ := newTestCore(t)
 	views := c.AddFiles([]string{t.TempDir(), filepath.Join(t.TempDir(), "missing.pdf")})
 	for i, v := range views {
-		if v.Status != "error" || v.SHA != "" || v.Message == "" {
-			t.Errorf("views[%d] = %+v, want an error with no SHA", i, v)
+		if v.Status != "error" || v.SHA != "" || v.ID == "" || v.Message == "" {
+			t.Errorf("views[%d] = %+v, want an error with no SHA and an ID", i, v)
 		}
 	}
-	if got := c.PendingFiles(); len(got) != 0 {
-		t.Errorf("PendingFiles = %+v, want none", got)
+	if got := c.PendingFiles(); len(got) != 2 {
+		t.Errorf("PendingFiles = %+v, want both entries kept for a retry", got)
 	}
 }
 
@@ -340,13 +340,13 @@ func TestPendingFilesSeesAccountAddedLater(t *testing.T) {
 func TestDiscardFile(t *testing.T) {
 	c, _ := newTestCore(t)
 	v := c.AddFiles(writePDFs(t, 1))[0]
-	if err := c.DiscardFile(v.SHA); err != nil {
+	if err := c.DiscardFile(v.ID); err != nil {
 		t.Fatal(err)
 	}
 	if got := c.PendingFiles(); got == nil || len(got) != 0 {
 		t.Errorf("PendingFiles = %#v, want an empty slice", got)
 	}
-	if err := c.DiscardFile(v.SHA); err == nil {
+	if err := c.DiscardFile(v.ID); err == nil {
 		t.Error("discarding twice: no error")
 	}
 }
@@ -412,5 +412,101 @@ func TestFileViewArithmeticNoRows(t *testing.T) {
 	st := walletsJanView(t, func(s *statement.Statement) { s.Txns = nil })
 	if st.In != "0.00" || st.Out != "0.00" || st.InRows != 0 || st.OutRows != 0 {
 		t.Errorf("In %q (%d), Out %q (%d); want 0.00 (0), 0.00 (0)", st.In, st.InRows, st.Out, st.OutRows)
+	}
+}
+
+// writeBadPDF writes a .pdf the PDF fake rejects, and returns its path.
+func writeBadPDF(t *testing.T, name string) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), name)
+	if err := os.WriteFile(p, []byte("not a statement"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// failedStatus reports whether v is one of the two statuses a retry applies to.
+func failedStatus(v FileView) bool { return v.Status == "error" || v.Status == "unsupported" }
+
+func TestRetryFilePreparesAfterFix(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	good := writePDFs(t, 2)
+	bad := writeBadPDF(t, "later.pdf")
+	views := c.AddFiles([]string{good[0], bad, good[1]})
+	if !failedStatus(views[1]) || views[1].ID == "" {
+		t.Fatalf("bad file = %+v, want a stored error or unsupported entry with an ID", views[1])
+	}
+	if err := os.WriteFile(bad, []byte("%PDF-fake-9"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.RetryFile(views[1].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "balanced" || got.ID != views[1].ID || got.Name != "later.pdf" {
+		t.Errorf("retried = %s %q id %q, want balanced later.pdf, same id", got.Status, got.Name, got.ID)
+	}
+	list := c.PendingFiles()
+	if len(list) != 3 || list[1].ID != got.ID || list[1].SHA != got.SHA || list[0].ID != views[0].ID || list[2].ID != views[2].ID {
+		t.Errorf("list = %+v, want the retried entry in place", list)
+	}
+	if rows, err := c.led.Txns(rbcAccount.ID); err != nil || len(rows) != 0 {
+		t.Errorf("ledger rows = %d, %v; preparing must write nothing", len(rows), err)
+	}
+}
+
+func TestRetryFileMissingFile(t *testing.T) {
+	c, _ := newTestCore(t)
+	bad := writeBadPDF(t, "gone.pdf")
+	v := c.AddFiles([]string{bad})[0]
+	if err := os.Remove(bad); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.RetryFile(v.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Status != "error" || !strings.Contains(got.Message, "can't be read") || got.Name != "gone.pdf" || got.ID != v.ID {
+		t.Errorf("retried = %+v, want a can't-be-read error on the same entry", got)
+	}
+	if list := c.PendingFiles(); len(list) != 1 || list[0].Message != got.Message {
+		t.Errorf("list = %+v, want the entry kept with the new error", list)
+	}
+}
+
+func TestRetryFileRefusesOtherStatuses(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := writePDFs(t, 2)
+	balanced := c.AddFiles([]string{p[0]})[0]
+	committed := commitOne(t, c, p[1])
+	dup := c.AddFiles([]string{p[1]})[0] // already in the ledger
+	for _, v := range []FileView{balanced, committed, dup} {
+		if v.ID == "" {
+			t.Fatalf("%s entry has no ID", v.Status)
+		}
+		if _, err := c.RetryFile(v.ID); err == nil {
+			t.Errorf("retry of a %s entry: no error", v.Status)
+		}
+	}
+	if list := c.PendingFiles(); len(list) != 2 || list[0].Status != "balanced" || list[1].Status != "duplicate" {
+		t.Errorf("list = %+v, want the entries untouched", list)
+	}
+}
+
+func TestRetryFileRefusesEmptyAndUnknownID(t *testing.T) {
+	c, _ := newTestCore(t)
+	c.AddFiles([]string{writeBadPDF(t, "x.pdf")}) // an entry with no SHA must not match ""
+	for _, id := range []string{"", "nope"} {
+		if _, err := c.RetryFile(id); err == nil || !strings.Contains(err.Error(), "isn't in the list") {
+			t.Errorf("RetryFile(%q) = %v, want isn't in the list", id, err)
+		}
+		if err := c.DiscardFile(id); err == nil {
+			t.Errorf("DiscardFile(%q): no error", id)
+		}
+	}
+	if n := len(c.PendingFiles()); n != 1 {
+		t.Errorf("list has %d entries, want 1", n)
 	}
 }

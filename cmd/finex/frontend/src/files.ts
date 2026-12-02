@@ -1,6 +1,6 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { toastError, errorText } from "./toast.ts";
@@ -26,7 +26,7 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
 
 export async function show() {
   const kept = (await App.PendingFiles()) ?? [];
-  list = [...kept, ...list.filter((v) => !v.SHA)];
+  list = [...kept, ...list.filter((v) => !v.ID)]; // Go keeps every view that has an ID
   render();
 }
 
@@ -80,17 +80,29 @@ function card(view: FileView) {
       fail(err);
     }
   });
-  const discard = el("button", { type: "button", text: view.SHA ? "Discard" : "Dismiss" });
+  const retry = el("button", { type: "button", text: "Retry" });
+  retry.addEventListener("click", async () => {
+    retry.disabled = true;
+    retry.textContent = "Retrying…";
+    try {
+      replace(view, await App.RetryFile(view.ID));
+    } catch (err) {
+      retry.disabled = false;
+      retry.textContent = "Retry";
+      toastError(err);
+    }
+  });
+  const discard = el("button", { type: "button", text: view.ID ? "Discard" : "Dismiss" });
   discard.addEventListener("click", async () => {
     try {
-      if (view.SHA) await App.DiscardFile(view.SHA);
+      if (view.ID) await App.DiscardFile(view.ID);
       list = list.filter((v) => v !== view);
       render();
     } catch (err) {
       fail(err);
     }
   });
-  form.append(el("div", { className: "actions" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), discard), error);
+  form.append(el("div", { className: "actions" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), discard), error);
   return form;
 }
 

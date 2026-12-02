@@ -46,6 +46,7 @@ type Core struct {
 	setSetting func(l *ledger.Ledger, key, value string) error
 
 	files   []*fileEntry              // the files screen's list, in drop order
+	lastID  int                       // the last file entry ID handed out
 	exports map[string]*walletsExport // the last export build per account ID
 }
 
