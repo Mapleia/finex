@@ -26,21 +26,46 @@ var (
 	openingRe = regexp.MustCompile(`Previous Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	closingRe = regexp.MustCompile(`New Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	// rowRe matches a line starting with the transaction and posted dates;
-	// days are not zero-padded.
-	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) {2,}([A-Z][a-z]{2}) (\d{1,2}) {2,}(.*)$`)
+	// days are not zero-padded, and pdftotext may pad month and day apart.
+	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) +(\d{1,2}) {2,}([A-Z][a-z]{2}) +(\d{1,2}) {2,}(.*)$`)
 	// restRe splits the rest of a row into description and amount. A
 	// negative amount (payment, credit) is assumed; the real file had none.
 	restRe = regexp.MustCompile(`^(.+?) {2,}(-?\d{1,3}(?:,\d{3})*\.\d{2})$`)
 	// fxRe reads a foreign detail line such as
 	// "UNITED STATES DOLLAR 115.00 @ 1.3633": currency name, amount, rate.
 	// A refund's minus is assumed; the group keeps the magnitude only.
-	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) -?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
+	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) +-?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
 )
 
-// currencyNames maps the currency names the foreign line prints to codes.
-// A name not listed here is an error.
+// currencyNames maps the currency names the foreign line prints to codes:
+// ISO 4217 English names in upper case, plus the names Amex prints where they
+// differ. Every currency money supports needs a name here. A name not listed
+// is an error.
 var currencyNames = map[string]string{
+	"AUSTRALIAN DOLLAR":    "AUD",
+	"CANADIAN DOLLAR":      "CAD",
+	"SWISS FRANC":          "CHF",
+	"YUAN RENMINBI":        "CNY",
+	"CHINESE YUAN":         "CNY",
+	"EURO":                 "EUR",
+	"POUND STERLING":       "GBP",
+	"BRITISH POUND":        "GBP",
+	"HONG KONG DOLLAR":     "HKD",
+	"INDONESIAN RUPIAH":    "IDR",
+	"RUPIAH":               "IDR",
+	"JAPANESE YEN":         "JPY",
+	"YEN":                  "JPY",
+	"SOUTH KOREAN WON":     "KRW",
+	"WON":                  "KRW",
+	"MALAYSIAN RINGGIT":    "MYR",
+	"NEW ZEALAND DOLLAR":   "NZD",
+	"PHILIPPINE PESO":      "PHP",
+	"SINGAPORE DOLLAR":     "SGD",
+	"THAI BAHT":            "THB",
+	"BAHT":                 "THB",
 	"UNITED STATES DOLLAR": "USD",
+	"VIETNAMESE DONG":      "VND",
+	"DONG":                 "VND",
 }
 
 // Parser returns the Amex PDF parser.
@@ -153,7 +178,7 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 func foreign(tx *statement.Txn, m []string) error {
 	code, ok := currencyNames[m[1]]
 	if !ok {
-		return fmt.Errorf("amexpdf: unknown foreign currency %q", m[1])
+		return fmt.Errorf("amexpdf: unknown foreign currency %q: this currency name is not supported yet", m[1])
 	}
 	decimals, err := money.DecimalsOf(code)
 	if err != nil {
