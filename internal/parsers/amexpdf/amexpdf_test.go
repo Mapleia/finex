@@ -146,6 +146,45 @@ func TestParseForeignRefund(t *testing.T) {
 	}
 }
 
+// TestParseForeignCurrencies reads a foreign line per currency name, with the
+// decimals money gives that currency (yen has none).
+func TestParseForeignCurrencies(t *testing.T) {
+	for _, c := range []struct {
+		line, code string
+		amount     money.Minor
+		rate       string
+	}{
+		{"JAPANESE YEN 1,234 @ 0.0093", "JPY", 1234, "0.0093"},
+		{"MALAYSIAN RINGGIT 45.50 @ 0.3100", "MYR", 4550, "0.3100"},
+	} {
+		t.Run(c.code, func(t *testing.T) {
+			text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $14.10\n" +
+				"Apr 25  Apr 26  SAMPLE STORE  14.10\n  " + c.line + "\n"
+			tx := parsertest.ParseOne(t, Parser(), tableFile(text)).Txns[0]
+			if tx.ForeignCurrency != c.code || tx.ForeignAmount != c.amount || tx.Rate != c.rate {
+				t.Errorf("%+v", tx)
+			}
+		})
+	}
+}
+
+// TestCurrencyNamesCoverMoney keeps currencyNames and money's currencies in
+// step: each supported currency has a name, and each name maps to one.
+func TestCurrencyNamesCoverMoney(t *testing.T) {
+	named := map[string]bool{}
+	for name, code := range currencyNames {
+		named[code] = true
+		if _, err := money.DecimalsOf(code); err != nil {
+			t.Errorf("name %q: %v", name, err)
+		}
+	}
+	for _, code := range money.Currencies() {
+		if !named[code] {
+			t.Errorf("no currency name maps to %s", code)
+		}
+	}
+}
+
 func TestParseErrors(t *testing.T) {
 	period := "Apr 14, 2023  May 13, 2023\n"
 	prev := "Previous Balance $0.00\n"
