@@ -47,6 +47,4 @@ func (a *App) SaveExport(accountID string, newCategoriesOK bool) (appcore.SaveEx
 }
 
 // ConfirmExport records the saved file as imported into Spendee.
-func (a *App) ConfirmExport(accountID string) (appcore.WriteResult, error) {
-	return a.core.ConfirmExport(accountID)
-}
+func (a *App) ConfirmExport(accountID string) error { return a.core.ConfirmExport(accountID) }

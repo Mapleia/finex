@@ -8,12 +8,12 @@ import { toast, toastError } from "./toast.ts";
 import { answer, candidateMeta, howLabel, rememberByDefault, runWrite, sendRequest } from "./transfers-state.ts";
 import type { Pick } from "./transfers-state.ts";
 import type { GoApp } from "./api.d.ts";
-import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide, WriteResult } from "./models.d.ts";
+import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide } from "./models.d.ts";
 
 let app: GoApp, groups: HTMLDivElement, counts: HTMLParagraphElement, rules: HTMLDetailsElement;
 
 // run calls a write, then reloads the view; a failed write reloads before its error shows.
-const run = (write: () => Promise<WriteResult>) => runWrite(write, show);
+const run = (write: () => Promise<void>) => runWrite(write, show);
 
 const empty = (text: string) => el("p", { className: "tf-empty", text });
 const tag = (className: string, text: string) => el("span", { className: `tf-gutter pill ${className}`, text });

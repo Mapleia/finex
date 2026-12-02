@@ -58,9 +58,6 @@ type FileView struct {
 	Statements []StatementView
 	// Set when committed. Categorized counts rows across the whole ledger.
 	New, AlreadyKnown, Categorized int
-	// Warning is "" or a sentence shown as a toast: the file is committed, but
-	// the rules or pairing run after it failed.
-	Warning string
 }
 
 // StatementEdit is the user's account pick and period for one statement.
@@ -369,9 +366,8 @@ func editDate(text string, have time.Time, editable bool) (time.Time, error) {
 }
 
 // CommitFile stores a red or balanced file, then runs the saved rules and the
-// automatic pairing over the ledger. The file stays in the list as committed
-// when a follow-up step fails; the view's Warning says which, and the error is
-// nil. An error means nothing was stored.
+// automatic pairing over the ledger, all in one transaction. An error means
+// nothing was stored and the file can be committed again.
 func (c *Core) CommitFile(sha string) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -385,23 +381,25 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	if s := e.view.Status; s != "red" && s != "balanced" {
 		return FileView{}, errors.New("Only a balanced or red file can be committed.")
 	}
-	res, err := ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now())
+	var res ledger.IngestResult
+	var n, paired int
+	err := c.atomic(func() error {
+		var err error
+		if res, err = ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now()); err != nil {
+			return err
+		}
+		if n, err = categorize.ApplyRules(c.led); err != nil {
+			return notSaved("the rules couldn't run", err)
+		}
+		paired, err = c.pairAll()
+		return err
+	})
 	if err != nil {
 		return FileView{}, c.fail("commit file", err)
 	}
-	n, rulesErr := categorize.ApplyRules(c.led)
-	paired, pairErr := c.pairAll()
 	v := &e.view
 	v.Status, v.New, v.AlreadyKnown, v.Categorized = "committed", res.New, res.AlreadyKnown, n
 	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d.", res.New, res.AlreadyKnown, n, paired)
-	var warnings []string
-	if rulesErr != nil {
-		warnings = append(warnings, "The file is committed, but the rules couldn't run: "+c.fail("apply rules", rulesErr).Error())
-	}
-	if w := c.pairWarning("The file is committed", pairErr); w != "" {
-		warnings = append(warnings, w)
-	}
-	v.Warning = strings.Join(warnings, " ")
 	return *v, nil
 }
 

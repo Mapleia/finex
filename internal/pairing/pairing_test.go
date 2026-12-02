@@ -1321,8 +1321,9 @@ func TestRealLedgerPairInvariants(t *testing.T) {
 			shared = append(shared, p.ID)
 		}
 	}
-	res, err := Auto(l, shared, now)
-	if err != nil {
+	// Inside a transaction, as appcore runs it.
+	var res Result
+	if err := l.Atomic(func(tx *ledger.Ledger) (err error) { res, err = Auto(tx, shared, now); return err }); err != nil {
 		t.Fatal("Auto failed")
 	}
 	if res.ByAmount < 1 {

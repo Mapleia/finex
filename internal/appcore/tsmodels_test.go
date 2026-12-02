@@ -22,7 +22,7 @@ var pageTypes = []any{
 	FileView{}, StatementEdit{},
 	SetupOptions{}, AccountForm{}, AccountView{},
 	WalletView{}, StatementDetail{}, WalletDetailView{}, ExportView{}, SaveExportResult{},
-	TransfersView{}, PairRequest{}, MirrorRequest{}, WriteResult{},
+	TransfersView{}, PairRequest{}, MirrorRequest{},
 	StartOverResult{},
 }
 

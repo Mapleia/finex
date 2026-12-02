@@ -1,7 +1,6 @@
 package appcore
 
 import (
-	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -95,11 +94,11 @@ func xferAmbiguous(t *testing.T, c *Core) (out1, out2, in int64) {
 	return xferID(t, c, "SAMPLE ONE"), xferID(t, c, "SAMPLE TWO"), xferID(t, c, "SAMPLE DEPOSIT")
 }
 
-// xferWrote fails the test unless a write returned neither an error nor a warning.
-func xferWrote(t *testing.T, res WriteResult, err error) {
+// xferWrote fails the test when a write returned an error.
+func xferWrote(t *testing.T, err error) {
 	t.Helper()
-	if err != nil || res.Warning != "" {
-		t.Fatalf("write = %+v, %v; want a clean success", res, err)
+	if err != nil {
+		t.Fatalf("write: %v", err)
 	}
 }
 
@@ -118,8 +117,8 @@ func xferGICPurchase(t *testing.T) (*Core, int64) {
 func xferSentToGIC(t *testing.T) *Core {
 	t.Helper()
 	c, id := xferGICPurchase(t)
-	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
-	xferWrote(t, res, err)
+	err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
+	xferWrote(t, err)
 	return c
 }
 
@@ -201,15 +200,15 @@ func TestCoreConfirmPairRechecks(t *testing.T) {
 		{OutID: in, InID: out1},                                 // sides swapped
 	}
 	for _, r := range bad {
-		if _, err := c.ConfirmPair(r); err == nil {
+		if err := c.ConfirmPair(r); err == nil {
 			t.Errorf("ConfirmPair(%+v): no error", r)
 		}
 	}
 	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Rules) != 0 || len(v.Questions) != 1 {
 		t.Fatalf("a refused call wrote: %+v", v)
 	}
-	res, err := c.ConfirmPair(PairRequest{OutID: out1, InID: in, RuleTxnID: out1, Pattern: "SAMPLE ONE"})
-	xferWrote(t, res, err)
+	err := c.ConfirmPair(PairRequest{OutID: out1, InID: in, RuleTxnID: out1, Pattern: "SAMPLE ONE"})
+	xferWrote(t, err)
 	v := xferTransfers(t, c)
 	if len(v.Pairs) != 1 || v.Pairs[0].How != "user" || v.Pairs[0].Out.TxnID != out1 || v.Pairs[0].In.TxnID != in {
 		t.Errorf("Pairs = %+v", v.Pairs)
@@ -222,9 +221,9 @@ func TestCoreConfirmPairRechecks(t *testing.T) {
 	if len(v.Questions) != 0 {
 		t.Errorf("Questions = %+v", v.Questions)
 	}
-	res, err = c.RemovePairRule(v.Rules[0].ID)
-	xferWrote(t, res, err)
-	if _, err := c.RemovePairRule(0); err == nil {
+	err = c.RemovePairRule(v.Rules[0].ID)
+	xferWrote(t, err)
+	if err := c.RemovePairRule(0); err == nil {
 		t.Error("RemovePairRule(0): no error")
 	}
 	if rs := xferTransfers(t, c).Rules; len(rs) != 0 {
@@ -263,15 +262,15 @@ func TestCoreMirrorTo(t *testing.T) {
 		{TxnID: 0, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"},
 		{TxnID: id, AccountID: "b", Remember: true, Pattern: "SAMPLE GIC"}, // not offered
 	} {
-		if _, err := c.MirrorTo(r); err == nil {
+		if err := c.MirrorTo(r); err == nil {
 			t.Errorf("MirrorTo(%+v): no error", r)
 		}
 	}
 	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Rules) != 0 {
 		t.Fatalf("a refused call wrote: %+v", v)
 	}
-	res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
-	xferWrote(t, res, err)
+	err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: true, Pattern: "SAMPLE GIC"})
+	xferWrote(t, err)
 	v = xferTransfers(t, c)
 	if len(v.Pairs) != 1 || v.Pairs[0].How != "mirror" || v.Pairs[0].Out.TxnID != id || v.Pairs[0].In.Wallet != "Sample GIC" {
 		t.Errorf("Pairs = %+v", v.Pairs)
@@ -297,12 +296,12 @@ func TestCoreUnpair(t *testing.T) {
 		t.Fatalf("Pairs = %+v", ps)
 	}
 	for _, id := range []int64{0, ps[0].ID + 99} {
-		if _, err := c.Unpair(id); err == nil {
+		if err := c.Unpair(id); err == nil {
 			t.Errorf("Unpair(%d): no error", id)
 		}
 	}
-	res, err := c.Unpair(ps[0].ID)
-	xferWrote(t, res, err)
+	err := c.Unpair(ps[0].ID)
+	xferWrote(t, err)
 	if got := xferTransfers(t, c).Pairs; len(got) != 0 {
 		t.Errorf("Pairs after Unpair = %+v", got)
 	}
@@ -376,8 +375,8 @@ func TestCoreRemovePairRulePairs(t *testing.T) {
 	if len(v.Questions) != 1 || len(v.Rules) != 1 {
 		t.Fatalf("setup: view = %+v, want one question held by one rule", v)
 	}
-	res, err := c.RemovePairRule(v.Rules[0].ID)
-	xferWrote(t, res, err)
+	err := c.RemovePairRule(v.Rules[0].ID)
+	xferWrote(t, err)
 	// Without the rule the row has one tracked candidate: pairing took it.
 	v = xferTransfers(t, c)
 	if len(v.Questions) != 0 || len(v.Pairs) != 2 {
@@ -388,14 +387,14 @@ func TestCoreRemovePairRulePairs(t *testing.T) {
 func TestCoreNoneOfThese(t *testing.T) {
 	c := xferCore(t)
 	_, _, in := xferAmbiguous(t, c)
-	if _, err := c.NoneOfThese(0); err == nil {
+	if err := c.NoneOfThese(0); err == nil {
 		t.Error("NoneOfThese(0): no error")
 	}
-	if _, err := c.NoneOfThese(in + 99); err == nil {
+	if err := c.NoneOfThese(in + 99); err == nil {
 		t.Error("NoneOfThese of a row nobody asked about: no error")
 	}
-	res, err := c.NoneOfThese(in)
-	xferWrote(t, res, err)
+	err := c.NoneOfThese(in)
+	xferWrote(t, err)
 	if v := xferTransfers(t, c); len(v.Questions) != 0 || len(v.Pairs) != 0 {
 		t.Errorf("view = %+v, want no question and no pair", v)
 	}
@@ -448,39 +447,11 @@ func TestCoreExportMaybeTransfers(t *testing.T) {
 	}
 }
 
-func TestPairWarning(t *testing.T) {
-	c, _ := newTestCore(t)
-	if got := c.pairWarning("The pair is saved", nil); got != "" {
-		t.Errorf("no error: %q, want none", got)
-	}
-	got := c.pairWarning("The pair is saved", errors.New("boom"))
-	if want := "The pair is saved, but pairing couldn't finish: Boom."; got != want {
-		t.Errorf("warning = %q, want %q", got, want)
-	}
-}
-
-func TestCoreUnpairKeepsUndoWhenPairingFails(t *testing.T) {
-	c := xferCore(t)
-	xferAdd(t, c,
-		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
-		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
-	xferAuto(t, c)
-	ps := xferTransfers(t, c).Pairs
-	c.auto = failingAuto
-	res, err := c.Unpair(ps[0].ID)
-	if err != nil || !strings.HasPrefix(res.Warning, "The pair is undone, but pairing couldn't finish: ") {
-		t.Errorf("Unpair = %+v, %v; want a nil error and the warning", res, err)
-	}
-	if got := xferTransfers(t, c).Pairs; len(got) != 0 {
-		t.Errorf("Pairs = %+v, want the pair undone", got)
-	}
-}
-
 func TestCoreMirrorToWithoutRemembering(t *testing.T) {
 	for _, pattern := range []string{"", "SAMPLE GIC", "SAMPLE NOPE"} {
 		c, id := xferGICPurchase(t)
-		res, err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: false, Pattern: pattern})
-		xferWrote(t, res, err)
+		err := c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic", Remember: false, Pattern: pattern})
+		xferWrote(t, err)
 		v := xferTransfers(t, c)
 		if len(v.Pairs) != 1 || v.Pairs[0].How != "mirror" || len(v.Rules) != 0 {
 			t.Errorf("pattern %q: view = %+v, want a mirror pair and no rule", pattern, v)
@@ -524,8 +495,8 @@ func TestCorePairRefusal(t *testing.T) {
 	if _, err := c.led.ConfirmBatch("gic", []int64{gic}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.RemovePairRule(xferTransfers(t, c).Rules[0].ID)
-	xferWrote(t, res, err)
+	err = c.RemovePairRule(xferTransfers(t, c).Rules[0].ID)
+	xferWrote(t, err)
 	v := xferTransfers(t, c)
 	if len(v.Rules) != 0 || len(v.Offers) != 0 || len(v.Pairs) != 1 {
 		t.Fatalf("view = %+v", v)
@@ -534,46 +505,51 @@ func TestCorePairRefusal(t *testing.T) {
 	if v.Pairs[0].Refusal != want {
 		t.Fatalf("Refusal = %q, want %q", v.Pairs[0].Refusal, want)
 	}
-	if _, err := c.Unpair(v.Pairs[0].ID); err == nil || err.Error() != want {
+	if err := c.Unpair(v.Pairs[0].ID); err == nil || err.Error() != want {
 		t.Errorf("Unpair error = %v, want %q", err, want)
 	}
 }
 
-// TestCoreTransferWritesKeepChoiceWhenPairingFails: ConfirmPair, MirrorTo and
-// NoneOfThese store the user's answer, then pairing fails: no error, a Warning.
-func TestCoreTransferWritesKeepChoiceWhenPairingFails(t *testing.T) {
+// TestCoreTransferWritesRollBackWhenPairingFails: when pairing fails after a
+// Transfers answer, the answer is rolled back with it.
+func TestCoreTransferWritesRollBackWhenPairingFails(t *testing.T) {
 	cases := []struct {
-		name, want string
-		write      func(t *testing.T, c *Core) (WriteResult, error)
-		stored     func(v TransfersView) bool
+		name  string
+		setup func(t *testing.T) (*Core, func() error) // returns the core and the write
 	}{
-		{"ConfirmPair", "The pair is saved", func(t *testing.T, c *Core) (WriteResult, error) {
+		{"ConfirmPair", func(t *testing.T) (*Core, func() error) {
+			c := xferCore(t)
 			out1, _, in := xferAmbiguous(t, c)
-			c.auto = failingAuto
-			return c.ConfirmPair(PairRequest{OutID: out1, InID: in})
-		}, func(v TransfersView) bool { return len(v.Pairs) == 1 }},
-		{"MirrorTo", "The row is sent", func(t *testing.T, c *Core) (WriteResult, error) {
-			xferGIC(t, c)
-			xferAdd(t, c, xrow{"a", "2024-06-03", -50000, "SAMPLE GIC PURCHASE"})
-			c.auto = failingAuto
-			return c.MirrorTo(MirrorRequest{TxnID: xferID(t, c, "SAMPLE GIC PURCHASE"), AccountID: "gic"})
-		}, func(v TransfersView) bool { return len(v.Pairs) == 1 }},
-		{"NoneOfThese", "The answer is saved", func(t *testing.T, c *Core) (WriteResult, error) {
+			return c, func() error {
+				return c.ConfirmPair(PairRequest{OutID: out1, InID: in, RuleTxnID: out1, Pattern: "SAMPLE ONE"})
+			}
+		}},
+		{"MirrorTo", func(t *testing.T) (*Core, func() error) {
+			c, id := xferGICPurchase(t)
+			return c, func() error { return c.MirrorTo(MirrorRequest{TxnID: id, AccountID: "gic"}) }
+		}},
+		{"NoneOfThese", func(t *testing.T) (*Core, func() error) {
+			c := xferCore(t)
 			_, _, in := xferAmbiguous(t, c)
-			c.auto = failingAuto
-			return c.NoneOfThese(in)
-		}, func(v TransfersView) bool { return len(v.Questions) == 0 }},
+			return c, func() error { return c.NoneOfThese(in) }
+		}},
+		{"Unpair", func(t *testing.T) (*Core, func() error) {
+			c := xferCore(t)
+			xferAdd(t, c, xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"}, xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
+			xferAuto(t, c)
+			id := xferTransfers(t, c).Pairs[0].ID
+			return c, func() error { return c.Unpair(id) }
+		}},
+		{"RemovePairRule", func(t *testing.T) (*Core, func() error) {
+			c := xferSentToGIC(t)
+			id := xferTransfers(t, c).Rules[0].ID
+			return c, func() error { return c.RemovePairRule(id) }
+		}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			c := xferCore(t)
-			res, err := tc.write(t, c)
-			if err != nil || !strings.HasPrefix(res.Warning, tc.want+", but pairing couldn't finish: ") {
-				t.Errorf("%s = %+v, %v; want a nil error and the warning", tc.name, res, err)
-			}
-			if v := xferTransfers(t, c); !tc.stored(v) {
-				t.Errorf("view = %+v, want the answer stored", v)
-			}
+			c, write := tc.setup(t)
+			wantRolledBack(t, c, func() any { return xferTransfers(t, c) }, write)
 		})
 	}
 }
@@ -634,7 +610,7 @@ func TestCoreSavedExportHoldsItsRows(t *testing.T) {
 	if got := ledgertest.Txns(t, c.led, "a"); !slices.ContainsFunc(got, func(x ledger.Txn) bool { return x.ID == out && x.Category == "Transfer" }) {
 		t.Errorf("saved row lost its Transfer category: %+v", got)
 	}
-	if _, err := c.ConfirmExport("a"); err != nil {
+	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
 	if ps := ledgertest.Pairs(t, c.led); len(ps) != 1 || ps[0].OutID != out {
@@ -654,8 +630,8 @@ func TestCoreAccountWritesRunPairing(t *testing.T) {
 	if v := xferTransfers(t, c); len(v.Pairs) != 0 || len(v.Questions) == 0 {
 		t.Fatalf("view = %+v, want a question and no pair", v)
 	}
-	res, err := c.RemoveAccount("c")
-	xferWrote(t, res, err)
+	err := c.RemoveAccount("c")
+	xferWrote(t, err)
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].In.Wallet != "Wise b" {
 		t.Errorf("Pairs after removing c = %+v, want a paired with b", ps)
 	}
@@ -668,13 +644,13 @@ func TestCoreAccountWritesRunPairing(t *testing.T) {
 	}
 	b := accts[1].AccountForm
 	b.Currency = "USD"
-	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" {
+	if v, err := c.SaveAccount(b); err != nil {
 		t.Fatalf("SaveAccount(b USD) = %+v, %v", v, err)
 	}
 	xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"}, xrow{"b", "2024-04-02", 50000, "SAMPLE IN"})
 	xferAuto(t, c)
 	b.Currency = "CAD"
-	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" || v.ID != "b" {
+	if v, err := c.SaveAccount(b); err != nil || v.ID != "b" {
 		t.Fatalf("SaveAccount(b CAD) = %+v, %v", v, err)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 {
@@ -682,33 +658,27 @@ func TestCoreAccountWritesRunPairing(t *testing.T) {
 	}
 }
 
-// TestCoreAccountWritesKeepChangeWhenPairingFails: the write stays and the
-// failure is a Warning; an edit that changes neither currency nor kind
-// doesn't run pairing.
-func TestCoreAccountWritesKeepChangeWhenPairingFails(t *testing.T) {
+// TestCoreAccountWritesRollBackWhenPairingFails: an account edit that runs
+// pairing, and a removal, are rolled back when pairing fails; an edit that
+// changes neither currency nor kind doesn't run pairing.
+func TestCoreAccountWritesRollBackWhenPairingFails(t *testing.T) {
 	c := xferCore(t)
 	c.auto = failingAuto
-	accts, err := c.Accounts()
-	if err != nil {
-		t.Fatal(err)
+	accounts := func() any {
+		accts, err := c.Accounts()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return accts
 	}
-	b := accts[1].AccountForm
+	b := accounts().([]AccountView)[1].AccountForm
 	b.Match = "99999999"
-	if v, err := c.SaveAccount(b); err != nil || v.Warning != "" {
-		t.Errorf("SaveAccount(Match) = %+v, %v; want no pairing run", v, err)
+	if _, err := c.SaveAccount(b); err != nil {
+		t.Errorf("SaveAccount(Match) = %v; want no pairing run", err)
 	}
 	b.Currency = "USD"
-	v, err := c.SaveAccount(b)
-	if err != nil || v.ID != "b" || v.Currency != "USD" || !strings.HasPrefix(v.Warning, "The account is saved, but pairing couldn't finish: ") {
-		t.Errorf("SaveAccount(USD) = %+v, %v; want the saved view and the warning", v, err)
-	}
-	res, err := c.RemoveAccount("c")
-	if err != nil || !strings.HasPrefix(res.Warning, "The account is removed, but pairing couldn't finish: ") {
-		t.Errorf("RemoveAccount = %+v, %v; want the warning", res, err)
-	}
-	if accts, _ := c.Accounts(); len(accts) != 2 {
-		t.Errorf("%d accounts, want c removed", len(accts))
-	}
+	wantRolledBack(t, c, accounts, func() error { _, err := c.SaveAccount(b); return err })
+	wantRolledBack(t, c, accounts, func() error { return c.RemoveAccount("c") })
 }
 
 // TestCoreHeldPairs: a pair held in a saved export stays listed, tagged held,

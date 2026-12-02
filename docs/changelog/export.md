@@ -42,9 +42,9 @@ For an `investment` or `mirrored` account whose statements print no opening, the
 
 ## Confirm backs up before it records
 
-*Where:* `internal/export/export.go` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/wallets.go`, `internal/export/export.go` · *Updated:* 2026-12-02
 
-`export.Confirm` runs after the user has imported the file into Spendee. It runs `ledger.Backup` first and only on success calls `ledger.ConfirmBatch` with the file's transaction ids, opening amount and anchor. A failed backup records nothing, so the same file can be confirmed again.
+`ConfirmExport` runs after the user has imported the file into Spendee. It runs `ledger.Backup` first and only on success calls `export.Confirm`, which calls `ledger.ConfirmBatch` with the file's transaction ids, opening amount and anchor. A failed backup records nothing, so the same file can be confirmed again. The backup sits in `appcore`, not `export.Confirm`, because `export.Confirm` runs inside a transaction and `VACUUM INTO` can't.
 
 **Why:** the batch record is the only thing keeping a row from going into Spendee twice, and a copy from just before each change lets a mistaken confirm be undone by restoring it.
 

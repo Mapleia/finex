@@ -45,7 +45,7 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 		return 0, errors.New("a transaction is listed more than once")
 	}
 
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return 0, err
 	}
@@ -161,7 +161,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 	if p.How != ByUser {
 		return fmt.Errorf("a pair that replaces a mirror is made by the user, not %q", p.How)
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -210,7 +210,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 
 // unmirror deletes mirror pair pairID and its generated row gen, and records
 // that source row srcID must not be mirrored into gen's wallet again.
-func unmirror(tx *sql.Tx, pairID int64, gen pairRow, srcID int64) error {
+func unmirror(tx *txn, pairID int64, gen pairRow, srcID int64) error {
 	if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, pairID); err != nil {
 		return err
 	}
@@ -223,7 +223,7 @@ func unmirror(tx *sql.Tx, pairID int64, gen pairRow, srcID int64) error {
 
 // deleteGenerated deletes generated row id, then its statement and file once
 // they hold nothing.
-func deleteGenerated(tx *sql.Tx, id int64) error {
+func deleteGenerated(tx *txn, id int64) error {
 	var stID int64
 	var sha string
 	if err := tx.QueryRow(`SELECT t.statement_id, s.file_sha FROM txns t JOIN statements s ON s.id = t.statement_id WHERE t.id=?`,
@@ -247,6 +247,6 @@ func deleteGenerated(tx *sql.Tx, id int64) error {
 
 // MirrorRefusals returns every mirror the user undid, by transaction and account.
 func (l *Ledger) MirrorRefusals() ([]MirrorRefusal, error) {
-	return queryAll(l.db, `SELECT txn_id, account_id FROM mirror_refusals ORDER BY txn_id, account_id`,
+	return queryAll(l.q(), `SELECT txn_id, account_id FROM mirror_refusals ORDER BY txn_id, account_id`,
 		func(r scanner) (m MirrorRefusal, err error) { err = r.Scan(&m.TxnID, &m.AccountID); return m, err })
 }

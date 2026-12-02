@@ -148,13 +148,13 @@ func TestRemoveAccountExported(t *testing.T) {
 	a, _ := c.SaveAccount(wiseForm())
 	ingestFixture(t, c, wiseFile)
 	exportOne(t, c, a.ID)
-	if _, err := c.RemoveAccount(a.ID); err == nil {
+	if err := c.RemoveAccount(a.ID); err == nil {
 		t.Fatal("an exported account was removed")
 	}
 	if got, _ := c.Accounts(); len(got) != 1 || !got[0].Exported || got[0].Statements == 0 {
 		t.Errorf("Accounts() = %+v, want the exported account still listed", got)
 	}
-	if _, err := c.RemoveAccount(""); err == nil {
+	if err := c.RemoveAccount(""); err == nil {
 		t.Error("an empty ID was accepted")
 	}
 }
@@ -166,7 +166,7 @@ func TestRemoveAccountUnexportedDeletesRows(t *testing.T) {
 	if got, _ := c.Accounts(); got[0].Statements != 1 {
 		t.Fatalf("Statements = %d, want 1", got[0].Statements)
 	}
-	if _, err := c.RemoveAccount(a.ID); err != nil {
+	if err := c.RemoveAccount(a.ID); err != nil {
 		t.Fatal(err)
 	}
 	got, err := c.Accounts()

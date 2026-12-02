@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -63,6 +64,9 @@ func checkReadable(path string) error {
 // snapshot writes a VACUUM INTO copy to dir/<prefix>YYYYMMDD-HHMMSS.db and
 // returns its path.
 func (l *Ledger) snapshot(dir, prefix string, now time.Time) (string, error) {
+	if l.tx != nil {
+		return "", errors.New("backup: can't run inside a transaction")
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}

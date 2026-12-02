@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"time"
@@ -83,11 +84,9 @@ type ExportView struct {
 }
 
 // SaveExportResult is what SaveExport returns. Saved is false when the user
-// cancelled. Warning is "" or a sentence shown as a toast: the file is saved,
-// but holding its rows or the pairing run after it failed.
+// cancelled.
 type SaveExportResult struct {
-	Saved   bool
-	Warning string
+	Saved bool
 }
 
 // walletsExport is the last build for one account, and whether it was saved.
@@ -437,8 +436,9 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 
 // SaveExport writes the kept build to the path pick returns, after checking
 // a fresh build still matches it. New categories need newCategoriesOK. pick
-// returning "" means the user cancelled: Saved is false. Once the file is
-// written, its rows are held and pairing runs; a failure there is a Warning.
+// returning "" means the user cancelled: Saved is false. Writing the file,
+// holding its rows and pairing are one unit (see writeExport); an error means
+// none of them happened.
 func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -463,15 +463,62 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 	if path == "" {
 		return SaveExportResult{}, nil
 	}
-	if err := os.WriteFile(path, f.CSV, 0o644); err != nil {
+	if err := c.writeExport(kept, path); err != nil {
 		return SaveExportResult{}, c.fail("save export", err)
 	}
-	kept.saved = true
-	if err := c.holdSaved(); err != nil {
-		return SaveExportResult{true, "The file is saved, but its rows couldn't be held for it: " + c.fail("save export hold", err).Error()}, nil
+	return SaveExportResult{Saved: true}, nil
+}
+
+// writeExport writes kept's CSV to path and holds its rows. A file write
+// can't join a transaction, so the CSV goes to a temp file beside path first;
+// then holding, pairing and renaming the temp file into place run in one
+// transaction, the rename last, so a failed rename rolls the rest back. A
+// file already at path is first moved aside to a second temp name. It is
+// deleted once the commit succeeds, and put back if anything fails. The
+// caller holds c.mu.
+func (c *Core) writeExport(kept *walletsExport, path string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
 	}
-	_, err = c.pairAll()
-	return SaveExportResult{true, c.pairWarning("The file is saved", err)}, nil
+	defer os.Remove(tmp.Name()) // gone already once renamed
+	_, err = tmp.Write(kept.file.CSV)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	was, renamed, old := kept.saved, false, tmp.Name()+".old"
+	kept.saved = true
+	err = c.atomic(func() error {
+		if err := c.holdSaved(); err != nil {
+			return notSaved("its rows couldn't be held", err)
+		}
+		if _, err := c.pairAll(); err != nil {
+			return err
+		}
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+			if err := os.Rename(path, old); err != nil {
+				return notSaved("the file couldn't be written", err)
+			}
+		}
+		if err := os.Rename(tmp.Name(), path); err != nil {
+			return notSaved("the file couldn't be written", err)
+		}
+		renamed = true
+		return nil
+	})
+	if err == nil {
+		os.Remove(old)
+		return nil
+	}
+	kept.saved = was
+	if renamed {
+		os.Remove(path)
+	}
+	os.Rename(old, path) // fails, harmlessly, when nothing was moved aside
+	return err
 }
 
 // holdSaved marks the rows of every saved, unconfirmed export as held, so
@@ -503,30 +550,41 @@ func (c *Core) holdSaved() error {
 // ConfirmExport records the saved build as imported and adds its new
 // categories to the list. The user has already imported that file, so it is
 // recorded as saved, not rebuilt; ConfirmBatch refuses ids that are gone or
-// already exported. Once recorded, the held rows are reset and pairing runs;
-// a failure after the record is a Warning.
-func (c *Core) ConfirmExport(accountID string) (WriteResult, error) {
+// already exported. It backs the ledger up first; then recording, adding the
+// categories, resetting the held rows and pairing are one transaction. An
+// error means nothing was recorded and Confirm can be retried.
+func (c *Core) ConfirmExport(accountID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ready(); err != nil {
-		return WriteResult{}, err
+		return err
 	}
 	kept, ok := c.exports[accountID]
 	if !ok || !kept.saved {
-		return WriteResult{}, errors.New("Save the file first, then import it into Spendee.")
+		return errors.New("Save the file first, then import it into Spendee.")
 	}
 	f := kept.file
-	if err := export.Confirm(c.led, c.BackupDir(), f, c.cfg.Now()); err != nil {
-		return WriteResult{}, c.fail("confirm export", err)
+	// VACUUM INTO can't run inside a transaction, so the backup comes first.
+	if _, err := c.led.Backup(c.BackupDir(), c.cfg.Now()); err != nil {
+		return c.fail("confirm export", fmt.Errorf("backup before confirming: %w", err))
 	}
-	delete(c.exports, accountID)
-	const saved = "The export is recorded"
-	if err := c.appendCategories(f.NewCategories...); err != nil {
-		return WriteResult{saved + ", but its new categories couldn't be added to the list: " + c.fail("confirm export categories", err).Error()}, nil
+	err := c.atomic(func() error {
+		if err := export.Confirm(c.led, f, c.cfg.Now()); err != nil {
+			return err
+		}
+		delete(c.exports, accountID)
+		if err := c.appendCategories(f.NewCategories...); err != nil {
+			return notSaved("its new categories couldn't be added to the list", err)
+		}
+		if err := c.holdSaved(); err != nil {
+			return notSaved("the saved exports' rows couldn't be held", err)
+		}
+		_, err := c.pairAll()
+		return err
+	})
+	if err != nil {
+		c.exports[accountID] = kept
+		return c.fail("confirm export", err)
 	}
-	if err := c.holdSaved(); err != nil {
-		return WriteResult{saved + ", but the saved exports' rows couldn't be held: " + c.fail("confirm export hold", err).Error()}, nil
-	}
-	_, err := c.pairAll()
-	return WriteResult{c.pairWarning(saved, err)}, nil
+	return nil
 }

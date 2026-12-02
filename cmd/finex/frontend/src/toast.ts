@@ -17,8 +17,9 @@ export function toastError(err: unknown) {
 }
 
 
-// toastWarning shows res.Warning, the note that a write was saved but a step
-// after it failed, as an error toast. It does nothing when Warning is "".
+// toastWarning shows res.Warning, the note that an irreversible change (Start
+// over) stands but a step after it failed, as an error toast. It does nothing
+// when Warning is "".
 export function toastWarning(res: { Warning: string }) {
   if (res.Warning) toast(res.Warning, { error: true });
 }

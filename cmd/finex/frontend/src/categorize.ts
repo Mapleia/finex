@@ -6,7 +6,7 @@ import {
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, toastWarning, errorText } from "./toast.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { ApplyRequest, MatchView } from "./models.d.ts";
 
@@ -257,7 +257,6 @@ async function apply() {
   try {
     const res = await app.Apply(req);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
-    toastWarning(res);
   } catch (err) {
     toastError(err);
   } finally {

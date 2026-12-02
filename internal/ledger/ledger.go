@@ -6,16 +6,108 @@ package ledger
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// Ledger is an open ledger database.
+// Ledger is an open ledger database, or one transaction in it (see Atomic).
 type Ledger struct {
 	db *sql.DB
+	tx *sql.Tx // set on the Ledger Atomic hands out; db is nil there
+}
+
+// q is where a query runs: Atomic's transaction, or the database.
+func (l *Ledger) q() querier {
+	if l.tx != nil {
+		return l.tx
+	}
+	return l.db
+}
+
+// IsStorageError reports whether err is the database failing (a full disk, a
+// lock, a missing table), not it refusing the data: constraint errors and the
+// ledger's own plain errors are refusals.
+func IsStorageError(err error) bool {
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		return e.Code()&0xff != sqlite3.SQLITE_CONSTRAINT
+	}
+	return errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
+
+// Atomic runs fn with a Ledger whose every operation joins one SQL
+// transaction, and commits it when fn returns nil. Otherwise nothing fn did
+// is stored. fn must use only the Ledger it is given: the database has one
+// connection and the transaction holds it, so any call on l (the outer
+// Ledger) inside fn waits for that connection forever. Backups can't run
+// inside.
+func (l *Ledger) Atomic(fn func(*Ledger) error) error {
+	t, err := l.begin()
+	if err != nil {
+		return err
+	}
+	defer t.Rollback()
+	if err := fn(&Ledger{tx: t.Tx}); err != nil {
+		return err
+	}
+	return t.Commit()
+}
+
+// txn is one operation's writes: its own transaction, or inside Atomic a
+// savepoint, so a refused operation there undoes only its own writes.
+type txn struct {
+	*sql.Tx
+	savepoint, done bool
+}
+
+// begin starts one operation's writes.
+func (l *Ledger) begin() (*txn, error) {
+	if l.tx == nil {
+		tx, err := l.db.Begin()
+		if err != nil {
+			return nil, err
+		}
+		return &txn{Tx: tx}, nil
+	}
+	if _, err := l.tx.Exec("SAVEPOINT op"); err != nil {
+		return nil, err
+	}
+	return &txn{Tx: l.tx, savepoint: true}, nil
+}
+
+// Commit commits the transaction or releases the savepoint.
+func (t *txn) Commit() error {
+	if !t.savepoint {
+		return t.Tx.Commit()
+	}
+	if t.done {
+		return sql.ErrTxDone
+	}
+	t.done = true
+	_, err := t.Exec("RELEASE op")
+	return err
+}
+
+// Rollback undoes the transaction or the savepoint's writes. After Commit it
+// does nothing, so it can be deferred.
+func (t *txn) Rollback() error {
+	if !t.savepoint {
+		return t.Tx.Rollback()
+	}
+	if t.done {
+		return sql.ErrTxDone
+	}
+	t.done = true
+	if _, err := t.Exec("ROLLBACK TO op"); err != nil {
+		return err
+	}
+	_, err := t.Exec("RELEASE op")
+	return err
 }
 
 // migrations run in order; PRAGMA user_version records how many have run.

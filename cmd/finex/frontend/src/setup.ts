@@ -7,7 +7,7 @@ import {
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, toastWarning, errorText } from "./toast.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
 
@@ -109,7 +109,7 @@ function removeButton(a: AccountView): HTMLElement[] {
 
 async function doRemove(id: string) {
   try {
-    toastWarning(await app.RemoveAccount(id));
+    await app.RemoveAccount(id);
     accounts = await app.Accounts();
     if (form.ID === id) form = blankForm();
     formError = "";
@@ -142,7 +142,7 @@ function accountForm() {
     onsubmit: async (e: SubmitEvent) => {
       e.preventDefault();
       try {
-        toastWarning(await app.SaveAccount(form));
+        await app.SaveAccount(form);
         accounts = await app.Accounts();
         form = blankForm();
         formError = "";

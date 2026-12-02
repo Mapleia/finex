@@ -291,20 +291,22 @@ func TestCommitFileRunsRules(t *testing.T) {
 	}
 }
 
-func TestCommitFileKeepsRowsWhenPairingFails(t *testing.T) {
+// TestCommitFileRollsBackWhenPairingFails: the file's rows go with the failed
+// pairing, the file stays ready to commit, and a retry stores it.
+func TestCommitFileRollsBackWhenPairingFails(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
-	c.auto = failingAuto
 	v := c.AddFiles(writePDFs(t, 1))[0]
-	got, err := c.CommitFile(v.SHA)
-	if err != nil {
-		t.Fatalf("CommitFile returned %v; Wails would drop the view", err)
+	state := func() any {
+		txns, err := c.led.Txns(rbcAccount.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []any{txns, c.PendingFiles()}
 	}
-	if got.Status != "committed" || got.New == 0 || !strings.HasPrefix(got.Warning, "The file is committed, but pairing couldn't finish: ") {
-		t.Errorf("view = %+v, want committed with the pairing warning", got)
-	}
-	if txns, err := c.led.Txns(rbcAccount.ID); err != nil || len(txns) != got.New {
-		t.Errorf("%d rows stored, %v; want %d", len(txns), err, got.New)
+	wantRolledBack(t, c, state, func() error { _, err := c.CommitFile(v.SHA); return err })
+	if got, err := c.CommitFile(v.SHA); err != nil || got.Status != "committed" || got.New == 0 {
+		t.Errorf("retry = %+v, %v; want committed", got, err)
 	}
 }
 

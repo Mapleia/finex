@@ -62,16 +62,15 @@ test("answer send remembers the rule only when asked", () => {
     { mirror: { TxnID: 10, AccountID: "tfsa", Remember: false, Pattern: "" } });
 });
 
-// recorder returns the notify functions runWrite takes, logging what they were called with.
+// recorder returns the fail function runWrite takes, logging the error.
 function recorder(log) {
-  return { warning: (res) => log.push(["warning", res.Warning]), error: (err) => log.push(["error", err.message]) };
+  return (err) => log.push(["error", err.message]);
 }
 
-test("runWrite reloads after a write and passes its result on", async () => {
+test("runWrite reloads after a write", async () => {
   const log = [];
-  await runWrite(async () => { log.push(["write"]); return { Warning: "The pair is saved, but pairing couldn't finish: busy." }; },
-    async () => { log.push(["reload"]); }, recorder(log));
-  assert.deepEqual(log, [["write"], ["warning", "The pair is saved, but pairing couldn't finish: busy."], ["reload"]]);
+  await runWrite(async () => { log.push(["write"]); }, async () => { log.push(["reload"]); }, recorder(log));
+  assert.deepEqual(log, [["write"], ["reload"]]);
 });
 
 test("runWrite reloads the view, then shows the error, when the write fails", async () => {

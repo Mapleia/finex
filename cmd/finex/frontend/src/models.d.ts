@@ -37,7 +37,6 @@ export interface ApplyView {
   Exported: number;
   RuleSaved: boolean;
   Message: string;
-  Warning: string;
 }
 
 export interface RuleView {
@@ -72,7 +71,6 @@ export interface FileView {
   New: number;
   AlreadyKnown: number;
   Categorized: number;
-  Warning: string;
 }
 
 export interface StatementEdit {
@@ -102,7 +100,6 @@ export interface AccountView extends AccountForm {
   Exported: boolean;
   CurrencyLock: string;
   Statements: number;
-  Warning: string;
 }
 
 export interface WalletView {
@@ -155,7 +152,6 @@ export interface ExportView {
 
 export interface SaveExportResult {
   Saved: boolean;
-  Warning: string;
 }
 
 export interface TransfersView {
@@ -177,10 +173,6 @@ export interface MirrorRequest {
   AccountID: string;
   Remember: boolean;
   Pattern: string;
-}
-
-export interface WriteResult {
-  Warning: string;
 }
 
 export interface StartOverResult {

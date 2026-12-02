@@ -152,7 +152,7 @@ func (l *Ledger) AddAccount(reg *statement.Registry, a Account) error {
 		return err
 	}
 	formats, _ := json.Marshal(a.Formats)
-	_, err := l.db.Exec(`INSERT INTO accounts (id, institution, kind, formats, currency, wallet, match, start)
+	_, err := l.q().Exec(`INSERT INTO accounts (id, institution, kind, formats, currency, wallet, match, start)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
 		a.ID, a.Institution, a.Kind, string(formats), a.Currency, a.Wallet, a.Match, formatDate(a.Start))
 	return err
@@ -184,7 +184,7 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 		}
 	}
 	if (a.Kind == statement.Mirrored) != (old.Kind == statement.Mirrored) {
-		hasRows, err := exists(l.db, `SELECT 1 FROM txns WHERE account_id=?`, a.ID)
+		hasRows, err := exists(l.q(), `SELECT 1 FROM txns WHERE account_id=?`, a.ID)
 		if err != nil {
 			return err
 		}
@@ -196,7 +196,7 @@ func (l *Ledger) UpdateAccount(reg *statement.Registry, a Account) error {
 		return err
 	}
 	formats, _ := json.Marshal(a.Formats)
-	_, err = l.db.Exec(`UPDATE accounts SET institution=?, kind=?, formats=?, currency=?, wallet=?, match=?, start=?
+	_, err = l.q().Exec(`UPDATE accounts SET institution=?, kind=?, formats=?, currency=?, wallet=?, match=?, start=?
 		WHERE id=?`,
 		a.Institution, a.Kind, string(formats), a.Currency, a.Wallet, a.Match, formatDate(a.Start), a.ID)
 	return err
@@ -211,7 +211,7 @@ func (l *Ledger) CurrencyLock(a Account) (string, error) {
 		return "", errors.New("account ID is empty")
 	}
 	var exported, paired, rows bool
-	if err := l.db.QueryRow(`SELECT
+	if err := l.q().QueryRow(`SELECT
 		EXISTS (SELECT 1 FROM batches WHERE account_id=?1),
 		EXISTS (SELECT 1 FROM pairs p JOIN txns t ON t.id IN (p.out_id, p.in_id) WHERE p.refused = 0 AND t.account_id=?1),
 		EXISTS (SELECT 1 FROM txns WHERE account_id=?1)`, a.ID).Scan(&exported, &paired, &rows); err != nil {
@@ -237,7 +237,7 @@ func (l *Ledger) RemoveAccount(id string) error {
 	if id == "" {
 		return errors.New("account ID is empty")
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -282,7 +282,7 @@ func (l *Ledger) RemoveAccount(id string) error {
 // rules naming it and its mirror refusals. The other side of each live pair
 // loses TransferCategory when unexported. It refuses when one of those
 // generated rows is exported or held.
-func removePairs(tx *sql.Tx, id string) error {
+func removePairs(tx *txn, id string) error {
 	var wallet string
 	err := tx.QueryRow(`SELECT a.wallet FROM pairs p
 		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
@@ -346,12 +346,12 @@ const accountCols = `id, institution, kind, formats, currency, wallet, match, st
 
 // Accounts returns every account, ordered by ID.
 func (l *Ledger) Accounts() ([]Account, error) {
-	return queryAll(l.db, `SELECT `+accountCols+` FROM accounts ORDER BY id`, scanAccount)
+	return queryAll(l.q(), `SELECT `+accountCols+` FROM accounts ORDER BY id`, scanAccount)
 }
 
 // Account returns the account with the given ID, and false if there is none.
 func (l *Ledger) Account(id string) (Account, bool, error) {
-	a, err := scanAccount(l.db.QueryRow(`SELECT `+accountCols+` FROM accounts WHERE id=?`, id))
+	a, err := scanAccount(l.q().QueryRow(`SELECT `+accountCols+` FROM accounts WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Account{}, false, nil
 	}
@@ -391,7 +391,7 @@ func formatDate(t time.Time) string {
 // SetCategories replaces the category list. Names are trimmed; empty names
 // and repeats are dropped; the given order is kept.
 func (l *Ledger) SetCategories(names []string) error {
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -417,14 +417,14 @@ func (l *Ledger) SetCategories(names []string) error {
 
 // Categories returns the category names in the order they were set.
 func (l *Ledger) Categories() ([]string, error) {
-	return queryAll(l.db, `SELECT name FROM categories ORDER BY position`,
+	return queryAll(l.q(), `SELECT name FROM categories ORDER BY position`,
 		func(r scanner) (n string, err error) { err = r.Scan(&n); return n, err })
 }
 
 // Setting returns the value stored for key, or "" when it is unset.
 func (l *Ledger) Setting(key string) (string, error) {
 	var v string
-	err := l.db.QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
+	err := l.q().QueryRow(`SELECT value FROM settings WHERE key=?`, key).Scan(&v)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -433,7 +433,7 @@ func (l *Ledger) Setting(key string) (string, error) {
 
 // SetSetting stores value for key, replacing any earlier value.
 func (l *Ledger) SetSetting(key, value string) error {
-	_, err := l.db.Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
+	_, err := l.q().Exec(`INSERT INTO settings (key, value) VALUES (?, ?)
 		ON CONFLICT (key) DO UPDATE SET value=excluded.value`, key, value)
 	return err
 }

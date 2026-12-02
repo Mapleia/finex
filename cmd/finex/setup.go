@@ -16,9 +16,7 @@ func (a *App) SaveAccount(f appcore.AccountForm) (appcore.AccountView, error) {
 }
 
 // RemoveAccount deletes an unexported account and its statements.
-func (a *App) RemoveAccount(id string) (appcore.WriteResult, error) {
-	return a.core.RemoveAccount(id)
-}
+func (a *App) RemoveAccount(id string) error { return a.core.RemoveAccount(id) }
 
 // Categories returns the user's category list.
 func (a *App) Categories() ([]string, error) { return a.core.Categories() }

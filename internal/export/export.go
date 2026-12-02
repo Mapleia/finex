@@ -337,12 +337,9 @@ func fileName(wallet string, today time.Time) string {
 	return safe + " " + today.Format(time.DateOnly) + ".csv"
 }
 
-// Confirm records f as imported into Spendee. It backs the ledger up into
-// backupDir first; if the backup fails, nothing is recorded.
-func Confirm(led *ledger.Ledger, backupDir string, f File, now time.Time) error {
-	if _, err := led.Backup(backupDir, now); err != nil {
-		return fmt.Errorf("export %s: backup before confirming: %w", f.AccountID, err)
-	}
+// Confirm records f as imported into Spendee. The caller backs the ledger up
+// first, outside any transaction (see ledger.Atomic).
+func Confirm(led *ledger.Ledger, f File, now time.Time) error {
 	if _, err := led.ConfirmBatch(f.AccountID, f.TxnIDs, f.Opening, f.Anchor, now); err != nil {
 		return fmt.Errorf("export %s: confirming: %w", f.AccountID, err)
 	}
