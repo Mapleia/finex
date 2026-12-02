@@ -26,15 +26,15 @@ var (
 	openingRe = regexp.MustCompile(`Previous Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	closingRe = regexp.MustCompile(`New Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	// rowRe matches a line starting with the transaction and posted dates;
-	// days are not zero-padded.
-	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) {2,}([A-Z][a-z]{2}) (\d{1,2}) {2,}(.*)$`)
+	// days are not zero-padded, and pdftotext may pad month and day apart.
+	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) +(\d{1,2}) {2,}([A-Z][a-z]{2}) +(\d{1,2}) {2,}(.*)$`)
 	// restRe splits the rest of a row into description and amount. A
 	// negative amount (payment, credit) is assumed; the real file had none.
 	restRe = regexp.MustCompile(`^(.+?) {2,}(-?\d{1,3}(?:,\d{3})*\.\d{2})$`)
 	// fxRe reads a foreign detail line such as
 	// "UNITED STATES DOLLAR 115.00 @ 1.3633": currency name, amount, rate.
 	// A refund's minus is assumed; the group keeps the magnitude only.
-	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) -?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
+	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) +-?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
 )
 
 // currencyNames maps the currency names the foreign line prints to codes:

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"finex/internal/money"
@@ -136,6 +137,19 @@ func TestParseRepeatedBalanceSpacing(t *testing.T) {
 	}
 }
 
+// TestParseWideSpacing reads rows whose month and day are padded apart (pdftotext
+// -table does this on some pages) and a foreign line with two spaces before
+// its amount.
+func TestParseWideSpacing(t *testing.T) {
+	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $19.00\n" +
+		"Apr   25      Apr   26  SAMPLE STORE   14.10\n  MALAYSIAN RINGGIT  45.50 @ 0.3100\n" +
+		"Apr   27      Apr 28    SAMPLE CAFE      4.90\n"
+	st := parsertest.ParseOne(t, Parser(), tableFile(text))
+	if len(st.Txns) != 2 || st.Txns[0].ForeignCurrency != "MYR" || st.Txns[0].ForeignAmount != 4550 || st.Txns[1].Amount != -490 {
+		t.Fatalf("txns: %+v", st.Txns)
+	}
+}
+
 func TestParseForeignRefund(t *testing.T) {
 	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance -$156.78\n" +
 		"Apr 25  Apr 26  SAMPLE US STORE  -156.78\n  UNITED STATES DOLLAR -115.00 @ 1.3633\n"
@@ -249,7 +263,15 @@ func TestRealStatements(t *testing.T) {
 		}
 	}
 
-	parsertest.Chain(t, all)
+	// The sample folder may skip months; only runs of back-to-back statements chain.
+	sort.Slice(all, func(i, j int) bool { return all[i].Statement.From.Before(all[j].Statement.From) })
+	start := 0
+	for i := 1; i <= len(all); i++ {
+		if i == len(all) || all[i].Statement.From.After(all[i-1].Statement.To.AddDate(0, 0, 1)) {
+			parsertest.Chain(t, all[start:i])
+			start = i
+		}
+	}
 	if len(all) > 0 && *all[0].Statement.Opening != 0 {
 		t.Errorf("%s: oldest statement does not open at 0", all[0].Name)
 	}

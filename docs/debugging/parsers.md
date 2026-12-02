@@ -80,6 +80,15 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Fix:** `balanceRe` matches the label alone and the amount is read from the next line (`amountRe`). The amount regexps accept `–` or `-`, and `parseAmount` reads `–` as a minus. `clean` drops ®. `footerRe` keeps the address line out of a row split by a page break. Guarded by `testdata/jan.txt` (rebuilt to the real shape with synthetic values), `TestRowAcrossPageBreak` and the BALANCE cases in `TestParseErrors`.
 **If it comes back:** run `pdftotext -raw -enc UTF-8` on the file and compare the shapes of the BALANCE lines and of a negative row's amount (never copy values).
 
+## Amex PDF rows dropped: "does not reconcile" on a real statement
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-12-01
+
+**Symptom:** `TestRealStatements` reports `<file>: does not reconcile` for a statement that parses without error. A foreign line may also come out without foreign fields.
+**Cause:** on some pages pdftotext `-table` pads the month and day apart (`Oct   14`), and puts two spaces between a foreign line's currency name and its amount. `rowRe` and `fxRe` needed single spaces, so those rows and lines were skipped without an error and the proof was short.
+**Fix:** both regexps accept one or more spaces there. Guarded by `TestParseWideSpacing`. The real-statement chain check now runs per run of back-to-back statements, since the sample folder may skip months.
+**If it comes back:** print only the shape of the unmatched lines (letters as `a`/`A`, digits as `9`) between the first and last row; look for a line that starts like a date but matches no regexp.
+
 ## Amex PDF real statement: "parse failed"
 
 *Where:* `internal/parsers/amexpdf` · *Updated:* 2026-11-29
