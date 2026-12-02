@@ -6,11 +6,13 @@ package ledger
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/url"
 	"path/filepath"
 
-	_ "modernc.org/sqlite" // registers the "sqlite" driver
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // Ledger is an open ledger database, or one transaction in it (see Atomic).
@@ -27,10 +29,23 @@ func (l *Ledger) q() querier {
 	return l.db
 }
 
+// IsStorageError reports whether err is the database failing (a full disk, a
+// lock, a missing table), not it refusing the data: constraint errors and the
+// ledger's own plain errors are refusals.
+func IsStorageError(err error) bool {
+	var e *sqlite.Error
+	if errors.As(err, &e) {
+		return e.Code()&0xff != sqlite3.SQLITE_CONSTRAINT
+	}
+	return errors.Is(err, sql.ErrConnDone) || errors.Is(err, sql.ErrTxDone)
+}
+
 // Atomic runs fn with a Ledger whose every operation joins one SQL
 // transaction, and commits it when fn returns nil. Otherwise nothing fn did
 // is stored. fn must use only the Ledger it is given: the database has one
-// connection and the transaction holds it. Backups can't run inside.
+// connection and the transaction holds it, so any call on l (the outer
+// Ledger) inside fn waits for that connection forever. Backups can't run
+// inside.
 func (l *Ledger) Atomic(fn func(*Ledger) error) error {
 	t, err := l.begin()
 	if err != nil {

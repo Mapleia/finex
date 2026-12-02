@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -376,5 +377,90 @@ func TestAtomic(t *testing.T) {
 	}
 	if s, _ := l.Setting("k"); s != "v" {
 		t.Errorf("Setting after commit = %q, want v", s)
+	}
+}
+
+// wantAtomicClean fails the test unless the setting k and the mirror_refusals
+// table are empty and the ledger can start another Atomic.
+func wantAtomicClean(t *testing.T, l *Ledger) {
+	t.Helper()
+	if s, _ := l.Setting("k"); s != "" {
+		t.Errorf("Setting k = %q, want nothing stored", s)
+	}
+	var n int
+	if err := l.db.QueryRow("SELECT COUNT(*) FROM mirror_refusals").Scan(&n); err != nil || n != 0 {
+		t.Errorf("mirror_refusals has %d rows (err %v), want none", n, err)
+	}
+	if err := l.Atomic(func(tx *Ledger) error { return tx.SetSetting("next", "v") }); err != nil {
+		t.Errorf("Atomic after the failure = %v, want a usable ledger", err)
+	}
+}
+
+// TestAtomicCommitFails: a COMMIT the database refuses stores nothing,
+// returns its error, and leaves the connection free.
+func TestAtomicCommitFails(t *testing.T) {
+	l := openTemp(t)
+	err := l.Atomic(func(tx *Ledger) error {
+		if err := tx.SetSetting("k", "v"); err != nil {
+			t.Fatal(err)
+		}
+		// A key broken while this is on is checked only at COMMIT.
+		if _, err := tx.q().Exec("PRAGMA defer_foreign_keys = 1"); err != nil {
+			t.Fatal(err)
+		}
+		_, err := tx.q().Exec("INSERT INTO mirror_refusals (txn_id, account_id) VALUES (999, 'nobody')")
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "FOREIGN KEY") {
+		t.Fatalf("Atomic = %v, want the failed commit", err)
+	}
+	wantAtomicClean(t, l)
+}
+
+// TestAtomicPanicRollsBack: a panic in fn passes through Atomic, which
+// rolls the transaction back first.
+func TestAtomicPanicRollsBack(t *testing.T) {
+	l := openTemp(t)
+	func() {
+		defer func() {
+			if r := recover(); r != "boom" {
+				t.Errorf("recovered %v, want the panic to pass through", r)
+			}
+		}()
+		l.Atomic(func(tx *Ledger) error {
+			if err := tx.SetSetting("k", "v"); err != nil {
+				t.Fatal(err)
+			}
+			panic("boom")
+		})
+	}()
+	wantAtomicClean(t, l)
+}
+
+// TestIsStorageError: failures of the database itself are told from
+// refusals of the data, which are constraint errors or plain Go errors.
+func TestIsStorageError(t *testing.T) {
+	l := openTemp(t)
+	_, noTable := l.db.Exec("SELECT * FROM nowhere")
+	if _, err := l.db.Exec("INSERT INTO settings (key, value) VALUES ('k', 'v')"); err != nil {
+		t.Fatal(err)
+	}
+	_, unique := l.db.Exec("INSERT INTO settings (key, value) VALUES ('k', 'w')")
+	tests := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"no such table", noTable, true},
+		{"wrapped", fmt.Errorf("save: %w", noTable), true},
+		{"closed pool", sql.ErrConnDone, true},
+		{"unique constraint", unique, false},
+		{"plain refusal", errors.New("account Kind is not supported"), false},
+		{"nil", nil, false},
+	}
+	for _, tc := range tests {
+		if got := IsStorageError(tc.err); got != tc.want {
+			t.Errorf("%s: IsStorageError = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

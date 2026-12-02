@@ -472,9 +472,10 @@ func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defa
 // writeExport writes kept's CSV to path and holds its rows. A file write
 // can't join a transaction, so the CSV goes to a temp file beside path first;
 // then holding, pairing and renaming the temp file into place run in one
-// transaction, the rename last, so a failed rename rolls the rest back. If
-// the commit fails after the rename, the file is removed again. The caller
-// holds c.mu.
+// transaction, the rename last, so a failed rename rolls the rest back. A
+// file already at path is first moved aside to a second temp name. It is
+// deleted once the commit succeeds, and put back if anything fails. The
+// caller holds c.mu.
 func (c *Core) writeExport(kept *walletsExport, path string) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
 	if err != nil {
@@ -488,7 +489,7 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 	if err != nil {
 		return err
 	}
-	was, renamed := kept.saved, false
+	was, renamed, old := kept.saved, false, tmp.Name()+".old"
 	kept.saved = true
 	err = c.atomic(func() error {
 		if err := c.holdSaved(); err != nil {
@@ -497,18 +498,26 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 		if _, err := c.pairAll(); err != nil {
 			return err
 		}
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+			if err := os.Rename(path, old); err != nil {
+				return notSaved("the file couldn't be written", err)
+			}
+		}
 		if err := os.Rename(tmp.Name(), path); err != nil {
 			return notSaved("the file couldn't be written", err)
 		}
 		renamed = true
 		return nil
 	})
-	if err != nil {
-		kept.saved = was
-		if renamed {
-			os.Remove(path)
-		}
+	if err == nil {
+		os.Remove(old)
+		return nil
 	}
+	kept.saved = was
+	if renamed {
+		os.Remove(path)
+	}
+	os.Rename(old, path) // fails, harmlessly, when nothing was moved aside
 	return err
 }
 

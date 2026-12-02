@@ -91,16 +91,21 @@ func (c *Core) pairAll() (int, error) {
 	return res.ByID + res.ByAmount + res.Mirrored, nil
 }
 
-// notSaved is the error for a write rolled back because step failed after
-// it: it says so first, then the step and err's own text.
+// errNotSaved starts every error for a write that was rolled back.
+var errNotSaved = errors.New("Not saved")
+
+// notSaved is the error for a write rolled back because step failed: it says
+// so first, then the step and err's own text.
 func notSaved(step string, err error) error {
-	return fmt.Errorf("Not saved: %s: %w", step, err)
+	return fmt.Errorf("%w: %s: %w", errNotSaved, step, err)
 }
 
 // atomic runs fn in one SQL transaction: all it writes is stored, or none of
 // it. While fn runs, c.led is the transaction's ledger, so every helper fn
-// calls joins it. A failed commit is reported as not saved. The caller holds
-// c.mu.
+// calls joins it; fn must use no other ledger, which would wait forever for
+// the transaction's connection. A refusal keeps its wording. Any other
+// failure, fn's own database error or the commit, is returned as not saved.
+// The caller holds c.mu.
 func (c *Core) atomic(fn func() error) error {
 	led := c.led
 	defer func() { c.led = led }()
@@ -113,8 +118,13 @@ func (c *Core) atomic(fn func() error) error {
 		ran = true
 		return nil
 	})
-	if err != nil && ran {
-		return fmt.Errorf("Not saved: %w", err)
+	switch {
+	case err == nil || errors.Is(err, errNotSaved):
+		return err
+	case ran:
+		return notSaved("the changes couldn't be committed", err)
+	case ledger.IsStorageError(err):
+		return notSaved("the change couldn't be stored", err)
 	}
 	return err
 }

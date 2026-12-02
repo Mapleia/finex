@@ -93,6 +93,20 @@ func addTestAccount(t *testing.T, c *Core, a ledger.Account) {
 	}
 }
 
+// execSQL runs query on the core's database file through a second
+// connection, for tests that break the schema or add triggers.
+func execSQL(t *testing.T, c *Core, query string) {
+	t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(c.cfg.DataDir, "finex.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(query); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // ingestFixture prepares and commits the file at path into the core's ledger.
 func ingestFixture(t *testing.T, c *Core, path string) {
 	t.Helper()
@@ -246,5 +260,48 @@ func TestFixtureHelpers(t *testing.T) {
 	}
 	if len(txns) == 0 {
 		t.Error("ingestFixture stored no rows")
+	}
+}
+
+// TestAtomicNotSaved: a failure of the database comes back as Not saved with
+// its own text, once; a refusal keeps its wording.
+func TestAtomicNotSaved(t *testing.T) {
+	c, _ := newTestCore(t)
+	execSQL(t, c, "DROP TABLE settings")
+	refusal := errors.New("That name is taken.")
+	tests := []struct {
+		name  string
+		fn    func() error
+		check func(error) bool
+	}{
+		{"refusal", func() error { return refusal }, func(err error) bool { return err == refusal }},
+		{"storage failure", func() error { return c.led.SetSetting("k", "v") }, func(err error) bool {
+			return strings.HasPrefix(err.Error(), "Not saved: the change couldn't be stored: ") &&
+				strings.Contains(err.Error(), "no such table: settings")
+		}},
+		{"already not saved", func() error { return notSaved("pairing couldn't finish", c.led.SetSetting("k", "v")) }, func(err error) bool {
+			return strings.HasPrefix(err.Error(), "Not saved: pairing couldn't finish: ") && strings.Count(err.Error(), "Not saved") == 1
+		}},
+	}
+	for _, tc := range tests {
+		if err := c.atomic(tc.fn); err == nil || !tc.check(err) {
+			t.Errorf("%s: error = %v", tc.name, err)
+		}
+	}
+}
+
+// TestAtomicPanicRestoresLedger: a panic inside fn leaves c.led as it was.
+func TestAtomicPanicRestoresLedger(t *testing.T) {
+	c, _ := newTestCore(t)
+	outer := c.led
+	func() {
+		defer func() { recover() }()
+		c.atomic(func() error { panic("boom") })
+	}()
+	if c.led != outer {
+		t.Error("c.led is still the transaction's ledger after a panic")
+	}
+	if err := c.led.SetSetting("k", "v"); err != nil {
+		t.Errorf("the ledger is unusable after a panic: %v", err)
 	}
 }

@@ -2,7 +2,6 @@ package appcore
 
 import (
 	"bytes"
-	"database/sql"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -741,8 +740,18 @@ func TestExportWritesRollBackWhenPairingFails(t *testing.T) {
 	}
 }
 
+// noHoldTrigger makes holding a row fail; failCommitOnHold lets it work but
+// breaks a key that is checked only at COMMIT.
+const (
+	noHoldTrigger = `CREATE TRIGGER no_hold BEFORE UPDATE OF held ON txns WHEN NEW.held = 1
+		BEGIN SELECT RAISE(ABORT, 'hold refused'); END`
+	failCommitOnHold = `CREATE TABLE late (txn_id INTEGER REFERENCES txns(id) DEFERRABLE INITIALLY DEFERRED);
+		CREATE TRIGGER late_key AFTER UPDATE OF held ON txns WHEN NEW.held = 1
+		BEGIN INSERT INTO late VALUES (999999); END`
+)
+
 // TestSaveExportFailureLeavesNothing: when the rows can't be held, or the
-// file can't be moved into place, SaveExport says so and leaves no file and
+// file can't be moved into place or the commit fails, SaveExport says so and leaves no file and
 // no held row.
 func TestSaveExportFailureLeavesNothing(t *testing.T) {
 	cases := []struct {
@@ -751,17 +760,13 @@ func TestSaveExportFailureLeavesNothing(t *testing.T) {
 		want string
 	}{
 		{"hold refused", func(t *testing.T, c *Core, dir string) string {
-			db, err := sql.Open("sqlite", filepath.Join(c.cfg.DataDir, "finex.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer db.Close()
-			if _, err := db.Exec(`CREATE TRIGGER no_hold BEFORE UPDATE OF held ON txns WHEN NEW.held = 1
-				BEGIN SELECT RAISE(ABORT, 'hold refused'); END`); err != nil {
-				t.Fatal(err)
-			}
+			execSQL(t, c, noHoldTrigger)
 			return filepath.Join(dir, "out.csv")
 		}, "Not saved: its rows couldn't be held: "},
+		{"commit refused", func(t *testing.T, c *Core, dir string) string {
+			execSQL(t, c, failCommitOnHold)
+			return filepath.Join(dir, "out.csv")
+		}, "Not saved: "},
 		{"rename fails", func(t *testing.T, c *Core, dir string) string {
 			path := filepath.Join(dir, "out.csv")
 			if err := os.Mkdir(path, 0o755); err != nil { // a folder can't be replaced by a file
@@ -816,5 +821,41 @@ func TestConfirmExportBacksUpFirst(t *testing.T) {
 	}
 	if has, _ := c.led.HasBatch("a"); has {
 		t.Error("a failed backup still recorded the batch")
+	}
+}
+
+// TestSaveExportOverExistingFile: saving over a file replaces it, and if the
+// commit fails the file that was there stays, with no stray temp file.
+func TestSaveExportOverExistingFile(t *testing.T) {
+	for _, commitFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commit fails %v", commitFails), func(t *testing.T) {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			if _, err := c.BuildExport("a"); err != nil {
+				t.Fatal(err)
+			}
+			if commitFails {
+				execSQL(t, c, failCommitOnHold)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "out.csv")
+			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := c.SaveExport("a", false, func(string) string { return path })
+			if (err != nil) != commitFails {
+				t.Fatalf("SaveExport error = %v, want failure %v", err, commitFails)
+			}
+			want := c.exports["a"].file.CSV
+			if commitFails {
+				want = []byte("old")
+			}
+			if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+				t.Errorf("file = %q, want %q", got, want)
+			}
+			if files, _ := os.ReadDir(dir); len(files) != 1 {
+				t.Errorf("%d entries in the folder, want only the file", len(files))
+			}
+		})
 	}
 }
