@@ -161,7 +161,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - **Send slot:** a 1px dashed control-grey box in the empty column, holding a labelled select, a labelled "Contains" field and a Send button, with a muted 12px line saying the choice is remembered as a rule.
   - **Unpair:** a plain button that opens the in-page confirm under the line, with a hover-fill background: a bold question, a muted 12px line saying what happens to each row, then Unpair (primary) and Cancel. Where Go refuses, its sentence stands in the action cell in warn 12px text and the button is absent.
   - **Pair rules:** a `<details>` under the groups. Its summary reads "Pair rules (N)" in 15px Bahnschrift, and its table lists Wallet, Description contains, Goes to and Remove.
-- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" checkbox and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide.
+- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide.
 
 ## Layout
 
