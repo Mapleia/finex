@@ -190,3 +190,15 @@ The backup comes first. `Ledger.BackupReset` copies the database with `VACUUM IN
 The reset backup is not an export backup. The keep-newest-20 pruning matches only `finex-<timestamp>.db`, so `finex-reset-` files are never deleted by the app.
 
 **Why:** the reset is irreversible, so a verified copy must exist before the first deletion. A separate name keeps a later run of export backups from pruning the only copy of a ledger the user emptied.
+
+## Retry a failed file
+
+*Where:* `internal/appcore/files.go`, `zipfiles.go`, `cmd/finex/frontend/src/files.ts`, `files-state.ts` · *Updated:* 2026-12-02
+
+Every view `AddFiles` keeps has an `ID`, handed out by the Core and never reused; a repeat of a listed file has none and isn't stored. An `error` entry is stored too, with its `source` (path, plus the entry name for a zip entry), so an unreadable path, a bad zip or a failed parse stays in the list. `DiscardFile` takes the ID, since an entry that was never read has no SHA; `entry(sha)` and `entryByID` match nothing for an empty key.
+
+`Core.RetryFile(id)` re-reads the source through `intake` and prepares it in the same list position, with the same ID. Only `error` and `unsupported` entries qualify; Go refuses any other status, an empty ID and an unknown ID. Preparing writes nothing to the ledger. If the file is gone or unreadable, or the zip no longer holds the entry, that is the entry's new error, not a refusal. A zip that failed as a whole and now holds several files becomes an error asking the user to discard it and drop the zip again, since one entry can't stand for several. A file that now matches another listed file is refused with the duplicate sentence and the entry stays.
+
+The page shows Retry on those two statuses (`canRetry`). While Go works, the button reads "Retrying…" and is disabled; a failure is a toast with Go's text and the button comes back.
+
+**Why:** the usual cause of a failed parse is outside the app (a file still being written, a missing PDF reader, a wrong zip), and dropping the file again would lose its place in the list.

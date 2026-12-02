@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
 
 test("upsertFile replaces by SHA and appends new files", () => {
   const a = { SHA: "a", Status: "needs-account" };
@@ -22,6 +22,12 @@ test("canCommit is true only for red or balanced", () => {
   for (const s of ["red", "balanced"]) assert.equal(canCommit({ Status: s }), true, s);
   for (const s of ["duplicate", "unsupported", "error", "needs-account", "needs-period", "refused", "committed", ""])
     assert.equal(canCommit({ Status: s }), false, s);
+});
+
+test("canRetry is true only for error or unsupported", () => {
+  for (const s of ["error", "unsupported"]) assert.equal(canRetry({ Status: s }), true, s);
+  for (const s of ["duplicate", "needs-account", "needs-period", "refused", "red", "balanced", "committed", ""])
+    assert.equal(canRetry({ Status: s }), false, s);
 });
 
 test("statusText names every status", () => {

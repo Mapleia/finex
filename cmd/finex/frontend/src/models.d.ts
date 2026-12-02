@@ -62,6 +62,7 @@ export interface LabelChange {
 }
 
 export interface FileView {
+  ID: string;
   SHA: string;
   Name: string;
   Parser: string;

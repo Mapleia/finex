@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,9 +47,11 @@ type StatementView struct {
 	NeedsPeriod    bool
 }
 
-// FileView is one file in the files list. SHA is "" for a view Go doesn't
-// keep: an unreadable path, or a repeat of a file already in the list.
+// FileView is one file in the files list. ID names the list entry for as long
+// as it is in it, and is "" for a view Go doesn't keep: a repeat of a file
+// already in the list. SHA is "" for a file that was never read.
 type FileView struct {
+	ID                string
 	SHA, Name, Parser string // Parser: "<Institution> <Format>"
 	// Status is duplicate, unsupported, error, needs-account, needs-period,
 	// refused, red, balanced or committed.
@@ -66,19 +68,52 @@ type StatementEdit struct {
 	AccountID, From, To string
 }
 
-// fileEntry is one file in the list. The preview never leaves Go.
+// fileEntry is one file in the list. The preview never leaves Go. src is where
+// the file was read from, so a failed one can be read again.
 type fileEntry struct {
 	preview ingest.Preview
 	view    FileView
+	src     source
 }
 
-// entry finds the file with that SHA. The caller holds c.mu.
+// set stores p and its fresh view, keeping the entry's name and ID.
+func (e *fileEntry) set(c *Core, p ingest.Preview, accounts []ledger.Account) {
+	name, id := e.view.Name, e.view.ID
+	e.preview, e.view = p, c.fileView(p, accounts)
+	e.view.Name, e.view.ID = name, id
+}
+
+// entry finds the file with that SHA; an empty SHA matches nothing. The caller holds c.mu.
 func (c *Core) entry(sha string) (int, *fileEntry) {
-	i := slices.IndexFunc(c.files, func(e *fileEntry) bool { return e.view.SHA == sha })
+	return c.find(sha, func(e *fileEntry) string { return e.view.SHA })
+}
+
+// entryByID finds the entry with that ID; an empty ID matches nothing. The caller holds c.mu.
+func (c *Core) entryByID(id string) (int, *fileEntry) {
+	return c.find(id, func(e *fileEntry) string { return e.view.ID })
+}
+
+func (c *Core) find(key string, of func(*fileEntry) string) (int, *fileEntry) {
+	i := slices.IndexFunc(c.files, func(e *fileEntry) bool { return key != "" && of(e) == key })
 	if i < 0 {
 		return -1, nil
 	}
 	return i, c.files[i]
+}
+
+// newID returns an ID no entry has had. The caller holds c.mu.
+func (c *Core) newID() string {
+	c.lastID++
+	return "f" + strconv.Itoa(c.lastID)
+}
+
+// prepare runs the parsers over f and returns the preview with its view,
+// named name (a zip entry shows "<zip> › <entry>") and numbered id.
+func (c *Core) prepare(f statement.File, name, id string, accounts []ledger.Account) (ingest.Preview, FileView) {
+	p := ingest.Prepare(c.reg, c.led, f)
+	v := c.fileView(p, accounts)
+	v.Name, v.ID = name, id
+	return p, v
 }
 
 // AddFiles reads and prepares the files at paths, at most maxExtract at a
@@ -89,22 +124,40 @@ func (c *Core) entry(sha string) (int, *fileEntry) {
 func (c *Core) AddFiles(paths []string) []FileView {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		views := make([]FileView, len(paths))
-		for i, p := range paths {
-			views[i] = errView(filepath.Base(p), err.Error())
-			c.emit("file:prepared", views[i])
-		}
-		return views
-	}
 	var items []intake
 	for _, p := range paths {
 		items = append(items, c.intake(p)...)
 	}
 	views := make([]FileView, len(items))
+	previews := make([]ingest.Preview, len(items))
+	// Every view with an ID is kept, failed ones too, so they can be retried.
+	defer func() {
+		for i, v := range views {
+			if v.ID == "" {
+				continue
+			}
+			e := &fileEntry{previews[i], v, items[i].src}
+			if j, _ := c.entry(v.SHA); j >= 0 {
+				c.files[j] = e // the committed entry of a re-drop
+			} else {
+				c.files = append(c.files, e)
+			}
+		}
+	}()
 	done := func(i int, v FileView) {
 		views[i] = v
 		c.emit("file:prepared", v)
+	}
+	fail := func(i int, id, msg string) {
+		v := errView(items[i].name, msg)
+		v.ID = id
+		done(i, v)
+	}
+	if err := c.ready(); err != nil {
+		for i := range items {
+			fail(i, c.newID(), err.Error())
+		}
+		return views
 	}
 
 	// A committed entry doesn't block a re-drop: Prepare asks the ledger.
@@ -115,14 +168,14 @@ func (c *Core) AddFiles(paths []string) []FileView {
 		}
 	}
 	type job struct {
-		i    int
-		name string // the view's name
-		f    statement.File
+		i  int
+		id string
+		f  statement.File
 	}
 	var jobs []job
 	for i, it := range items {
 		if it.err != "" {
-			done(i, errView(it.name, it.err))
+			fail(i, c.newID(), it.err)
 			continue
 		}
 		v := FileView{Name: it.name, Statements: []StatementView{}}
@@ -133,7 +186,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 			continue
 		}
 		seen[sha] = v.Name
-		jobs = append(jobs, job{i, it.name, statement.NewFile(it.file, it.data, c.cfg.PDF)})
+		jobs = append(jobs, job{i, c.newID(), statement.NewFile(it.file, it.data, c.cfg.PDF)})
 	}
 	if len(jobs) == 0 {
 		return views
@@ -142,21 +195,18 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	if err != nil {
 		msg := c.fail("add files", err).Error()
 		for _, j := range jobs {
-			done(j.i, errView(j.name, msg))
+			fail(j.i, j.id, msg)
 		}
 		return views
 	}
 
-	previews := make([]ingest.Preview, len(items))
 	ch := make(chan job)
 	var wg sync.WaitGroup
 	for range min(maxExtract, len(jobs)) {
 		wg.Go(func() {
 			for j := range ch {
-				previews[j.i] = ingest.Prepare(c.reg, c.led, j.f)
-				v := c.fileView(previews[j.i], accounts)
-				v.Name = j.name // a zip entry shows "<zip> › <entry>"
-				done(j.i, v)
+				previews[j.i], views[j.i] = c.prepare(j.f, items[j.i].name, j.id, accounts)
+				c.emit("file:prepared", views[j.i])
 			}
 		})
 	}
@@ -165,15 +215,6 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	}
 	close(ch)
 	wg.Wait()
-
-	for _, j := range jobs {
-		e := &fileEntry{previews[j.i], views[j.i]}
-		if i, _ := c.entry(e.view.SHA); i >= 0 {
-			c.files[i] = e // the committed entry of a re-drop
-		} else {
-			c.files = append(c.files, e)
-		}
-	}
 	return views
 }
 
@@ -339,9 +380,7 @@ func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 	if err != nil {
 		return FileView{}, c.fail("edit file", err)
 	}
-	name := e.view.Name
-	e.preview, e.view = p, c.fileView(p, accounts)
-	e.view.Name = name
+	e.set(c, p, accounts)
 	return e.view, nil
 }
 
@@ -403,14 +442,14 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	return *v, nil
 }
 
-// DiscardFile removes a file from the list. It writes nothing to the ledger.
-func (c *Core) DiscardFile(sha string) error {
+// DiscardFile removes the entry with that ID from the list. It writes nothing to the ledger.
+func (c *Core) DiscardFile(id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := c.ready(); err != nil {
 		return err
 	}
-	i, _ := c.entry(sha)
+	i, _ := c.entryByID(id)
 	if i < 0 {
 		return errors.New("This file isn't in the list.")
 	}
@@ -451,8 +490,42 @@ func (c *Core) reviseFiles() {
 			c.fail("revise file", errors.New(p.Err))
 			continue
 		}
-		name := e.view.Name
-		e.preview, e.view = p, c.fileView(p, accounts)
-		e.view.Name = name
+		e.set(c, p, accounts)
 	}
+}
+
+// RetryFile reads an error or unsupported entry again from where it came from
+// and prepares it in its place. It writes nothing to the ledger. A source that
+// has gone becomes the entry's new error.
+func (c *Core) RetryFile(id string) (FileView, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err := c.ready(); err != nil {
+		return FileView{}, err
+	}
+	i, e := c.entryByID(id)
+	if e == nil {
+		return FileView{}, errors.New("This file isn't in the list.")
+	}
+	if s := e.view.Status; s != "error" && s != "unsupported" {
+		return FileView{}, errors.New("Only a file that failed or isn't supported can be tried again.")
+	}
+	it := c.reintake(e.src, e.view.Name)
+	p, v := ingest.Preview{}, errView(it.name, it.err)
+	v.ID = id
+	if it.err == "" {
+		sha := ledger.FileSHA(it.data)
+		for j, o := range c.files {
+			if j != i && o.view.SHA == sha && o.view.Status != "committed" {
+				return FileView{}, fmt.Errorf("The same file is already in the list, as %q.", o.view.Name)
+			}
+		}
+		accounts, err := c.led.Accounts()
+		if err != nil {
+			return FileView{}, c.fail("retry file", err)
+		}
+		p, v = c.prepare(statement.NewFile(it.file, it.data, c.cfg.PDF), it.name, id, accounts)
+	}
+	*e = fileEntry{p, v, it.src}
+	return v, nil
 }

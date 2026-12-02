@@ -390,3 +390,43 @@ func TestAddFilesZipFileOverLimitIsNotRead(t *testing.T) {
 		t.Errorf("zip file at the limit: %+v, want balanced", views)
 	}
 }
+
+func TestRetryFileReadsZipEntryAgain(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	z := writeZip(t, "docs.zip", []zipEntry{pdfEntry("a.pdf", 1), {name: "b.pdf", data: []byte("not a statement")}})
+	views := c.AddFiles([]string{z})
+	if !failedStatus(views[1]) {
+		t.Fatalf("b.pdf = %+v, want a failure", views[1])
+	}
+	if err := os.WriteFile(z, zipBytes(t, []zipEntry{pdfEntry("a.pdf", 1), pdfEntry("b.pdf", 2)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.RetryFile(views[1].ID)
+	if err != nil || got.Status != "balanced" || got.Name != "docs.zip › b.pdf" {
+		t.Fatalf("retried = %+v, %v; want docs.zip › b.pdf balanced", got, err)
+	}
+}
+
+func TestRetryFileWholeZip(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := filepath.Join(t.TempDir(), "bad.zip")
+	if err := os.WriteFile(p, []byte("this is not a zip"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	v := c.AddFiles([]string{p})[0]
+	if err := os.WriteFile(p, zipBytes(t, []zipEntry{pdfEntry("a.pdf", 1), pdfEntry("b.pdf", 2)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.RetryFile(v.ID); err != nil || got.Status != "error" || !strings.Contains(got.Message, "2 files") {
+		t.Errorf("RetryFile = %+v, %v; want the entry to say the zip holds 2 files", got, err)
+	}
+	if err := os.WriteFile(p, zipBytes(t, []zipEntry{pdfEntry("a.pdf", 1)}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	got, err := c.RetryFile(v.ID)
+	if err != nil || got.Status != "balanced" || got.Name != "bad.zip › a.pdf" {
+		t.Errorf("retried = %+v, %v; want bad.zip › a.pdf balanced", got, err)
+	}
+}

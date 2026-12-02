@@ -30,7 +30,8 @@ export interface GoApp {
   PickFiles(): Promise<FileView[]>;
   EditFile(sha: string, edits: StatementEdit[]): Promise<FileView>;
   CommitFile(sha: string): Promise<FileView>;
-  DiscardFile(sha: string): Promise<void>;
+  DiscardFile(id: string): Promise<void>;
+  RetryFile(id: string): Promise<FileView>;
   PendingFiles(): Promise<FileView[]>;
 
   SetupOptions(): Promise<SetupOptions>;
