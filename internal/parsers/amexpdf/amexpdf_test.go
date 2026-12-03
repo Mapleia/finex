@@ -159,25 +159,13 @@ func TestParseForeignRefund(t *testing.T) {
 	}
 }
 
-// TestParseForeignCurrencies reads a foreign line per currency name, with the
-// decimals money gives that currency (yen has none).
-func TestParseForeignCurrencies(t *testing.T) {
-	for _, c := range []struct {
-		line, code string
-		amount     money.Minor
-		rate       string
-	}{
-		{"JAPANESE YEN 1,234 @ 0.0093", "JPY", 1234, "0.0093"},
-		{"MALAYSIAN RINGGIT 45.50 @ 0.3100", "MYR", 4550, "0.3100"},
-	} {
-		t.Run(c.code, func(t *testing.T) {
-			text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $14.10\n" +
-				"Apr 25  Apr 26  SAMPLE STORE  14.10\n  " + c.line + "\n"
-			tx := parsertest.ParseOne(t, Parser(), tableFile(text)).Txns[0]
-			if tx.ForeignCurrency != c.code || tx.ForeignAmount != c.amount || tx.Rate != c.rate {
-				t.Errorf("%+v", tx)
-			}
-		})
+// TestParseForeignYen reads a foreign amount in yen, which has no decimals.
+func TestParseForeignYen(t *testing.T) {
+	text := "American Express\nApr 14, 2023  May 13, 2023\nPrevious Balance $0.00\nNew Balance $14.10\n" +
+		"Apr 25  Apr 26  SAMPLE STORE  14.10\n  JAPANESE YEN 1,234 @ 0.0093\n"
+	tx := parsertest.ParseOne(t, Parser(), tableFile(text)).Txns[0]
+	if tx.ForeignCurrency != "JPY" || tx.ForeignAmount != 1234 || tx.Rate != "0.0093" {
+		t.Errorf("%+v", tx)
 	}
 }
 

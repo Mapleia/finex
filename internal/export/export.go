@@ -28,7 +28,7 @@ type File struct {
 	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
 	// MaybeTransfers is the MaybeTransfers count, information only. A
 	// successful Build refuses uncategorized rows, so here it counts only the
-	// unpaired rows categorized Transfer.
+	// unpaired rows categorized Transfer or by a rule.
 	MaybeTransfers int
 }
 
@@ -347,8 +347,8 @@ func Confirm(led *ledger.Ledger, f File, now time.Time) error {
 }
 
 // MaybeTransfers counts the account's rows that could still be transfers to a
-// wallet not imported yet: unexported, in no unrefused pair, and uncategorized
-// or TransferCategory. It is information only. A blank or unknown account ID
+// wallet not imported yet: unexported, in no unrefused pair, and movable
+// (ledger.Txn.Movable). It is information only. A blank or unknown account ID
 // is an error.
 func MaybeTransfers(led *ledger.Ledger, accountID string) (int, error) {
 	if accountID == "" {
@@ -377,7 +377,7 @@ func countMaybeTransfers(all []ledger.Txn, partners map[int64]string) int {
 	n := 0
 	for _, x := range all {
 		_, paired := partners[x.ID]
-		if x.BatchID == 0 && !paired && (x.Category == "" || x.Category == ledger.TransferCategory) {
+		if x.BatchID == 0 && !paired && x.Movable() {
 			n++
 		}
 	}

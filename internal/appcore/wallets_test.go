@@ -298,6 +298,37 @@ func TestSaveExportRefusesChangedLedger(t *testing.T) {
 	}
 }
 
+// TestSaveExportDialogHoldsNoLock: other calls run while the save dialog is
+// open, and a change made meanwhile refuses the save.
+func TestSaveExportDialogHoldsNoLock(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	_, err := c.SaveExport("a", false, func(string) string {
+		listed := make(chan struct{})
+		go func() { c.PendingFiles(); close(listed) }()
+		select {
+		case <-listed:
+		case <-time.After(2 * time.Second):
+			t.Error("another call waited for the save dialog")
+		}
+		txns, _ := c.led.Txns("a")
+		if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
+			t.Error(err)
+		}
+		return path
+	})
+	if err == nil {
+		t.Error("SaveExport after a change made during the dialog: no error")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the file was written")
+	}
+}
+
 func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, walletsAccount("a", "11111111"))

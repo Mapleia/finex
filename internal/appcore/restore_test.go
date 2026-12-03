@@ -1,9 +1,7 @@
 package appcore
 
 import (
-	"fmt"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -36,21 +34,6 @@ func addPeriodless(t *testing.T, c *Core) {
 	}
 }
 
-// writeFiles writes files with distinct bytes under the given names and returns their paths.
-func writeFiles(t *testing.T, names ...string) []string {
-	t.Helper()
-	dir := t.TempDir()
-	var paths []string
-	for i, n := range names {
-		p := filepath.Join(dir, n)
-		if err := os.WriteFile(p, fmt.Appendf(nil, "file-%d", i), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		paths = append(paths, p)
-	}
-	return paths
-}
-
 // ids returns the entry IDs of vs, in order.
 func ids(vs []FileView) []string {
 	var out []string
@@ -63,7 +46,8 @@ func ids(vs []FileView) []string {
 func TestRestoreRoundTrip(t *testing.T) {
 	c, _ := newTestCore(t)
 	addPeriodless(t, c)
-	views := c.AddFiles(writeFiles(t, "a.nop", "b.nop", "c.nop"))
+	p := writePDFs(t, 4, "a.nop", "b.nop", "c.nop", "d.nop")
+	views := c.AddFiles(p[:3])
 	edited, err := c.EditFile(views[1].SHA, []StatementEdit{{Index: 0, AccountID: "nop-a", From: "2024-05-01", To: "2024-05-31"}})
 	if err != nil || edited.Status != "balanced" {
 		t.Fatalf("EditFile = %s, %v; want balanced", edited.Status, err)
@@ -89,7 +73,7 @@ func TestRestoreRoundTrip(t *testing.T) {
 		t.Errorf("statuses %s, %s; want balanced, needs-period", after[1].Status, after[2].Status)
 	}
 	// A later drop gets an ID no restored entry has.
-	if v := c.AddFiles(writeFiles(t, "d.nop"))[0]; slices.Contains(ids(after), v.ID) {
+	if v := c.AddFiles(p[3:])[0]; v.ID == "" || slices.Contains(ids(after), v.ID) {
 		t.Errorf("new entry ID %q is already taken", v.ID)
 	}
 }
@@ -225,10 +209,7 @@ func TestRestoreSameBytesTwice(t *testing.T) {
 	addTestAccount(t, c, rbcAccount)
 	p := writePDFs(t, 2)
 	c.AddFiles(p)
-	data, _ := os.ReadFile(p[0])
-	if err := os.WriteFile(p[1], data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	copyBytes(t, p[0], p[1])
 	c = restart(t, c)
 	got := c.PendingFiles()
 	dup := slices.IndexFunc(got, func(v FileView) bool { return v.Status == "duplicate" })
@@ -237,5 +218,65 @@ func TestRestoreSameBytesTwice(t *testing.T) {
 	}
 	if err := c.DiscardFile(got[dup].ID); err != nil {
 		t.Errorf("discard the duplicate: %v", err)
+	}
+}
+
+// TestDropBeforeBoot: a file dropped before Boot gets an error view without
+// an ID, so it can't take a restored entry's ID.
+func TestDropBeforeBoot(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := writePDFs(t, 2)
+	c.AddFiles(p[:1])
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n := New(func(string, any) {}, c.Log, c.reg, c.cfg)
+	t.Cleanup(func() { n.Close() })
+	if v := n.AddFiles(p[1:])[0]; v.ID != "" || v.Status != "error" {
+		t.Errorf("drop before Boot = %+v, want an error view without an ID", v)
+	}
+	n.Boot()
+	n.loading.Wait()
+	if got := n.PendingFiles(); len(got) != 1 || got[0].Status != "balanced" {
+		t.Errorf("list = %+v, want the restored entry, balanced", got)
+	}
+}
+
+// TestDropWhileRestoring: dropping a file while its stored entry is still
+// being read gives a duplicate view without an ID, and the stored entry,
+// with its edits, stays.
+func TestDropWhileRestoring(t *testing.T) {
+	c, _ := newTestCore(t)
+	addVisas(t, c, "visa-a", "visa-b")
+	p := writePDFs(t, 1)
+	v := c.AddFiles(p)[0]
+	if _, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0, AccountID: "visa-b"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}, 10), make(chan struct{})
+	cfg := c.cfg
+	gatePDF(started, release)(&cfg)
+	n, rec := bootTestCore(t, c.reg, cfg)
+	waitStarted(t, started, 1)
+	done := make(chan FileView)
+	go func() { done <- n.AddFiles(p)[0] }()
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		if len(rec.all()) >= 2 { // the restored entry, then the drop
+			break
+		}
+	}
+	close(release)
+	dropped := <-done
+	n.loading.Wait()
+	if dropped.ID != "" || dropped.Status != "duplicate" {
+		t.Errorf("drop = %+v, want a duplicate without an ID", dropped)
+	}
+	got := n.PendingFiles()
+	if len(got) != 1 || got[0].ID != v.ID || got[0].Statements[0].AccountID != "visa-b" {
+		t.Errorf("list = %+v, want the restored entry with its edit", got)
 	}
 }

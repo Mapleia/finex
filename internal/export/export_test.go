@@ -734,17 +734,25 @@ func TestMaybeTransfers(t *testing.T) {
 	ledgertest.SetCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 2), -20000, "SAMPLE TRANSFER"), ledger.TransferCategory)
 	pairChqVisa(t, led, "PAYMENT SAMPLE VISA", "PAYMENT THANK YOU")
 	ledgertest.SetCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 4), -1000, "SAMPLE CAFE"), "Coffee")
+	rule, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE CARD", Category: "Bills"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruled := xferRow(t, led, "chq", day(2024, 6, 3), -9000, "SAMPLE CARD PAYMENT")
+	if err := led.SetCategoryEach([]ledger.CategoryChange{{ID: ruled, Category: "Bills", RuleID: rule}}); err != nil {
+		t.Fatal(err)
+	}
 	exported := xferRow(t, led, "chq", day(2024, 6, 5), -7000, "SAMPLE OLD")
 	if _, err := led.ConfirmBatch("chq", []int64{exported}, nil, day(2024, 6, 1), now); err != nil {
 		t.Fatal(err)
 	}
 
-	if n, err := MaybeTransfers(led, "chq"); n != 2 || err != nil {
-		t.Fatalf("MaybeTransfers = %d, %v; want 2", n, err)
+	if n, err := MaybeTransfers(led, "chq"); n != 3 || err != nil {
+		t.Fatalf("MaybeTransfers = %d, %v; want 3", n, err)
 	}
 	ledgertest.SetCategory(t, led, open, "Rent")
-	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 1 {
-		t.Fatalf("File.MaybeTransfers = %d, want 1", f.MaybeTransfers)
+	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 2 {
+		t.Fatalf("File.MaybeTransfers = %d, want 2", f.MaybeTransfers)
 	}
 	for id, want := range map[string]string{"": "export: account ID is empty", "nope": `export: no account "nope"`} {
 		if _, err := MaybeTransfers(led, id); err == nil || err.Error() != want {

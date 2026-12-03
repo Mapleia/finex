@@ -14,6 +14,13 @@ import (
 // TransferCategory is the category pairing gives both sides of a transfer.
 const TransferCategory = "Transfer"
 
+// Movable reports whether pairing may give x TransferCategory: x is
+// uncategorized, already TransferCategory, or categorized by a rule. A
+// category set by hand stays.
+func (x Txn) Movable() bool {
+	return x.Category == "" || x.Category == TransferCategory || x.RuleID != 0
+}
+
 // BareSourceID returns id without the direction suffix ("/in" or "/out") a
 // parser adds, so both sides of one transfer share it. "" stays "".
 func BareSourceID(id string) string {
@@ -246,13 +253,12 @@ const unexported = "batch_id IS NULL AND held = 0"
 // The table must be unaliased.
 const paired = "EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND txns.id IN (p.out_id, p.in_id))"
 
-// movable reports whether pairing may give r TransferCategory: r is
-// uncategorized, already TransferCategory, or categorized by a rule.
+// movable is Txn.Movable for a pairRow.
 func (r pairRow) movable() bool { return r.cat == "" || r.cat == TransferCategory || r.ruled }
 
-// setTransfer gives each listed row that is unexported, not held, and
-// uncategorized or categorized by a rule, TransferCategory with no rule, and
-// adds TransferCategory to the category list when missing.
+// setTransfer gives each listed row that is unexported, not held, and movable
+// (Txn.Movable), TransferCategory with no rule, and adds TransferCategory to
+// the category list when missing.
 func setTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
 		if _, err := tx.Exec(`UPDATE txns SET category=?, rule_id=NULL WHERE id=? AND (category='' OR rule_id IS NOT NULL) AND `+unexported,

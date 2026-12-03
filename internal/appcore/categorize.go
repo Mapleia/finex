@@ -149,28 +149,24 @@ func (c *Core) RemoveRule(id int64) error {
 	return c.pairedWrite("remove rule", func() error { return c.led.RemoveRule(id) })
 }
 
-// AddCategory appends name to the category list. A blank or repeated name is refused.
+// AddCategory appends name to the category list, then re-checks the rules
+// and runs pairing in the same transaction, since a rule naming a category
+// not in the list applies once it is back. A blank or repeated name is refused.
 func (c *Core) AddCategory(name string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return errors.New("A category needs a name.")
 	}
-	list, err := c.led.Categories()
-	if err != nil {
-		return c.fail("add category", err)
-	}
-	if slices.Contains(list, name) {
-		return fmt.Errorf("%q is already in the list.", name)
-	}
-	if err := c.led.AddCategories(name); err != nil {
-		return c.fail("add category", err)
-	}
-	return nil
+	return c.pairedWrite("add category", func() error {
+		list, err := c.led.Categories()
+		if err != nil {
+			return err
+		}
+		if slices.Contains(list, name) {
+			return fmt.Errorf("%q is already in the list.", name)
+		}
+		return c.led.AddCategories(name)
+	})
 }
 
 // Labels lists every label used on a transaction or a rule, sorted ignoring
