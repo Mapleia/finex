@@ -256,3 +256,7 @@ A file can't wedge the app. Reading one file is capped at 60 seconds (`extractTi
 While any row is reading, the top of the Files screen shows "Reading N of M files…" (`role="status"`). N counts the rows reading now. M counts the batch: every row seen reading since the line was last empty, so a finished row still counts and the line ends at "Reading 1 of M". The page keeps the batch; `readingLine` is pure and needs no Go change.
 
 **Why:** the rows already show each file's state, so one line says how far along the drop is without a progress bar that would repeat them.
+
+## Picking a queue row clears the form
+
+Picking a row in Categorize's review queue empties the category, the labels and "Remember as rule", and fills the search with the row's description. A new row starts from an empty form, so a category or rule meant for the last row can't be applied to this one by accident.

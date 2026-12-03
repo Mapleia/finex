@@ -175,6 +175,10 @@ async function loadQueue() {
     pick.addEventListener("click", () => {
       picked = m.ID;
       for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
+      // A new row starts from an empty form, so nothing from the last row carries over.
+      ui.category.value = "";
+      ui.labels.clear();
+      ui.remember.checked = false;
       ui.similar.value = m.Description;
       run(search);
     });
