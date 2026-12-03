@@ -284,6 +284,14 @@ var migrations = []func(*sql.Tx) error{
 			DELETE FROM rules WHERE category = 'Transfer';`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		// A rule may also bound the row's amount: hundredths of the currency
+		// unit, compared with the amount's size; NULL is no bound.
+		_, err := tx.Exec(`
+			ALTER TABLE rules ADD COLUMN min_amount INTEGER CHECK (min_amount >= 0);
+			ALTER TABLE rules ADD COLUMN max_amount INTEGER CHECK (max_amount >= 0);`)
+		return err
+	},
 }
 
 // backfillRuleIDs gives each unexported categorized row the id of the one

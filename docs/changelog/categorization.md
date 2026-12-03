@@ -50,7 +50,7 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 *Where:* `internal/categorize/categorize.go`, `internal/ledger/rules.go` · *Updated:* 2026-12-03
 
-When several rules match a row, the category comes from the most specific one: `exact` before `contains`, then the longer pattern, then the older rule (lower id). `ledger.Rules()` returns the rules in that order, and it is the only place the order is written: `ApplyRules` takes the first matching rule that has a category, and the Categorize page lists the rules as Go returns them, so the list shows what applies. The row records the winning rule's id (`RuleID`). The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only.
+When several rules match a row, the category comes from the most specific one: `exact` before `contains`, then the longer pattern, then a rule with an amount bound before one without, then the older rule (lower id). `ledger.Rules()` returns the rules in that order, and it is the only place the order is written: `ApplyRules` takes the first matching rule that has a category, and the Categorize page lists the rules as Go returns them, so the list shows what applies. The row records the winning rule's id (`RuleID`). The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only.
 
 **Why:** with `UBER` and `UBER EATS` both saved, the food delivery should be Food whichever rule came first. Specificity gives that without the user ordering rules by hand, which the user chose not to have. A labels-only rule (say, label `Acme`) never hides a category rule, or a payroll row would get the label and stay uncategorized. A category removed from the list can't be exported as a known category, so its rule contributes only labels.
 
@@ -107,3 +107,11 @@ The Category field suggests the user's own list. A name that is not in the list 
 On the wallet screen, an unexported row's category and labels can be edited. The form sets the row's exact state: a blank category leaves the row uncategorized, and a label left out is removed. That is unlike Apply, which only adds labels. The row becomes manual (no rule_id), and pairing runs in the same transaction. Amount, date and description can't be edited, because they prove the statement balances and dedupe reads them. Go refuses a row that is exported or held in a saved export, and the page shows "In Spendee" or "In a saved export" in place of the Edit button.
 
 **Why:** Apply works from a search, which is slow for fixing one row while reading a statement. Removing a label here is safe because it is an explicit edit of one row. Exported rows are locked because Spendee can't update an imported row.
+
+## Amount bounds on a search and its rule
+
+*Where:* `internal/ledger/rules.go` (`AmountIn`, `CheckRange`, migration 10), `internal/categorize/categorize.go`, `internal/appcore/categorize.go` · *Updated:* 2026-12-03
+
+A search can have a smallest amount, a largest amount, or both. A rule saved from that search keeps the same bounds. Bounds are inclusive and compare the amount's size, ignoring its sign, so "up to 50" fits a $40 debit and a $40 refund alike. They are stored as hundredths of the currency unit (50.00 is 5000; for yen, 5000 is 50 yen), so one rule works in every wallet's currency and the comparison is exact, with no rounding. A negative bound, or a smallest above the largest, is refused. A blank bound means no limit.
+
+**Why:** one payee can mean two categories by amount. For example, one rental company's debits are rent when over $1000 and utilities when under $50. The description alone can't tell them apart. Amounts are compared without their sign so that a bound means "how big", the way people say it.

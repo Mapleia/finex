@@ -18,7 +18,7 @@ export interface GoApp {
   StartOver(): Promise<StartOverResult>;
 
   Queue(): Promise<MatchView[]>;
-  Search(text: string, mode: string): Promise<MatchView[]>;
+  Search(text: string, mode: string, min: string, max: string): Promise<MatchView[]>;
   Apply(r: ApplyRequest): Promise<ApplyView>;
   Rules(): Promise<RuleView[]>;
   RemoveRule(id: number): Promise<void>;

@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func categorizeCore(t *testing.T) *Core {
 // onlyMatch returns the one row whose description contains text.
 func onlyMatch(t *testing.T, c *Core, text string) MatchView {
 	t.Helper()
-	ms, err := c.Search(text, "contains")
+	ms, err := c.Search(text, "contains", "", "")
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("Search(%q) = %d rows, err %v; want one", text, len(ms), err)
 	}
@@ -49,7 +50,7 @@ func TestCoreListsAreNeverNil(t *testing.T) {
 	if got, err := c.Rules(); err != nil || got == nil {
 		t.Errorf("Rules() on an empty ledger = %v, %v; want an empty slice", got, err)
 	}
-	if got, err := c.Search("nothing like this", "contains"); err != nil || got == nil {
+	if got, err := c.Search("nothing like this", "contains", "", ""); err != nil || got == nil {
 		t.Errorf("Search with no match = %v, %v; want an empty slice", got, err)
 	}
 }
@@ -116,7 +117,7 @@ func TestCoreApplyUnknownMode(t *testing.T) {
 	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "regex", IDs: []int64{m.ID}, Category: "Food"}); err == nil {
 		t.Error("Apply with an unknown mode: no error")
 	}
-	if _, err := c.Search("Sample Cafe", "regex"); err == nil {
+	if _, err := c.Search("Sample Cafe", "regex", "", ""); err == nil {
 		t.Error("Search with an unknown mode: no error")
 	}
 	if got := onlyMatch(t, c, "Sample Cafe"); got.Category != "" {
@@ -276,4 +277,18 @@ func TestCoreRemoveRuleRollsBackWhenPairingFails(t *testing.T) {
 		t.Fatalf("row rule = %d, want %d before the removal", x.RuleID, id)
 	}
 	wantRolledBack(t, c, state, func() error { return c.RemoveRule(id) })
+}
+
+func TestAmountBounds(t *testing.T) {
+	for in, want := range map[string]string{"": "nil", " ": "nil", "50": "5000", "$1,000.5": "100050"} {
+		got, err := amountBound(in)
+		if s := fmt.Sprint(got); err != nil || (got == nil && want != "nil") || (got != nil && fmt.Sprint(*got) != want) {
+			t.Errorf("amountBound(%q) = %s, %v; want %s", in, s, err, want)
+		}
+	}
+	for _, in := range []string{"abc", "1.234"} {
+		if _, err := amountBound(in); err == nil {
+			t.Errorf("amountBound(%q) returned no error", in)
+		}
+	}
 }

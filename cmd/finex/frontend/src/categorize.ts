@@ -3,6 +3,7 @@
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText, groupByWallet,
+  amountRange,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { el } from "./dom.ts";
@@ -45,6 +46,8 @@ interface UI {
   labels: ReturnType<typeof chipField>;
   similar: HTMLInputElement;
   mode: HTMLSelectElement;
+  min: HTMLInputElement;
+  max: HTMLInputElement;
   only: HTMLInputElement;
   summary: HTMLSpanElement;
   all: HTMLInputElement;
@@ -76,6 +79,10 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.similar.setAttribute("aria-describedby", "cz-similar-hint");
   ui.mode = el("select", {}, el("option", { value: "contains", text: "contains" }), el("option", { value: "exact", text: "is exactly" }));
   ui.mode.setAttribute("aria-label", "Match mode");
+  ui.min = el("input", { type: "text", id: "cz-min", inputMode: "decimal", placeholder: "any", size: 8 });
+  ui.max = el("input", { type: "text", inputMode: "decimal", placeholder: "any", size: 8 });
+  ui.min.setAttribute("aria-label", "Smallest amount");
+  ui.max.setAttribute("aria-label", "Largest amount");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
   ui.all = el("input", { type: "checkbox" });
@@ -101,6 +108,8 @@ export function mount(sec: HTMLElement, App: GoApp) {
           ...formRow("Category", ui.category, el("span", {}, ui.datalist, ui.addCategory)),
           ...formRow("Labels", ui.labels.input, el("span"), ui.labels.root),
           ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
+          ...formRow("Amount", ui.min, el("span"), el("div", { className: "cz-match" }, ui.min, el("span", { text: "to" }), ui.max,
+            el("span", { className: "cz-hint", text: "either sign" }))),
           el("span"),
           el("p", { id: "cz-similar-hint", className: "cz-hint",
             text: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
@@ -111,11 +120,13 @@ export function mount(sec: HTMLElement, App: GoApp) {
         ui.status)),
     el("details", { className: "cz-rules" }, ui.rulesCount,
       el("table", {}, el("thead", {}, el("tr", {},
-        el("th", { text: "Match" }), el("th", { text: "Text" }), el("th", { text: "Category" }),
+        el("th", { text: "Match" }), el("th", { text: "Text" }), el("th", { text: "Amount" }), el("th", { text: "Category" }),
         el("th", { text: "Labels" }), el("th"))), ui.rules)));
 
   ui.similar.addEventListener("input", scheduleSearch);
   ui.mode.addEventListener("change", scheduleSearch);
+  ui.min.addEventListener("input", scheduleSearch);
+  ui.max.addEventListener("input", scheduleSearch);
   ui.only.addEventListener("change", renderMatches);
   ui.all.addEventListener("change", () => {
     toggleAll(selection, visible(matches, ui.only.checked), ui.all.checked);
@@ -203,7 +214,7 @@ async function loadRules() {
   const rules = await app.Rules();
   ui.rulesCount.textContent = `Rules · ${rules.length}`;
   if (rules.length === 0) {
-    ui.rules.replaceChildren(emptyRow(5, "No rules yet. Tick Remember as rule when you apply."));
+    ui.rules.replaceChildren(emptyRow(6, "No rules yet. Tick Remember as rule when you apply."));
     return;
   }
   ui.rules.replaceChildren(...rules.map((r) => {
@@ -213,7 +224,7 @@ async function loadRules() {
       // The rule's rows fall to the next rule or back to the queue.
       await Promise.all([loadQueue(), loadRules(), search()]);
     }));
-    return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }),
+    return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }), el("td", { text: amountRange(r.Min, r.Max) }),
       el("td", { text: r.Category }), el("td", { text: r.Labels.join(", ") }), el("td", {}, remove));
   }));
 }
@@ -227,7 +238,7 @@ function scheduleSearch() {
 async function search() {
   const seq = ++searchSeq;
   const text = ui.similar.value;
-  const found = text.trim() ? await app.Search(text, ui.mode.value) : [];
+  const found = text.trim() ? await app.Search(text, ui.mode.value, ui.min.value, ui.max.value) : [];
   if (seq !== searchSeq) return; // a newer search is on its way
   matches = found;
   selection = initialSelection(matches);
@@ -266,6 +277,8 @@ async function apply() {
   const req: ApplyRequest = {
     Text: ui.similar.value,
     Mode: ui.mode.value,
+    Min: ui.min.value,
+    Max: ui.max.value,
     IDs: selectedVisible(selection, shown).map((m) => m.ID),
     Category: ui.category.value.trim(),
     Labels: ui.labels.values(),

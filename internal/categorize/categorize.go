@@ -13,12 +13,15 @@ import (
 	"unicode/utf8"
 
 	"finex/internal/ledger"
+	"finex/internal/money"
 )
 
-// Query is a description search. Blank Text matches nothing: it is an error.
+// Query is a description search, optionally bounded by amount (see
+// ledger.AmountIn). Blank Text matches nothing: it is an error.
 type Query struct {
-	Text string
-	Mode ledger.MatchMode
+	Text     string
+	Mode     ledger.MatchMode
+	Min, Max *int64
 }
 
 // Match is a stored transaction with its account's wallet and currency.
@@ -35,7 +38,20 @@ func (q Query) check() error {
 	if !q.Mode.Valid() {
 		return fmt.Errorf("search mode %q is not supported", q.Mode)
 	}
-	return nil
+	return ledger.CheckRange(q.Min, q.Max)
+}
+
+// fits reports whether m's description and amount match rule-shaped
+// conditions.
+func fits(mode ledger.MatchMode, pattern string, min, max *int64, m Match) (bool, error) {
+	if !mode.Matches(pattern, m.Txn.Description) {
+		return false, nil
+	}
+	if min == nil && max == nil {
+		return true, nil
+	}
+	decimals, err := money.DecimalsOf(m.Currency)
+	return err == nil && ledger.AmountIn(min, max, m.Txn.Amount, decimals), err
 }
 
 // rows returns the transactions of every account that keep accepts, newest first.
@@ -68,7 +84,21 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	if err := q.check(); err != nil {
 		return nil, err
 	}
-	return rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
+	all, err := rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, m := range all {
+		ok, err := fits(q.Mode, q.Text, q.Min, q.Max, m)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // Queue returns the transactions with no category and no export batch, newest first.
@@ -178,7 +208,7 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 		return Result{}, err
 	}
 	if remember {
-		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels})
+		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels, Min: q.Min, Max: q.Max})
 	}
 	return res, err
 }
@@ -252,7 +282,11 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 		x := m.Txn
 		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
 		for _, r := range rules {
-			if !r.Mode.Matches(r.Pattern, x.Description) {
+			ok, err := fits(r.Mode, r.Pattern, r.Min, r.Max, m)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
 				continue
 			}
 			if c.RuleID == 0 && slices.Contains(categories, r.Category) {

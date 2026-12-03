@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {
+import { amountRange,
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
   isNear, rankSuggestions, resolveLabel, groupByWallet,
 } from "./categorize-state.ts";
@@ -113,4 +113,11 @@ test("groupByWallet groups rows by wallet in order of first appearance", () => {
 test("groupByWallet: one wallet is one group, empty is none", () => {
   assert.equal(groupByWallet([{ ID: 1, Wallet: "Amex" }, { ID: 2, Wallet: "Amex" }]).length, 1);
   assert.deepEqual(groupByWallet([]), []);
+});
+
+test("amountRange words a rule's amount bounds", () => {
+  assert.equal(amountRange("", ""), "any");
+  assert.equal(amountRange("", "50.00"), "up to 50.00");
+  assert.equal(amountRange("1000.00", ""), "1000.00 or more");
+  assert.equal(amountRange("10.00", "50.00"), "10.00 to 50.00");
 });

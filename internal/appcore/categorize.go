@@ -9,6 +9,7 @@ import (
 
 	"finex/internal/categorize"
 	"finex/internal/ledger"
+	"finex/internal/money"
 )
 
 // MatchView is one transaction in the review queue or a search.
@@ -26,6 +27,7 @@ type MatchView struct {
 // from it, and the change. Go re-runs the search and re-checks every ID.
 type ApplyRequest struct {
 	Text, Mode string
+	Min, Max   string // amount bounds as typed, "" = none; see Search
 	IDs        []int64
 	Category   string // "" keeps each row's category
 	Labels     []string
@@ -44,6 +46,40 @@ type RuleView struct {
 	ID                      int64
 	Mode, Pattern, Category string
 	Labels                  []string
+	Min, Max                string // amount bounds, "" = none
+}
+
+// amountBound reads a typed amount bound into hundredths ("50" is 5000), the
+// unit ledger.AmountIn takes; blank is no bound (nil).
+func amountBound(s string) (*int64, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	v, err := money.Parse(s, 2)
+	if err != nil {
+		return nil, fmt.Errorf("amount %q: %w", strings.TrimSpace(s), err)
+	}
+	n := int64(v)
+	return &n, nil
+}
+
+// boundText formats a stored bound for the page; nil is "".
+func boundText(b *int64) string {
+	if b == nil {
+		return ""
+	}
+	return money.Format(money.Minor(*b), 2)
+}
+
+// query builds the search from the page's text, mode and amount bounds.
+func query(text, mode, min, max string) (categorize.Query, error) {
+	q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+	var err error
+	if q.Min, err = amountBound(min); err != nil {
+		return q, err
+	}
+	q.Max, err = amountBound(max)
+	return q, err
 }
 
 // views converts rows for the page (never nil). With q it also sets each
@@ -85,10 +121,14 @@ func (c *Core) Queue() ([]MatchView, error) {
 }
 
 // Search lists every row whose description matches text, newest first,
-// whatever its category. Mode is "contains" or "exact".
-func (c *Core) Search(text, mode string) ([]MatchView, error) {
+// whatever its category. Mode is "contains" or "exact". min and max bound the
+// amount's size, ignoring its sign ("50" for 50.00); "" is no bound.
+func (c *Core) Search(text, mode, min, max string) ([]MatchView, error) {
 	return call(c, "search", func() ([]MatchView, error) {
-		q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+		q, err := query(text, mode, min, max)
+		if err != nil {
+			return nil, err
+		}
 		ms, err := categorize.Search(c.led, q)
 		if err != nil {
 			return nil, err
@@ -104,9 +144,13 @@ func (c *Core) Search(text, mode string) ([]MatchView, error) {
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	return call(c, "apply", func() (ApplyView, error) {
 		var res categorize.Result
-		err := c.atomic(func() error {
+		q, err := query(r.Text, r.Mode, r.Min, r.Max)
+		if err != nil {
+			return ApplyView{}, err
+		}
+		err = c.atomic(func() error {
 			var err error
-			res, err = categorize.Apply(c.led, categorize.Query{Text: r.Text, Mode: ledger.MatchMode(r.Mode)},
+			res, err = categorize.Apply(c.led, q,
 				r.IDs, categorize.Change{Category: r.Category, Labels: r.Labels}, r.Remember)
 			if err != nil {
 				return err
@@ -159,7 +203,7 @@ func (c *Core) Rules() ([]RuleView, error) {
 		out := make([]RuleView, 0, len(rules))
 		for _, r := range rules {
 			out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
-				Labels: append([]string{}, r.Labels...)})
+				Labels: append([]string{}, r.Labels...), Min: boundText(r.Min), Max: boundText(r.Max)})
 		}
 		return out, nil
 	})
