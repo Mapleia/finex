@@ -27,7 +27,8 @@ type MatchView struct {
 // from it, and the change. Go re-runs the search and re-checks every ID.
 type ApplyRequest struct {
 	Text, Mode string
-	Min, Max   string // amount bounds as typed, "" = none; see Search
+	Op         string // amount condition; see Search
+	Amount, To string
 	IDs        []int64
 	Category   string // "" keeps each row's category
 	Labels     []string
@@ -46,39 +47,80 @@ type RuleView struct {
 	ID                      int64
 	Mode, Pattern, Category string
 	Labels                  []string
-	Min, Max                string // amount bounds, "" = none
+	Amount                  string // its amount bounds in words, e.g. "≤ 49.99" or "any"
 }
 
-// amountBound reads a typed amount bound into hundredths ("50" is 5000), the
-// unit ledger.AmountIn takes; blank is no bound (nil).
-func amountBound(s string) (*int64, error) {
-	if strings.TrimSpace(s) == "" {
-		return nil, nil
+// amountRange turns the page's amount condition into inclusive bounds in
+// hundredths, the unit ledger.AmountIn takes ("50" is 5000). op is "" (any
+// amount; a and b are ignored), "=", "<", "<=", ">", ">=" or "between" (a to
+// b). Every supported currency has 0 or 2 decimals, so "< 50" is exactly
+// "<= 49.99".
+func amountRange(op, a, b string) (min, max *int64, err error) {
+	if op == "" {
+		return nil, nil, nil
 	}
-	v, err := money.Parse(s, 2)
+	parse := func(s string) (int64, error) {
+		if strings.TrimSpace(s) == "" {
+			return 0, errors.New("type an amount")
+		}
+		v, err := money.Parse(s, 2)
+		if err != nil {
+			return 0, fmt.Errorf("amount %q: %w", strings.TrimSpace(s), err)
+		}
+		return int64(v), nil
+	}
+	x, err := parse(a)
 	if err != nil {
-		return nil, fmt.Errorf("amount %q: %w", strings.TrimSpace(s), err)
+		return nil, nil, err
 	}
-	n := int64(v)
-	return &n, nil
+	switch op {
+	case "=":
+		return &x, &x, nil
+	case "<=":
+		return nil, &x, nil
+	case ">=":
+		return &x, nil, nil
+	case "<":
+		if x <= 0 {
+			return nil, nil, errors.New("no amount is less than 0")
+		}
+		x--
+		return nil, &x, nil
+	case ">":
+		x++
+		return &x, nil, nil
+	case "between":
+		y, err := parse(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &x, &y, nil
+	}
+	return nil, nil, fmt.Errorf("amount condition %q is not supported", op)
 }
 
-// boundText formats a stored bound for the page; nil is "".
-func boundText(b *int64) string {
-	if b == nil {
-		return ""
+// ruleAmount words a rule's inclusive bounds for the rules list.
+func ruleAmount(min, max *int64) string {
+	text := func(b *int64) string { return money.Format(money.Minor(*b), 2) }
+	switch {
+	case min == nil && max == nil:
+		return "any"
+	case min == nil:
+		return "≤ " + text(max)
+	case max == nil:
+		return "≥ " + text(min)
+	case *min == *max:
+		return "= " + text(min)
 	}
-	return money.Format(money.Minor(*b), 2)
+	return text(min) + " to " + text(max)
 }
 
-// query builds the search from the page's text, mode and amount bounds.
-func query(text, mode, min, max string) (categorize.Query, error) {
+// query builds the search from the page's text, mode and amount condition
+// (see amountRange).
+func query(text, mode, op, a, b string) (categorize.Query, error) {
 	q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
 	var err error
-	if q.Min, err = amountBound(min); err != nil {
-		return q, err
-	}
-	q.Max, err = amountBound(max)
+	q.Min, q.Max, err = amountRange(op, a, b)
 	return q, err
 }
 
@@ -121,11 +163,12 @@ func (c *Core) Queue() ([]MatchView, error) {
 }
 
 // Search lists every row whose description matches text, newest first,
-// whatever its category. Mode is "contains" or "exact". min and max bound the
-// amount's size, ignoring its sign ("50" for 50.00); "" is no bound.
-func (c *Core) Search(text, mode, min, max string) ([]MatchView, error) {
+// whatever its category. Mode is "contains" or "exact". op, amount and to
+// compare the amount's size, ignoring its sign: op "" is any amount, else
+// "=", "<", "<=", ">", ">=" with amount, or "between" amount and to.
+func (c *Core) Search(text, mode, op, amount, to string) ([]MatchView, error) {
 	return call(c, "search", func() ([]MatchView, error) {
-		q, err := query(text, mode, min, max)
+		q, err := query(text, mode, op, amount, to)
 		if err != nil {
 			return nil, err
 		}
@@ -144,7 +187,7 @@ func (c *Core) Search(text, mode, min, max string) ([]MatchView, error) {
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	return call(c, "apply", func() (ApplyView, error) {
 		var res categorize.Result
-		q, err := query(r.Text, r.Mode, r.Min, r.Max)
+		q, err := query(r.Text, r.Mode, r.Op, r.Amount, r.To)
 		if err != nil {
 			return ApplyView{}, err
 		}
@@ -203,7 +246,7 @@ func (c *Core) Rules() ([]RuleView, error) {
 		out := make([]RuleView, 0, len(rules))
 		for _, r := range rules {
 			out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
-				Labels: append([]string{}, r.Labels...), Min: boundText(r.Min), Max: boundText(r.Max)})
+				Labels: append([]string{}, r.Labels...), Amount: ruleAmount(r.Min, r.Max)})
 		}
 		return out, nil
 	})

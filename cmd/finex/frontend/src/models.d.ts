@@ -26,8 +26,9 @@ export interface MatchView {
 export interface ApplyRequest {
   Text: string;
   Mode: string;
-  Min: string;
-  Max: string;
+  Op: string;
+  Amount: string;
+  To: string;
   IDs: number[];
   Category: string;
   Labels: string[];
@@ -47,8 +48,7 @@ export interface RuleView {
   Pattern: string;
   Category: string;
   Labels: string[];
-  Min: string;
-  Max: string;
+  Amount: string;
 }
 
 export interface LabelView {

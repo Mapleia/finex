@@ -108,9 +108,3 @@ export function groupByWallet<T extends { Wallet: string }>(queue: T[]): { walle
   return [...groups].map(([wallet, rows]) => ({ wallet, rows }));
 }
 
-// amountRange words a rule's amount bounds (as Go formats them; "" = open).
-export function amountRange(min: string, max: string): string {
-  if (min && max) return `${min} to ${max}`;
-  if (max) return `up to ${max}`;
-  return min ? `${min} or more` : "any";
-}

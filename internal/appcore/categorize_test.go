@@ -25,7 +25,7 @@ func categorizeCore(t *testing.T) *Core {
 // onlyMatch returns the one row whose description contains text.
 func onlyMatch(t *testing.T, c *Core, text string) MatchView {
 	t.Helper()
-	ms, err := c.Search(text, "contains", "", "")
+	ms, err := c.Search(text, "contains", "", "", "")
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("Search(%q) = %d rows, err %v; want one", text, len(ms), err)
 	}
@@ -50,7 +50,7 @@ func TestCoreListsAreNeverNil(t *testing.T) {
 	if got, err := c.Rules(); err != nil || got == nil {
 		t.Errorf("Rules() on an empty ledger = %v, %v; want an empty slice", got, err)
 	}
-	if got, err := c.Search("nothing like this", "contains", "", ""); err != nil || got == nil {
+	if got, err := c.Search("nothing like this", "contains", "", "", ""); err != nil || got == nil {
 		t.Errorf("Search with no match = %v, %v; want an empty slice", got, err)
 	}
 }
@@ -117,7 +117,7 @@ func TestCoreApplyUnknownMode(t *testing.T) {
 	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "regex", IDs: []int64{m.ID}, Category: "Food"}); err == nil {
 		t.Error("Apply with an unknown mode: no error")
 	}
-	if _, err := c.Search("Sample Cafe", "regex", "", ""); err == nil {
+	if _, err := c.Search("Sample Cafe", "regex", "", "", ""); err == nil {
 		t.Error("Search with an unknown mode: no error")
 	}
 	if got := onlyMatch(t, c, "Sample Cafe"); got.Category != "" {
@@ -279,16 +279,38 @@ func TestCoreRemoveRuleRollsBackWhenPairingFails(t *testing.T) {
 	wantRolledBack(t, c, state, func() error { return c.RemoveRule(id) })
 }
 
-func TestAmountBounds(t *testing.T) {
-	for in, want := range map[string]string{"": "nil", " ": "nil", "50": "5000", "$1,000.5": "100050"} {
-		got, err := amountBound(in)
-		if s := fmt.Sprint(got); err != nil || (got == nil && want != "nil") || (got != nil && fmt.Sprint(*got) != want) {
-			t.Errorf("amountBound(%q) = %s, %v; want %s", in, s, err, want)
+func TestAmountRange(t *testing.T) {
+	str := func(b *int64) string {
+		if b == nil {
+			return "-"
+		}
+		return fmt.Sprint(*b)
+	}
+	for _, c := range []struct{ op, a, b, min, max string }{
+		{"", "", "", "-", "-"},
+		{"", "50", "", "-", "-"},
+		{"=", "50", "", "5000", "5000"},
+		{"<", "50", "", "-", "4999"},
+		{"<=", "$1,000.5", "", "-", "100050"},
+		{">", "1000", "", "100001", "-"},
+		{">=", "1000", "", "100000", "-"},
+		{"between", "10", "50", "1000", "5000"},
+	} {
+		min, max, err := amountRange(c.op, c.a, c.b)
+		if err != nil || str(min) != c.min || str(max) != c.max {
+			t.Errorf("amountRange(%q, %q, %q) = %s, %s, %v; want %s, %s", c.op, c.a, c.b, str(min), str(max), err, c.min, c.max)
 		}
 	}
-	for _, in := range []string{"abc", "1.234"} {
-		if _, err := amountBound(in); err == nil {
-			t.Errorf("amountBound(%q) returned no error", in)
+	for _, c := range [][3]string{{"=", "", ""}, {"<", "0", ""}, {"=", "abc", ""}, {"=", "1.234", ""}, {"between", "10", ""}, {"~", "1", ""}} {
+		if _, _, err := amountRange(c[0], c[1], c[2]); err == nil {
+			t.Errorf("amountRange(%q, %q, %q) returned no error", c[0], c[1], c[2])
+		}
+	}
+	n := func(v int64) *int64 { return &v }
+	for want, b := range map[string][2]*int64{"any": {nil, nil}, "= 50.00": {n(5000), n(5000)}, "≤ 49.99": {nil, n(4999)},
+		"≥ 1000.00": {n(100000), nil}, "10.00 to 50.00": {n(1000), n(5000)}} {
+		if got := ruleAmount(b[0], b[1]); got != want {
+			t.Errorf("ruleAmount = %q, want %q", got, want)
 		}
 	}
 }

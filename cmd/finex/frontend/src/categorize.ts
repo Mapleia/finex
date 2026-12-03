@@ -3,7 +3,6 @@
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText, groupByWallet,
-  amountRange,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { el } from "./dom.ts";
@@ -46,8 +45,10 @@ interface UI {
   labels: ReturnType<typeof chipField>;
   similar: HTMLInputElement;
   mode: HTMLSelectElement;
-  min: HTMLInputElement;
-  max: HTMLInputElement;
+  op: HTMLSelectElement;
+  amount: HTMLInputElement;
+  to: HTMLInputElement;
+  and: HTMLSpanElement;
   only: HTMLInputElement;
   summary: HTMLSpanElement;
   all: HTMLInputElement;
@@ -79,10 +80,13 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.similar.setAttribute("aria-describedby", "cz-similar-hint");
   ui.mode = el("select", {}, el("option", { value: "contains", text: "contains" }), el("option", { value: "exact", text: "is exactly" }));
   ui.mode.setAttribute("aria-label", "Match mode");
-  ui.min = el("input", { type: "text", id: "cz-min", inputMode: "decimal", placeholder: "any", size: 8 });
-  ui.max = el("input", { type: "text", inputMode: "decimal", placeholder: "any", size: 8 });
-  ui.min.setAttribute("aria-label", "Smallest amount");
-  ui.max.setAttribute("aria-label", "Largest amount");
+  ui.op = el("select", { id: "cz-op" }, ...[["", "any amount"], ["=", "="], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"], ["between", "between"]]
+    .map(([value, text]) => el("option", { value, text })));
+  ui.amount = el("input", { type: "text", inputMode: "decimal", size: 8, hidden: true });
+  ui.to = el("input", { type: "text", inputMode: "decimal", size: 8, hidden: true });
+  ui.and = el("span", { text: "and", hidden: true });
+  ui.amount.setAttribute("aria-label", "Amount");
+  ui.to.setAttribute("aria-label", "Upper amount");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
   ui.all = el("input", { type: "checkbox" });
@@ -108,7 +112,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
           ...formRow("Category", ui.category, el("span", {}, ui.datalist, ui.addCategory)),
           ...formRow("Labels", ui.labels.input, el("span"), ui.labels.root),
           ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
-          ...formRow("Amount", ui.min, el("span"), el("div", { className: "cz-match" }, ui.min, el("span", { text: "to" }), ui.max,
+          ...formRow("Amount", ui.op, el("span"), el("div", { className: "cz-match" }, ui.op, ui.amount, ui.and, ui.to,
             el("span", { className: "cz-hint", text: "either sign" }))),
           el("span"),
           el("p", { id: "cz-similar-hint", className: "cz-hint",
@@ -125,8 +129,13 @@ export function mount(sec: HTMLElement, App: GoApp) {
 
   ui.similar.addEventListener("input", scheduleSearch);
   ui.mode.addEventListener("change", scheduleSearch);
-  ui.min.addEventListener("input", scheduleSearch);
-  ui.max.addEventListener("input", scheduleSearch);
+  ui.op.addEventListener("change", () => {
+    ui.amount.hidden = ui.op.value === "";
+    ui.and.hidden = ui.to.hidden = ui.op.value !== "between";
+    scheduleSearch();
+  });
+  ui.amount.addEventListener("input", scheduleSearch);
+  ui.to.addEventListener("input", scheduleSearch);
   ui.only.addEventListener("change", renderMatches);
   ui.all.addEventListener("change", () => {
     toggleAll(selection, visible(matches, ui.only.checked), ui.all.checked);
@@ -224,9 +233,18 @@ async function loadRules() {
       // The rule's rows fall to the next rule or back to the queue.
       await Promise.all([loadQueue(), loadRules(), search()]);
     }));
-    return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }), el("td", { text: amountRange(r.Min, r.Max) }),
+    return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }), el("td", { text: r.Amount }),
       el("td", { text: r.Category }), el("td", { text: r.Labels.join(", ") }), el("td", {}, remove));
   }));
+}
+
+// typingOp is the amount condition to search with while the amounts are
+// still being typed: none until there is an amount, and "between" counts
+// from the first amount until the second is typed. Apply sends the fields as
+// they are, so Go refuses an unfinished condition there.
+function typingOp(): string {
+  if (!ui.amount.value.trim()) return "";
+  return ui.op.value === "between" && !ui.to.value.trim() ? ">=" : ui.op.value;
 }
 
 function scheduleSearch() {
@@ -238,7 +256,7 @@ function scheduleSearch() {
 async function search() {
   const seq = ++searchSeq;
   const text = ui.similar.value;
-  const found = text.trim() ? await app.Search(text, ui.mode.value, ui.min.value, ui.max.value) : [];
+  const found = text.trim() ? await app.Search(text, ui.mode.value, typingOp(), ui.amount.value, ui.to.value) : [];
   if (seq !== searchSeq) return; // a newer search is on its way
   matches = found;
   selection = initialSelection(matches);
@@ -277,8 +295,9 @@ async function apply() {
   const req: ApplyRequest = {
     Text: ui.similar.value,
     Mode: ui.mode.value,
-    Min: ui.min.value,
-    Max: ui.max.value,
+    Op: ui.op.value,
+    Amount: ui.amount.value,
+    To: ui.to.value,
     IDs: selectedVisible(selection, shown).map((m) => m.ID),
     Category: ui.category.value.trim(),
     Labels: ui.labels.values(),

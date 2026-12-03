@@ -8,8 +8,8 @@ import "finex/internal/appcore"
 func (a *App) Queue() ([]appcore.MatchView, error) { return a.core.Queue() }
 
 // Search lists every row matching text; mode is "contains" or "exact".
-func (a *App) Search(text, mode, min, max string) ([]appcore.MatchView, error) {
-	return a.core.Search(text, mode, min, max)
+func (a *App) Search(text, mode, op, amount, to string) ([]appcore.MatchView, error) {
+	return a.core.Search(text, mode, op, amount, to)
 }
 
 // Apply adds a category and labels to the ticked rows.
