@@ -25,7 +25,7 @@ func TestStartOverBacksUpThenEmpties(t *testing.T) {
 	if _, err := c.SaveAccount(wiseForm()); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.SaveCategories([]string{"Rent"}); err != nil {
+	if err := c.led.AddCategories("Rent"); err != nil {
 		t.Fatal(err)
 	}
 	ingestFixture(t, c, wiseFile)

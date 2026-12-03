@@ -244,8 +244,58 @@ func (c *Core) Categories() ([]string, error) {
 	})
 }
 
-// SaveCategories replaces the list; names are trimmed and de-duplicated, and
-// an empty list is allowed.
-func (c *Core) SaveCategories(names []string) error {
-	return callErr(c, "save categories", func() error { return c.led.SetCategories(names) })
+// CategoryEdit is one row of Setup's category list: Was is the name it was
+// loaded with, or "" for a new row; Name is what it says now. A loaded row
+// left out is removed.
+type CategoryEdit struct{ Was, Name string }
+
+// SaveCategories stores the list and carries renames and removals to rows and
+// rules (see ledger.EditCategories), then runs pairing, since a removal can
+// leave rows uncategorized. It is one transaction: an error means nothing was
+// saved. It returns the sentence for the status line.
+func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
+	return call(c, "save categories", func() (string, error) {
+		es := make([]ledger.CategoryEdit, len(edits))
+		for i, e := range edits {
+			es[i] = ledger.CategoryEdit(e)
+		}
+		var removed []ledger.RemovedCategory
+		err := c.atomic(func() error {
+			var err error
+			if removed, err = c.led.EditCategories(es); err != nil {
+				return err
+			}
+			_, err = c.pairAll()
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		return categoriesSavedText(len(edits), removed), nil
+	})
+}
+
+// categoriesSavedText says how many categories were saved and, for each
+// removed one still in use, what its removal changed.
+func categoriesSavedText(n int, removed []ledger.RemovedCategory) string {
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	msg := "Saved " + plural(n, "category", "categories") + "."
+	for _, r := range removed {
+		var parts []string
+		if r.Rows > 0 {
+			parts = append(parts, plural(r.Rows, "row is", "rows are")+" back in the review queue")
+		}
+		if r.Rules > 0 {
+			parts = append(parts, plural(r.Rules, "rule", "rules")+" deleted")
+		}
+		if len(parts) > 0 {
+			msg += fmt.Sprintf(" %s removed: %s.", r.Name, strings.Join(parts, ", "))
+		}
+	}
+	return msg
 }

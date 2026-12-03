@@ -41,9 +41,9 @@ func setup(t *testing.T, start time.Time) *ledger.Ledger {
 	return led
 }
 
-func setCategories(t *testing.T, led *ledger.Ledger, names ...string) {
+func addCategories(t *testing.T, led *ledger.Ledger, names ...string) {
 	t.Helper()
-	if err := led.SetCategories(names); err != nil {
+	if err := led.AddCategories(names...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -193,7 +193,7 @@ func TestQueueIncludesRowsBeforeStart(t *testing.T) {
 
 func TestApplyRejectsIDsOutsideSearch(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	ms, _ := Search(led, cafe)
 	other := find(t, led, "Sent money")
 	_, err := Apply(led, cafe, append(ids(ms), other.ID), Change{Category: "Food"}, false)
@@ -210,7 +210,7 @@ func TestApplyRejectsIDsOutsideSearch(t *testing.T) {
 
 func TestApplyEmptySelection(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Groceries")
+	addCategories(t, led, "Groceries")
 	ms, _ := Search(led, cafe)
 	one := ids(ms)[:1]
 	food := Change{Category: "Groceries"}
@@ -247,7 +247,7 @@ func TestApplyAddsLabelsKeepsOthers(t *testing.T) {
 
 func TestApplyCountsExported(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	x := find(t, led, "12.34 CAD")
 	if _, err := led.ConfirmBatch("wise-jan", []int64{x.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
@@ -263,7 +263,7 @@ func TestApplyCountsExported(t *testing.T) {
 
 func TestApplyRemember(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	ms, _ := Search(led, cafe)
 	res := mustApply(t, led, cafe, ids(ms), Change{Category: "Food", Labels: []string{"Cafe"}}, true)
 	if res.RuleID == 0 || res.Changed != 3 {
@@ -284,7 +284,7 @@ func TestApplyRemember(t *testing.T) {
 
 func TestApplyLabelsOnlyKeepsCategories(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	refund := find(t, led, "Refund from")
 	if err := led.SetCategory([]int64{refund.ID}, "Food", nil); err != nil {
 		t.Fatal(err)
@@ -304,7 +304,7 @@ func TestApplyLabelsOnlyKeepsCategories(t *testing.T) {
 
 func TestApplyRulesFirstMatchWins(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food", "Eating out")
+	addCategories(t, led, "Food", "Eating out")
 	for _, c := range []string{"Food", "Eating out"} {
 		if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: c}); err != nil {
 			t.Fatal(err)
@@ -324,7 +324,7 @@ func TestApplyRulesFirstMatchWins(t *testing.T) {
 
 func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Salary")
+	addCategories(t, led, "Salary")
 	for _, r := range []ledger.Rule{
 		{Mode: ledger.Contains, Pattern: "received money", Labels: []string{"Acme"}},
 		{Mode: ledger.Contains, Pattern: "received money", Category: "Salary"},
@@ -349,11 +349,11 @@ func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 
 func TestApplyRulesStaleCategory(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	// A rule left from before removals deleted their rules: Food isn't listed.
+	addCategories(t, led, "Other")
 	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food", Labels: []string{"Cafe"}}); err != nil {
 		t.Fatal(err)
 	}
-	setCategories(t, led, "Other")
 	n, err := ApplyRules(led)
 	if err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)

@@ -423,7 +423,7 @@ func TestEditFileWrongAccountIsRefused(t *testing.T) {
 func TestCommitFileRunsRules(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
-	if err := c.led.SetCategories([]string{"Food & Drink"}); err != nil {
+	if err := c.led.AddCategories("Food & Drink"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := c.led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "MADE-UP GROCER", Category: "Food & Drink"}); err != nil {

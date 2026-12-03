@@ -136,7 +136,7 @@ func visaPayment(t *testing.T, l *Ledger) (chqRow, visaRow int64) {
 
 func TestAddPairsSetsTransfer(t *testing.T) {
 	l := pairLedger(t)
-	if err := l.SetCategories([]string{"Rent"}); err != nil {
+	if err := l.AddCategories("Rent"); err != nil {
 		t.Fatal(err)
 	}
 	c, v := visaPayment(t, l)
@@ -279,7 +279,7 @@ func TestAddPairsRefuses(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			l := pairLedger(t)
-			if err := l.SetCategories([]string{"Rent"}); err != nil {
+			if err := l.AddCategories("Rent"); err != nil {
 				t.Fatal(err)
 			}
 			var r rows

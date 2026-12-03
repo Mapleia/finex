@@ -237,24 +237,26 @@ func insertPair(tx *txn, out, in int64, how PairHow, at time.Time) error {
 	return err
 }
 
+// unexported is the SQL condition for a txns row that is in no batch and not
+// held, so its category can still change.
+const unexported = "batch_id IS NULL AND held = 0"
+
 // setTransfer gives each listed row that is unexported, not held and
 // uncategorized TransferCategory, and adds it to the category list when missing.
 func setTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND batch_id IS NULL AND held = 0`, TransferCategory, id); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND `+unexported, TransferCategory, id); err != nil {
 			return err
 		}
 	}
-	_, err := tx.Exec(`INSERT OR IGNORE INTO categories (position, name)
-		VALUES ((SELECT COALESCE(MAX(position), -1) + 1 FROM categories), ?)`, TransferCategory)
-	return err
+	return addCategories(tx, TransferCategory)
 }
 
 // clearTransfer blanks TransferCategory on each listed row that is unexported
 // and not held.
 func clearTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND batch_id IS NULL AND held = 0`, id, TransferCategory); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND `+unexported, id, TransferCategory); err != nil {
 			return err
 		}
 	}

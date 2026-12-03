@@ -780,7 +780,7 @@ func TestRecategorizedSideUndoesAutoPair(t *testing.T) {
 	if err := Confirm(l, ids[2], ids[4], nil, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := l.SetCategories([]string{"Rent"}); err != nil {
+	if err := l.AddCategories("Rent"); err != nil {
 		t.Fatal(err)
 	}
 	ledgertest.SetCategory(t, l, ids[0], "Rent")

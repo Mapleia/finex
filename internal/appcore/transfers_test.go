@@ -313,7 +313,7 @@ func TestCoreUnpair(t *testing.T) {
 
 func TestCoreApplyPairs(t *testing.T) {
 	c := xferCore(t)
-	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+	if err := c.led.AddCategories("Food", "Transfer"); err != nil {
 		t.Fatal(err)
 	}
 	xferAdd(t, c,
@@ -417,7 +417,7 @@ func TestCoreMaybeTransfers(t *testing.T) {
 		}
 	}
 	// A row with another category is not a maybe.
-	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.led.SetCategory([]int64{xferID(t, c, "SAMPLE ONE"), xferID(t, c, "SAMPLE TWO")}, "Food", nil); err != nil {
@@ -432,7 +432,7 @@ func TestCoreExportMaybeTransfers(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c) // account "a", every row in Food
 	id := xferID(t, c, "Received money from Sample Payer with reference TEST")
-	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+	if err := c.led.AddCategories("Food", "Transfer"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.led.SetCategory([]int64{id}, "Transfer", nil); err != nil {
@@ -589,7 +589,7 @@ func TestCoreSavedExportHoldsItsRows(t *testing.T) {
 	ingestFixture(t, c, walletsFixture(walletsJan)) // account a; "Sent money to Sample Person" is -50.00
 	xferAdd(t, c, xrow{"b", "2024-01-11", 5000, "SAMPLE IN"})
 	xferAuto(t, c)
-	if err := c.led.SetCategories([]string{"Food", "Transfer"}); err != nil {
+	if err := c.led.AddCategories("Food", "Transfer"); err != nil {
 		t.Fatal(err)
 	}
 	out := xferID(t, c, "Sent money to Sample Person")
