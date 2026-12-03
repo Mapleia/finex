@@ -158,17 +158,17 @@ Charges print positive and payments negative, so rows and both balances are nega
 
 ## Wealthsimple Cash PDF parser
 
-*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-12-03
 
-`wealthsimple-cash-pdf` reads `pdftotext -raw` as one CAD chequing statement with a running balance on every row (`ProofRunning`). Detect returns `None` for data not starting with `%PDF-`, without running `pdftotext`. The period is `Mon D - Mon D, YYYY`; its start takes the closing year, minus one when the month is after the closing month. The summary prints each balance as a `<MON D> BALANCE` label with its `$x` on the next line; the first is the opening and the last the closing. Rows are `YYYY-MM-DD <description> [–]$amount $balance`, signed as printed; the minus prints as an en dash (`–`), and a hyphen is read too. Rows have no `SourceID`. Shapes were verified on one real file.
+`wealthsimple-cash-pdf` reads `pdftotext -table` as one CAD chequing statement with a running balance on every row (`ProofRunning`). Detect returns `Content` for `%PDF-` data whose text has the title line `Wealthsimple Cash monthly statement` or, from 2025-04, `Wealthsimple Chequing monthly statement` (`-table` pads the gap after `Wealthsimple`); it never runs `pdftotext` for other data. The period is `Mon D - Mon D, YYYY`; its start takes the closing year, minus one when the month is after the closing month. The summary prints `<MON D> BALANCE  <MON D> BALANCE` on one line and the two amounts at the end of the next non-blank line: opening, then closing.
 
-A description can wrap, with the amount and balance ending the last line, usually alone. The parser joins the lines with one space. Across a page break it skips whole-line matches of the page footer (the address line starting `Wealthsimple Payments Inc.,` and `Page N of M`), the title `Wealthsimple Cash monthly statement` and a period line (`footerRe`, `pageRe`); a row split by a real page break has not been seen. The masked account prints as `∙` (U+2219) and is kept. A new dated row or BALANCE label before the open row's amount and balance is an error, as is any missing period, balance or amount.
+A row is one line starting at the left margin: `YYYY-MM-DD [YYYY-MM-DD] <description> [–]$amount $balance`, signed as printed; the minus prints as an en dash (`–`), and a hyphen is read too. The second date is the posted date, printed from 2024-04; it fills `Posted`. A line that starts with a date but doesn't end in an amount and a balance is an error. A wrapped description goes on in the indented lines under its row, up to the next line at the left margin, and is joined with single spaces; a description cut by a page break keeps only its first page's part. Other lines (headers, footers, notes, the `Account number:` line printed from 2024-08) are skipped. Rows have no `SourceID`. Shapes were verified on 35 real statements, 2023-12 to 2026-11.
 
-With `-enc UTF-8`, pdftotext prints `Interac e-Transfer®` with a real ®. The parser removes every ® and U+FFFD (a glyph pdftotext couldn't map) from descriptions and collapses spaces; other non-ASCII text is kept and a description empty after cleaning is an error.
+With `-enc UTF-8`, pdftotext prints `Interac e-Transfer®` with a real ®. The parser removes every ® and U+FFFD (a glyph pdftotext couldn't map) from descriptions and collapses spaces; other non-ASCII text, such as the masked account's `∙`, is kept, and a description empty after cleaning is an error.
 
 The account id comes only from the file name `Chequing-monthly-statement-<accountId>CAD-YYYY-MM-v_<n>.pdf` (`IDMethod "filename"`). A name naming a currency other than CAD is an error. Any other name gives `Account ""` and the user picks the account.
 
-**Why:** the format prints no transaction ids, so the ledger keys rows by position. An unknown layout is refused, not guessed; a label with its amount on the same line is not read because no real file prints it that way. Erroring on an unclosed row stops two rows merging. Only whole-line matches are skipped, so description text that merely contains a date range is kept. Category rules and the Spendee note match on description text, so a stray ® or replacement character would make `Interac e-Transfer` rules miss. The statement text has no account id the parser relies on; the download's file name carries it.
+**Why:** `-raw` breaks lines inside numbers on some pages (a balance or a date split after a `1`), which dropped or refused rows; `-table` keeps every row, and both balances, on whole lines. The format prints no transaction ids, so the ledger keys rows by position. A dated line that isn't a whole row is refused rather than skipped, so a row can't vanish unnoticed; a dropped row would also break the running balance. Category rules and the Spendee note match on description text, so a stray ® or replacement character would make `Interac e-Transfer` rules miss. The printed account number differs from the file name's id, which accounts already match on, so the file name stays the source.
 
 ## Wealthsimple activities CSV: one statement per account and currency, no proof
 
@@ -182,13 +182,14 @@ Each kept row's `SourceID` is `account|currency|date|amountMinor|description#n` 
 
 ## Parser tests share `internal/parsers/parsertest`
 
-*Where:* `internal/parsers/parsertest` · *Updated:* 2026-11-30
+*Where:* `internal/parsers/parsertest` · *Updated:* 2026-12-03
 
-`parsertest` holds what every parser's tests repeated: `Date`, `PDF`/`PDFWith` (a PDF-looking `File` with scripted text per mode), `ParseOne`, `ClosingFromRows` (opening plus the rows' net), and for real statements `Samples`, `MustParse` and `Chain`.
+`parsertest` holds what every parser's tests repeated: `Date`, `PDF`/`PDFWith` (a PDF-looking `File` with scripted text per mode), `ParseOne`, `ClosingFromRows` (opening plus the rows' net), and for real statements `Samples`, `MustParse`, `Chain` and `ChainRuns`.
 
 - `Samples` skips the test when `FINEX_PRIVATE_SAMPLES`, the files, or `pdftotext` with `FINEX_PDFTOTEXT` unset are missing, but fails it when `FINEX_PDFTOTEXT` is set to a path that doesn't exist, so a typo can't skip the PDF suite and still print ok.
-- `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines.
+- `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines. The exception is a `*pdftext.CopyProtectedError`, whose fixed sentence `MustParse` prints, since it holds no statement data and says why the file can't be read.
 - `Chain` sorts statements by period and checks them with `reconcile.Chain`. It also reports, by file name, each adjacent pair `reconcile.Comparable` says can't be compared (overlapping periods or a missing balance), so a parse that broke one period or balance can't pass having checked the rest.
+- `ChainRuns` sorts the statements and calls `Chain` on each run of back-to-back periods, for a sample folder that skips months (Amex, Wealthsimple Cash). RBC Visa uses `Chain` over all its statements, so a missing month fails it.
 - A real-sample test logs "ok" only while the test has not failed.
 - Only `_test.go` files import the package, and it may import `reconcile` (`docs/architecture.md`).
 

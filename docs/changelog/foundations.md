@@ -28,11 +28,11 @@ Every amount in finex is a `money.Minor`, an `int64` count of the currency's sma
 
 ## pdftotext is located in a fixed order and run with fixed arguments
 
-*Where:* `internal/pdftext` · *Updated:* 2026-11-26
+*Where:* `internal/pdftext` · *Updated:* 2026-12-03
 
-`pdftext.Find` looks for the executable in this order: the path in the `FINEX_PDFTOTEXT` environment variable, then `bin\pdftotext.exe` next to the app, then `PATH`. If `FINEX_PDFTOTEXT` is set but the file is missing, `Find` fails and does not fall through to the next place. `pdftext.Extract` writes the PDF bytes to a temporary `.pdf` file, deletes it afterwards, and runs `pdftotext -enc UTF-8 -eol unix <mode> <file> -`. A non-zero exit becomes an error carrying the tool's stderr. It runs under the caller's context (`exec.CommandContext`), so a timeout or the app closing kills it.
+`pdftext.Find` looks for the executable in this order: the path in the `FINEX_PDFTOTEXT` environment variable, then `bin\pdftotext.exe` next to the app, then `PATH`. If `FINEX_PDFTOTEXT` is set but the file is missing, `Find` fails and does not fall through to the next place. `pdftext.Extract` writes the PDF bytes to a temporary `.pdf` file, deletes it afterwards, and runs `pdftotext -enc UTF-8 -eol unix <mode> <file> -`. A non-zero exit becomes an error carrying the tool's stderr, except a refusal to read a PDF whose permissions forbid copying text (`Copying of text from this document is not allowed`): that becomes a `*CopyProtectedError`, whose message tells the user to download the statement again or save it with copying allowed, and whose `Output` keeps the tool's message. It runs under the caller's context (`exec.CommandContext`), so a timeout or the app closing kills it.
 
-**Why:** The environment variable lets tests and developers point at any copy, while the bundled copy is what a user's install has. A variable that points nowhere is a mistake, and quietly using another copy could change the text the parsers see. Text goes to stdout (`-`) so no output file has to be managed. The input is a temporary file because the tool reads a path, not stdin.
+**Why:** The environment variable lets tests and developers point at any copy, while the bundled copy is what a user's install has. A variable that points nowhere is a mistake, and quietly using another copy could change the text the parsers see. Text goes to stdout (`-`) so no output file has to be managed. The input is a temporary file because the tool reads a path, not stdin. pdftotext's refusal names a PDF permission the user has never heard of; the sentence says what to do instead. The debug log records an error by type only, so `*pdftext.CopyProtectedError` there identifies the case.
 
 ## proc hides child console windows
 

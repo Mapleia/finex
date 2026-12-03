@@ -109,3 +109,19 @@ func TestPDFRefusesUnlistedMode(t *testing.T) {
 		t.Fatal("unlisted mode did not fail")
 	}
 }
+
+// ChainRuns chains only back-to-back statements: a gap starts a new run, so a
+// balance that differs across the gap is not reported, but one inside a run is.
+func TestChainRuns(t *testing.T) {
+	var gap recorder
+	ChainRuns(&gap, []Named{named("c", 25, 999, 1000), named("a", 1, 0, 100), named("b", 11, 100, 150)})
+	if len(gap.msgs) != 0 {
+		t.Fatalf("a break across a gap reported %v", gap.msgs)
+	}
+
+	var bad recorder
+	ChainRuns(&bad, []Named{named("a", 1, 0, 100), named("b", 11, 101, 150), named("c", 25, 999, 1000)})
+	if len(bad.msgs) != 1 {
+		t.Fatalf("a break inside a run reported %v, want one message", bad.msgs)
+	}
+}

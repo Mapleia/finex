@@ -125,6 +125,12 @@ func MustParse(t *testing.T, p statement.Parser, s Sample) []statement.Statement
 		t.Errorf("%s: detect %v, want Content", s.Name, c)
 	}
 	sts, err := p.Parse(s.File)
+	var cp *pdftext.CopyProtectedError
+	if errors.As(err, &cp) {
+		// This message holds no statement data.
+		t.Errorf("%s: %v", s.Name, err)
+		return nil
+	}
 	if err != nil {
 		t.Errorf("%s: parse failed", s.Name)
 		return nil
@@ -167,5 +173,20 @@ func Chain(t reporter, all []Named) {
 	}
 	for _, b := range reconcile.Chain(links) {
 		t.Errorf("%s does not chain to %s", all[b.Index-1].Name, all[b.Index].Name)
+	}
+}
+
+// ChainRuns chains each run of back-to-back statements, for a sample folder
+// that may skip months: a statement starting after the day following the
+// previous one's end starts a new run. It sorts all by period start, in place.
+func ChainRuns(t reporter, all []Named) {
+	t.Helper()
+	sort.Slice(all, func(i, j int) bool { return all[i].Statement.From.Before(all[j].Statement.From) })
+	start := 0
+	for i := 1; i <= len(all); i++ {
+		if i == len(all) || all[i].Statement.From.After(all[i-1].Statement.To.AddDate(0, 0, 1)) {
+			Chain(t, all[start:i])
+			start = i
+		}
 	}
 }
