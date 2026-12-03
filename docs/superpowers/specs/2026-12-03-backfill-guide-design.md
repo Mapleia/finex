@@ -60,3 +60,21 @@ The user asked for this on 2026-12-03, outside the guide's scope. It goes in pla
 - **Which rows.** Only rows not in Spendee: no batch, and not held in a saved, unconfirmed export. Go refuses every other row. The page shows no Edit control for them and says why.
 - **How it saves.** It reuses the same path as the Categorize screen's Apply. A manual edit clears the row's rule_id. Pairing's existing rule applies: giving one side of an automatic pair another category undoes the pair. It is one transaction, all or nothing.
 - **Labels (my call).** This form sets the row's exact label list, so a label can be removed here. Apply, by contrast, only adds labels. This is an explicit edit of one row, so removing a label loses no data by surprise.
+
+## Added: a new wallet from a statement
+
+The user asked for this on 2026-12-03. It goes in plan 5 as its own task.
+
+- **Today.** A dropped statement that matches no account sits on Files as "Needs an account" with nothing to pick. The user has to fill in Setup's account form by hand.
+- **Files button.** A "Needs an account" statement with no candidates gets a **New wallet from this statement** button.
+- **Setup list.** Setup gets a short **Statements waiting for an account** list. It is drawn by the same card code as Files and carries the same button. Its hint says a statement can be dropped there too, since drops are window-wide and already reach the one ingest path. It lists only files still waiting, so nothing shows twice once a file has an account.
+- **The prefilled form.** Both buttons open Setup's account form, filled in from the statement:
+  - **Institution, kind and format:** from the parser that read it.
+  - **Currency:** from the statement.
+  - **Match:** the account identifier the parser read.
+  - **Wallet name:** a suggestion the user can change.
+  - **Start:** blank.
+
+  The values come from Go (a new `AccountDraft(fileID, index)`), never from the page's copy of the file. Saving goes through the existing `SaveAccount` and all its checks.
+- **After saving.** Every pending file is matched again against the accounts, so the waiting statement moves on to its balance check without being dropped again. That re-match runs in Go after any account save, not only from this form.
+- **Out of scope.** Creating a wallet with no account form shown, and filling in several wallets from one multi-account file in one step. Each statement in such a file gets its own button.
