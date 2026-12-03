@@ -312,14 +312,14 @@ func TestApplyRulesTieGoesToOlder(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	n, err := ApplyRules(led)
+	n, err := applyCount(led)
 	if err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	if got := find(t, led, "12.34 CAD").Category; got != "Food" {
 		t.Errorf("category = %q, want the older rule's Food", got)
 	}
-	if n, err := ApplyRules(led); err != nil || n != 0 {
+	if n, err := applyCount(led); err != nil || n != 0 {
 		t.Errorf("second run = %d, %v; want 0", n, err)
 	}
 }
@@ -338,7 +338,7 @@ func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 		}
 		salary = id
 	}
-	if n, err := ApplyRules(led); err != nil || n != 2 {
+	if n, err := applyCount(led); err != nil || n != 2 {
 		t.Fatalf("ApplyRules = %d, %v; want 2", n, err)
 	}
 	ms, _ := Search(led, Query{Text: "Received money", Mode: ledger.Contains})
@@ -359,7 +359,7 @@ func TestApplyRulesStaleCategory(t *testing.T) {
 	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food", Labels: []string{"Cafe"}}); err != nil {
 		t.Fatal(err)
 	}
-	n, err := ApplyRules(led)
+	n, err := applyCount(led)
 	if err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
@@ -367,7 +367,7 @@ func TestApplyRulesStaleCategory(t *testing.T) {
 	if got.Category != "" || !slices.Equal(got.Labels, []string{"Cafe"}) || got.RuleID != 0 {
 		t.Errorf("row = %q %q rule %d, want uncategorized [Cafe] and no rule", got.Category, got.Labels, got.RuleID)
 	}
-	if n, _ := ApplyRules(led); n != 0 {
+	if n, _ := applyCount(led); n != 0 {
 		t.Errorf("second run = %d, want 0: the labels are already there", n)
 	}
 }
@@ -380,7 +380,7 @@ func TestApplyClearsRuleID(t *testing.T) {
 	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food"}); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := ApplyRules(led); err != nil || n != 3 {
+	if n, err := applyCount(led); err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	ms, _ := Search(led, cafe)
@@ -396,6 +396,12 @@ func TestApplyClearsRuleID(t *testing.T) {
 			t.Errorf("row %d rule = %d, want %d", i, m.Txn.RuleID, want[i])
 		}
 	}
+}
+
+// applyCount is ApplyRules counting the rows it changed.
+func applyCount(led *ledger.Ledger) (int, error) {
+	ids, err := ApplyRules(led)
+	return len(ids), err
 }
 
 // storeRows stores synthetic June rows in wise-jan and returns their ids.
@@ -448,7 +454,7 @@ func TestApplyRulesBySpecificity(t *testing.T) {
 			addCategories(t, led, "Travel", "Food")
 			storeRows(t, led, "UBER EATS 1")
 			ruleIDs := addRules(t, led, tc.rules...)
-			if _, err := ApplyRules(led); err != nil {
+			if _, err := applyCount(led); err != nil {
 				t.Fatal(err)
 			}
 			x := find(t, led, "UBER EATS 1")
@@ -467,8 +473,8 @@ func TestApplyRulesSkipsClosedRows(t *testing.T) {
 	led := setup(t, time.Time{})
 	addCategories(t, led, "Travel", "Food")
 	rows := storeRows(t, led, "UBER EATS 1", "UBER EATS 2", "UBER EATS 3")
-	ids := addRules(t, led, uber)
-	if n, err := ApplyRules(led); err != nil || n != 3 {
+	addRules(t, led, uber)
+	if n, err := applyCount(led); err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	if _, err := led.ConfirmBatch("wise-jan", rows[:1], nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
@@ -477,12 +483,13 @@ func TestApplyRulesSkipsClosedRows(t *testing.T) {
 	if err := led.Hold(rows[1:2]); err != nil {
 		t.Fatal(err)
 	}
-	if err := led.SetCategoryEach([]ledger.CategoryChange{{ID: rows[2], Category: ledger.TransferCategory, RuleID: ids[0]}}); err != nil {
+	// Transfer as pairing writes it: no rule id.
+	if err := led.SetCategoryEach([]ledger.CategoryChange{{ID: rows[2], Category: ledger.TransferCategory}}); err != nil {
 		t.Fatal(err)
 	}
 	before := ledgertest.Txns(t, led, "wise-jan")
 	addRules(t, led, uberEats)
-	if n, err := ApplyRules(led); err != nil || n != 0 {
+	if n, err := applyCount(led); err != nil || n != 0 {
 		t.Errorf("ApplyRules = %d, %v; want 0", n, err)
 	}
 	if after := ledgertest.Txns(t, led, "wise-jan"); !reflect.DeepEqual(after, before) {

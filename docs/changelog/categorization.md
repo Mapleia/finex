@@ -58,13 +58,21 @@ When several rules match a row, the category comes from the most specific one: `
 
 *Where:* `internal/categorize/categorize.go`, `internal/appcore/transfers.go` · *Updated:* 2026-12-03
 
-`ApplyRules` re-checks every row the rules may set: unexported, not held, and either uncategorized or categorized by a rule (`RuleID` set) with a category other than `Transfer`. Each such row gets the current winner's category and id; a rule-set row that no rule matches any more becomes uncategorized and returns to the queue. Rows set by hand, `Transfer` rows, and exported or held rows are never touched. A row counts as changed only if its category, rule or labels changed, so a second run changes nothing.
+`ApplyRules` re-checks every row the rules may set: unexported, not held, and either uncategorized or categorized by a rule (`RuleID` set). Each such row gets the current winner's category and id; a rule-set row that no rule matches any more becomes uncategorized and returns to the queue. Rows set by hand, pairing's `Transfer` rows (no rule id), and exported or held rows are never touched. A held row is in a saved export, so it must keep matching that file until the export is confirmed or rebuilt. A row is written when its category, rule or labels changed, so a second run changes nothing; `ApplyRules` returns the ids of the rows whose category or labels changed.
 
-`Core.pairAll` runs `ApplyRules`, then pairing, then `ApplyRules` again, inside the caller's transaction. Every write that can change a rule or a row's category ends with it: a commit, Apply (with or without Remember), `RemoveRule`, Unpair, the other Transfers answers, account edits and removal, category edits, and saving or confirming an export. So a new rule categorizes open rows at once, a more specific rule takes over rows an older one set, and a deleted rule's rows fall to the next matching rule or back to the queue. If pairing or the rules fail, the rule write and the re-check roll back together, and the error starts with "Not saved:".
+`Core.pairAll` runs `ApplyRules`, then pairing, then `ApplyRules` again, inside the caller's transaction. Every write that can change a rule or a row's category ends with it: a commit, Apply (with or without Remember), `RemoveRule`, Unpair, the other Transfers answers, account edits and removal, category edits, and saving or confirming an export. So a new rule categorizes open rows at once, a more specific rule takes over rows an older one set, and a deleted rule's rows fall to the next matching rule or back to the queue. `pairAll` reports the distinct rows the two passes changed; a commit shows that as Categorized. If pairing or the rules fail, the rule write and the re-check roll back together, and the error starts with "Not saved:".
 
 Labels only add. They aren't tracked per rule, so a re-check can't remove a label an old or deleted rule gave a row.
 
 **Why:** what the rules list shows should be what the rows have, without waiting for the next commit. The second pass covers rows pairing lets go inside the same run (an automatic pair dropped for a rival row). Pairing treats uncategorized and rule-set rows alike, so running the rules on both sides of it changes no pairing result. Rows × rules substring checks on every write are cheap at personal-ledger scale.
+
+## Transfer belongs to pairing
+
+*Where:* `internal/ledger/rules.go`, `internal/ledger/ledger.go` · *Updated:* 2026-12-03
+
+`AddRule` refuses a rule whose category is `Transfer`: "Transfer is set by pairing, not by rules." Apply with Remember and category `Transfer` therefore saves nothing; Apply without Remember still sets it by hand. Migration 9 clears the ledgers that already hold such a rule: a `Transfer` rule with labels keeps only its labels, one without is deleted, and each unexported, unheld row such a rule set goes back to uncategorized with no rule id, for the rules and pairing to decide at the next write.
+
+**Why:** a `Transfer` row with a rule id would sit outside both the re-check and pairing's own logic, so a deleted or narrowed rule could never release it. Pairing decides what is a transfer; a rule that says so would also skip the candidate check that keeps top-ups and refunds from being paired.
 
 ## The side panel sends a query, IDs and a change
 

@@ -42,6 +42,15 @@ func TestRulesRoundTrip(t *testing.T) {
 	}
 }
 
+// TestAddRuleRefusesTransfer: Transfer belongs to pairing, and the refusal
+// is a sentence the page can show.
+func TestAddRuleRefusesTransfer(t *testing.T) {
+	_, err := openTemp(t).AddRule(Rule{Mode: Contains, Pattern: "shop", Category: TransferCategory})
+	if want := "Transfer is set by pairing, not by rules."; err == nil || err.Error() != want {
+		t.Errorf("AddRule(Transfer) = %v, want %q", err, want)
+	}
+}
+
 func TestAddRuleRejectsBlank(t *testing.T) {
 	l := openTemp(t)
 	for _, r := range []Rule{

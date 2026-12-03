@@ -209,12 +209,16 @@ func catPair(t *testing.T) *Core {
 	return c
 }
 
-// TestSaveCategoriesRemovePairs: removing Food leaves both rows uncategorized,
-// so the same save pairs them.
+// TestSaveCategoriesRemovePairs: removing Food frees the pair's rows, so the
+// same save pairs them, and a rule takes the shop row; the message counts
+// where the rows ended up.
 func TestSaveCategoriesRemovePairs(t *testing.T) {
 	c := catPair(t)
-	msg, err := c.SaveCategories([]CategoryEdit{{Was: ledger.TransferCategory, Name: ledger.TransferCategory}, {Name: "Rent"}})
-	if want := "Saved 2 categories. Food removed: 2 rows uncategorized."; err != nil || msg != want {
+	xferRule(t, c, "SAMPLE SHOP", "Rent")
+	xferAdd(t, c, xrow{"c", "2024-06-01", -1234, "SAMPLE SHOP"})
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE SHOP"), "Food")
+	msg, err := c.SaveCategories([]CategoryEdit{{Was: ledger.TransferCategory, Name: ledger.TransferCategory}, {Was: "Rent", Name: "Rent"}})
+	if want := "Saved 2 categories. Food removed: 1 row moved to another rule, 2 rows paired as transfers."; err != nil || msg != want {
 		t.Fatalf("SaveCategories = %q, %v; want %q", msg, err, want)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 {
@@ -239,14 +243,14 @@ func TestSaveCategoriesRollsBackWhenPairingFails(t *testing.T) {
 
 func TestCategoriesSavedText(t *testing.T) {
 	tests := []struct {
-		removed []ledger.RemovedCategory
+		removed []removedCategory
 		want    string
 	}{
 		{nil, "Saved 0 categories."},
-		{[]ledger.RemovedCategory{{Name: "Unused"}}, "Saved 0 categories."},
-		{[]ledger.RemovedCategory{{Name: "Dining", Rows: 1, Rules: 1}}, "Saved 0 categories. Dining removed: 1 row uncategorized, 1 rule deleted."},
-		{[]ledger.RemovedCategory{{Name: "Dining", Rows: 42}, {Name: "Gifts", Rules: 3}},
-			"Saved 0 categories. Dining removed: 42 rows uncategorized. Gifts removed: 3 rules deleted."},
+		{[]removedCategory{{name: "Unused"}}, "Saved 0 categories."},
+		{[]removedCategory{{name: "Dining", uncategorized: 1, rules: 1}}, "Saved 0 categories. Dining removed: 1 row uncategorized, 1 rule deleted."},
+		{[]removedCategory{{name: "Dining", uncategorized: 40, ruled: 2, rules: 3}, {name: "Gifts", rules: 3}},
+			"Saved 0 categories. Dining removed: 40 rows uncategorized, 2 rows moved to another rule, 3 rules deleted. Gifts removed: 3 rules deleted."},
 	}
 	for _, tt := range tests {
 		if got := categoriesSavedText(0, tt.removed); got != tt.want {

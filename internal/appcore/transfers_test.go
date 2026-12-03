@@ -12,6 +12,7 @@ import (
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
+	"finex/internal/pairing"
 	"finex/internal/statement"
 )
 
@@ -777,6 +778,25 @@ func TestCoreHeldPairs(t *testing.T) {
 	p := ps[0]
 	if !p.Out.Held || !p.In.Held || p.Out.Exported || !strings.Contains(p.Refusal, "in a saved export") {
 		t.Errorf("pair = %+v, want both sides held, not exported, and the saved-export refusal", p)
+	}
+}
+
+// TestCorePairAllCountsDistinctRows: a row the rules change before pairing
+// and again after it counts once.
+func TestCorePairAllCountsDistinctRows(t *testing.T) {
+	c := xferCore(t)
+	xferRule(t, c, "SAMPLE OUT", "Bills")
+	xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"})
+	id := xferID(t, c, "SAMPLE OUT")
+	// Pairing that lets the row go, as a dropped pair does.
+	c.auto = func(led *ledger.Ledger, _ time.Time) (pairing.Result, error) {
+		return pairing.Result{}, led.SetCategoryEach([]ledger.CategoryChange{{ID: id}})
+	}
+	c.mu.Lock()
+	_, ruled, err := c.pairAll()
+	c.mu.Unlock()
+	if err != nil || ruled != 1 {
+		t.Errorf("pairAll ruled %d, %v; want 1", ruled, err)
 	}
 }
 

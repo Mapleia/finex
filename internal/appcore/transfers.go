@@ -84,16 +84,20 @@ type MirrorRequest struct {
 // pairAll re-checks the rules (categorize.ApplyRules), runs the automatic
 // pairing over the whole ledger, then re-checks the rules again for the rows
 // pairing let go (a pair dropped for a rival row). It returns how many rows or
-// pairs pairing made and how many rows the rules changed. Every write that can
+// pairs pairing made and how many distinct rows the rules changed the
+// category or labels of, across both passes. Every write that can
 // change a rule or a row's category ends with it, so the rules hold
 // everywhere. A failure is notSaved, for atomic to roll back. The caller holds
 // c.mu.
 func (c *Core) pairAll() (paired, ruled int, err error) {
+	changed := map[int64]bool{}
 	rules := func() error {
-		n, err := categorize.ApplyRules(c.led)
-		ruled += n
+		ids, err := categorize.ApplyRules(c.led)
 		if err != nil {
 			return notSaved("the rules couldn't run", err)
+		}
+		for _, id := range ids {
+			changed[id] = true
 		}
 		return nil
 	}
@@ -107,7 +111,7 @@ func (c *Core) pairAll() (paired, ruled int, err error) {
 	if err := rules(); err != nil {
 		return 0, 0, err
 	}
-	return res.ByID + res.ByAmount + res.Mirrored, ruled, nil
+	return res.ByID + res.ByAmount + res.Mirrored, len(changed), nil
 }
 
 // errNotSaved starts every error for a write that was rolled back.

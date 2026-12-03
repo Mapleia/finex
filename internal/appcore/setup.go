@@ -250,22 +250,26 @@ func (c *Core) Categories() ([]string, error) {
 type CategoryEdit struct{ Was, Name string }
 
 // SaveCategories stores the list and carries renames and removals to rows and
-// rules (see ledger.EditCategories), then runs pairing, since a removal can
-// leave rows uncategorized. It is one transaction: an error means nothing was
-// saved. It returns the sentence for the status line.
+// rules (see ledger.EditCategories), then runs the rules and pairing, since a
+// removal can leave rows uncategorized. It is one transaction: an error means
+// nothing was saved. It returns the sentence for the status line, which
+// counts where a removed category's rows ended up after all of that.
 func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
 	return call(c, "save categories", func() (string, error) {
 		es := make([]ledger.CategoryEdit, len(edits))
 		for i, e := range edits {
 			es[i] = ledger.CategoryEdit(e)
 		}
-		var removed []ledger.RemovedCategory
+		var removed []removedCategory
 		err := c.atomic(func() error {
-			var err error
-			if removed, err = c.led.EditCategories(es); err != nil {
+			edited, err := c.led.EditCategories(es)
+			if err != nil {
 				return err
 			}
-			_, _, err = c.pairAll()
+			if _, _, err = c.pairAll(); err != nil {
+				return err
+			}
+			removed, err = c.settled(edited)
 			return err
 		})
 		if err != nil {
@@ -275,9 +279,50 @@ func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
 	})
 }
 
+// removedCategory is where a removed category's rows ended up once the whole
+// save, rules and pairing included, is done, and how many rules it took.
+type removedCategory struct {
+	name                                string
+	uncategorized, ruled, paired, rules int
+}
+
+// settled reads where each removed category's rows are now: paired as
+// Transfer, set by another rule, or uncategorized.
+func (c *Core) settled(removed []ledger.RemovedCategory) ([]removedCategory, error) {
+	accts, err := c.led.Accounts()
+	if err != nil {
+		return nil, err
+	}
+	rows := map[int64]ledger.Txn{}
+	for _, a := range accts {
+		txns, err := c.led.Txns(a.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range txns {
+			rows[x.ID] = x
+		}
+	}
+	out := make([]removedCategory, len(removed))
+	for i, r := range removed {
+		out[i] = removedCategory{name: r.Name, rules: r.Rules}
+		for _, id := range r.IDs {
+			switch x := rows[id]; {
+			case x.Category == ledger.TransferCategory:
+				out[i].paired++
+			case x.RuleID != 0:
+				out[i].ruled++
+			default:
+				out[i].uncategorized++
+			}
+		}
+	}
+	return out, nil
+}
+
 // categoriesSavedText says how many categories were saved and, for each
 // removed one still in use, what its removal changed.
-func categoriesSavedText(n int, removed []ledger.RemovedCategory) string {
+func categoriesSavedText(n int, removed []removedCategory) string {
 	plural := func(n int, one, many string) string {
 		if n == 1 {
 			return "1 " + one
@@ -287,14 +332,21 @@ func categoriesSavedText(n int, removed []ledger.RemovedCategory) string {
 	msg := "Saved " + plural(n, "category", "categories") + "."
 	for _, r := range removed {
 		var parts []string
-		if r.Rows > 0 {
-			parts = append(parts, plural(r.Rows, "row", "rows")+" uncategorized")
-		}
-		if r.Rules > 0 {
-			parts = append(parts, plural(r.Rules, "rule", "rules")+" deleted")
+		for _, p := range []struct {
+			n         int
+			one, many string
+		}{
+			{r.uncategorized, "row uncategorized", "rows uncategorized"},
+			{r.ruled, "row moved to another rule", "rows moved to another rule"},
+			{r.paired, "row paired as a transfer", "rows paired as transfers"},
+			{r.rules, "rule deleted", "rules deleted"},
+		} {
+			if p.n > 0 {
+				parts = append(parts, plural(p.n, p.one, p.many))
+			}
 		}
 		if len(parts) > 0 {
-			msg += fmt.Sprintf(" %s removed: %s.", r.Name, strings.Join(parts, ", "))
+			msg += fmt.Sprintf(" %s removed: %s.", r.name, strings.Join(parts, ", "))
 		}
 	}
 	return msg

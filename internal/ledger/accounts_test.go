@@ -283,7 +283,7 @@ func TestEditCategoriesRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []RemovedCategory{{Name: "Food", Rows: 1, Rules: 1}, {Name: "Unused"}}; !reflect.DeepEqual(removed, want) {
+	if want := []RemovedCategory{{Name: "Food", IDs: []int64{r.food}, Rules: 1}, {Name: "Unused"}}; !reflect.DeepEqual(removed, want) {
 		t.Errorf("removed = %+v, want %+v", removed, want)
 	}
 	if got, want := rowCategories(t, l, r.food, r.exported, r.held), []string{"", "Food", "Food"}; !reflect.DeepEqual(got, want) {

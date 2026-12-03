@@ -50,9 +50,10 @@ type Rule struct {
 	Labels   []string
 }
 
-// AddRule stores r after the existing rules and returns its id. It refuses a
-// blank pattern, an unknown mode, a rule that sets neither a category nor a
-// label, and a blank label or one containing ','.
+// AddRule stores r and returns its id. It refuses a blank pattern, an unknown
+// mode, a rule that sets neither a category nor a label, a rule that sets
+// TransferCategory (pairing alone sets it), and a blank label or one
+// containing ','.
 func (l *Ledger) AddRule(r Rule) (int64, error) {
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	r.Category = strings.TrimSpace(r.Category)
@@ -64,6 +65,9 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	}
 	if r.Category == "" && len(r.Labels) == 0 {
 		return 0, errors.New("rule sets no Category and no Labels")
+	}
+	if r.Category == TransferCategory {
+		return 0, fmt.Errorf("%s is set by pairing, not by rules.", TransferCategory)
 	}
 	for _, lb := range r.Labels {
 		if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {

@@ -420,11 +420,12 @@ func addCategories(tx *txn, names ...string) error {
 // the category's current name, or "" for a new one; Name is its name after.
 type CategoryEdit struct{ Was, Name string }
 
-// RemovedCategory is a category EditCategories dropped: Rows counts the rows
-// it left uncategorized, Rules the rules it deleted.
+// RemovedCategory is a category EditCategories dropped: IDs are the rows it
+// left uncategorized, Rules counts the rules it deleted.
 type RemovedCategory struct {
-	Name        string
-	Rows, Rules int
+	Name  string
+	IDs   []int64
+	Rules int
 }
 
 // EditCategories makes edits the category list, in their order, in one SQL
@@ -499,7 +500,8 @@ func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error)
 		return nil, err
 	}
 	for i, r := range removed {
-		if removed[i].Rows, err = affected(tx, `UPDATE txns SET category='', rule_id=NULL WHERE category=? AND `+unexported, r.Name); err != nil {
+		if removed[i].IDs, err = queryAll(tx, `UPDATE txns SET category='', rule_id=NULL WHERE category=? AND `+unexported+` RETURNING id`,
+			func(s scanner) (id int64, err error) { err = s.Scan(&id); return id, err }, r.Name); err != nil {
 			return nil, err
 		}
 		if removed[i].Rules, err = affected(tx, `DELETE FROM rules WHERE category=?`, r.Name); err != nil {
