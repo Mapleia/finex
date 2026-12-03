@@ -128,6 +128,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Colour:** proof and warn tags are outlined in their colour. Error tags are filled, with white text. Balanced is proof, Doesn't add up is error, and Accepted (the user accepted the statement, whatever was wrong with it) is warn: it is not green, because the problem is still there.
 - **Words:** the tag's words always name the state.
 - **Files card position:** the tag sits in the card's top-right corner, in the same place on every card. The header is a grid of `minmax(0, 1fr) auto`, with the tag aligned to the start. A long file name or parser line wraps inside its own column and never moves the tag.
+- **Files card account:** a one-statement file names its settled account on the parser line (`Amex PDF · Wallet (account)`), not in the statement box. While the account is being picked, or the file has several statements, each statement shows its own account.
 - **Wallets position:** the state tag lives in a fixed-width State column.
 - **Wallet view position:** the wallet's state tag and each statement's Balanced, Accepted or Doesn't add up tag sit top-right in a `minmax(0, 1fr) auto` header grid, like a Files card.
 

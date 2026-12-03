@@ -1,6 +1,6 @@
 // The files screen's logic, without the DOM.
 import { count } from "./count.ts";
-import type { FileView, StatementEdit } from "./models.d.ts";
+import type { FileView, StatementEdit, StatementView } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
   duplicate: "Duplicate",
@@ -57,6 +57,21 @@ export function statusText(status: string): string {
 export function needsInput(view: FileView): boolean {
   if (FIXED.includes(view.Status)) return false;
   return view.Statements.some((s) => s.Candidates.length > 1 || !s.AccountID || s.NeedsPeriod);
+}
+
+// accountLabel names a statement's account: its wallet, then the printed account number.
+export function accountLabel(s: Pick<StatementView, "Account" | "AccountID" | "Candidates">): string {
+  const wallet = s.Candidates.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;
+  return s.Account ? `${wallet} (${s.Account})` : wallet;
+}
+
+// headerAccount is the account shown in a one-statement card's header, beside
+// the format; "" while the account is still being picked or the file has several statements.
+export function headerAccount(view: FileView): string {
+  if (view.Statements.length !== 1) return "";
+  const s = view.Statements[0];
+  if (!s.AccountID || (!FIXED.includes(view.Status) && s.Candidates.length > 1)) return "";
+  return accountLabel(s);
 }
 
 // editsFromForm turns form values named account-<i>, from-<i> and to-<i>
