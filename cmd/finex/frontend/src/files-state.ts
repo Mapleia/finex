@@ -37,6 +37,18 @@ export function canCommit(view: FileView): boolean {
 // commitLabel names the commit button; a red file commits with its problems on record.
 export const commitLabel = (view: FileView): string => (view.Status === "red" ? "Commit anyway" : "Commit");
 
+// resultChips labels the outcomes of a commit, in order, leaving out any that
+// is zero.
+export function resultChips(view: Pick<FileView, "New" | "AlreadyKnown" | "Categorized" | "Paired">): string[] {
+  const all: [number, string][] = [
+    [view.New, "new"],
+    [view.AlreadyKnown, "already stored"],
+    [view.Categorized, "categorized"],
+    [view.Paired, "paired"],
+  ];
+  return all.filter(([n]) => n > 0).map(([n, label]) => `${n} ${label}`);
+}
+
 export function statusText(status: string): string {
   return LABELS[status] ?? status;
 }

@@ -141,8 +141,8 @@ OUT-1,02-01-2024,02-01-2024 09:00:00.000,-100.00,CAD,Sent money to Sample Person
 func TestCoreCommitPairs(t *testing.T) {
 	c := xferCore(t)
 	first := commitOne(t, c, walletsFixture(walletsJan))
-	if !strings.HasSuffix(first.Message, "paired as transfers: 0.") {
-		t.Fatalf("first file = %+v, want nothing paired", first)
+	if first.Paired != 0 || first.Message != "" {
+		t.Fatalf("first file = %+v, want nothing paired and no message", first)
 	}
 	path := filepath.Join(t.TempDir(), "statement_33333333_CAD_2024-01-01_2024-01-31.csv")
 	if err := os.WriteFile(path, []byte(xferOutCSV), 0o644); err != nil {
@@ -156,8 +156,8 @@ func TestCoreCommitPairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasSuffix(got.Message, "paired as transfers: 1.") {
-		t.Errorf("second file = %+v, want 1 paired", got)
+	if got.Paired != 1 || got.Message != "" {
+		t.Errorf("second file = %+v, want 1 paired and no message", got)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "amount" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise a" {
 		t.Errorf("Pairs = %+v", ps)

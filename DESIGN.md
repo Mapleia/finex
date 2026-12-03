@@ -165,6 +165,6 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 
 ## Layout
 
-- The Files screen lays its cards on the ground in a grid of columns at least 360px wide, two across at 800px.
+- The Files screen lays its cards on the ground in a grid of columns at least 360px wide, two across at 800px. A committed card has no sentence: below its statements, one muted status tag per non-zero outcome reads `N new`, `N already stored`, `N categorized` or `N paired`.
 - Every other screen is one sheet.
 - Screen styles are scoped to their section id. Tokens and shared parts live in `styles.css`.

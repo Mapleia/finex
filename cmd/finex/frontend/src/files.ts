@@ -1,6 +1,6 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, resultChips } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { toastError, errorText } from "./toast.ts";
@@ -56,6 +56,9 @@ function card(view: FileView) {
 
   const editable = needsInput(view);
   for (const s of view.Statements) form.append(statement(s, editable));
+  if (view.Status === "committed") {
+    form.append(el("p", { className: "results" }, ...resultChips(view).map((t) => el("span", { className: "pill", text: t }))));
+  }
   if (editable) {
     form.addEventListener("change", async (e) => {
       // The form has no file inputs, so every value is a string.
