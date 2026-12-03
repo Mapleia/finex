@@ -1,0 +1,25 @@
+Wealthsimple                                                                Cash monthly statement
+
+                                                                            Apr 1 - Apr 30, 2024
+
+SAMPLE PERSON
+
+      Your April summary                                     APR 1 BALANCE  APR 30 BALANCE
+
+      Here's how you used your Cash account                  $1,000.00      $990.00
+
+Activity
+
+DATE         POSTED DATE    DESCRIPTION                                     AMOUNT ($CAD)  BALANCE ($CAD)
+
+2024-04-01   2024-04-01     Interest earned                                 $2.00          $1,002.00
+
+2024-04-12   2024-04-15     Pre-authorized Debit to  SAMPLE CO              –$12.00        $990.00
+
+Date is      when the transaction happened.
+
+Posted       date is when the transaction is processed  and  finalized.  Use  this  for  accounting purposes.
+
+Page 1 of 2                                                       Wealthsimple Payments Inc., 1 Sample St, Sampletown
+
+Page 2 of 2                                                       Wealthsimple Payments Inc., 1 Sample St, Sampletown
