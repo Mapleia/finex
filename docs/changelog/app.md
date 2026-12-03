@@ -208,3 +208,7 @@ The page shows Retry on those two statuses (`canRetry`). While Go works, the but
 ## The account sits beside the format
 
 A one-statement file's card shows its account on the header line next to the format, for example `Amex PDF · Wallet (91001)`. The format and the account together say where the file goes, so they're read in one place. The statement box shows the account only while it's being picked, or when a file holds several statements, which can belong to different accounts.
+
+## Toasts slide when the stack changes
+
+The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place instead of jumping, so the user sees that an earlier toast was pushed up rather than replaced. Under reduced motion they move without animation.

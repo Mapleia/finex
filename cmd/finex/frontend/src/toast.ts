@@ -43,9 +43,24 @@ export function toast(text: string, { error = false }: { error?: boolean } = {})
   close.type = "button";
   close.textContent = "×";
   close.setAttribute("aria-label", "Dismiss");
-  const remove = () => box.remove();
+  const remove = () => slide(() => box.remove());
   close.addEventListener("click", remove);
   box.append(msg, close);
-  region.append(box);
+  slide(() => region!.append(box));
   setTimeout(remove, SHOW_MS);
+}
+
+// slide runs change, then moves the toasts that shifted from their old place to
+// their new one, so a new toast visibly pushes the older ones up. It skips the
+// motion when the user asks for reduced motion, or where there is no layout (tests).
+function slide(change: () => void) {
+  const still = typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (still || !region) return change();
+  const kept = [...region.children] as HTMLElement[];
+  const before = kept.map((t) => t.getBoundingClientRect().top);
+  change();
+  kept.forEach((t, i) => {
+    const dy = before[i] - t.getBoundingClientRect().top;
+    if (t.isConnected && dy) t.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
+  });
 }
