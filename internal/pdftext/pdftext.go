@@ -70,9 +70,7 @@ const copyRefusal = "Copying of text from this document is not allowed"
 
 // CopyProtectedError is the error for a PDF that pdftotext won't read because
 // its permissions forbid copying text. Its message tells the user what to do.
-type CopyProtectedError struct {
-	Output string // pdftotext's own message
-}
+type CopyProtectedError struct{}
 
 // Error returns the sentence shown to the user.
 func (e *CopyProtectedError) Error() string {
@@ -84,7 +82,7 @@ func (e *CopyProtectedError) Error() string {
 func runErr(mode string, err error, stderr string) error {
 	stderr = strings.TrimSpace(stderr)
 	if strings.Contains(stderr, copyRefusal) {
-		return &CopyProtectedError{Output: stderr}
+		return &CopyProtectedError{}
 	}
 	return fmt.Errorf("pdftotext %s: %w: %s", mode, err, stderr)
 }

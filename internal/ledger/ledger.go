@@ -112,7 +112,8 @@ func (t *txn) Rollback() error {
 }
 
 // migrations run in order; PRAGMA user_version records how many have run.
-// Never edit one that has shipped: append a new one.
+// Never edit one that has shipped: append a new one. Each spells out its SQL
+// rather than using shared constants, so a later change can't alter it.
 var migrations = []func(*sql.Tx) error{
 	func(tx *sql.Tx) error {
 		_, err := tx.Exec(`
@@ -277,7 +278,8 @@ var migrations = []func(*sql.Tx) error{
 		// to the rules and pairing, so none stays Transfer out of their reach.
 		_, err := tx.Exec(`
 			UPDATE txns SET category = '', rule_id = NULL
-				WHERE category = 'Transfer' AND rule_id IS NOT NULL AND ` + unexported + ` AND NOT ` + paired + `;
+				WHERE category = 'Transfer' AND rule_id IS NOT NULL AND batch_id IS NULL AND held = 0
+				AND NOT EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND txns.id IN (p.out_id, p.in_id));
 			UPDATE rules SET category = '' WHERE category = 'Transfer' AND labels <> '[]';
 			DELETE FROM rules WHERE category = 'Transfer';`)
 		return err
@@ -301,7 +303,8 @@ func backfillRuleIDs(tx *sql.Tx) error {
 		labels         []string
 	}
 	rows, err := queryAll(tx, `SELECT id, description, category, labels FROM txns
-		WHERE category IN (SELECT name FROM categories) AND batch_id IS NULL AND NOT `+paired,
+		WHERE category IN (SELECT name FROM categories) AND batch_id IS NULL
+		AND NOT EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND txns.id IN (p.out_id, p.in_id))`,
 		func(s scanner) (r row, err error) {
 			var labels string
 			if err = s.Scan(&r.id, &r.desc, &r.category, &labels); err != nil {

@@ -176,6 +176,22 @@ func TestAddCategory(t *testing.T) {
 	}
 }
 
+// TestAddCategoryRunsRules: a rule naming a category not in the list applies
+// once the category is added.
+func TestAddCategoryRunsRules(t *testing.T) {
+	c := xferCore(t)
+	if _, err := c.led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE", Category: "Bills"}); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c, xrow{"a", "2024-05-01", -3000, "SAMPLE OUT"})
+	if err := c.AddCategory("Bills"); err != nil {
+		t.Fatal(err)
+	}
+	if x := xferRow(t, c, "a", "SAMPLE OUT"); x.Category != "Bills" || x.RuleID == 0 {
+		t.Errorf("row = %q rule %d, want Bills set by the rule", x.Category, x.RuleID)
+	}
+}
+
 // TestCoreRuleWritesRecheck: a saved rule applies to open rows at once, a more
 // specific one takes over rows an older rule set, and deleting a rule hands
 // its rows to the next match or back to the queue. Manual rows stay; labels

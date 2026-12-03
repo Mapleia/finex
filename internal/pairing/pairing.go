@@ -152,13 +152,6 @@ func load(led *ledger.Ledger) (*state, error) {
 // hasn't confirmed yet (ledger.Hold); pairing changes neither.
 func exported(x ledger.Txn) bool { return x.BatchID != 0 || x.Held }
 
-// movable reports whether pairing may give n category Transfer: n is
-// uncategorized, already Transfer, or categorized by a rule. A category set
-// by hand stays.
-func movable(n *node) bool {
-	return n.Txn.Category == "" || n.Txn.Category == ledger.TransferCategory || n.Txn.RuleID != 0
-}
-
 // matching returns the rules that match n on its own account.
 func (s *state) matching(n *node) []ledger.PairRule {
 	var out []ledger.PairRule
@@ -179,7 +172,7 @@ func (s *state) graph() {
 	ins := map[key][]*node{}
 	var outs []*node
 	for _, n := range s.order {
-		if !(n.open || n.autoPair != 0 || n.mirrorPair != 0) || !movable(n) {
+		if !(n.open || n.autoPair != 0 || n.mirrorPair != 0) || !n.Txn.Movable() {
 			continue
 		}
 		switch {
@@ -254,7 +247,7 @@ func (s *state) graph() {
 	}
 
 	for _, n := range s.order {
-		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 {
+		if !n.open || exported(n.Txn) || !n.Txn.Movable() || n.Txn.Amount == 0 {
 			continue
 		}
 		var others []string
@@ -318,7 +311,7 @@ func (s *state) offers(qs []Question) []Offer {
 	}
 	var out []Offer
 	for _, n := range s.order {
-		if !n.open || exported(n.Txn) || !movable(n) || n.Txn.Amount == 0 || asked[n.Txn.ID] {
+		if !n.open || exported(n.Txn) || !n.Txn.Movable() || n.Txn.Amount == 0 || asked[n.Txn.ID] {
 			continue
 		}
 		o := Offer{Row: n.Side}
@@ -483,7 +476,7 @@ func (s *state) idPairs(shared []string) (ps []ledger.NewPair, drop []int64) {
 	var keys []key
 	for _, n := range s.order {
 		k := key{n.Txn.Format, ledger.BareSourceID(n.Txn.SourceID)}
-		if !(n.open || n.autoPair != 0) || k.id == "" || n.Txn.Amount == 0 || !movable(n) || !slices.Contains(shared, k.format) {
+		if !(n.open || n.autoPair != 0) || k.id == "" || n.Txn.Amount == 0 || !n.Txn.Movable() || !slices.Contains(shared, k.format) {
 			continue
 		}
 		g := groups[k]

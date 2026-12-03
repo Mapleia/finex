@@ -3,7 +3,7 @@
 import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, toastWarning } from "./toast.ts";
+import { toast, toastError } from "./toast.ts";
 import { startOverQuestion, startedOver } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
@@ -88,7 +88,7 @@ async function startOver() {
   try {
     const res = await App.StartOver();
     toast(startedOver(res.Backup));
-    toastWarning(res);
+    if (res.Warning) toast(res.Warning, { error: true }); // the reset stands; a step after it failed
     closeConfirm();
     document.querySelector<HTMLButtonElement>('[data-screen="setup"]')?.click();
   } catch (err) {

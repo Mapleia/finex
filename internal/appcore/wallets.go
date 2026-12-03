@@ -436,37 +436,53 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 
 // SaveExport writes the kept build to the path pick returns, after checking
 // a fresh build still matches it. New categories need newCategoriesOK. pick
-// returning "" means the user cancelled: Saved is false. Writing the file,
-// holding its rows and pairing are one unit (see writeExport); an error means
-// none of them happened.
+// runs without c.mu, so other calls go on while the dialog is open; the
+// checks run again once it returns. pick returning "" means the user
+// cancelled: Saved is false. Writing the file, holding its rows and pairing
+// are one unit (see writeExport); an error means none of them happened.
 func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return SaveExportResult{}, err
-	}
-	kept, ok := c.exports[accountID]
-	if !ok {
-		return SaveExportResult{}, errors.New("Build the export first.")
-	}
-	_, f, err := c.walletsBuild(accountID)
+	kept, err := c.savable(accountID, newCategoriesOK)
+	c.mu.Unlock()
 	if err != nil {
 		return SaveExportResult{}, err
 	}
-	if !sameBuild(f, kept.file) {
-		return SaveExportResult{}, errExportChanged
-	}
-	if len(f.NewCategories) > 0 && !newCategoriesOK {
-		return SaveExportResult{}, errors.New(`Check the new category names and tick "These names are right".`)
-	}
-	path := pick(f.Name)
+	path := pick(kept.file.Name)
 	if path == "" {
 		return SaveExportResult{}, nil
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if kept, err = c.savable(accountID, newCategoriesOK); err != nil {
+		return SaveExportResult{}, err
 	}
 	if err := c.writeExport(kept, path); err != nil {
 		return SaveExportResult{}, c.fail("save export", err)
 	}
 	return SaveExportResult{Saved: true}, nil
+}
+
+// savable returns the account's kept build once a fresh build still matches
+// it and its new categories, if any, are OK. The caller holds c.mu.
+func (c *Core) savable(accountID string, newCategoriesOK bool) (*walletsExport, error) {
+	if err := c.ready(); err != nil {
+		return nil, err
+	}
+	kept, ok := c.exports[accountID]
+	if !ok {
+		return nil, errors.New("Build the export first.")
+	}
+	_, f, err := c.walletsBuild(accountID)
+	if err != nil {
+		return nil, err
+	}
+	if !sameBuild(f, kept.file) {
+		return nil, errExportChanged
+	}
+	if len(f.NewCategories) > 0 && !newCategoriesOK {
+		return nil, errors.New(`Check the new category names and tick "These names are right".`)
+	}
+	return kept, nil
 }
 
 // writeExport writes kept's CSV to path and holds its rows. A file write

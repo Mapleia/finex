@@ -20,7 +20,8 @@ import (
 	"finex/internal/statement"
 )
 
-// maxExtract is how many files AddFiles prepares at once; pdftotext is the slow step.
+// maxExtract is how many files are read at once, across all calls; pdftotext
+// is the slow step.
 const maxExtract = 4
 
 // extractTimeout caps reading one file. A variable so tests can lower it.
@@ -147,9 +148,9 @@ func readingView(id, name string) FileView {
 // AddFiles reads the files at paths and adds them to the list. A .zip is
 // opened in memory and each file in it is added as if it had been dropped.
 // Each file is listed at once as reading and emitted as "file:prepared";
-// once read, at most maxExtract at a time and without holding c.mu, it is
-// emitted again. AddFiles returns the views in paths' order, a zip's files in
-// its entry order, once all are read. A failed save of the list is sent as
+// once read, without holding c.mu, it is emitted again. Before Boot, each
+// gets an error view without an ID, which isn't listed. AddFiles returns the
+// views in paths' order, a zip's files in its entry order, once all are read. A failed save of the list is sent as
 // "file:notsaved".
 func (c *Core) AddFiles(paths []string) []FileView {
 	var items []intake
@@ -180,9 +181,10 @@ func (c *Core) AddFiles(paths []string) []FileView {
 
 // queue adds items to the list, as reading entries with new IDs, emits their
 // views and returns them with the jobs that read them. An item that can't be
-// read is an error entry. A repeat of a file listed or earlier in items gets
-// a duplicate view without an ID, which isn't kept. A file taking a committed
-// entry's SHA takes its place. The caller holds c.mu.
+// read is an error entry. Views Go doesn't keep get no ID: every item before
+// Boot, and a repeat of a file listed, earlier in items, or still being read
+// from the same source. A file taking a committed entry's SHA takes its
+// place. The caller holds c.mu.
 func (c *Core) queue(items []intake) ([]FileView, []job) {
 	notReady := c.ready()
 	seen := map[string]string{} // SHA -> name; a committed entry doesn't block a re-drop
@@ -194,31 +196,36 @@ func (c *Core) queue(items []intake) ([]FileView, []job) {
 	views := make([]FileView, len(items))
 	var jobs []job
 	for i, it := range items {
-		v := readingView("", it.name)
+		name := it.src.name()
+		v, keep := readingView("", name), notReady == nil
 		switch {
-		case notReady != nil:
-			v = errView(it.name, notReady.Error())
+		case !keep:
+			v = errView(name, notReady.Error())
 		case it.err != "":
-			v = errView(it.name, it.err)
+			v = errView(name, it.err)
 		default:
 			sha := ledger.FileSHA(it.data)
-			if first, ok := seen[sha]; ok {
-				v.Status, v.Message = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first)
-				views[i] = v
-				c.emit("file:prepared", v)
-				continue
+			first, ok := seen[sha]
+			if j := slices.IndexFunc(c.files, func(e *fileEntry) bool { return e.view.Status == "reading" && e.src == it.src }); !ok && j >= 0 {
+				first, ok = c.files[j].view.Name, true // a restored or retried entry, SHA not known yet
 			}
-			seen[sha], v.SHA = it.name, sha
+			if ok {
+				v.Status, v.Message, keep = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first), false
+			} else {
+				seen[sha], v.SHA = name, sha
+			}
 		}
-		v.ID = c.newID()
-		e := &fileEntry{view: v, src: it.src}
-		if j, _ := c.entry(v.SHA); j >= 0 {
-			c.files[j] = e // the committed entry of a re-drop
-		} else {
-			c.files = append(c.files, e)
-		}
-		if v.Status == "reading" {
-			jobs = append(jobs, job{v.ID, it})
+		if keep {
+			v.ID = c.newID()
+			e := &fileEntry{view: v, src: it.src}
+			if j, _ := c.entry(v.SHA); j >= 0 {
+				c.files[j] = e // the committed entry of a re-drop
+			} else {
+				c.files = append(c.files, e)
+			}
+			if v.Status == "reading" {
+				jobs = append(jobs, job{v.ID, it})
+			}
 		}
 		views[i] = v
 		c.emit("file:prepared", v)
@@ -226,10 +233,9 @@ func (c *Core) queue(items []intake) ([]FileView, []job) {
 	return views, jobs
 }
 
-// load reads jobs, at most maxExtract at a time, outside c.mu, and settles
-// each result under c.mu as it lands, saving the list each time. A failed
-// save is sent as "file:notsaved" once, and not at all when told is true. It
-// returns the settled views by ID. The caller has counted the call in c.loading.
+// load reads jobs outside c.mu, and settles each result under c.mu as it
+// lands, saving the list each time. A failed save is sent as "file:notsaved"
+// once, and not at all when told is true. It returns the settled views by ID. The caller has counted the call in c.loading.
 func (c *Core) load(jobs []job, told bool) map[string]FileView {
 	got := map[string]FileView{}
 	ch := make(chan job)
@@ -258,26 +264,55 @@ func (c *Core) load(jobs []job, told bool) map[string]FileView {
 	return got
 }
 
-// read parses j's file without c.mu. It returns the preview, or the message
-// of an error entry: the item's own error, a read that took longer than
-// extractTimeout, or a parser panic, whose type and site go to the debug log.
-func (c *Core) read(j job) (p ingest.Preview, msg string) {
+// read parses j's file without c.mu, once one of c.slots is free. It returns
+// the preview, or the message of an error entry: the item's own error, a read
+// that took longer than extractTimeout, or a parser panic. It returns as soon
+// as the app closes, even if the parser ignores the context.
+func (c *Core) read(j job) (ingest.Preview, string) {
 	if j.it.err != "" {
-		return p, j.it.err
+		return ingest.Preview{}, j.it.err
+	}
+	select {
+	case c.slots <- struct{}{}:
+		defer func() { <-c.slots }()
+	case <-c.ctx.Done():
+		return ingest.Preview{}, "The app is closing."
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, extractTimeout)
 	defer cancel()
+	type result struct {
+		p   ingest.Preview
+		msg string
+	}
+	done := make(chan result, 1)
+	// ponytail: a parser that ignores ctx runs on after read gives up, outside
+	// the slot limit; give parsers a ctx if hung ones ever pile up.
+	go func() {
+		var r result
+		r.msg = c.guard("read file", func() { r.p = ingest.Parse(c.reg, statement.NewFile(j.it.file, j.it.data, c.pdf(ctx))) })
+		done <- r
+	}()
+	select {
+	case r := <-done:
+		if ctx.Err() == nil {
+			return r.p, r.msg
+		}
+	case <-ctx.Done():
+	}
+	return ingest.Preview{}, "Reading this file took too long."
+}
+
+// guard runs fn. If fn panics, guard logs the panic's type and site under
+// step and returns an error entry's message; else "".
+func (c *Core) guard(step string, fn func()) (msg string) {
 	defer func() {
 		if r := recover(); r != nil {
-			c.Log.Printf("read file panic: %s at %s", debuglog.Safe(fmt.Sprintf("%T", r)), debuglog.Safe(panicSite()))
-			p, msg = ingest.Preview{}, "This file couldn't be read: a parser failed. The debug log has the details."
+			c.Log.Printf("%s panic: %s at %s", debuglog.Safe(step), debuglog.Safe(fmt.Sprintf("%T", r)), debuglog.Safe(panicSite()))
+			msg = "This file couldn't be read: a parser failed. The debug log has the details."
 		}
 	}()
-	p = ingest.Parse(c.reg, statement.NewFile(j.it.file, j.it.data, c.pdf(ctx)))
-	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-		return ingest.Preview{}, "Reading this file took too long."
-	}
-	return p, ""
+	fn()
+	return ""
 }
 
 // panicSite names where a recovered panic happened: up to five frames as
@@ -303,7 +338,7 @@ func panicSite() string {
 // settle applies a read result to the entry with j's ID, if it is still listed
 // and reading and the app isn't closing. A repeat of a listed file becomes a
 // duplicate that keeps its ID; any other preview is checked against the
-// ledger, takes over from a committed entry with its SHA, and gets the
+// ledger (a panic there makes an error entry), takes over from a committed entry with its SHA, and gets the
 // entry's edits again. It emits the new view and returns the entry, or nil.
 // The caller holds c.mu.
 func (c *Core) settle(j job, p ingest.Preview, msg string) *fileEntry {
@@ -311,13 +346,16 @@ func (c *Core) settle(j job, p ingest.Preview, msg string) *fileEntry {
 	if e == nil || e.view.Status != "reading" || c.ready() != nil {
 		return nil
 	}
+	name := j.it.src.name()
 	accounts, err := c.led.Accounts()
 	if msg == "" && err != nil {
 		msg = c.fail("read file", err).Error()
 	}
-	v := errView(j.it.name, msg)
 	if msg == "" {
-		p = ingest.Check(c.reg, c.led, p)
+		msg = c.guard("check file", func() { p = ingest.Check(c.reg, c.led, p) })
+	}
+	v := errView(name, msg)
+	if msg == "" {
 		v = c.fileView(p, accounts)
 		if i := slices.IndexFunc(c.files, func(o *fileEntry) bool {
 			return o != e && o.view.SHA == v.SHA && o.view.Status != "committed" && o.view.Status != "reading"
@@ -328,7 +366,7 @@ func (c *Core) settle(j job, p ingest.Preview, msg string) *fileEntry {
 			c.files = slices.DeleteFunc(c.files, func(o *fileEntry) bool { return o.view.SHA == v.SHA && o.view.Status == "committed" })
 		}
 	}
-	v.ID, v.Name = j.id, j.it.name
+	v.ID, v.Name = j.id, name
 	*e = fileEntry{preview: p, view: v, src: j.it.src, edits: e.edits}
 	c.reapply(e, accounts)
 	c.emit("file:prepared", e.view)
@@ -675,12 +713,18 @@ func (c *Core) reviseFiles() {
 // the stored list. A source that has gone becomes the entry's new error.
 func (c *Core) RetryFile(id string) (FileView, error) {
 	c.mu.Lock()
-	if err := c.ready(); err != nil {
-		c.mu.Unlock()
-		return FileView{}, err
-	}
 	_, e := c.entryByID(id)
-	if err := retryable(e); err != nil {
+	err := c.ready()
+	switch {
+	case err != nil:
+	case e == nil:
+		err = errors.New("This file isn't in the list.")
+	case e.view.Status == "reading":
+		err = errReading
+	case e.view.Status != "error" && e.view.Status != "unsupported":
+		err = errors.New("Only a file that failed or isn't supported can be tried again.")
+	}
+	if err != nil {
 		c.mu.Unlock()
 		return FileView{}, err
 	}
@@ -691,10 +735,11 @@ func (c *Core) RetryFile(id string) (FileView, error) {
 	c.mu.Unlock()
 	defer c.loading.Done()
 
-	j := job{id, c.reintake(old.src, old.view.Name)}
+	j := job{id, pick(c.intake(old.src.path), old.src)}
 	p, msg := c.read(j)
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	files := slices.Clone(c.files) // settle may drop a stale committed entry
 	if e = c.settle(j, p, msg); e == nil {
 		if err := c.ready(); err != nil {
 			return FileView{}, err
@@ -702,25 +747,12 @@ func (c *Core) RetryFile(id string) (FileView, error) {
 		return FileView{}, errors.New("This file isn't in the list.")
 	}
 	if err := c.savePending(); err != nil {
-		*e = old
+		*e, c.files = old, files
 		c.emit("file:prepared", old.view)
 		c.fail("retry file save", err)
 		return FileView{}, notSaved(msgListNotStored, err)
 	}
 	return e.view, nil
-}
-
-// retryable refuses a retry of e unless it is an error or unsupported entry.
-func retryable(e *fileEntry) error {
-	switch {
-	case e == nil:
-		return errors.New("This file isn't in the list.")
-	case e.view.Status == "reading":
-		return errReading
-	case e.view.Status != "error" && e.view.Status != "unsupported":
-		return errors.New("Only a file that failed or isn't supported can be tried again.")
-	}
-	return nil
 }
 
 // reapply applies e's stored edits to its fresh preview one by one, as
@@ -787,6 +819,6 @@ func (c *Core) reread(jobs []job) {
 		if _, ok := read[s.path]; !ok {
 			read[s.path] = c.intake(s.path)
 		}
-		jobs[i].it = pick(read[s.path], s, s.name())
+		jobs[i].it = pick(read[s.path], s)
 	}
 }

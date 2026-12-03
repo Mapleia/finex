@@ -50,6 +50,7 @@ type Core struct {
 
 	files   []*fileEntry              // the files screen's list, in drop order
 	loading sync.WaitGroup            // the reads running outside c.mu; Close waits for them
+	slots   chan struct{}             // one per read running, at most maxExtract
 	lastID  int                       // the last file entry ID handed out
 	exports map[string]*walletsExport // the last export build per account ID
 }
@@ -80,7 +81,7 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
 	ctx, stop := context.WithCancel(context.Background())
 	return &Core{Log: log, ctx: ctx, stop: stop, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
-		exports: map[string]*walletsExport{}}
+		slots: make(chan struct{}, maxExtract), exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log

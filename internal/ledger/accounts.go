@@ -43,7 +43,7 @@ func MatchItems(match string) []string {
 	var items []string
 	for _, s := range strings.Split(match, ",") {
 		s = strings.TrimSpace(s)
-		if s != "" && !slices.ContainsFunc(items, func(t string) bool { return strings.EqualFold(s, t) }) {
+		if s != "" && !HasLabel(items, s) {
 			items = append(items, s)
 		}
 	}
@@ -504,9 +504,15 @@ func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error)
 			func(s scanner) (id int64, err error) { err = s.Scan(&id); return id, err }, r.Name); err != nil {
 			return nil, err
 		}
-		if removed[i].Rules, err = affected(tx, `DELETE FROM rules WHERE category=?`, r.Name); err != nil {
+		res, err := tx.Exec(`DELETE FROM rules WHERE category=?`, r.Name)
+		if err != nil {
 			return nil, err
 		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		removed[i].Rules = int(n)
 	}
 	if len(from) > 0 {
 		// One CASE per table, so a swap never meets its own half-done rename.
@@ -525,16 +531,6 @@ func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error)
 		}
 	}
 	return removed, tx.Commit()
-}
-
-// affected runs an update or delete and returns how many rows it changed.
-func affected(tx *txn, query string, args ...any) (int, error) {
-	res, err := tx.Exec(query, args...)
-	if err != nil {
-		return 0, err
-	}
-	n, err := res.RowsAffected()
-	return int(n), err
 }
 
 // Categories returns the category names in the order they were set.

@@ -74,15 +74,15 @@ func TestExtractBadPDFReportsError(t *testing.T) {
 	}
 }
 
-// A copy-protected PDF's refusal becomes one plain sentence; the tool's own
-// message stays on the error. Other failures keep the tool's stderr.
+// A copy-protected PDF's refusal becomes one plain sentence. Other failures
+// keep the tool's stderr.
 func TestRunErrCopyProtected(t *testing.T) {
 	exit := errors.New("exit status 3")
 	stderr := "Permission Error: Copying of text from this document is not allowed."
 	err := runErr("-table", exit, stderr)
 	var cp *CopyProtectedError
-	if !errors.As(err, &cp) || cp.Output != stderr {
-		t.Fatalf("err = %#v, want a *CopyProtectedError keeping the output", err)
+	if !errors.As(err, &cp) {
+		t.Fatalf("err = %#v, want a *CopyProtectedError", err)
 	}
 	if !strings.HasPrefix(err.Error(), "This PDF doesn't allow copying its text") {
 		t.Errorf("message %q", err.Error())

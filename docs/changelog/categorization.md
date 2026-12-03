@@ -60,7 +60,7 @@ When several rules match a row, the category comes from the most specific one: `
 
 `ApplyRules` re-checks every row the rules may set: unexported, not held, and either uncategorized or categorized by a rule (`RuleID` set). Each such row gets the current winner's category and id; a rule-set row that no rule matches any more becomes uncategorized and returns to the queue. Rows set by hand, pairing's `Transfer` rows (no rule id), and exported or held rows are never touched. A held row is in a saved export, so it must keep matching that file until the export is confirmed or rebuilt. A row is written when its category, rule or labels changed, so a second run changes nothing; `ApplyRules` returns the ids of the rows whose category or labels changed.
 
-`Core.pairAll` runs `ApplyRules`, then pairing, then `ApplyRules` again, inside the caller's transaction. Every write that can change a rule or a row's category ends with it: a commit, Apply (with or without Remember), `RemoveRule`, Unpair, the other Transfers answers, account edits and removal, category edits, and saving or confirming an export. So a new rule categorizes open rows at once, a more specific rule takes over rows an older one set, and a deleted rule's rows fall to the next matching rule or back to the queue. `pairAll` reports the distinct rows the two passes changed; a commit shows that as Categorized. If pairing or the rules fail, the rule write and the re-check roll back together, and the error starts with "Not saved:".
+`Core.pairAll` runs `ApplyRules`, then pairing, then `ApplyRules` again, inside the caller's transaction. Every write that can change a rule or a row's category ends with it: a commit, Apply (with or without Remember), `RemoveRule`, `AddCategory` (a rule naming a category not in the list applies once it is back), Unpair, the other Transfers answers, account edits and removal, category edits, and saving or confirming an export. So a new rule categorizes open rows at once, a more specific rule takes over rows an older one set, and a deleted rule's rows fall to the next matching rule or back to the queue. `pairAll` reports the distinct rows the two passes changed; a commit shows that as Categorized. If pairing or the rules fail, the rule write and the re-check roll back together, and the error starts with "Not saved:".
 
 Labels only add. They aren't tracked per rule, so a re-check can't remove a label an old or deleted rule gave a row.
 
@@ -94,8 +94,8 @@ Apply sends the search text and mode, the IDs of the ticked rows that are visibl
 
 ## A new category enters the list only through "Add to list"
 
-*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-12-03
 
-The Category field suggests the user's own list. A name that is not in the list disables Apply and shows an "Add to list" button. That button is the only way a new name gets in from this screen; `AddCategory` trims the name and refuses a blank or repeated one. Go refuses a category outside the list in `Apply` too.
+The Category field suggests the user's own list. A name that is not in the list disables Apply and shows an "Add to list" button. That button is the only way a new name gets in from this screen; `AddCategory` trims the name, refuses a blank or repeated one, and runs the rules and pairing in the same transaction. Go refuses a category outside the list in `Apply` too.
 
 **Why:** free typing on each apply would fill the list with typos ("Grocries"), and each one becomes a new category in Spendee.

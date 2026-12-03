@@ -20,19 +20,40 @@ import (
 var rbcAccount = ledger.Account{ID: "rbc-visa", Institution: "RBC", Kind: statement.Credit,
 	Formats: []string{"rbc-visa-pdf"}, Currency: "CAD", Wallet: "RBC Visa", Match: "4321"}
 
-// writePDFs writes n made-up PDF files with distinct bytes and returns their paths.
-func writePDFs(t *testing.T, n int) []string {
+// writePDFs writes n made-up files with distinct bytes and returns their
+// paths. The i-th is named names[i] when given, else statement-<i+1>.pdf. A
+// .pdf file starts "%PDF", so the PDF fake reads it; others don't.
+func writePDFs(t *testing.T, n int, names ...string) []string {
 	t.Helper()
 	dir := t.TempDir()
 	var paths []string
 	for i := range n {
-		p := filepath.Join(dir, fmt.Sprintf("statement-%d.pdf", i+1))
-		if err := os.WriteFile(p, fmt.Appendf(nil, "%%PDF-fake-%d", i+1), 0o644); err != nil {
+		name := fmt.Sprintf("statement-%d.pdf", i+1)
+		if i < len(names) {
+			name = names[i]
+		}
+		p, kind := filepath.Join(dir, name), "file"
+		if filepath.Ext(name) == ".pdf" {
+			kind = "%PDF-fake"
+		}
+		if err := os.WriteFile(p, fmt.Appendf(nil, "%s-%d", kind, i+1), 0o644); err != nil {
 			t.Fatal(err)
 		}
 		paths = append(paths, p)
 	}
 	return paths
+}
+
+// copyBytes makes the file at to hold the bytes of the file at from.
+func copyBytes(t *testing.T, from, to string) {
+	t.Helper()
+	data, err := os.ReadFile(from)
+	if err == nil {
+		err = os.WriteFile(to, data, 0o644)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 // pendingBySHA returns the entries of PendingFiles with that SHA.
@@ -116,21 +137,23 @@ func waitStarted(t *testing.T, started <-chan struct{}, n int) {
 	}
 }
 
+// TestAddFilesExtractsAtMostFour: four reads run at once, across all calls.
 func TestAddFilesExtractsAtMostFour(t *testing.T) {
 	started, release := make(chan struct{}, 100), make(chan struct{})
 	c, _ := newTestCore(t, gatePDF(started, release))
 	addTestAccount(t, c, rbcAccount)
-	done := make(chan []FileView)
-	go func() { done <- c.AddFiles(writePDFs(t, 8)) }()
-
+	p := writePDFs(t, 8)
+	first, second := make(chan []FileView), make(chan []FileView)
+	go func() { first <- c.AddFiles(p[:4]) }()
 	waitStarted(t, started, 4)
+	go func() { second <- c.AddFiles(p[4:]) }()
 	select {
 	case <-started:
 		t.Fatal("a 5th extraction started while 4 were running")
 	case <-time.After(100 * time.Millisecond):
 	}
 	close(release)
-	views := <-done
+	views := append(<-first, <-second...)
 	if len(views) != 8 {
 		t.Fatalf("got %d views, want 8", len(views))
 	}
@@ -216,7 +239,7 @@ func TestReadPanicBecomesError(t *testing.T) {
 		},
 	})
 	c.Log.SetEnabled(true)
-	views := c.AddFiles(append(writeFiles(t, "bad.boom"), writePDFs(t, 1)...))
+	views := c.AddFiles(append(writePDFs(t, 1, "bad.boom"), writePDFs(t, 1)...))
 	if views[0].Status != "error" || views[0].ID == "" || strings.Contains(views[0].Message, "synthetic") {
 		t.Errorf("panicking file = %+v, want an error entry without the panic text", views[0])
 	}
@@ -303,10 +326,7 @@ func TestAddFilesSameContentTwice(t *testing.T) {
 	addTestAccount(t, c, rbcAccount)
 	p := writePDFs(t, 1)[0]
 	copyPath := filepath.Join(t.TempDir(), "renamed.pdf")
-	data, _ := os.ReadFile(p)
-	if err := os.WriteFile(copyPath, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	copyBytes(t, p, copyPath)
 	views := c.AddFiles([]string{p, copyPath})
 	if views[0].Status != "balanced" || views[1].Status != "duplicate" {
 		t.Fatalf("statuses %q, %q; want balanced, duplicate", views[0].Status, views[1].Status)
@@ -627,10 +647,7 @@ func TestRetryFileSameAsListed(t *testing.T) {
 	p := writePDFs(t, 1)[0]
 	bad := writeBadPDF(t, "later.pdf")
 	views := c.AddFiles([]string{p, bad})
-	data, _ := os.ReadFile(p)
-	if err := os.WriteFile(bad, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
+	copyBytes(t, p, bad)
 	got, err := c.RetryFile(views[1].ID)
 	if err != nil || got.Status != "duplicate" || got.ID != views[1].ID || !strings.Contains(got.Message, `"statement-1.pdf"`) {
 		t.Errorf("retried = %+v, %v; want a duplicate of statement-1.pdf", got, err)
@@ -641,7 +658,7 @@ func TestRetryFileSameAsListed(t *testing.T) {
 }
 
 // A retried file that is a stale committed entry's file again takes over
-// from it, so it can be committed.
+// from it, so it can be committed. A retry whose save fails changes nothing.
 func TestRetryFileReplacesStaleCommitted(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
@@ -653,10 +670,16 @@ func TestRetryFileReplacesStaleCommitted(t *testing.T) {
 		t.Fatal(err)
 	}
 	addTestAccount(t, c, rbcAccount)
-	data, _ := os.ReadFile(p)
-	if err := os.WriteFile(bad, data, 0o644); err != nil {
-		t.Fatal(err)
+	copyBytes(t, p, bad)
+	before := c.PendingFiles()
+	execSQL(t, c, "ALTER TABLE pending_files RENAME TO pending_off")
+	if _, err := c.RetryFile(failed.ID); err == nil || !strings.HasPrefix(err.Error(), "Not saved: ") {
+		t.Errorf("retry with the list unstorable = %v, want a Not saved error", err)
 	}
+	if after := c.PendingFiles(); !reflect.DeepEqual(after, before) {
+		t.Errorf("after the failed retry: %+v; want %+v", after, before)
+	}
+	execSQL(t, c, "ALTER TABLE pending_off RENAME TO pending_files")
 	if got, err := c.RetryFile(failed.ID); err != nil || got.Status != "balanced" || got.SHA != sha {
 		t.Fatalf("retried = %+v, %v; want balanced", got, err)
 	}
@@ -701,5 +724,54 @@ func TestRetryFileRefusesEmptyAndUnknownID(t *testing.T) {
 	}
 	if n := len(c.PendingFiles()); n != 1 {
 		t.Errorf("list has %d entries, want 1", n)
+	}
+}
+
+// TestCloseDoesNotWaitForHungParser: Close returns while a parser that
+// ignores the context is still running.
+func TestCloseDoesNotWaitForHungParser(t *testing.T) {
+	c, _ := newTestCore(t)
+	started, hang := make(chan struct{}, 1), make(chan struct{})
+	defer close(hang)
+	c.reg.Add(statement.Parser{ID: "test-hang", Institution: "Test", Format: "Hang",
+		Detect: func(f statement.File) statement.Confidence {
+			if strings.HasSuffix(f.Name, ".hang") {
+				started <- struct{}{}
+				<-hang
+			}
+			return statement.None
+		},
+	})
+	go c.AddFiles(writePDFs(t, 1, "a.hang"))
+	waitStarted(t, started, 1)
+	closed := make(chan error, 1)
+	go func() { closed <- c.Close() }()
+	select {
+	case <-closed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Close waited for a parser that ignores its context")
+	}
+}
+
+// TestCheckPanicBecomesError: a panic while a read file is checked against
+// the ledger becomes an error entry.
+func TestCheckPanicBecomesError(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	c, _ := newTestCore(t, gatePDF(started, release))
+	addTestAccount(t, c, rbcAccount)
+	done := make(chan FileView)
+	go func() { done <- c.AddFiles(writePDFs(t, 1))[0] }()
+	waitStarted(t, started, 1)
+	c.mu.Lock()
+	reg := c.reg
+	c.reg = nil // the check panics on a nil registry
+	c.mu.Unlock()
+	close(release)
+	v := <-done
+	c.mu.Lock()
+	c.reg = reg
+	c.mu.Unlock()
+	if v.Status != "error" || v.ID == "" {
+		t.Errorf("view = %+v, want an error entry", v)
 	}
 }

@@ -36,9 +36,9 @@ func (s source) name() string {
 }
 
 // intake is one item AddFiles prepares: a dropped file or a file inside a
-// dropped zip. err is set when it can't be prepared.
+// dropped zip. The card calls it src.name(). err is set when it can't be
+// prepared.
 type intake struct {
-	name string // shown on the card
 	file string // handed to the parsers, which read hints from it
 	data []byte
 	src  source
@@ -52,23 +52,23 @@ func (c *Core) intake(p string) []intake {
 	isZip := strings.EqualFold(filepath.Ext(p), ".zip")
 	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
 	if info, err := os.Stat(p); isZip && err == nil && info.Size() > maxZipBytes {
-		return []intake{{name: base, src: source{path: p}, err: msgZipTooLarge}}
+		return []intake{{src: source{path: p}, err: msgZipTooLarge}}
 	}
 	data, err := c.readFile(p)
 	if err != nil {
-		return []intake{{name: base, src: source{path: p}, err: err.Error()}}
+		return []intake{{src: source{path: p}, err: err.Error()}}
 	}
 	if !isZip {
-		return []intake{{name: base, file: base, data: data, src: source{path: p}}}
+		return []intake{{file: base, data: data, src: source{path: p}}}
 	}
-	return c.unzip(p, base, data)
+	return c.unzip(p, data)
 }
 
 // unzip lists the files of the zip at p, whose bytes are data. Folders are flattened; folders,
 // __MACOSX content and dot-files are skipped. A zip that is corrupt, has too
 // many entries or unpacks too large gives one error item named after the zip.
-func (c *Core) unzip(p, zipName string, data []byte) []intake {
-	bad := func(msg string) []intake { return []intake{{name: zipName, src: source{path: p}, err: msg}} }
+func (c *Core) unzip(p string, data []byte) []intake {
+	bad := func(msg string) []intake { return []intake{{src: source{path: p}, err: msg}} }
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
 		first, _, _ := strings.Cut(err.Error(), "\n")
@@ -93,8 +93,7 @@ func (c *Core) unzip(p, zipName string, data []byte) []intake {
 			slices.Contains(strings.Split(dirs, "/"), "__MACOSX") {
 			continue
 		}
-		src := source{p, f.Name}
-		it := intake{name: src.name(), file: base, src: src}
+		it := intake{file: base, src: source{p, f.Name}}
 		if strings.EqualFold(path.Ext(base), ".zip") {
 			it.err = "A zip inside a zip isn't opened. Unzip it first."
 		} else {
@@ -124,21 +123,15 @@ func (c *Core) zipEntry(f *zip.File) ([]byte, string) {
 	return data, ""
 }
 
-// reintake reads s again for a retry; name is what the entry is called now.
-// Whatever goes wrong comes back as the item's err, under that name.
-func (c *Core) reintake(s source, name string) intake {
-	return pick(c.intake(s.path), s, name)
-}
-
 // pick returns the item read from s out of items, what intake gave for s's
-// path, or an error item named name.
-func pick(items []intake, s source, name string) intake {
+// path, or an error item for s.
+func pick(items []intake, s source) intake {
 	for _, it := range items {
 		if it.src == s {
 			return it
 		}
 	}
-	bad := func(msg string) intake { return intake{name: name, src: s, err: msg} }
+	bad := func(msg string) intake { return intake{src: s, err: msg} }
 	switch {
 	case s.entry == "" && len(items) == 1:
 		return items[0] // a zip that failed as a whole now holds one file
