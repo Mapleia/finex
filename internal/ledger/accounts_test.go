@@ -275,6 +275,10 @@ func TestEditCategoriesRemove(t *testing.T) {
 	if err := l.AddCategories("Unused"); err != nil {
 		t.Fatal(err)
 	}
+	// The food row as the CAFE rule (id 1) would set it.
+	if err := l.SetCategoryEach([]CategoryChange{{ID: r.food, Category: "Food", Labels: []string{"Trip"}, RuleID: 1}}); err != nil {
+		t.Fatal(err)
+	}
 	removed, err := l.EditCategories([]CategoryEdit{{"Rent", "Rent"}, {TransferCategory, TransferCategory}})
 	if err != nil {
 		t.Fatal(err)
@@ -285,8 +289,8 @@ func TestEditCategoriesRemove(t *testing.T) {
 	if got, want := rowCategories(t, l, r.food, r.exported, r.held), []string{"", "Food", "Food"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("row categories = %q, want %q", got, want)
 	}
-	if got := row(t, l, r.food).Labels; !reflect.DeepEqual(got, []string{"Trip"}) {
-		t.Errorf("labels = %q, want [Trip]", got)
+	if got := row(t, l, r.food); !reflect.DeepEqual(got.Labels, []string{"Trip"}) || got.RuleID != 0 {
+		t.Errorf("labels = %q, rule %d; want [Trip] and no rule", got.Labels, got.RuleID)
 	}
 	if got, want := ruleCategories(t, l), []string{"Rent"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("rule categories = %q, want %q", got, want)

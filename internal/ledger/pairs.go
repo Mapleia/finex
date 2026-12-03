@@ -77,6 +77,7 @@ type pairRow struct {
 	kind                 statement.Kind
 	amount               money.Minor
 	desc, source, cat    string
+	ruled                bool   // a rule set cat
 	format               string // parser ID of the row's file
 	exported, paired     bool   // exported: in a batch or held
 	held                 bool   // held and in no batch
@@ -90,13 +91,13 @@ func loadRow(tx *txn, id int64) (pairRow, error) {
 		return pairRow{}, errors.New("transaction id is zero")
 	}
 	r := pairRow{id: id}
-	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category,
+	err := tx.QueryRow(`SELECT t.account_id, a.currency, a.kind, a.wallet, t.amount, t.description, t.source_id, t.category, t.rule_id IS NOT NULL,
 		t.batch_id IS NOT NULL OR t.held = 1, t.batch_id IS NULL AND t.held = 1, EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND (p.out_id = t.id OR p.in_id = t.id)),
 		t.statement_id, t.date, t.posted, f.parser_id
 		FROM txns t JOIN accounts a ON a.id = t.account_id
 			JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
 		WHERE t.id = ?`, id).
-		Scan(&r.account, &r.currency, &r.kind, &r.wallet, &r.amount, &r.desc, &r.source, &r.cat,
+		Scan(&r.account, &r.currency, &r.kind, &r.wallet, &r.amount, &r.desc, &r.source, &r.cat, &r.ruled,
 			&r.exported, &r.held, &r.paired, &r.statementID, &r.date, &r.posted, &r.format)
 	if errors.Is(err, sql.ErrNoRows) {
 		return pairRow{}, fmt.Errorf("transaction %d does not exist", id)
@@ -166,8 +167,8 @@ func checkPair(tx *txn, p NewPair, out, in pairRow) error {
 
 // AddPairs stores ps and, when rule is non-nil, the rule, in one SQL
 // transaction. A rule needs exactly one pair, and its AccountID names the
-// side it was made from. Each side that is unexported and uncategorized gets
-// TransferCategory, which joins the category list if missing. Any refusal
+// side it was made from. Each side that is unexported, and uncategorized or
+// categorized by a rule, gets TransferCategory, which joins the category list if missing. Any refusal
 // writes nothing.
 func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 	if len(ps) == 0 {
@@ -200,7 +201,7 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 }
 
 // storePair checks p and stores it with rule (when non-nil), giving each
-// unexported, uncategorized side TransferCategory.
+// side setTransfer accepts TransferCategory.
 func storePair(tx *txn, p NewPair, rule *PairRule, at time.Time) error {
 	out, err := loadRow(tx, p.OutID)
 	if err != nil {
@@ -241,11 +242,17 @@ func insertPair(tx *txn, out, in int64, how PairHow, at time.Time) error {
 // held, so its category can still change.
 const unexported = "batch_id IS NULL AND held = 0"
 
-// setTransfer gives each listed row that is unexported, not held and
-// uncategorized TransferCategory, and adds it to the category list when missing.
+// movable reports whether pairing may give r TransferCategory: r is
+// uncategorized, already TransferCategory, or categorized by a rule.
+func (r pairRow) movable() bool { return r.cat == "" || r.cat == TransferCategory || r.ruled }
+
+// setTransfer gives each listed row that is unexported, not held, and
+// uncategorized or categorized by a rule, TransferCategory with no rule, and
+// adds TransferCategory to the category list when missing.
 func setTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category=? WHERE id=? AND category='' AND `+unexported, TransferCategory, id); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category=?, rule_id=NULL WHERE id=? AND (category='' OR rule_id IS NOT NULL) AND `+unexported,
+			TransferCategory, id); err != nil {
 			return err
 		}
 	}
@@ -256,7 +263,7 @@ func setTransfer(tx *txn, ids ...int64) error {
 // and not held.
 func clearTransfer(tx *txn, ids ...int64) error {
 	for _, id := range ids {
-		if _, err := tx.Exec(`UPDATE txns SET category='' WHERE id=? AND category=? AND `+unexported, id, TransferCategory); err != nil {
+		if _, err := tx.Exec(`UPDATE txns SET category='', rule_id=NULL WHERE id=? AND category=? AND `+unexported, id, TransferCategory); err != nil {
 			return err
 		}
 	}

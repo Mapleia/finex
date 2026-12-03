@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"slices"
 
 	"modernc.org/sqlite"
 	sqlite3 "modernc.org/sqlite/lib"
@@ -249,6 +250,71 @@ var migrations = []func(*sql.Tx) error{
 			);`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		// rule_id: the rule that set the row's category, so pairing may take
+		// the row over; NULL when set by hand or by pairing, or uncategorized.
+		// rules is rebuilt with AUTOINCREMENT, keeping its ids, so a deleted
+		// rule's id never names a new rule.
+		if _, err := tx.Exec(`
+			CREATE TABLE rules_new (
+				id       INTEGER PRIMARY KEY AUTOINCREMENT,
+				mode     TEXT NOT NULL CHECK (mode IN ('contains', 'exact')),
+				pattern  TEXT NOT NULL CHECK (pattern <> ''),
+				category TEXT NOT NULL,
+				labels   TEXT NOT NULL -- JSON array
+			);
+			INSERT INTO rules_new SELECT id, mode, pattern, category, labels FROM rules;
+			DROP TABLE rules;
+			ALTER TABLE rules_new RENAME TO rules;
+			ALTER TABLE txns ADD COLUMN rule_id INTEGER CHECK (rule_id IS NULL OR (rule_id > 0 AND category <> ''));`); err != nil {
+			return err
+		}
+		return backfillRuleIDs(tx)
+	},
+}
+
+// backfillRuleIDs gives each unexported categorized row the id of the one
+// category rule matching its description, when the row has that rule's
+// category and labels. A row two category rules match, or none, stays manual.
+// It runs in Go so matching is MatchMode.Matches, not SQL's ASCII-only lower().
+func backfillRuleIDs(tx *sql.Tx) error {
+	rules, err := queryAll(tx, `SELECT id, mode, pattern, category, labels FROM rules WHERE category <> '' ORDER BY id`, scanRule)
+	if err != nil {
+		return err
+	}
+	type row struct {
+		id             int64
+		desc, category string
+		labels         []string
+	}
+	rows, err := queryAll(tx, `SELECT id, description, category, labels FROM txns WHERE category <> '' AND batch_id IS NULL`,
+		func(s scanner) (r row, err error) {
+			var labels string
+			if err = s.Scan(&r.id, &r.desc, &r.category, &labels); err != nil {
+				return r, err
+			}
+			r.labels, err = parseList(labels)
+			return r, err
+		})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		var match []Rule
+		for _, rule := range rules {
+			if rule.Mode.Matches(rule.Pattern, r.desc) {
+				match = append(match, rule)
+			}
+		}
+		missing := func(l string) bool { return !HasLabel(r.labels, l) }
+		if len(match) != 1 || match[0].Category != r.category || slices.ContainsFunc(match[0].Labels, missing) {
+			continue
+		}
+		if _, err := tx.Exec(`UPDATE txns SET rule_id=? WHERE id=?`, match[0].ID, r.id); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Open opens the ledger at path, creating it if needed, and runs any pending

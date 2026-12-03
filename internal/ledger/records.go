@@ -230,6 +230,7 @@ type Txn struct {
 	Rate            string
 	Category        string
 	Labels          []string
+	RuleID          int64  // the rule that set Category; 0 = set by hand, by pairing, or uncategorized
 	BatchID         int64  // 0 = not exported
 	Held            bool   // in a saved export not yet confirmed; see Hold
 	Format          string // parser ID of the file the row came from
@@ -239,14 +240,14 @@ type Txn struct {
 // position.
 func (l *Ledger) Txns(accountID string) ([]Txn, error) {
 	return queryAll(l.q(), `SELECT t.id, t.statement_id, t.account_id, t.position, t.date, t.posted, t.amount, t.description,
-		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.batch_id, t.held, f.parser_id
+		t.source_id, t.foreign_amount, t.foreign_currency, t.rate, t.category, t.labels, t.rule_id, t.batch_id, t.held, f.parser_id
 		FROM txns t JOIN statements s ON s.id = t.statement_id JOIN files f ON f.sha = s.file_sha
 		WHERE t.account_id=? ORDER BY t.date, t.statement_id, t.position`, func(r scanner) (Txn, error) {
 		var x Txn
 		var date, posted, labels string
-		var batch sql.NullInt64
+		var rule, batch sql.NullInt64
 		err := r.Scan(&x.ID, &x.StatementID, &x.AccountID, &x.Position, &date, &posted, &x.Amount, &x.Description,
-			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &batch, &x.Held, &x.Format)
+			&x.SourceID, &x.ForeignAmount, &x.ForeignCurrency, &x.Rate, &x.Category, &labels, &rule, &batch, &x.Held, &x.Format)
 		if err != nil {
 			return x, err
 		}
@@ -259,13 +260,13 @@ func (l *Ledger) Txns(accountID string) ([]Txn, error) {
 		if x.Labels, err = parseList(labels); err != nil {
 			return x, fmt.Errorf("txn %d labels: %w", x.ID, err)
 		}
-		x.BatchID = batch.Int64
+		x.RuleID, x.BatchID = rule.Int64, batch.Int64
 		return x, nil
 	}, accountID)
 }
 
-// SetCategory sets the category and labels of every listed transaction, in one
-// SQL transaction. An unknown id changes nothing and is an error. No ids is a
+// SetCategory sets the category and labels of every listed transaction by
+// hand, so none keeps a RuleID, in one SQL transaction. An unknown id changes nothing and is an error. No ids is a
 // no-op.
 func (l *Ledger) SetCategory(ids []int64, category string, labels []string) error {
 	if len(ids) == 0 {
@@ -283,10 +284,11 @@ type CategoryChange struct {
 	ID       int64
 	Category string
 	Labels   []string
+	RuleID   int64 // the rule that chose Category; 0 for a change by hand
 }
 
-// SetCategoryEach writes each change's Category and Labels verbatim, like
-// SetCategory, in one SQL transaction. An empty list or an unknown id is an
+// SetCategoryEach writes each change's Category, Labels and RuleID verbatim,
+// in one SQL transaction. RuleID 0 marks the change as made by hand. An empty list or an unknown id is an
 // error, and nothing is written.
 func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
 	if len(changes) == 0 {
@@ -298,7 +300,8 @@ func (l *Ledger) SetCategoryEach(changes []CategoryChange) error {
 	}
 	defer tx.Rollback()
 	for _, c := range changes {
-		res, err := tx.Exec(`UPDATE txns SET category=?, labels=? WHERE id=?`, c.Category, jsonList(c.Labels), c.ID)
+		res, err := tx.Exec(`UPDATE txns SET category=?, labels=?, rule_id=NULLIF(?, 0) WHERE id=?`,
+			c.Category, jsonList(c.Labels), c.RuleID, c.ID)
 		if err != nil {
 			return err
 		}

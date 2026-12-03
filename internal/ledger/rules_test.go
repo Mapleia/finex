@@ -81,3 +81,60 @@ func TestMatchModeValid(t *testing.T) {
 		}
 	}
 }
+
+// TestRuleIDOutlivesItsRule: a row keeps the id of the rule that set it after
+// that rule is deleted, and the id is never given to a new rule.
+func TestRuleIDOutlivesItsRule(t *testing.T) {
+	l := pairLedger(t)
+	if err := l.AddCategories("Bills"); err != nil {
+		t.Fatal(err)
+	}
+	var ids []int64
+	for _, p := range []string{"SAMPLE ONE", "SAMPLE TWO"} {
+		id, err := l.AddRule(Rule{Mode: Contains, Pattern: p, Category: "Bills"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, id)
+	}
+	x := addRow(t, l, "chq", day(2024, 6, 1), -1000, "SAMPLE TWO", "")
+	if err := l.SetCategoryEach([]CategoryChange{{ID: x, Category: "Bills", RuleID: ids[1]}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.RemoveRule(ids[1]); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, x).RuleID; got != ids[1] {
+		t.Errorf("RuleID after the rule is deleted = %d, want %d", got, ids[1])
+	}
+	next, err := l.AddRule(Rule{Mode: Contains, Pattern: "SAMPLE THREE", Category: "Bills"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next <= ids[1] {
+		t.Errorf("new rule id %d reuses a deleted one (last was %d)", next, ids[1])
+	}
+}
+
+// TestMirrorTakesRuleCategorized: a row a rule categorized can be mirrored,
+// and pairing then owns its category.
+func TestMirrorTakesRuleCategorized(t *testing.T) {
+	l := pairLedger(t)
+	if err := l.AddCategories("Bills"); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := l.AddRule(Rule{Mode: Contains, Pattern: "SAMPLE GIC", Category: "Bills"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := addRow(t, l, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE", "")
+	if err := l.SetCategoryEach([]CategoryChange{{ID: x, Category: "Bills", RuleID: rule}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.AddMirrorRows("gic", []int64{x}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if got := row(t, l, x); got.Category != TransferCategory || got.RuleID != 0 {
+		t.Errorf("mirrored row = %q rule %d, want %s and no rule", got.Category, got.RuleID, TransferCategory)
+	}
+}

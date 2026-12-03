@@ -38,19 +38,19 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 ## Apply refuses stale or empty requests
 
-*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-11-27
+*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-12-03
 
-`Apply` takes the row ids the page selected and the query that produced them. It re-runs the search and refuses the whole call, writing nothing, if any id is not in the results now, an id is repeated, no ids are given, the change sets no category and no label after cleaning, or the category is not in the category list. It validates the query, and so the rule it would save, before it writes any row. It writes all rows in one `SetCategoryEach` call, then saves the rule when asked to remember.
+`Apply` takes the row ids the page selected and the query that produced them. It re-runs the search and refuses the whole call, writing nothing, if any id is not in the results now, an id is repeated, no ids are given, the change sets no category and no label after cleaning, or the category is not in the category list. It validates the query, and so the rule it would save, before it writes any row. It writes all rows in one `SetCategoryEach` call, then saves the rule when asked to remember. Every row it writes, for a category or only labels, becomes manual (`RuleID` 0), and with remember too: the user picked each one. Rows the new rule categorizes on later imports get its id.
 
 `Result.Changed` counts rows whose category or labels differ after the call. `Result.Exported` counts those that were already exported, so the page can tell the user to make the same edit in Spendee. The ledger is changed either way.
 
-**Why:** the page's ids can be old: rows may have been recategorized, or the search text changed, since the list was drawn. Go re-checks and the page is not trusted.
+**Why:** a manual row is never taken by pairing, and the user's pick is a manual choice. The page's ids can be old: rows may have been recategorized, or the search text changed, since the list was drawn. Go re-checks and the page is not trusted.
 
 ## Rules: first category, every label
 
-*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-11-27
+*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-12-03
 
-`ApplyRules` looks at rows with no category and no export batch. For each row, the category comes from the first matching rule (lowest ID) that has one. The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only. A row counts as changed only if its category or labels changed, so a second run changes nothing.
+`ApplyRules` looks at rows with no category and no export batch. For each row, the category comes from the first matching rule (lowest ID) that has one, and the row records that rule's id (`RuleID`). `ApplyRulesTo` does the same for listed rows only; no rows changes nothing. The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only. A row counts as changed only if its category or labels changed, so a second run changes nothing.
 
 **Why:** a labels-only rule (say, label `Acme`) saved before a category rule (`Salary`) must not hide it, or a payroll row would get the label and stay uncategorized. A category that was removed from the list cannot be exported as a known category, so the rule contributes only its labels.
 

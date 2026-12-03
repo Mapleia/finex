@@ -92,7 +92,7 @@ type Result struct {
 func addLabels(have, add []string) []string {
 	out := slices.Clone(have)
 	for _, l := range add {
-		if !slices.ContainsFunc(out, func(h string) bool { return strings.EqualFold(h, l) }) {
+		if !ledger.HasLabel(out, l) {
 			out = append(out, l)
 		}
 	}
@@ -123,7 +123,9 @@ func (c Change) clean(categories []string) (Change, error) {
 }
 
 // Apply adds c to the rows ids. Each id must be in Search(led, q) now and
-// listed once, or nothing is written. With remember it then saves q and c as a rule.
+// listed once, or nothing is written. Every row it writes becomes manual (no
+// RuleID), since the user picked it. With remember it then saves q and c as a
+// rule, which later rows get by ApplyRules.
 // A label already in use under another spelling is stored in its canonical one.
 func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (Result, error) {
 	var res Result
@@ -183,9 +185,23 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 
 // ApplyRules runs the saved rules over rows with no category and no batch and
 // returns how many rows changed. A row's category comes from the first
-// matching rule (by ID) whose category is still in the list; its labels come
-// from every matching rule, in their canonical spelling (see Spellings).
+// matching rule (by ID) whose category is still in the list, and the row
+// records that rule's ID; its labels come from every matching rule, in their
+// canonical spelling (see Spellings).
 func ApplyRules(led *ledger.Ledger) (int, error) {
+	return applyRules(led, func(ledger.Txn) bool { return true })
+}
+
+// ApplyRulesTo is ApplyRules over the listed rows only. No ids changes nothing.
+func ApplyRulesTo(led *ledger.Ledger, ids []int64) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	return applyRules(led, func(x ledger.Txn) bool { return slices.Contains(ids, x.ID) })
+}
+
+// applyRules runs the rules over the queue rows keep accepts.
+func applyRules(led *ledger.Ledger, keep func(ledger.Txn) bool) (int, error) {
 	rules, err := led.Rules()
 	if err != nil {
 		return 0, err
@@ -204,18 +220,21 @@ func ApplyRules(led *ledger.Ledger) (int, error) {
 	}
 	var changes []ledger.CategoryChange
 	for _, m := range queue {
-		category, labels := "", m.Txn.Labels
+		if !keep(m.Txn) {
+			continue
+		}
+		c := ledger.CategoryChange{ID: m.Txn.ID, Labels: m.Txn.Labels}
 		for _, r := range rules {
 			if !r.Mode.Matches(r.Pattern, m.Txn.Description) {
 				continue
 			}
-			if category == "" && slices.Contains(categories, r.Category) {
-				category = r.Category
+			if c.Category == "" && slices.Contains(categories, r.Category) {
+				c.Category, c.RuleID = r.Category, r.ID
 			}
-			labels = addLabels(labels, canonical(r.Labels, spell))
+			c.Labels = addLabels(c.Labels, canonical(r.Labels, spell))
 		}
-		if category != "" || len(labels) != len(m.Txn.Labels) {
-			changes = append(changes, ledger.CategoryChange{ID: m.Txn.ID, Category: category, Labels: labels})
+		if c.Category != "" || len(c.Labels) != len(m.Txn.Labels) {
+			changes = append(changes, c)
 		}
 	}
 	if len(changes) == 0 {

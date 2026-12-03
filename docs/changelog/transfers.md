@@ -32,13 +32,13 @@ Pairing never reads a description to decide whether a row is a transfer. Candida
 
 **Why:** a statement may say only "withdrawal", and each card issuer words a payment its own way ("PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"). Matching words would miss real transfers and catch false ones.
 
-## Only uncategorized or Transfer rows pair
+## Only uncategorized, Transfer or rule-categorized rows pair
 
-*Where:* `internal/pairing` · *Updated:* 2026-11-29
+*Where:* `internal/pairing`, `internal/ledger/pairs.go`, `mirror.go` · *Updated:* 2026-12-03
 
-Id pairing, amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized or already `Transfer`.
+Id pairing, amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized, already `Transfer`, or categorized by a rule (`Txn.RuleID` set). `pairing.movable` is the check; the ledger repeats it in `setTransfer` and `pairRow.movable` for mirrors. A row pairing takes becomes `Transfer` with no rule id, since pairing is now its category's source.
 
-**Why:** a categorized row is the user's call. This also keeps e-wallet top-ups and refunds, which often match another row's amount, from being paired.
+**Why:** a category set by hand is the user's call, and this keeps e-wallet top-ups and refunds, which often match another row's amount, from being paired. A rule's category is not: rules run before pairing at each commit, so a broad rule such as `contains PAYMENT` would otherwise categorize a card payment and hide it from pairing, at that commit and when its other side arrives later.
 
 ## Questions, pair rules and the rule filter
 
@@ -89,9 +89,11 @@ With a mirror rule, which row is asked depends on order (the deposit against the
 
 ## Unpairing and refusals are remembered
 
-*Where:* `internal/pairing`, `internal/ledger` · *Updated:* 2026-11-30
+*Where:* `internal/pairing`, `internal/ledger`, `internal/appcore/transfers.go` · *Updated:* 2026-12-03
 
 An unpaired pair, and a candidate pair the user answered "none of these" to, stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored or declined row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with a side not in Spendee (a held side counts as not in Spendee), newest first, for the Transfers screen.
+
+`Core.Unpair` runs the rules (`categorize.ApplyRulesTo`) on the two sides after unpairing, then pairing, in one transaction, so a side pairing took from a rule gets that rule's category and id back. A pair doesn't record a side's earlier category, so the rules run on both sides; a side no rule matches stays uncategorized. `DropAutoPairs` and account removal don't run them: the rules run over the whole queue at the next commit.
 
 `Auto` writes each stage in one call. When the ledger refuses it, `Auto` writes the items one at a time, skips each one refused and reports them in its error, so one bad pair can't block the rest.
 

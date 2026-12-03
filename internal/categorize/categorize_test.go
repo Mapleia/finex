@@ -325,13 +325,16 @@ func TestApplyRulesFirstMatchWins(t *testing.T) {
 func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 	led := setup(t, time.Time{})
 	addCategories(t, led, "Salary")
+	var salary int64
 	for _, r := range []ledger.Rule{
 		{Mode: ledger.Contains, Pattern: "received money", Labels: []string{"Acme"}},
 		{Mode: ledger.Contains, Pattern: "received money", Category: "Salary"},
 	} {
-		if _, err := led.AddRule(r); err != nil {
+		id, err := led.AddRule(r)
+		if err != nil {
 			t.Fatal(err)
 		}
+		salary = id
 	}
 	if n, err := ApplyRules(led); err != nil || n != 2 {
 		t.Fatalf("ApplyRules = %d, %v; want 2", n, err)
@@ -341,8 +344,8 @@ func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 		t.Fatalf("found %d received-money rows, want 2", len(ms))
 	}
 	for _, m := range ms {
-		if m.Txn.Category != "Salary" || !slices.Equal(m.Txn.Labels, []string{"Acme"}) {
-			t.Errorf("%q = %q %q, want Salary [Acme]", m.Txn.Description, m.Txn.Category, m.Txn.Labels)
+		if m.Txn.Category != "Salary" || !slices.Equal(m.Txn.Labels, []string{"Acme"}) || m.Txn.RuleID != salary {
+			t.Errorf("%q = %q %q rule %d, want Salary [Acme] rule %d", m.Txn.Description, m.Txn.Category, m.Txn.Labels, m.Txn.RuleID, salary)
 		}
 	}
 }
@@ -359,10 +362,56 @@ func TestApplyRulesStaleCategory(t *testing.T) {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	got := find(t, led, "12.34 CAD")
-	if got.Category != "" || !slices.Equal(got.Labels, []string{"Cafe"}) {
-		t.Errorf("row = %q %q, want uncategorized [Cafe]", got.Category, got.Labels)
+	if got.Category != "" || !slices.Equal(got.Labels, []string{"Cafe"}) || got.RuleID != 0 {
+		t.Errorf("row = %q %q rule %d, want uncategorized [Cafe] and no rule", got.Category, got.Labels, got.RuleID)
 	}
 	if n, _ := ApplyRules(led); n != 0 {
 		t.Errorf("second run = %d, want 0: the labels are already there", n)
+	}
+}
+
+// TestApplyClearsRuleID: a hand change to a rule-categorized row, of its
+// category or only its labels, makes it manual.
+func TestApplyClearsRuleID(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food", "Other")
+	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := ApplyRules(led); err != nil || n != 3 {
+		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
+	}
+	ms, _ := Search(led, cafe)
+	if ms[0].Txn.RuleID == 0 {
+		t.Fatal("ApplyRules set no rule id")
+	}
+	mustApply(t, led, cafe, ids(ms)[:1], Change{Category: "Other"}, false)
+	mustApply(t, led, cafe, ids(ms)[1:2], Change{Labels: []string{"Cafe"}}, false)
+	after, _ := Search(led, cafe)
+	want := []int64{0, 0, ms[2].Txn.RuleID} // category changed, labels changed, untouched
+	for i, m := range after {
+		if m.Txn.RuleID != want[i] {
+			t.Errorf("row %d rule = %d, want %d", i, m.Txn.RuleID, want[i])
+		}
+	}
+}
+
+// TestApplyRulesTo runs the rules over the listed rows only; no rows is a no-op.
+func TestApplyRulesTo(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food")
+	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food"}); err != nil {
+		t.Fatal(err)
+	}
+	ms, _ := Search(led, cafe)
+	for _, list := range [][]int64{nil, ids(ms)[:1]} {
+		if n, err := ApplyRulesTo(led, list); err != nil || n != len(list) {
+			t.Errorf("ApplyRulesTo(%v) = %d, %v; want %d", list, n, err, len(list))
+		}
+	}
+	after, _ := Search(led, cafe)
+	if after[0].Txn.Category != "Food" || after[1].Txn.Category != "" || after[2].Txn.Category != "" {
+		t.Errorf("categories = %q %q %q, want only the listed row categorized",
+			after[0].Txn.Category, after[1].Txn.Category, after[2].Txn.Category)
 	}
 }

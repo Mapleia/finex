@@ -36,6 +36,11 @@ func (m MatchMode) Matches(pattern, description string) bool {
 	return false
 }
 
+// HasLabel reports whether labels holds l, ignoring case.
+func HasLabel(labels []string, l string) bool {
+	return slices.ContainsFunc(labels, func(h string) bool { return strings.EqualFold(h, l) })
+}
+
 // Rule is a stored categorization rule; internal/categorize applies it.
 type Rule struct {
 	ID       int64
@@ -75,18 +80,21 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 
 // Rules returns every rule by ID, oldest first.
 func (l *Ledger) Rules() ([]Rule, error) {
-	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, func(s scanner) (Rule, error) {
-		var r Rule
-		var labels string
-		err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
-		if err != nil {
-			return r, err
-		}
-		if r.Labels, err = parseList(labels); err != nil {
-			return r, fmt.Errorf("rule %d labels: %w", r.ID, err)
-		}
-		return r, nil
-	})
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, scanRule)
+}
+
+// scanRule reads id, mode, pattern, category and labels.
+func scanRule(s scanner) (Rule, error) {
+	var r Rule
+	var labels string
+	err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
+	if err != nil {
+		return r, err
+	}
+	if r.Labels, err = parseList(labels); err != nil {
+		return r, fmt.Errorf("rule %d labels: %w", r.ID, err)
+	}
+	return r, nil
 }
 
 // RemoveRule deletes a rule. An unknown id is an error.
@@ -106,7 +114,9 @@ type LabelEdit struct {
 
 // SetLabelsEach writes the labels of each listed transaction and rule
 // verbatim and deletes the rules in drop, in one SQL transaction. It changes
-// only labels, so exported transactions are allowed and keep their batch. It
+// only labels, so exported transactions are allowed and keep their batch, and
+// each row keeps its RuleID: categorize.RemoveLabel, its caller, edits the
+// rules alike. It
 // refuses an empty call, an unknown id, and a blank label or one containing
 // ','. On a refusal nothing is written.
 func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {

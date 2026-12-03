@@ -3,9 +3,11 @@ package appcore
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
+	"finex/internal/categorize"
 	"finex/internal/ledger"
 	"finex/internal/pairing"
 )
@@ -301,9 +303,27 @@ func (c *Core) NoneOfThese(rowID int64) error {
 }
 
 // Unpair undoes a pair. The ledger refuses one already in Spendee or a saved
-// export on both sides, or a mirrored row that is. Pairing then runs again.
+// export on both sides, or a mirrored row that is. The rules then run on the
+// two sides, so a side pairing took from a rule gets its category back, and
+// pairing runs again.
 func (c *Core) Unpair(id int64) error {
-	return c.pairedWrite("unpair", func() error { return c.led.Unpair(id) })
+	return c.pairedWrite("unpair", func() error {
+		ps, err := c.led.Pairs()
+		if err != nil {
+			return err
+		}
+		var sides []int64
+		if i := slices.IndexFunc(ps, func(p ledger.Pair) bool { return p.ID == id }); i >= 0 {
+			sides = []int64{ps[i].OutID, ps[i].InID}
+		}
+		if err := c.led.Unpair(id); err != nil {
+			return err
+		}
+		if _, err := categorize.ApplyRulesTo(c.led, sides); err != nil {
+			return notSaved("the rules couldn't run", err)
+		}
+		return nil
+	})
 }
 
 // RemovePairRule deletes a pair rule and runs pairing again, since rows the

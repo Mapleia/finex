@@ -23,7 +23,7 @@ type MirrorRefusal struct {
 // opposite row into mirrored account accountID and pairs the two (ByMirror),
 // in one SQL transaction. The generated rows go in one generated file and
 // statement, so every reader of txns handles them unchanged. Each source must
-// be unexported, uncategorized or TransferCategory, in no pair, of the
+// be unexported, movable (see pairRow.movable), in no pair, of the
 // account's currency and not refused for it. A non-nil rule needs exactly one
 // source. It returns the number of rows added; any refusal writes nothing.
 func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRule, at time.Time) (int, error) {
@@ -76,7 +76,7 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 			return 0, fmt.Errorf("transaction %d has no amount", id)
 		case r.exported:
 			return 0, fmt.Errorf("transaction %d is already in Spendee", id)
-		case r.cat != "" && r.cat != TransferCategory:
+		case !r.movable():
 			return 0, fmt.Errorf("transaction %d is categorized %q", id, r.cat)
 		case r.paired:
 			return 0, fmt.Errorf("transaction %d is already paired", id)
@@ -153,7 +153,7 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 // the generated row is deleted (with its statement and file once empty), a mirror_refusals row is added,
 // then p is checked and stored as AddPairs would (How ByUser). One side of p must be that pair's source row.
 // Refused, writing nothing, when the pair isn't an unrefused ByMirror pair or its generated row is exported.
-// A side of p categorized other than TransferCategory is refused too.
+// A side of p that isn't movable (see pairRow.movable) is refused too.
 func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at time.Time) error {
 	if mirrorPairID == 0 {
 		return errors.New("pair id is zero")
@@ -198,7 +198,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 		if err != nil {
 			return err
 		}
-		if r.cat != "" && r.cat != TransferCategory {
+		if !r.movable() {
 			return fmt.Errorf("transaction %d is categorized %q", id, r.cat)
 		}
 	}
