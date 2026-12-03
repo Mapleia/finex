@@ -269,7 +269,7 @@ func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
 			if _, _, err = c.pairAll(); err != nil {
 				return err
 			}
-			removed, err = c.settled(edited)
+			removed, err = c.removedWhere(edited)
 			return err
 		})
 		if err != nil {
@@ -286,9 +286,9 @@ type removedCategory struct {
 	uncategorized, ruled, paired, rules int
 }
 
-// settled reads where each removed category's rows are now: paired as
+// removedWhere reads where each removed category's rows are now: paired as
 // Transfer, set by another rule, or uncategorized.
-func (c *Core) settled(removed []ledger.RemovedCategory) ([]removedCategory, error) {
+func (c *Core) removedWhere(removed []ledger.RemovedCategory) ([]removedCategory, error) {
 	accts, err := c.led.Accounts()
 	if err != nil {
 		return nil, err

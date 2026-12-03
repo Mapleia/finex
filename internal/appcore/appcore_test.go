@@ -195,6 +195,16 @@ func TestBootReportsNewerSchema(t *testing.T) {
 	}
 }
 
+// TestBootAfterClose: a Boot that follows Close opens no ledger, since
+// nothing would close it.
+func TestBootAfterClose(t *testing.T) {
+	c := New(func(string, any) {}, nil, parsers.Registry(), testConfig(t))
+	c.Close()
+	if s := c.Boot(); s.Error != "The app is closing." || c.led != nil {
+		t.Errorf("Boot after Close = %+v, ledger open %v; want the closing error and no ledger", s, c.led != nil)
+	}
+}
+
 func TestDebugLogSetting(t *testing.T) {
 	cfg := testConfig(t)
 	cfg.Header = []string{"finex test"}

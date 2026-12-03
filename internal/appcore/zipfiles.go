@@ -38,7 +38,6 @@ func (s source) name() string {
 // intake is one item AddFiles prepares: a dropped file or a file inside a
 // dropped zip. err is set when it can't be prepared.
 type intake struct {
-	id   string // the entry's stored ID when the list is restored; else "" for a new one
 	name string // shown on the card
 	file string // handed to the parsers, which read hints from it
 	data []byte

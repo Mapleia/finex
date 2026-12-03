@@ -215,12 +215,28 @@ func TestReadPanicBecomesError(t *testing.T) {
 			return statement.None
 		},
 	})
+	c.Log.SetEnabled(true)
 	views := c.AddFiles(append(writeFiles(t, "bad.boom"), writePDFs(t, 1)...))
 	if views[0].Status != "error" || views[0].ID == "" || strings.Contains(views[0].Message, "synthetic") {
 		t.Errorf("panicking file = %+v, want an error entry without the panic text", views[0])
 	}
 	if views[1].Status != "balanced" {
 		t.Errorf("other file = %s, want balanced", views[1].Status)
+	}
+	// The log names the panic's type and where it happened, never its text.
+	logs, _ := filepath.Glob(filepath.Join(c.Log.Dir(), "*"))
+	var text []byte
+	for _, f := range logs {
+		b, _ := os.ReadFile(f)
+		text = append(text, b...)
+	}
+	for _, want := range []string{"read file panic: string at ", "TestReadPanicBecomesError", "files_test.go:"} {
+		if !strings.Contains(string(text), want) {
+			t.Errorf("debug log lacks %q: %s", want, text)
+		}
+	}
+	if strings.Contains(string(text), "synthetic") {
+		t.Errorf("debug log holds the panic text: %s", text)
 	}
 }
 

@@ -84,7 +84,7 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
-// setting. Later calls return the same state. Once the ledger is open, the
+// setting. Later calls return the same state; a call after Close opens nothing. Once the ledger is open, the
 // stored files list is listed as reading, and its files are read after Boot
 // returns, as AddFiles reads them.
 func (c *Core) Boot() BootState {
@@ -94,6 +94,10 @@ func (c *Core) Boot() BootState {
 		s := *c.boot
 		s.DebugLog = c.Log.Enabled()
 		return s
+	}
+	if c.ctx.Err() != nil { // closed: a ledger opened now would never be closed
+		c.mu.Unlock()
+		return BootState{Error: "The app is closing."}
 	}
 	s := c.firstBoot()
 	if s.Error != "" {

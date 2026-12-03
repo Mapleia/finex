@@ -206,6 +206,22 @@ func TestBackupPruneOrdersSameSecond(t *testing.T) {
 // v4File builds a ledger file at user_version 4 holding one exported row
 // (categorized "Rent", in a batch) and one uncategorized row.
 func v4File(t *testing.T) string {
+	return fileAt(t, 4, `
+		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
+		INSERT INTO categories VALUES (0, 'Rent');
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
+		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
+			VALUES (1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', 100000, 40000, '[]', '');
+		INSERT INTO batches (id, account_id, opening, confirmed_at, anchor) VALUES (1, 'chq', 100000, '2024-07-02T00:00:00Z', '2024-06-01');
+		INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description, source_id,
+			foreign_amount, foreign_currency, rate, category, labels, batch_id) VALUES
+			(1, 'chq', 0, '2024-06-01', '', -50000, 'SAMPLE RENT', '', 0, '', '', 'Rent', '["home"]', 1),
+			(1, 'chq', 1, '2024-06-15', '', -10000, 'SAMPLE SHOP', '', 0, '', '', '', '[]', NULL);`)
+}
+
+// fileAt builds a ledger file at user_version v, running the first v
+// migrations and then seed, and returns its path.
+func fileAt(t *testing.T, v int, seed string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "finex.db")
 	db, err := sql.Open("sqlite", path)
@@ -217,22 +233,12 @@ func v4File(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, m := range migrations[:4] {
+	for i, m := range migrations[:v] {
 		if err := m(tx); err != nil {
 			t.Fatalf("migration %d: %v", i+1, err)
 		}
 	}
-	if _, err := tx.Exec(`PRAGMA user_version = 4;
-		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
-		INSERT INTO categories VALUES (0, 'Rent');
-		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
-		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
-			VALUES (1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', 100000, 40000, '[]', '');
-		INSERT INTO batches (id, account_id, opening, confirmed_at, anchor) VALUES (1, 'chq', 100000, '2024-07-02T00:00:00Z', '2024-06-01');
-		INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description, source_id,
-			foreign_amount, foreign_currency, rate, category, labels, batch_id) VALUES
-			(1, 'chq', 0, '2024-06-01', '', -50000, 'SAMPLE RENT', '', 0, '', '', 'Rent', '["home"]', 1),
-			(1, 'chq', 1, '2024-06-15', '', -10000, 'SAMPLE SHOP', '', 0, '', '', '', '[]', NULL);`); err != nil {
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d;", v) + seed); err != nil {
 		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -272,21 +278,7 @@ func TestMigrateV4LedgerWithExports(t *testing.T) {
 // only when exactly one category rule matches it and that rule's category and
 // labels are on the row. Rule ids survive the rules table's rebuild.
 func TestMigrateBackfillsRuleID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "finex.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, m := range migrations[:7] {
-		if err := m(tx); err != nil {
-			t.Fatalf("migration %d: %v", i+1, err)
-		}
-	}
-	if _, err := tx.Exec(`PRAGMA user_version = 7;
+	l, err := Open(fileAt(t, 7, `
 		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
 		INSERT INTO categories VALUES (0, 'Food'), (1, 'Rent');
 		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
@@ -307,14 +299,7 @@ func TestMigrateBackfillsRuleID(t *testing.T) {
 			(1, 'chq', 4, '2024-06-05', '', -100, 'SAMPLE BAKERY', '', 0, '', '', 'Food', '[]', NULL),
 			(1, 'chq', 5, '2024-06-06', '', -100, 'SAMPLE CAFE', '', 0, '', '', 'Food', '["Trip"]', 1),
 			(1, 'chq', 6, '2024-06-07', '', -100, 'SAMPLE LANDLORD SHOP', '', 0, '', '', 'Rent', '[]', NULL),
-			(1, 'chq', 7, '2024-06-08', '', -100, 'SAMPLE CAFE', '', 0, '', '', '', '["Trip"]', NULL);`); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	l, err := Open(path)
+			(1, 'chq', 7, '2024-06-08', '', -100, 'SAMPLE CAFE', '', 0, '', '', '', '["Trip"]', NULL);`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -336,21 +321,7 @@ func TestMigrateBackfillsRuleID(t *testing.T) {
 // labels, and hands the open rows those rules set back to the rules and
 // pairing. Exported rows and pairing's Transfer rows stay.
 func TestMigrateDropsTransferRules(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "finex.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tx, err := db.Begin()
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, m := range migrations[:8] {
-		if err := m(tx); err != nil {
-			t.Fatalf("migration %d: %v", i+1, err)
-		}
-	}
-	if _, err := tx.Exec(`PRAGMA user_version = 8;
+	l, err := Open(fileAt(t, 8, `
 		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
 		INSERT INTO categories VALUES (0, 'Transfer');
 		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
@@ -364,14 +335,7 @@ func TestMigrateDropsTransferRules(t *testing.T) {
 			foreign_amount, foreign_currency, rate, category, labels, batch_id, rule_id) VALUES
 			(1, 'chq', 0, '2024-06-01', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', NULL, 1),
 			(1, 'chq', 1, '2024-06-02', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', 1, 1),
-			(1, 'chq', 2, '2024-06-03', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', NULL, NULL);`); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-	l, err := Open(path)
+			(1, 'chq', 2, '2024-06-03', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', NULL, NULL);`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,6 +350,47 @@ func TestMigrateDropsTransferRules(t *testing.T) {
 	rules, err := l.Rules()
 	if want := []Rule{{ID: 2, Mode: Contains, Pattern: "sample fee", Labels: []string{"Bank"}}}; err != nil || !reflect.DeepEqual(rules, want) {
 		t.Errorf("rules = %+v, %v; want %+v", rules, err, want)
+	}
+}
+
+// TestMigrateV7KeepsPairs: from version 7, a live pair's sides keep Transfer
+// though a Transfer rule matches them, an unpaired row that rule set is
+// cleared, and a row whose category left the list stays manual.
+func TestMigrateV7KeepsPairs(t *testing.T) {
+	l, err := Open(fileAt(t, 7, `
+		INSERT INTO accounts VALUES
+			('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', ''),
+			('sav', 'Sample Bank', 'savings', '["sample-csv"]', 'CAD', 'Sample Savings', '2222', '');
+		INSERT INTO categories VALUES (0, 'Transfer'), (1, 'Food');
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
+		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note) VALUES
+			(1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', NULL, NULL, '[]', ''),
+			(2, 'f1', 'sav', 'content', '2024-06-01', '2024-06-30', NULL, NULL, '[]', '');
+		INSERT INTO rules (id, mode, pattern, category, labels) VALUES
+			(1, 'contains', 'sample move', 'Transfer', '[]'),
+			(2, 'contains', 'sample gym', 'Gym', '[]');
+		INSERT INTO txns (id, statement_id, account_id, position, date, posted, amount, description, source_id,
+			foreign_amount, foreign_currency, rate, category, labels, batch_id) VALUES
+			(1, 1, 'chq', 0, '2024-06-01', '', -100, 'SAMPLE MOVE', '', 0, '', '', 'Transfer', '[]', NULL),
+			(2, 2, 'sav', 0, '2024-06-01', '', 100, 'SAMPLE MOVE', '', 0, '', '', 'Transfer', '[]', NULL),
+			(3, 1, 'chq', 1, '2024-06-02', '', -200, 'SAMPLE MOVE', '', 0, '', '', 'Transfer', '[]', NULL),
+			(4, 1, 'chq', 2, '2024-06-03', '', -300, 'SAMPLE GYM', '', 0, '', '', 'Gym', '[]', NULL);
+		INSERT INTO pairs (out_id, in_id, how, made_at) VALUES (1, 2, 'amount', '2024-07-01T00:00:00Z');`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var got []string
+	for _, a := range []string{"chq", "sav"} {
+		for _, x := range mustTxns(t, l, a) {
+			got = append(got, fmt.Sprintf("%d %s/%d", x.ID, x.Category, x.RuleID))
+		}
+	}
+	if want := []string{"1 Transfer/0", "3 /0", "4 Gym/0", "2 Transfer/0"}; !slices.Equal(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+	if ps, err := l.Pairs(); err != nil || len(ps) != 1 {
+		t.Errorf("Pairs = %+v, %v; want the pair kept", ps, err)
 	}
 }
 
@@ -429,10 +434,16 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 	if err := os.WriteFile(path, src, 0o600); err != nil {
 		t.Fatal("copying the ledger failed")
 	}
-	exported := func(db *sql.DB) int {
-		var n int
-		if err := db.QueryRow(`SELECT COUNT(*) FROM txns WHERE batch_id IS NOT NULL`).Scan(&n); err != nil {
+	// Exported rows, and live pairs' sides that hold Transfer (none before
+	// migration 5 made pairs).
+	counts := func(db *sql.DB) [2]int {
+		var n [2]int
+		if err := db.QueryRow(`SELECT COUNT(*) FROM txns WHERE batch_id IS NOT NULL`).Scan(&n[0]); err != nil {
 			t.Fatal("counting exported rows failed")
+		}
+		err := db.QueryRow(`SELECT COUNT(*) FROM txns WHERE category = 'Transfer' AND ` + paired).Scan(&n[1])
+		if err != nil && !strings.Contains(err.Error(), "no such table: pairs") {
+			t.Fatal("counting paired rows failed")
 		}
 		return n
 	}
@@ -440,7 +451,7 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 	if err != nil {
 		t.Fatal("opening the copy failed")
 	}
-	before := exported(raw)
+	before := counts(raw)
 	raw.Close()
 	l, err := Open(path)
 	if err != nil {
@@ -450,8 +461,8 @@ func TestRealLedgerCopyMigrates(t *testing.T) {
 	if userVersion(t, l) != len(migrations) {
 		t.Fatal("the copy did not reach the current user_version")
 	}
-	if exported(l.db) != before {
-		t.Fatal("the count of exported rows changed")
+	if after := counts(l.db); after != before {
+		t.Fatalf("counts of exported rows and paired Transfer rows went from %v to %v", before, after)
 	}
 }
 

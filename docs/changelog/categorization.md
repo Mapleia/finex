@@ -70,7 +70,7 @@ Labels only add. They aren't tracked per rule, so a re-check can't remove a labe
 
 *Where:* `internal/ledger/rules.go`, `internal/ledger/ledger.go` · *Updated:* 2026-12-03
 
-`AddRule` refuses a rule whose category is `Transfer`: "Transfer is set by pairing, not by rules." Apply with Remember and category `Transfer` therefore saves nothing; Apply without Remember still sets it by hand. Migration 9 clears the ledgers that already hold such a rule: a `Transfer` rule with labels keeps only its labels, one without is deleted, and each unexported, unheld row such a rule set goes back to uncategorized with no rule id, for the rules and pairing to decide at the next write.
+`AddRule` refuses a rule whose category is `Transfer`: "Transfer is set by pairing, not by rules." Apply with Remember and category `Transfer` therefore saves nothing; Apply without Remember still sets it by hand. Migration 9 clears the ledgers that already hold such a rule: a `Transfer` rule with labels keeps only its labels, one without is deleted, and each unexported, unheld row such a rule set goes back to uncategorized with no rule id, for the rules and pairing to decide at the next write. A side of a live pair keeps its `Transfer`: migration 8's backfill never gives such a row a rule id, and migration 9 skips it too.
 
 **Why:** a `Transfer` row with a rule id would sit outside both the re-check and pairing's own logic, so a deleted or narrowed rule could never release it. Pairing decides what is a transfer; a rule that says so would also skip the candidate check that keeps top-ups and refunds from being paired.
 

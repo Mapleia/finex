@@ -5,13 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime/debug"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"finex/internal/debuglog"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
 	"finex/internal/money"
@@ -258,7 +260,7 @@ func (c *Core) load(jobs []job, told bool) map[string]FileView {
 
 // read parses j's file without c.mu. It returns the preview, or the message
 // of an error entry: the item's own error, a read that took longer than
-// extractTimeout, or a parser panic, which goes to the debug log.
+// extractTimeout, or a parser panic, whose type and site go to the debug log.
 func (c *Core) read(j job) (p ingest.Preview, msg string) {
 	if j.it.err != "" {
 		return p, j.it.err
@@ -267,7 +269,7 @@ func (c *Core) read(j job) (p ingest.Preview, msg string) {
 	defer cancel()
 	defer func() {
 		if r := recover(); r != nil {
-			c.fail("read file panic", fmt.Errorf("%v: %s", r, debug.Stack()))
+			c.Log.Printf("read file panic: %s at %s", debuglog.Safe(fmt.Sprintf("%T", r)), debuglog.Safe(panicSite()))
 			p, msg = ingest.Preview{}, "This file couldn't be read: a parser failed. The debug log has the details."
 		}
 	}()
@@ -276,6 +278,26 @@ func (c *Core) read(j job) (p ingest.Preview, msg string) {
 		return ingest.Preview{}, "Reading this file took too long."
 	}
 	return p, ""
+}
+
+// panicSite names where a recovered panic happened: up to five frames as
+// "function file:line", innermost first, with no values, so it can't quote
+// statement data. Call it from the deferred function that recovers.
+func panicSite() string {
+	pc := make([]uintptr, 32)
+	frames := runtime.CallersFrames(pc[:runtime.Callers(1, pc)])
+	var site []string
+	panicked := false
+	for f, more := frames.Next(); more && len(site) < 5; f, more = frames.Next() {
+		if strings.HasPrefix(f.Function, "runtime.") {
+			panicked = panicked || f.Function == "runtime.gopanic"
+			continue
+		}
+		if panicked {
+			site = append(site, fmt.Sprintf("%s %s:%d", f.Function, filepath.Base(f.File), f.Line))
+		}
+	}
+	return strings.Join(site, " < ")
 }
 
 // settle applies a read result to the entry with j's ID, if it is still listed

@@ -242,6 +242,10 @@ func insertPair(tx *txn, out, in int64, how PairHow, at time.Time) error {
 // held, so its category can still change.
 const unexported = "batch_id IS NULL AND held = 0"
 
+// paired is the SQL condition for a txns row that is a side of a live pair.
+// The table must be unaliased.
+const paired = "EXISTS (SELECT 1 FROM pairs p WHERE p.refused = 0 AND txns.id IN (p.out_id, p.in_id))"
+
 // movable reports whether pairing may give r TransferCategory: r is
 // uncategorized, already TransferCategory, or categorized by a rule.
 func (r pairRow) movable() bool { return r.cat == "" || r.cat == TransferCategory || r.ruled }
