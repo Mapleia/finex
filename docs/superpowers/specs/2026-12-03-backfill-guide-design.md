@@ -51,3 +51,12 @@ Backfilling years of statements should be a guided loop, not guesswork. Per wall
 ## Left to the builder
 
 The exact wording of the status sentences, and the layout details within the existing Wallets look.
+
+## Added: edit a transaction from the wallet screen
+
+The user asked for this on 2026-12-03, outside the guide's scope. It goes in plan 5 as its own task.
+
+- **What can be edited.** In the wallet view's transaction list, a row can be edited for its category and labels only. Amount, date and description stay as printed: they prove the statement balances, and rules and dedupe read the description.
+- **Which rows.** Only rows not in Spendee: no batch, and not held in a saved, unconfirmed export. Go refuses every other row. The page shows no Edit control for them and says why.
+- **How it saves.** It reuses the same path as the Categorize screen's Apply. A manual edit clears the row's rule_id. Pairing's existing rule applies: giving one side of an automatic pair another category undoes the pair. It is one transaction, all or nothing.
+- **Labels (my call).** This form sets the row's exact label list, so a label can be removed here. Apply, by contrast, only adds labels. This is an explicit edit of one row, so removing a label loses no data by surprise.
