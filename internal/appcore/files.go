@@ -58,8 +58,9 @@ type FileView struct {
 	Status     string
 	Message    string
 	Statements []StatementView
-	// Set when committed. Categorized counts rows across the whole ledger.
-	New, AlreadyKnown, Categorized int
+	// Set when committed, which has no Message. Categorized and Paired count
+	// rows across the whole ledger.
+	New, AlreadyKnown, Categorized, Paired int
 }
 
 // StatementEdit is the user's account pick and period for one statement.
@@ -437,8 +438,8 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 		return FileView{}, c.fail("commit file", err)
 	}
 	v := &e.view
-	v.Status, v.New, v.AlreadyKnown, v.Categorized = "committed", res.New, res.AlreadyKnown, n
-	v.Message = fmt.Sprintf("New rows: %d, already stored: %d, categorized by rules: %d, paired as transfers: %d.", res.New, res.AlreadyKnown, n, paired)
+	v.Status, v.Message = "committed", ""
+	v.New, v.AlreadyKnown, v.Categorized, v.Paired = res.New, res.AlreadyKnown, n, paired
 	return *v, nil
 }
 

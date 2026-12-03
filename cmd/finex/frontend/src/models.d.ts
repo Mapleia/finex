@@ -72,6 +72,7 @@ export interface FileView {
   New: number;
   AlreadyKnown: number;
   Categorized: number;
+  Paired: number;
 }
 
 export interface StatementEdit {

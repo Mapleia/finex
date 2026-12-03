@@ -1,4 +1,5 @@
 // The files screen's logic, without the DOM.
+import { count } from "./count.ts";
 import type { FileView, StatementEdit } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
@@ -36,6 +37,16 @@ export function canCommit(view: FileView): boolean {
 
 // commitLabel names the commit button; a red file commits with its problems on record.
 export const commitLabel = (view: FileView): string => (view.Status === "red" ? "Commit anyway" : "Commit");
+
+// commitText words a commit's outcome. stored belongs on the file's card.
+// ledger counts rows across the whole ledger, so it goes in a toast; each
+// part is left out when zero, and both are "" when there is nothing to say.
+export function commitText(view: Pick<FileView, "AlreadyKnown" | "Categorized" | "Paired">): { stored: string; ledger: string } {
+  const parts = [];
+  if (view.Categorized > 0) parts.push(`${count(view.Categorized, "row", "rows")} categorized`);
+  if (view.Paired > 0) parts.push(`${count(view.Paired, "pair", "pairs")} made`);
+  return { stored: view.AlreadyKnown > 0 ? `${view.AlreadyKnown} already stored` : "", ledger: parts.join(", ") };
+}
 
 export function statusText(status: string): string {
   return LABELS[status] ?? status;
