@@ -288,7 +288,7 @@ func categoriesSavedText(n int, removed []ledger.RemovedCategory) string {
 	for _, r := range removed {
 		var parts []string
 		if r.Rows > 0 {
-			parts = append(parts, plural(r.Rows, "row is", "rows are")+" back in the review queue")
+			parts = append(parts, plural(r.Rows, "row", "rows")+" uncategorized")
 		}
 		if r.Rules > 0 {
 			parts = append(parts, plural(r.Rules, "rule", "rules")+" deleted")

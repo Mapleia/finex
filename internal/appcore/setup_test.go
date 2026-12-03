@@ -214,7 +214,7 @@ func catPair(t *testing.T) *Core {
 func TestSaveCategoriesRemovePairs(t *testing.T) {
 	c := catPair(t)
 	msg, err := c.SaveCategories([]CategoryEdit{{Was: ledger.TransferCategory, Name: ledger.TransferCategory}, {Name: "Rent"}})
-	if want := "Saved 2 categories. Food removed: 2 rows are back in the review queue."; err != nil || msg != want {
+	if want := "Saved 2 categories. Food removed: 2 rows uncategorized."; err != nil || msg != want {
 		t.Fatalf("SaveCategories = %q, %v; want %q", msg, err, want)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 {
@@ -244,9 +244,9 @@ func TestCategoriesSavedText(t *testing.T) {
 	}{
 		{nil, "Saved 0 categories."},
 		{[]ledger.RemovedCategory{{Name: "Unused"}}, "Saved 0 categories."},
-		{[]ledger.RemovedCategory{{Name: "Dining", Rows: 1, Rules: 1}}, "Saved 0 categories. Dining removed: 1 row is back in the review queue, 1 rule deleted."},
+		{[]ledger.RemovedCategory{{Name: "Dining", Rows: 1, Rules: 1}}, "Saved 0 categories. Dining removed: 1 row uncategorized, 1 rule deleted."},
 		{[]ledger.RemovedCategory{{Name: "Dining", Rows: 42}, {Name: "Gifts", Rules: 3}},
-			"Saved 0 categories. Dining removed: 42 rows are back in the review queue. Gifts removed: 3 rules deleted."},
+			"Saved 0 categories. Dining removed: 42 rows uncategorized. Gifts removed: 3 rules deleted."},
 	}
 	for _, tt := range tests {
 		if got := categoriesSavedText(0, tt.removed); got != tt.want {
