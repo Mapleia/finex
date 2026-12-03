@@ -82,8 +82,8 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.op = el("select", { id: "cz-op" }, ...[["", "any amount"], ["=", "="], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"], ["between", "between"]]
     .map(([value, text]) => el("option", { value, text })));
-  ui.amount = el("input", { type: "text", inputMode: "decimal", size: 8, hidden: true });
-  ui.to = el("input", { type: "text", inputMode: "decimal", size: 8, hidden: true });
+  ui.amount = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
+  ui.to = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
   ui.and = el("span", { text: "and", hidden: true });
   ui.amount.setAttribute("aria-label", "Amount");
   ui.to.setAttribute("aria-label", "Upper amount");
