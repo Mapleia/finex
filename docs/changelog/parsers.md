@@ -182,13 +182,14 @@ Each kept row's `SourceID` is `account|currency|date|amountMinor|description#n` 
 
 ## Parser tests share `internal/parsers/parsertest`
 
-*Where:* `internal/parsers/parsertest` · *Updated:* 2026-11-30
+*Where:* `internal/parsers/parsertest` · *Updated:* 2026-12-03
 
-`parsertest` holds what every parser's tests repeated: `Date`, `PDF`/`PDFWith` (a PDF-looking `File` with scripted text per mode), `ParseOne`, `ClosingFromRows` (opening plus the rows' net), and for real statements `Samples`, `MustParse` and `Chain`.
+`parsertest` holds what every parser's tests repeated: `Date`, `PDF`/`PDFWith` (a PDF-looking `File` with scripted text per mode), `ParseOne`, `ClosingFromRows` (opening plus the rows' net), and for real statements `Samples`, `MustParse`, `Chain` and `ChainRuns`.
 
 - `Samples` skips the test when `FINEX_PRIVATE_SAMPLES`, the files, or `pdftotext` with `FINEX_PDFTOTEXT` unset are missing, but fails it when `FINEX_PDFTOTEXT` is set to a path that doesn't exist, so a typo can't skip the PDF suite and still print ok.
-- `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines.
+- `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines. The exception is a `*pdftext.CopyProtectedError`, whose fixed sentence `MustParse` prints, since it holds no statement data and says why the file can't be read.
 - `Chain` sorts statements by period and checks them with `reconcile.Chain`. It also reports, by file name, each adjacent pair `reconcile.Comparable` says can't be compared (overlapping periods or a missing balance), so a parse that broke one period or balance can't pass having checked the rest.
+- `ChainRuns` sorts the statements and calls `Chain` on each run of back-to-back periods, for a sample folder that skips months (Amex, Wealthsimple Cash). RBC Visa uses `Chain` over all its statements, so a missing month fails it.
 - A real-sample test logs "ok" only while the test has not failed.
 - Only `_test.go` files import the package, and it may import `reconcile` (`docs/architecture.md`).
 

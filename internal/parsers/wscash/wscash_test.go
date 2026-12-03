@@ -4,7 +4,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -232,14 +231,7 @@ func TestRealStatements(t *testing.T) {
 	}
 
 	// The sample folder may skip months; only runs of back-to-back statements chain.
-	sort.Slice(all, func(i, j int) bool { return all[i].Statement.From.Before(all[j].Statement.From) })
-	start := 0
-	for i := 1; i <= len(all); i++ {
-		if i == len(all) || all[i].Statement.From.After(all[i-1].Statement.To.AddDate(0, 0, 1)) {
-			parsertest.Chain(t, all[start:i])
-			start = i
-		}
-	}
+	parsertest.ChainRuns(t, all)
 	if !t.Failed() {
 		t.Logf("%d statements reconciled and chained", len(all))
 	}
