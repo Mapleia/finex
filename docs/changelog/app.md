@@ -268,3 +268,11 @@ While any row is reading, the top of the Files screen shows "Reading N of M file
 ## Picking a queue row clears the form
 
 Picking a row in Categorize's review queue empties the category, the labels and "Remember as rule", and fills the search with the row's description. A new row starts from an empty form, so a category or rule meant for the last row can't be applied to this one by accident.
+
+## Files: multi-select, bulk commit and discard
+
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`select`, `selectAll`, `prune`, `bulkPlan`, `bulkNote`, `bulkResult`), `files.css` · *Updated:* 2026-12-03
+
+Cards select like files in Explorer (click, Ctrl, Shift, Ctrl+Shift, Ctrl+A, Esc; Space toggles the focused card), keyed by entry ID so the selection survives a re-render. With two or more selected, a bar offers `Commit N` and `Discard N`, each counting only the cards it applies to. The bar loops the existing `CommitFile` and `DiscardFile` one file at a time; Go checks each call and no Go API was added. One failure doesn't stop the rest. The page then shows one summing toast, one ledger toast (categorized and paired counts added across the batch), reloads from `PendingFiles` and clears the selection.
+
+Bulk commit leaves red files out and says so. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. Discard follows the card's rule (not reading, not committed), since it never records a figure.

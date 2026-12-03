@@ -100,3 +100,83 @@ export function editsFromForm(view: FileView, values: Record<string, string>): S
     To: get(`to-${s.Index}`, s.To),
   }));
 }
+
+// Multi-select, as in Explorer. A selection is a set of entry IDs and the anchor
+// a Shift range starts from. order is the list order of the IDs that can be
+// selected (entries without an ID can't); nothing here changes its input.
+export interface Selection {
+  ids: ReadonlySet<string>;
+  anchor: string;
+}
+
+/** The empty selection. */
+export const none: Selection = { ids: new Set(), anchor: "" };
+
+// select applies a click on clicked: plain selects only it, Ctrl toggles it, Shift
+// selects the range from the anchor (Ctrl+Shift adds that range). Only a plain or
+// Ctrl click moves the anchor, as in Explorer. A card not in order changes nothing.
+export function select(sel: Selection, order: string[], clicked: string, { ctrl, shift }: { ctrl: boolean; shift: boolean }): Selection {
+  const at = order.indexOf(clicked);
+  if (at < 0) return sel;
+  if (shift) {
+    const from = order.indexOf(sel.anchor);
+    if (from < 0) return { ids: new Set([...(ctrl ? sel.ids : []), clicked]), anchor: clicked }; // no anchor to range from
+    const range = order.slice(Math.min(from, at), Math.max(from, at) + 1);
+    return { ids: new Set([...(ctrl ? sel.ids : []), ...range]), anchor: sel.anchor };
+  }
+  if (ctrl) {
+    const ids = new Set(sel.ids);
+    if (!ids.delete(clicked)) ids.add(clicked);
+    return { ids, anchor: clicked };
+  }
+  return { ids: new Set([clicked]), anchor: clicked };
+}
+
+// selectAll is Ctrl+A: every card, keeping the anchor if it is still in the list.
+export function selectAll(sel: Selection, order: string[]): Selection {
+  if (!order.length) return none;
+  return { ids: new Set(order), anchor: order.includes(sel.anchor) ? sel.anchor : order[0] };
+}
+
+// prune drops the IDs and anchor that are no longer in order.
+export function prune(sel: Selection, order: string[]): Selection {
+  return { ids: new Set([...sel.ids].filter((id) => order.includes(id))), anchor: order.includes(sel.anchor) ? sel.anchor : "" };
+}
+
+// BulkPlan is what each bulk button will act on, in list order.
+export interface BulkPlan {
+  commit: FileView[];
+  red: FileView[];
+  discard: FileView[];
+}
+
+// bulkPlan sorts the selected views. Commit takes balanced files only: a red
+// file's "Commit anyway" stays a one-file decision, so red ones are listed apart.
+// Discard takes anything that isn't reading or committed, as the card's Discard does.
+// An entry with no ID can't be selected, and one with no SHA can't be committed.
+export function bulkPlan(views: FileView[], selected: ReadonlySet<string>): BulkPlan {
+  const picked = views.filter((v) => v.ID && selected.has(v.ID));
+  return {
+    commit: picked.filter((v) => v.Status === "balanced" && v.SHA),
+    red: picked.filter((v) => v.Status === "red"),
+    discard: picked.filter((v) => v.Status !== "reading" && v.Status !== "committed"),
+  };
+}
+
+// bulkNote says what the bar's buttons leave out and why one is off; "" if nothing.
+export function bulkNote(plan: BulkPlan): string {
+  const notes = [];
+  const red = plan.red.length;
+  if (red) notes.push(`${count(red, "red file is", "red files are")} left out; commit ${red === 1 ? "it" : "them"} one at a time.`);
+  else if (!plan.commit.length) notes.push("None of these can be committed.");
+  if (!plan.discard.length) notes.push("None of these can be discarded.");
+  return notes.join(" ");
+}
+
+// bulkResult sums a batch up for one toast: how many succeeded, then how many
+// failed with the first error's own text.
+export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: string[]): string {
+  const done = ok > 0 || !errors.length ? `${verb} ${count(ok, "file", "files")}.` : "";
+  const failed = errors.length ? `${errors.length} failed: ${errors[0]}` : "";
+  return [done, failed].filter(Boolean).join(" ");
+}
