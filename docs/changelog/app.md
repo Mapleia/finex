@@ -276,3 +276,9 @@ Picking a row in Categorize's review queue empties the category, the labels and 
 Cards select like files in Explorer (click, Ctrl, Shift, Ctrl+Shift, Ctrl+A, Esc; Space toggles the focused card), keyed by entry ID so the selection survives a re-render. With two or more selected, a bar offers `Commit N` and `Discard N`, each counting only the cards it applies to. The bar loops the existing `CommitFile` and `DiscardFile` one file at a time; Go checks each call and no Go API was added. One failure doesn't stop the rest. The page then shows one summing toast, one ledger toast (categorized and paired counts added across the batch), reloads from `PendingFiles` and clears the selection.
 
 Bulk commit leaves red files out and says so. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. Discard follows the card's rule (not reading, not committed), since it never records a figure.
+
+## Categorize's review queue is grouped by wallet
+
+*Where:* `cmd/finex/frontend/src/categorize.ts`, `categorize-state.ts` (`groupByWallet`), `categorize.css` · *Updated:* 2026-12-03
+
+The queue is one open-by-default `<details>` per wallet, ordered by the wallet's first row, with a "Wallet · N" summary; the total heading is unchanged. A wallet with no rows left drops out, and a single wallet still shows its heading. Collapsed wallets are kept in memory by name, so Apply's queue reload doesn't reopen them. **Why:** a mixed queue hid which wallet a row came from, and a long run of one wallet's rows buried the rest. Search, Apply and rules still match across all wallets.
