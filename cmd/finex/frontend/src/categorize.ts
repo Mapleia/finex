@@ -2,7 +2,7 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
-  emptyMatchesText,
+  emptyMatchesText, groupByWallet,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { el } from "./dom.ts";
@@ -59,6 +59,7 @@ interface UI {
 let app: GoApp, section: HTMLElement;
 let queue: MatchView[] = [], matches: MatchView[] = [], categories: string[] = [], knownLabels: string[] = [], selection = new Set<number>();
 let searchSeq = 0, searchTimer = 0, picked: number | null = null;
+const closedWallets = new Set<string>(); // queue groups the user collapsed; survives reloads, not restarts
 const ui = {} as UI; // filled by mount before anything reads it
 
 export function mount(sec: HTMLElement, App: GoApp) {
@@ -167,23 +168,35 @@ async function loadQueue() {
     ui.queueList.replaceChildren(el("li", { className: "cz-empty", text: "Nothing to review: every row has a category." }));
     return;
   }
-  ui.queueList.replaceChildren(...queue.map((m) => {
-    const pick = el("button", { type: "button", className: "cz-pick" },
-      el("span", { text: m.Date }), " ", el("span", { className: "cz-desc", text: m.Description }), " ",
-      el("span", { className: "num", text: m.Amount }));
-    pick.setAttribute("aria-current", String(m.ID === picked));
-    pick.addEventListener("click", () => {
-      picked = m.ID;
-      for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
-      // A new row starts from an empty form, so nothing from the last row carries over.
-      ui.category.value = "";
-      ui.labels.clear();
-      ui.remember.checked = false;
-      ui.similar.value = m.Description;
-      run(search);
+  ui.queueList.replaceChildren(...groupByWallet(queue).map(({ wallet, rows }) => {
+    const group = el("details", { open: !closedWallets.has(wallet) },
+      el("summary", { text: `${wallet} · ${rows.length}` }),
+      el("ul", {}, ...rows.map(queueRow)));
+    group.addEventListener("toggle", () => {
+      if (group.open) closedWallets.delete(wallet);
+      else closedWallets.add(wallet);
     });
-    return el("li", {}, pick);
+    return el("li", { className: "cz-group" }, group);
   }));
+}
+
+// queueRow is one pickable queue row; picking it fills the search and clears the form.
+function queueRow(m: MatchView) {
+  const pick = el("button", { type: "button", className: "cz-pick" },
+    el("span", { text: m.Date }), " ", el("span", { className: "cz-desc", text: m.Description }), " ",
+    el("span", { className: "num", text: m.Amount }));
+  pick.setAttribute("aria-current", String(m.ID === picked));
+  pick.addEventListener("click", () => {
+    picked = m.ID;
+    for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
+    // A new row starts from an empty form, so nothing from the last row carries over.
+    ui.category.value = "";
+    ui.labels.clear();
+    ui.remember.checked = false;
+    ui.similar.value = m.Description;
+    run(search);
+  });
+  return el("li", {}, pick);
 }
 
 async function loadRules() {

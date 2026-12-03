@@ -5,7 +5,10 @@
 
 .cz-left h2 { margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); font-size: 15px; }
 .cz-queue { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow-y: auto; }
-.cz-queue li { border-bottom: 1px solid var(--line); }
+.cz-queue li:not(.cz-group) { border-bottom: 1px solid var(--line); }
+/* A wallet group: its name and row count, over the wallet's rows. */
+.cz-queue ul { list-style: none; margin: 0; padding: 0; }
+.cz-group summary { font: 600 15px var(--head); cursor: pointer; padding: 8px 6px 4px; border-bottom: 1px solid var(--line); }
 
 /* A queue row: date, description, amount on one grid. */
 .cz-pick {
