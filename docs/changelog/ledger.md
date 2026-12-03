@@ -60,11 +60,19 @@ The `rules` table stores mode (`contains` or `exact`), pattern, category and lab
 
 ## Settings and categories
 
-*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-11-27
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-12-02
 
-`Setting(key)` and `SetSetting(key, value)` read and write a key-value `settings` table; an unset key reads `""`. Its first use is the debug-log switch. `SetCategories` replaces the whole list in one transaction, trimming names and dropping empty names and exact repeats while keeping the first occurrence and the given order, which is stored as a position. "Groceries" and "groceries" are different categories.
+`Setting(key)` and `SetSetting(key, value)` read and write a key-value `settings` table; an unset key reads `""`. Its first use is the debug-log switch. `AddCategories` appends trimmed names not yet listed and skips blanks; pairing adds `TransferCategory` the same way. "Groceries" and "groceries" are different categories.
 
 **Why:** the app has no JSON config file and one setting doesn't justify one; in the ledger it travels with the backups. Spendee treats category names as exact text, so merging case variants could hide a name the user typed on purpose.
+
+## Renaming and removing categories
+
+*Where:* `internal/ledger/accounts.go` · *Updated:* 2026-12-02
+
+`EditCategories` takes the whole list as `{Was, Name}` entries (`Was` is `""` for a new category) and writes it in one transaction. A rename reaches every unexported, unheld row and every rule, through one `CASE` update per table, so a swap works. A listed category that no entry names as `Was` is removed: its unexported, unheld rows become uncategorized with their labels kept, and its rules are deleted; it returns the row and rule counts per removed category. Exported and held rows keep their old name. It refuses an unknown or repeated `Was`, a blank `Name` (a blank is never a removal), a repeated `Name`, a `Name` another category has unless that one is renamed away in the same call, and renaming or removing `TransferCategory` or renaming onto it. A refusal writes nothing.
+
+**Why:** categories are stored by name, so changing only the list orphaned rows and rules. Exported and held rows keep the name Spendee has. Merging two categories by renaming one onto the other is refused because it can't be undone. Transfer is the name pairing writes, so it must stay. `unexported` (`batch_id IS NULL AND held = 0`) is the one SQL condition for "category can still change", shared with pairing.
 
 ## Backups
 

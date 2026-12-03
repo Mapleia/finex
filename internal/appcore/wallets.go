@@ -573,7 +573,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 			return err
 		}
 		delete(c.exports, accountID)
-		if err := c.appendCategories(f.NewCategories...); err != nil {
+		if err := c.led.AddCategories(f.NewCategories...); err != nil {
 			return notSaved("its new categories couldn't be added to the list", err)
 		}
 		if err := c.holdSaved(); err != nil {

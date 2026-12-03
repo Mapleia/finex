@@ -322,7 +322,7 @@ func TestBuildOpeningUsesPostedDate(t *testing.T) {
 
 func TestBuildNewCategories(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	if err := led.SetCategories([]string{"Food & Drink"}); err != nil {
+	if err := led.AddCategories("Food & Drink"); err != nil {
 		t.Fatal(err)
 	}
 	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(1000), minor(5000),

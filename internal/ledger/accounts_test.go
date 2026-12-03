@@ -3,6 +3,7 @@ package ledger
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -166,24 +167,163 @@ func TestAccountsOrderedByID(t *testing.T) {
 	}
 }
 
-func TestCategoriesRoundTrip(t *testing.T) {
+func TestAddCategories(t *testing.T) {
 	l := openTemp(t)
-	if err := l.SetCategories([]string{" Groceries", "Groceries", "", "Salary"}); err != nil {
+	if err := l.AddCategories(" Groceries", "Groceries", "", "Salary"); err != nil {
 		t.Fatal(err)
 	}
-	got, err := l.Categories()
+	if err := l.AddCategories("Rent", "Salary"); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := mustCategories(t, l), []string{"Groceries", "Salary", "Rent"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Categories = %q, want %q", got, want)
+	}
+}
+
+// catRows are the rows catLedger stores, by what they test.
+type catRows struct{ food, exported, held, rent int64 }
+
+// catLedger lists Food, Rent and Transfer. Food has a labelled unexported
+// row, an exported row, a held row and a rule; Rent has a row and a rule.
+func catLedger(t *testing.T) (*Ledger, catRows) {
+	t.Helper()
+	l := pairLedger(t)
+	if err := l.AddCategories("Food", "Rent", TransferCategory); err != nil {
+		t.Fatal(err)
+	}
+	r := catRows{
+		food:     addRow(t, l, "chq", day(2024, 6, 2), -1000, "SAMPLE CAFE", ""),
+		exported: addRow(t, l, "visa", day(2024, 6, 1), -2000, "SAMPLE DINER", ""),
+		held:     addRow(t, l, "chq", day(2024, 6, 3), -3000, "SAMPLE BAKERY", ""),
+		rent:     addRow(t, l, "chq", day(2024, 6, 4), -4000, "SAMPLE LANDLORD", ""),
+	}
+	if err := l.SetCategory([]int64{r.food, r.exported, r.held}, "Food", []string{"Trip"}); err != nil {
+		t.Fatal(err)
+	}
+	setCat(t, l, r.rent, "Rent")
+	export(t, l, r.exported)
+	if err := l.Hold([]int64{r.held}); err != nil {
+		t.Fatal(err)
+	}
+	for _, rule := range []Rule{{Mode: Contains, Pattern: "CAFE", Category: "Food"}, {Mode: Contains, Pattern: "LANDLORD", Category: "Rent"}} {
+		if _, err := l.AddRule(rule); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return l, r
+}
+
+// ruleCategories lists each rule's category, oldest first.
+func ruleCategories(t *testing.T, l *Ledger) []string {
+	t.Helper()
+	rules, err := l.Rules()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Groceries", "Salary"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("Categories = %q, want %q", got, want)
+	var out []string
+	for _, r := range rules {
+		out = append(out, r.Category)
 	}
-	// Setting again replaces the list.
-	if err := l.SetCategories([]string{"Rent"}); err != nil {
+	return out
+}
+
+// rowCategories lists the category of each id, in order.
+func rowCategories(t *testing.T, l *Ledger, ids ...int64) []string {
+	t.Helper()
+	var out []string
+	for _, id := range ids {
+		out = append(out, row(t, l, id).Category)
+	}
+	return out
+}
+
+func TestEditCategoriesRenameKeepsExportedRows(t *testing.T) {
+	l, r := catLedger(t)
+	removed, err := l.EditCategories([]CategoryEdit{{"Food", " Dining "}, {"Rent", "Rent"}, {TransferCategory, TransferCategory}, {"", "Gifts"}})
+	if err != nil || len(removed) != 0 {
+		t.Fatalf("EditCategories = %v, %v", removed, err)
+	}
+	if got, want := mustCategories(t, l), []string{"Dining", "Rent", TransferCategory, "Gifts"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Categories = %q, want %q", got, want)
+	}
+	if got, want := rowCategories(t, l, r.food, r.exported, r.held, r.rent), []string{"Dining", "Food", "Food", "Rent"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("row categories = %q, want %q", got, want)
+	}
+	if got, want := ruleCategories(t, l), []string{"Dining", "Rent"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rule categories = %q, want %q", got, want)
+	}
+}
+
+func TestEditCategoriesSwap(t *testing.T) {
+	l, r := catLedger(t)
+	if _, err := l.EditCategories([]CategoryEdit{{"Rent", "Food"}, {"Food", "Rent"}, {TransferCategory, TransferCategory}}); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := l.Categories(); !reflect.DeepEqual(got, []string{"Rent"}) {
-		t.Fatalf("Categories after replace = %q", got)
+	if got, want := mustCategories(t, l), []string{"Food", "Rent", TransferCategory}; !reflect.DeepEqual(got, want) {
+		t.Errorf("Categories = %q, want %q", got, want)
+	}
+	if got, want := rowCategories(t, l, r.food, r.rent), []string{"Rent", "Food"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("row categories = %q, want %q", got, want)
+	}
+	if got, want := ruleCategories(t, l), []string{"Rent", "Food"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rule categories = %q, want %q", got, want)
+	}
+}
+
+func TestEditCategoriesRemove(t *testing.T) {
+	l, r := catLedger(t)
+	if err := l.AddCategories("Unused"); err != nil {
+		t.Fatal(err)
+	}
+	removed, err := l.EditCategories([]CategoryEdit{{"Rent", "Rent"}, {TransferCategory, TransferCategory}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []RemovedCategory{{Name: "Food", Rows: 1, Rules: 1}, {Name: "Unused"}}; !reflect.DeepEqual(removed, want) {
+		t.Errorf("removed = %+v, want %+v", removed, want)
+	}
+	if got, want := rowCategories(t, l, r.food, r.exported, r.held), []string{"", "Food", "Food"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("row categories = %q, want %q", got, want)
+	}
+	if got := row(t, l, r.food).Labels; !reflect.DeepEqual(got, []string{"Trip"}) {
+		t.Errorf("labels = %q, want [Trip]", got)
+	}
+	if got, want := ruleCategories(t, l), []string{"Rent"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("rule categories = %q, want %q", got, want)
+	}
+}
+
+func TestEditCategoriesRefuses(t *testing.T) {
+	keep := []CategoryEdit{{"Food", "Food"}, {"Rent", "Rent"}, {TransferCategory, TransferCategory}}
+	with := func(es ...CategoryEdit) []CategoryEdit { return append(slices.Clone(keep), es...) }
+	tests := map[string]struct {
+		edits []CategoryEdit
+		want  string
+	}{
+		"unknown Was":           {with(CategoryEdit{"Gifts", "Presents"}), `"Gifts" is not a category`},
+		"Was listed twice":      {with(CategoryEdit{"Food", "Dining"}), `"Food" is listed twice`},
+		"blank Name":            {[]CategoryEdit{{"Food", " "}, {"Rent", "Rent"}, {TransferCategory, TransferCategory}}, "can't be blank"},
+		"two entries, one Name": {with(CategoryEdit{"", "Food"}), `two categories are named "Food"`},
+		"rename onto a kept name": {[]CategoryEdit{{"Food", "Rent"}, {TransferCategory, TransferCategory}},
+			`"Rent" is already a category`},
+		"rename Transfer":      {[]CategoryEdit{{"Food", "Food"}, {"Rent", "Rent"}, {TransferCategory, "Transfers"}}, "Transfer is built in"},
+		"remove Transfer":      {[]CategoryEdit{{"Food", "Food"}, {"Rent", "Rent"}}, "Transfer is built in"},
+		"rename onto Transfer": {[]CategoryEdit{{"Food", TransferCategory}, {"Rent", "Rent"}}, "Transfer is built in"},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			l, r := catLedger(t)
+			_, err := l.EditCategories(tt.edits)
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Fatalf("err = %v, want %q", err, tt.want)
+			}
+			if got, want := mustCategories(t, l), []string{"Food", "Rent", TransferCategory}; !reflect.DeepEqual(got, want) {
+				t.Errorf("Categories = %q, want %q", got, want)
+			}
+			if got := row(t, l, r.food).Category; got != "Food" {
+				t.Errorf("row category = %q", got)
+			}
+		})
 	}
 }
 

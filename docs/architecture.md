@@ -197,7 +197,7 @@ erDiagram
     }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. `rules`, `settings` and `pending_files` stand alone too. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Setup › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings` and `pending_files` stand alone too. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.

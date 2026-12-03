@@ -388,31 +388,151 @@ func formatDate(t time.Time) string {
 	return t.Format(time.DateOnly)
 }
 
-// SetCategories replaces the category list. Names are trimmed; empty names
-// and repeats are dropped; the given order is kept.
-func (l *Ledger) SetCategories(names []string) error {
+// AddCategories appends each name not yet listed. Names are trimmed; blanks
+// are skipped.
+func (l *Ledger) AddCategories(names ...string) error {
 	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err := tx.Exec(`DELETE FROM categories`); err != nil {
+	if err := addCategories(tx, names...); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	pos := 0
+	return tx.Commit()
+}
+
+// addCategories appends each trimmed, non-blank name not yet listed.
+func addCategories(tx *txn, names ...string) error {
 	for _, n := range names {
-		n = strings.TrimSpace(n)
-		if n == "" || seen[n] {
+		if n = strings.TrimSpace(n); n == "" {
 			continue
 		}
-		seen[n] = true
-		if _, err := tx.Exec(`INSERT INTO categories (position, name) VALUES (?, ?)`, pos, n); err != nil {
+		if _, err := tx.Exec(`INSERT OR IGNORE INTO categories (position, name)
+			VALUES ((SELECT COALESCE(MAX(position), -1) + 1 FROM categories), ?)`, n); err != nil {
 			return err
 		}
-		pos++
 	}
-	return tx.Commit()
+	return nil
+}
+
+// CategoryEdit is one entry of the category list as Setup saves it: Was is
+// the category's current name, or "" for a new one; Name is its name after.
+type CategoryEdit struct{ Was, Name string }
+
+// RemovedCategory is a category EditCategories dropped: Rows counts the rows
+// it left uncategorized, Rules the rules it deleted.
+type RemovedCategory struct {
+	Name        string
+	Rows, Rules int
+}
+
+// EditCategories makes edits the category list, in their order, in one SQL
+// transaction. A rename reaches every unexported, unheld row and every rule;
+// exported and held rows keep the name Spendee has. A category no entry
+// names as Was is removed: its unexported, unheld rows become uncategorized
+// (labels stay) and its rules are deleted. Names are trimmed. It refuses a
+// Was that isn't a category or is listed twice, a blank Name, a Name listed
+// twice, a Name another category has unless that one is renamed away, and
+// renaming, removing or renaming onto TransferCategory; then nothing is
+// written.
+func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error) {
+	current, err := l.Categories()
+	if err != nil {
+		return nil, err
+	}
+	errTransfer := fmt.Errorf("%s is built in: it can't be renamed or removed, and no category can be renamed to it", TransferCategory)
+	renames := map[string]string{} // Was to Name, for every entry with a Was
+	var names, was []string
+	for _, e := range edits {
+		w, n := strings.TrimSpace(e.Was), strings.TrimSpace(e.Name)
+		switch _, seen := renames[w]; {
+		case n == "":
+			return nil, errors.New("a category name can't be blank")
+		case slices.Contains(names, n):
+			return nil, fmt.Errorf("two categories are named %q", n)
+		case w != "" && !slices.Contains(current, w):
+			return nil, fmt.Errorf("%q is not a category; reload Setup and try again", w)
+		case w != "" && seen:
+			return nil, fmt.Errorf("%q is listed twice", w)
+		case w != "" && w != n && (w == TransferCategory || n == TransferCategory):
+			return nil, errTransfer
+		}
+		names, was = append(names, n), append(was, w)
+		if w != "" {
+			renames[w] = n
+		}
+	}
+	var removed []RemovedCategory
+	for _, c := range current {
+		if _, ok := renames[c]; !ok && c != "" { // "" would match uncategorized rows
+			if c == TransferCategory {
+				return nil, errTransfer
+			}
+			removed = append(removed, RemovedCategory{Name: c})
+		}
+	}
+	// A Name another category has merges the two, unless an entry renames
+	// that one away: Names are unique, so its entry gives it a new Name.
+	var from, to []any
+	for i, n := range names {
+		if was[i] == n {
+			continue
+		}
+		if _, moved := renames[n]; slices.Contains(current, n) && !moved {
+			return nil, fmt.Errorf("%q is already a category; two categories can't be merged", n)
+		}
+		if was[i] != "" {
+			from, to = append(from, was[i]), append(to, n)
+		}
+	}
+
+	tx, err := l.begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM categories`); err != nil {
+		return nil, err
+	}
+	if err := addCategories(tx, names...); err != nil {
+		return nil, err
+	}
+	for i, r := range removed {
+		if removed[i].Rows, err = affected(tx, `UPDATE txns SET category='' WHERE category=? AND `+unexported, r.Name); err != nil {
+			return nil, err
+		}
+		if removed[i].Rules, err = affected(tx, `DELETE FROM rules WHERE category=?`, r.Name); err != nil {
+			return nil, err
+		}
+	}
+	if len(from) > 0 {
+		// One CASE per table, so a swap never meets its own half-done rename.
+		set := `category = CASE category` + strings.Repeat(` WHEN ? THEN ?`, len(from)) + ` END`
+		where := `category IN (?` + strings.Repeat(`, ?`, len(from)-1) + `)`
+		var args []any
+		for i := range from {
+			args = append(args, from[i], to[i])
+		}
+		args = append(args, from...)
+		if _, err := tx.Exec(`UPDATE txns SET `+set+` WHERE `+where+` AND `+unexported, args...); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec(`UPDATE rules SET `+set+` WHERE `+where, args...); err != nil {
+			return nil, err
+		}
+	}
+	return removed, tx.Commit()
+}
+
+// affected runs an update or delete and returns how many rows it changed.
+func affected(tx *txn, query string, args ...any) (int, error) {
+	res, err := tx.Exec(query, args...)
+	if err != nil {
+		return 0, err
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
 }
 
 // Categories returns the category names in the order they were set.

@@ -104,6 +104,11 @@ export interface AccountView extends AccountForm {
   Statements: number;
 }
 
+export interface CategoryEdit {
+  Was: string;
+  Name: string;
+}
+
 export interface WalletView {
   AccountID: string;
   Wallet: string;

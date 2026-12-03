@@ -52,7 +52,7 @@ func walletsReady(t *testing.T, c *Core) {
 	t.Helper()
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
 	ingestFixture(t, c, walletsFixture(walletsJan))
-	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
 	walletsCategorizeAll(t, c, "a", "Food")
@@ -301,7 +301,7 @@ func TestSaveExportRefusesChangedLedger(t *testing.T) {
 func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
-	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
 	opening, closing := money.Minor(10000), money.Minor(12500)

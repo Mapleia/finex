@@ -165,7 +165,7 @@ func (c *Core) AddCategory(name string) error {
 	if slices.Contains(list, name) {
 		return fmt.Errorf("%q is already in the list.", name)
 	}
-	if err := c.appendCategories(name); err != nil {
+	if err := c.led.AddCategories(name); err != nil {
 		return c.fail("add category", err)
 	}
 	return nil

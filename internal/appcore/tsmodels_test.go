@@ -20,7 +20,7 @@ var pageTypes = []any{
 	BootState{},
 	MatchView{}, ApplyRequest{}, ApplyView{}, RuleView{}, LabelView{}, LabelChange{},
 	FileView{}, StatementEdit{},
-	SetupOptions{}, AccountForm{}, AccountView{},
+	SetupOptions{}, AccountForm{}, AccountView{}, CategoryEdit{},
 	WalletView{}, StatementDetail{}, WalletDetailView{}, ExportView{}, SaveExportResult{},
 	TransfersView{}, PairRequest{}, MirrorRequest{},
 	StartOverResult{},

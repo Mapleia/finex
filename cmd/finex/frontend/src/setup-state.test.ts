@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
+  categoryEdits, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
 
 const options = {
@@ -43,10 +43,22 @@ test("Go's CurrencyLock locks the currency; an exported account can't be removed
   assert.equal(canRemove({ Exported: false }), true);
 });
 
-test("cleanCategories trims, drops blanks and repeats", () => {
-  assert.deepEqual(cleanCategories(["Food & Drink", "", " Salary ", "Salary"]), ["Food & Drink", "Salary"]);
-  assert.deepEqual(cleanCategories([]), []);
-  assert.deepEqual(cleanCategories(null), []);
+test("categoryEdits trims, keeps every loaded row and drops blank or repeated new rows", () => {
+  assert.deepEqual(categoryEdits([
+    { Was: "Food", Name: " Dining " },
+    { Was: "", Name: "" },
+    { Was: "", Name: " Salary " },
+    { Was: "", Name: "Salary" },
+    { Was: "", Name: "Rent" },
+    { Was: "Rent", Name: "Rent" },
+    { Was: "Gifts", Name: " " },
+  ]), [
+    { Was: "Food", Name: "Dining" },
+    { Was: "", Name: "Salary" },
+    { Was: "Rent", Name: "Rent" },
+    { Was: "Gifts", Name: "" },
+  ]);
+  assert.deepEqual(categoryEdits([]), []);
 });
 
 test("onboardingStep", () => {

@@ -112,7 +112,7 @@ func TestUsageCountsAcrossCase(t *testing.T) {
 
 func TestRemoveLabel(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	labelled(t, led, "Sent money", "Home", "Trip")
 	labelled(t, led, "Refund from", "home")
 	labelled(t, led, "12.34 CAD", "HOME")

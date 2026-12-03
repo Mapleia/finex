@@ -237,20 +237,6 @@ func TestAmountText(t *testing.T) {
 	}
 }
 
-func TestAppendCategories(t *testing.T) {
-	c, _ := newTestCore(t)
-	if err := c.led.SetCategories([]string{"Salary"}); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.appendCategories(" Food ", "", "Food", "Salary"); err != nil {
-		t.Fatal(err)
-	}
-	got, _ := c.led.Categories()
-	if want := []string{"Salary", "Food"}; !slices.Equal(got, want) {
-		t.Errorf("Categories() = %q, want %q", got, want)
-	}
-}
-
 // TestFixtureHelpersPDF checks the PDF fake feeds rbcvisa.
 func TestFixtureHelpersPDF(t *testing.T) {
 	c, _ := newTestCore(t)

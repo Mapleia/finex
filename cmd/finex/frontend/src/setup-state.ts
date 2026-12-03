@@ -1,6 +1,6 @@
 // Setup screen logic with no DOM and no Go calls.
 import { count } from "./count.ts";
-import type { AccountForm, AccountView, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
+import type { AccountForm, AccountView, CategoryEdit, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
 
 /** The step onboarding opens on. */
 export type OnboardingStep = "accounts" | "categories" | "done";
@@ -58,14 +58,20 @@ export function canRemove(view: AccountView): boolean {
   return !view.Exported;
 }
 
-/** Category names trimmed; blanks and repeats dropped, first wins. */
-export function cleanCategories(names: string[]): string[] {
-  const out: string[] = [];
-  for (const raw of names ?? []) {
-    const name = raw.trim();
-    if (name && !out.includes(name)) out.push(name);
-  }
-  return out;
+/**
+ * The category rows as SaveCategories takes them, names trimmed. Every loaded
+ * row is sent, even blank, so Go can refuse it; a new row is dropped when
+ * blank or when another row already has its name.
+ */
+export function categoryEdits(rows: CategoryEdit[]): CategoryEdit[] {
+  const trimmed = rows.map((r) => ({ Was: r.Was, Name: r.Name.trim() }));
+  const taken = new Set(trimmed.filter((r) => r.Was).map((r) => r.Name));
+  return trimmed.filter((r) => {
+    if (r.Was) return true;
+    if (!r.Name || taken.has(r.Name)) return false;
+    taken.add(r.Name);
+    return true;
+  });
 }
 
 /** Which onboarding step to open on: "accounts", "categories" or "done". */

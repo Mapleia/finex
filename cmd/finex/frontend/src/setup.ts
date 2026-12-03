@@ -2,7 +2,7 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
+  categoryEdits, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
@@ -189,7 +189,8 @@ function accountForm() {
   );
 }
 
-// One text field per category; the rows live in the DOM until Save.
+// One text field per category; the rows live in the DOM until Save. A loaded
+// row keeps the name it was loaded with in data-was, so Save can send renames.
 function categoryRow(name = ""): HTMLDivElement {
   const row: HTMLDivElement = el("div", { className: "category-row" },
     el("input", {
@@ -206,6 +207,7 @@ function categoryRow(name = ""): HTMLDivElement {
       type: "button", text: "×", "aria-label": name ? `Remove ${name}` : "Remove category",
       onclick: () => row.remove(),
     }));
+  row.dataset.was = name;
   return row;
 }
 
@@ -236,13 +238,14 @@ function categoriesStep() {
       type: "button", className: "primary", text: "Save",
       onclick: async () => {
         try {
-          const names = [...rows.querySelectorAll("input")].map((i) => i.value);
-          await app.SaveCategories(cleanCategories(names));
+          const edits = [...rows.querySelectorAll<HTMLDivElement>(".category-row")]
+            .map((r) => ({ Was: r.dataset.was ?? "", Name: r.querySelector("input")!.value }));
+          const message = await app.SaveCategories(categoryEdits(edits));
           categories = (await app.Categories()) ?? [];
           fill(categories);
           setHint();
           status.className = "";
-          status.textContent = `Saved ${count(categories.length, "category", "categories")}.`;
+          status.textContent = message;
         } catch (err) {
           status.textContent = "";
           toastError(err);

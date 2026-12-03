@@ -260,13 +260,3 @@ func amountText(m money.Minor, currency string) (string, error) {
 	}
 	return text(m), nil
 }
-
-// appendCategories adds names to the category list; SetCategories trims them
-// and drops blanks and repeats. The caller holds c.mu.
-func (c *Core) appendCategories(names ...string) error {
-	list, err := c.led.Categories()
-	if err != nil {
-		return err
-	}
-	return c.led.SetCategories(append(list, names...))
-}
