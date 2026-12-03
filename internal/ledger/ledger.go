@@ -277,7 +277,7 @@ var migrations = []func(*sql.Tx) error{
 		// to the rules and pairing, so none stays Transfer out of their reach.
 		_, err := tx.Exec(`
 			UPDATE txns SET category = '', rule_id = NULL
-				WHERE category = 'Transfer' AND rule_id IS NOT NULL AND ` + unexported + `;
+				WHERE category = 'Transfer' AND rule_id IS NOT NULL AND ` + unexported + ` AND NOT ` + paired + `;
 			UPDATE rules SET category = '' WHERE category = 'Transfer' AND labels <> '[]';
 			DELETE FROM rules WHERE category = 'Transfer';`)
 		return err
@@ -286,7 +286,9 @@ var migrations = []func(*sql.Tx) error{
 
 // backfillRuleIDs gives each unexported categorized row the id of the one
 // category rule matching its description, when the row has that rule's
-// category and labels. A row two category rules match, or none, stays manual.
+// category and labels. A row two category rules match, or none, stays manual,
+// as does a row whose category left the list (the rule could no longer set
+// it) and a side of a live pair (pairing set its Transfer).
 // It runs in Go so matching is MatchMode.Matches, not SQL's ASCII-only lower().
 func backfillRuleIDs(tx *sql.Tx) error {
 	rules, err := queryAll(tx, `SELECT id, mode, pattern, category, labels FROM rules WHERE category <> '' ORDER BY id`, scanRule)
@@ -298,7 +300,8 @@ func backfillRuleIDs(tx *sql.Tx) error {
 		desc, category string
 		labels         []string
 	}
-	rows, err := queryAll(tx, `SELECT id, description, category, labels FROM txns WHERE category <> '' AND batch_id IS NULL`,
+	rows, err := queryAll(tx, `SELECT id, description, category, labels FROM txns
+		WHERE category IN (SELECT name FROM categories) AND batch_id IS NULL AND NOT `+paired,
 		func(s scanner) (r row, err error) {
 			var labels string
 			if err = s.Scan(&r.id, &r.desc, &r.category, &labels); err != nil {

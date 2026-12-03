@@ -39,8 +39,10 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
     }
   });
   on("file:prepared", (view) => {
+    const old = list;
     list = upsertFile(list, view);
-    render();
+    if (list.length === old.length) swap(list.indexOf(view)); // other cards keep focus and half-typed fields
+    else render();
   });
   on("file:notsaved", (msg) => toastError(msg));
 }
@@ -52,17 +54,30 @@ export async function show() {
 }
 
 function replace(old: FileView, view: FileView) {
-  list = list.map((v) => (v === old ? view : v));
-  render();
+  const i = list.indexOf(old);
+  if (i < 0) return;
+  list = list.map((v, j) => (j === i ? view : v));
+  swap(i);
 }
 
 function render() {
+  cards.replaceChildren(...list.map((v) => selectable(card(v), v)));
+  refresh();
+}
+
+// swap rebuilds list[i]'s card alone; the cards follow list's order.
+function swap(i: number) {
+  cards.children[i].replaceWith(selectable(card(list[i]), list[i]));
+  refresh();
+}
+
+// refresh updates the progress line and the selection after the list changes.
+function refresh() {
   const r = readingLine(list, batch);
   batch = r.batch;
   progress.textContent = r.line;
   progress.hidden = !r.line;
   sel = prune(sel, order());
-  cards.replaceChildren(...list.map((v) => selectable(card(v), v)));
   paint();
 }
 
@@ -73,24 +88,34 @@ const order = () => list.filter((v) => v.ID).map((v) => v.ID);
 const OWN_CLICK = "button, select, input, label, a, textarea";
 
 // selectable makes a card an option of the cards' listbox. An entry without an
-// ID (one Go doesn't keep) can't be selected.
+// ID (one Go doesn't keep) is a disabled option.
 function selectable(form: HTMLElement, view: FileView) {
   const id = view.ID;
-  if (!id) return form;
+  form.setAttribute("role", "option");
+  if (!id) {
+    form.setAttribute("aria-disabled", "true");
+    return form;
+  }
   form.dataset.id = id;
   form.tabIndex = 0;
-  form.setAttribute("role", "option");
   const own = (e: Event) => (e.target as Element).closest(OWN_CLICK);
   form.addEventListener("mousedown", (e) => {
     if (e.shiftKey && !own(e)) e.preventDefault(); // Shift+click is a range, not a text selection
   });
   form.addEventListener("click", (e) => {
-    if (own(e)) return;
+    if (own(e) || getSelection()?.toString()) return; // a drag that selected text isn't a pick
     sel = select(sel, order(), id, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
     paint();
   });
   form.addEventListener("keydown", (e) => {
-    if (e.key !== " " || e.target !== form) return;
+    if (e.target !== form) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { // move focus between options; Space picks
+      e.preventDefault();
+      const opts = [...cards.querySelectorAll<HTMLElement>("[data-id]")];
+      opts[opts.indexOf(form) + (e.key === "ArrowDown" ? 1 : -1)]?.focus();
+      return;
+    }
+    if (e.key !== " ") return;
     e.preventDefault(); // not a page scroll
     sel = select(sel, order(), id, { ctrl: true, shift: false });
     paint();
