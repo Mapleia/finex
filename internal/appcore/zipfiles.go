@@ -25,9 +25,20 @@ var maxZipBytes int64 = 200 << 20
 // the entry's name in it.
 type source struct{ path, entry string }
 
+// name is what the card calls a file read from s: its base name, and for a
+// zip entry "<zip> › <entry's base name>".
+func (s source) name() string {
+	base := filepath.Base(s.path)
+	if s.entry == "" {
+		return base
+	}
+	return base + " › " + path.Base(strings.ReplaceAll(s.entry, `\`, "/"))
+}
+
 // intake is one item AddFiles prepares: a dropped file or a file inside a
 // dropped zip. err is set when it can't be prepared.
 type intake struct {
+	id   string // the entry's stored ID when the list is restored; else "" for a new one
 	name string // shown on the card
 	file string // handed to the parsers, which read hints from it
 	data []byte
@@ -83,7 +94,8 @@ func (c *Core) unzip(p, zipName string, data []byte) []intake {
 			slices.Contains(strings.Split(dirs, "/"), "__MACOSX") {
 			continue
 		}
-		it := intake{name: zipName + " › " + base, file: base, src: source{p, f.Name}}
+		src := source{p, f.Name}
+		it := intake{name: src.name(), file: base, src: src}
 		if strings.EqualFold(path.Ext(base), ".zip") {
 			it.err = "A zip inside a zip isn't opened. Unzip it first."
 		} else {
@@ -116,7 +128,12 @@ func (c *Core) zipEntry(f *zip.File) ([]byte, string) {
 // reintake reads s again for a retry; name is what the entry is called now.
 // Whatever goes wrong comes back as the item's err, under that name.
 func (c *Core) reintake(s source, name string) intake {
-	items := c.intake(s.path)
+	return pick(c.intake(s.path), s, name)
+}
+
+// pick returns the item read from s out of items, what intake gave for s's
+// path, or an error item named name.
+func pick(items []intake, s source, name string) intake {
 	for _, it := range items {
 		if it.src == s {
 			return it

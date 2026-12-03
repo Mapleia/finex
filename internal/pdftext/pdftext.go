@@ -3,6 +3,7 @@ package pdftext
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -35,9 +36,10 @@ func Find(getenv func(string) string, exeDir string) (string, error) {
 
 // Extract returns a function that runs the pdftotext at exe on PDF bytes and
 // returns the text. mode is a pdftotext layout flag such as "-raw" or
-// "-table". The text is UTF-8 with Unix line endings.
-func Extract(exe string) func(data []byte, mode string) (string, error) {
-	return func(data []byte, mode string) (string, error) {
+// "-table". The text is UTF-8 with Unix line endings. Ending ctx kills
+// pdftotext.
+func Extract(exe string) func(ctx context.Context, data []byte, mode string) (string, error) {
+	return func(ctx context.Context, data []byte, mode string) (string, error) {
 		tmp, err := os.CreateTemp("", "finex-*.pdf")
 		if err != nil {
 			return "", err
@@ -51,7 +53,7 @@ func Extract(exe string) func(data []byte, mode string) (string, error) {
 			return "", werr
 		}
 
-		cmd := exec.Command(exe, "-enc", "UTF-8", "-eol", "unix", mode, tmp.Name(), "-")
+		cmd := exec.CommandContext(ctx, exe, "-enc", "UTF-8", "-eol", "unix", mode, tmp.Name(), "-")
 		proc.Hide(cmd)
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr

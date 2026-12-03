@@ -153,3 +153,11 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 `ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize` and `appcore`. It has `Open` (temp ledger), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), and `WiseFixture`/`IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
 
 **Why:** the same temp-ledger setup and row-storing code was written out in eight test files.
+
+## Pending files
+
+*Where:* `internal/ledger/pending.go`, migration 7 · *Updated:* 2026-12-02
+
+`pending_files` holds the files screen's list: `position` (list order), a unique non-empty `id`, the source `path` and zip `entry` (`''` for a plain file), and `edits`, a JSON array of `PendingEdit` (statement index, account ID, from, to). It references no other table, so an edit can name an account that has since been removed; `appcore` drops such an edit on restore. `SavePendingFiles` replaces the whole list in one transaction and refuses a blank ID or path, storing nothing. `DeletePendingFile` refuses a blank ID; an ID not stored is not an error, since the entry's save may have failed. `PendingFiles` returns a row whose `edits` can't be read without its edits, so one bad cell can't empty the list at the next save.
+
+**Why:** remembering paths and edits lets the list survive a restart without copying statements. No foreign key to `accounts`, so removing an account never fails on a pending edit.

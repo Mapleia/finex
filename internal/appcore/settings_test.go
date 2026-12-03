@@ -88,6 +88,9 @@ func TestStartOverClearsPendingFilesAndExports(t *testing.T) {
 	if n := len(c.PendingFiles()); n != 0 || len(c.exports) != 0 {
 		t.Errorf("after Start over: %d pending files, %d exports; want 0 and 0", n, len(c.exports))
 	}
+	if n := len(restart(t, c).PendingFiles()); n != 0 {
+		t.Errorf("after a restart: %d pending files, want 0", n)
+	}
 }
 
 func TestStartOverBackupFails(t *testing.T) {

@@ -128,6 +128,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Colour:** proof and warn tags are outlined in their colour. Error tags are filled, with white text. Balanced is proof, Doesn't add up is error, and Accepted (the user accepted the statement, whatever was wrong with it) is warn: it is not green, because the problem is still there.
 - **Words:** the tag's words always name the state.
 - **Files card position:** the tag sits in the card's top-right corner, in the same place on every card. The header is a grid of `minmax(0, 1fr) auto`, with the tag aligned to the start. A long file name or parser line wraps inside its own column and never moves the tag.
+- **Reading:** a file still being read shows a card with its name and a "Reading…" tag, and no actions.
 - **Files card account:** a one-statement file names its settled account on the parser line (`Amex PDF · Wallet (account)`), not in the statement box. While the account is being picked, or the file has several statements, each statement shows its own account.
 - **Wallets position:** the state tag lives in a fixed-width State column.
 - **Wallet view position:** the wallet's state tag and each statement's Balanced, Accepted or Doesn't add up tag sit top-right in a `minmax(0, 1fr) auto` header grid, like a Files card.
@@ -166,6 +167,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 
 ## Layout
 
+- While files are being read, the Files screen's first line, above the drop zone, is a muted status line: "Reading N of M files…". N is the rows still reading; M is every row read since the line last appeared. It disappears when none is reading.
 - The Files screen lays its cards on the ground in a grid of columns at least 360px wide, two across at 800px. A committed card shows only its own count, as plain text: `N already stored` on the `Rows` line, or on a line under the statements when the file has several. Ledger-wide counts (rows categorized, pairs made) go in one toast.
 - Every other screen is one sheet.
 - Screen styles are scoped to their section id. Tokens and shared parts live in `styles.css`.

@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -65,7 +66,7 @@ func walletsIngestRed(t *testing.T, c *Core) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.cfg.PDF))
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.pdf(context.Background())))
 	if len(p.Statements) != 1 {
 		t.Fatalf("Prepare: %d statements, Err %q", len(p.Statements), p.Err)
 	}

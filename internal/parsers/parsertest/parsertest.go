@@ -3,6 +3,7 @@
 package parsertest
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -99,7 +100,8 @@ func Samples(t skipper, pkg, glob string, pdf bool) []Sample {
 			t.Skip(err)
 			return nil
 		}
-		extract = pdftext.Extract(exe)
+		x := pdftext.Extract(exe)
+		extract = func(data []byte, mode string) (string, error) { return x(context.Background(), data, mode) }
 	}
 	var out []Sample
 	for _, path := range paths {

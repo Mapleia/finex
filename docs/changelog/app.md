@@ -10,9 +10,9 @@ The page sends IDs and edits only. Go keeps previews and built exports, re-reads
 
 ## One mutex around every operation; most methods go through `call`
 
-*Where:* `internal/appcore/appcore.go` · *Updated:* 2026-11-30
+*Where:* `internal/appcore/appcore.go` · *Updated:* 2026-12-02
 
-Every `Core` method holds one mutex for its whole run. When `Boot` couldn't open the ledger, every later method returns `Boot`'s error. `call(c, step, fn)` (and `callErr` for a method returning only an error) takes the mutex, checks the app is ready, runs `fn` and, on error, logs it under `step` and returns the page's sentence with a zero value. A method uses it when it does one operation under one step with the default wording. A method stays explicit when it words an error itself or runs several steps.
+Every `Core` method holds one mutex for its whole run, except while a file is read: `AddFiles`, `RetryFile` and the restore read files without it (see "Files load in the background"). When `Boot` couldn't open the ledger, every later method returns `Boot`'s error. `call(c, step, fn)` (and `callErr` for a method returning only an error) takes the mutex, checks the app is ready, runs `fn` and, on error, logs it under `step` and returns the page's sentence with a zero value. A method uses it when it does one operation under one step with the default wording. A method stays explicit when it words an error itself or runs several steps.
 
 **Why:** the ledger has one writer and one person uses the app, so serialising removes every race (a recategorize against an export confirm) at no cost anyone would notice. Thirteen methods repeated the lock, ready check and log; one helper keeps the lock scope identical, and the exceptions stay visible because they don't use it.
 
@@ -64,9 +64,15 @@ A Files card and the Wallets statement detail show a statement as a short schedu
 
 Go supplies every figure as text (`RowsSum` and `OffBy` come from `statementFigures`); the page does no money maths, and `sumLines` only picks which lines to show. A closing counts as proven only when `RowsSum` is present and equals `Closing`. A red file's commit button reads "Commit anyway".
 
-A committed file has no Message. Its card shows only what belongs to that file, as plain text: ` · N already stored` is appended to the statement's `Rows: N` line when above zero (a file with several statements shows `N already stored` on a line under them, since `AlreadyKnown` is per file). New rows are not shown, since Rows minus stored gives them. `Categorized` and `Paired` count rows across the whole ledger, not this file, so they leave the card: after a successful commit the page shows one toast such as "4 rows categorized, 2 pairs made", dropping a zero part and showing nothing when both are zero. `commitText` words both. **Why:** the one-line sentence repeated the row count, and ledger-wide counts read as if they described the file.
-
 **Why:** the card shows the proof itself, so a statement that doesn't add up says by how much without the user doing sums. Leaving the arithmetic in Go keeps the page untrusted and exact.
+
+## A committed card shows only its own file
+
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` · *Updated:* 2026-12-02
+
+A committed file has no Message. Its card shows only what belongs to that file, as plain text: ` · N already stored` is appended to the statement's `Rows: N` line when above zero (a file with several statements shows `N already stored` on a line under them, since `AlreadyKnown` is per file). New rows are not shown, since Rows minus stored gives them. `Categorized` and `Paired` count rows across the whole ledger, not this file, so they leave the card: after a successful commit the page shows one toast such as "4 rows categorized, 2 pairs made", dropping a zero part and showing nothing when both are zero. `commitText` words both.
+
+**Why:** the one-line sentence repeated the row count, and ledger-wide counts read as if they described the file.
 
 ## Toasts for errors the user can fix
 
@@ -197,9 +203,9 @@ The reset backup is not an export backup. The keep-newest-20 pruning matches onl
 
 *Where:* `internal/appcore/files.go`, `zipfiles.go`, `cmd/finex/frontend/src/files.ts`, `files-state.ts` · *Updated:* 2026-12-02
 
-Every view `AddFiles` keeps has an `ID`, handed out by the Core and never reused; a repeat of a listed file has none and isn't stored. An `error` entry is stored too, with its `source` (path, plus the entry name for a zip entry), so an unreadable path, a bad zip or a failed parse stays in the list. `DiscardFile` takes the ID, since an entry that was never read has no SHA; `entry(sha)` and `entryByID` match nothing for an empty key.
+Every view `AddFiles` keeps has an `ID`, handed out by the Core and unique within a run; after a restart, new IDs continue after the highest stored one. A dropped repeat of a listed file has none and isn't stored. An `error` entry is stored too, with its `source` (path, plus the entry name for a zip entry), so an unreadable path, a bad zip or a failed parse stays in the list. `DiscardFile` takes the ID, since an entry that was never read has no SHA; `entry(sha)` and `entryByID` match nothing for an empty key.
 
-`Core.RetryFile(id)` re-reads the source through `intake` and prepares it in the same list position, with the same ID. Only `error` and `unsupported` entries qualify; Go refuses any other status, an empty ID and an unknown ID. Preparing writes nothing to the ledger. If the file is gone or unreadable, or the zip no longer holds the entry, that is the entry's new error, not a refusal. A zip that failed as a whole and now holds several files becomes an error asking the user to discard it and drop the zip again, since one entry can't stand for several. A file that now matches another listed file is refused with the duplicate sentence and the entry stays.
+`Core.RetryFile(id)` re-reads the source through `intake` and prepares it in the same list position, with the same ID and the user's stored edits. The entry is `reading` meanwhile, and the file is read without the Core's lock. Only `error` and `unsupported` entries qualify; Go refuses any other status, a `reading` entry, an empty ID and an unknown ID. Preparing writes nothing to the ledger but the stored list. If the file is gone or unreadable (the message carries the system's cause), or the zip no longer holds the entry, that is the entry's new error, not a refusal. A zip that failed as a whole and now holds several files becomes an error asking the user to discard it and drop the zip again, since one entry can't stand for several. A file that now matches another listed file becomes a `duplicate` entry with the duplicate sentence and keeps its ID, so Discard removes it. A file that matches a stale `committed` entry (its account was removed, so the ledger forgot it) takes over from that entry and can be committed. A failed save puts the entry back as it was and returns "Not saved: …".
 
 The page shows Retry on those two statuses (`canRetry`). While Go works, the button reads "Retrying…" and is disabled; a failure is a toast with Go's text and the button comes back.
 
@@ -207,8 +213,46 @@ The page shows Retry on those two statuses (`canRetry`). While Go works, the but
 
 ## The account sits beside the format
 
-A one-statement file's card shows its account on the header line next to the format, for example `Amex PDF · Wallet (91001)`. The format and the account together say where the file goes, so they're read in one place. The statement box shows the account only while it's being picked, or when a file holds several statements, which can belong to different accounts.
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`headerAccount`) · *Updated:* 2026-12-02
+
+A one-statement file's card shows its account on the header line next to the format, for example `Amex PDF · Wallet (91001)`. The statement box shows the account only while it's being picked (no account, or a select because several fit), or when a file holds several statements. The header and the statement box never both show it.
+
+**Why:** the format and the account together say where the file goes, so they're read in one place. A file with several statements can belong to several accounts, so each statement names its own.
 
 ## Toasts slide when the stack changes
 
-The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place instead of jumping, so the user sees that an earlier toast was pushed up rather than replaced. Under reduced motion they move without animation.
+*Where:* `cmd/finex/frontend/src/toast.ts` (`slide`) · *Updated:* 2026-12-02
+
+The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place. Each toast's old place is measured as drawn, mid-slide included; its running slide is cancelled before the new place is measured, so a second change within a slide starts from where the toast is. Under reduced motion they move without animation.
+
+**Why:** a jump hides that an earlier toast was pushed up rather than replaced. A commit toast and an error toast often arrive together, so a slide must restart from where it is.
+
+## The files list survives a restart
+
+*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-02
+
+Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and each restored entry once read save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name) and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
+
+On the first `Boot` that opens the ledger, each stored entry is listed at once as `reading`, under its stored ID with its edits, and `Boot` returns. Its source is then read again through `intake` (a zip once for all its entries) and read as `AddFiles` reads a file, and its edits are applied one by one as `EditFile` would. An edit naming a removed account, or one that no longer applies, is dropped and the entry shows its normal state. A source that is gone becomes an `error` entry that Retry and Discard handle; a failed entry keeps its edits for the retry. Two stored entries whose files now hold the same bytes: the one read second becomes a `duplicate` that keeps its ID. New IDs continue after the highest stored one.
+
+**Why:** the user re-found and re-dropped every statement after each restart. Remembering paths keeps no copies of statements on disk. Saving the whole list keeps its order exact, including a re-drop that takes a committed entry's place, and the list is small. A failed save while adding or restoring keeps the files listed for the session and tells the user once per batch through a `file:notsaved` event carrying Go's "Not saved: …" text, which the page toasts; `AddFiles` keeps its signature, since nothing reads its return. `EditFile`, `RetryFile` and `DiscardFile` return "Not saved: …" and change nothing. An entry with a blank path is never stored, since it can't be read again and the ledger refuses it.
+
+## Files load in the background
+
+*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/pdftext` · *Updated:* 2026-12-02
+
+`AddFiles`, `RetryFile` and the restore read files without holding the Core's lock. Under a short lock each file is listed as `reading` (tag "Reading…"), emitted as `file:prepared`, and the list is saved. Up to 4 workers (`maxExtract`) then run `ingest.Parse` on the files outside the lock. Each result is applied under a short lock: the entry must still be listed and `reading` (Start over may have cleared it), a repeat of a listed file becomes a `duplicate` that keeps its ID, the preview is checked against the ledger with `ingest.Check`, the stored edits are applied again, and the view is emitted and the list saved. `AddFiles` and `RetryFile` return once their files are read; `Boot` returns at once.
+
+Go refuses Edit, Commit, Retry and Discard on a `reading` entry with "This file is still being read." The page shows a reading card with its name and tag and no actions.
+
+A file can't wedge the app. Reading one file is capped at 60 seconds (`extractTimeout`), passed to pdftotext as a context; past it the entry is an `error` reading "Reading this file took too long.". A parser panic is recovered in its worker: the entry is an `error` with a plain sentence, and the panic and its stack go to the debug log. Retry and Discard handle both. `Close` cancels the Core's context, which kills any pdftotext in flight, waits for the workers, and drops their results.
+
+**Why:** a long list held the lock for the whole read, so Setup's first call waited, and a hung pdftotext or a panicking parser on a stored file blocked or crashed every launch. 4 workers keep pdftotext busy without swamping a laptop. Discard is refused while reading so a result never lands on an entry the user removed; the timeout bounds that wait.
+
+## Reading progress line
+
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`readingLine`) · *Updated:* 2026-12-02
+
+While any row is reading, the top of the Files screen shows "Reading N of M files…" (`role="status"`). N counts the rows reading now. M counts the batch: every row seen reading since the line was last empty, so a finished row still counts and the line ends at "Reading 1 of M". The page keeps the batch; `readingLine` is pure and needs no Go change.
+
+**Why:** the rows already show each file's state, so one line says how far along the drop is without a progress bar that would repeat them.

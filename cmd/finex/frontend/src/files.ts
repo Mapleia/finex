@@ -1,6 +1,6 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
@@ -10,6 +10,8 @@ import type { FileView, StatementView } from "./models.d.ts";
 let App: GoApp;
 let list: FileView[] = [];
 let cards: HTMLDivElement;
+let progress: HTMLParagraphElement;
+let batch: string[] = []; // readingLine's batch
 
 export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
@@ -17,11 +19,13 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
   const zone = el("div", { className: "dropzone" }, el("p", { text: "Drop statements here" }), pick);
   cards = el("div", { className: "file-cards" });
-  section.append(zone, cards);
+  progress = el("p", { className: "hint", role: "status", hidden: true });
+  section.append(progress, zone, cards);
   on("file:prepared", (view) => {
     list = upsertFile(list, view);
     render();
   });
+  on("file:notsaved", (msg) => toastError(msg));
 }
 
 export async function show() {
@@ -36,6 +40,10 @@ function replace(old: FileView, view: FileView) {
 }
 
 function render() {
+  const r = readingLine(list, batch);
+  batch = r.batch;
+  progress.textContent = r.line;
+  progress.hidden = !r.line;
   cards.replaceChildren(...list.map(card));
 }
 
@@ -44,15 +52,18 @@ function card(view: FileView) {
   const fail = (err: unknown) => (error.textContent = errorText(err));
   const form = el("form", { className: "file-card" });
   form.addEventListener("submit", (e) => e.preventDefault());
+  if (view.Status === "reading") { // Go refuses every action until it is read
+    form.append(el("header", {}, el("strong", { className: "name", text: view.Name }), pill(view.Status)));
+    return form;
+  }
 
   const account = headerAccount(view); // shown once, in the header, when settled
   form.append(
     el("header", {},
       el("strong", { className: "name", text: view.Name }),
       el("span", { className: "parser", text: [view.Parser, account].filter(Boolean).join(" · ") }),
-      el("span", { className: "pill", text: statusText(view.Status) })),
+      pill(view.Status)),
   );
-  form.querySelector<HTMLElement>(".pill")!.dataset.status = view.Status;
   if (view.Message) form.append(el("p", { className: "message", text: view.Message }));
 
   const editable = needsInput(view);
@@ -110,6 +121,12 @@ function card(view: FileView) {
   });
   form.append(el("div", { className: "actions" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), discard), error);
   return form;
+}
+
+function pill(status: string) {
+  const p = el("span", { className: "pill", text: statusText(status) });
+  p.dataset.status = status;
+  return p;
 }
 
 function statement(s: StatementView, editable: boolean, stored: string, showAccount: boolean) {
