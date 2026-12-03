@@ -199,7 +199,7 @@ The reset backup is not an export backup. The keep-newest-20 pruning matches onl
 
 Every view `AddFiles` keeps has an `ID`, handed out by the Core and never reused; a repeat of a listed file has none and isn't stored. An `error` entry is stored too, with its `source` (path, plus the entry name for a zip entry), so an unreadable path, a bad zip or a failed parse stays in the list. `DiscardFile` takes the ID, since an entry that was never read has no SHA; `entry(sha)` and `entryByID` match nothing for an empty key.
 
-`Core.RetryFile(id)` re-reads the source through `intake` and prepares it in the same list position, with the same ID. Only `error` and `unsupported` entries qualify; Go refuses any other status, an empty ID and an unknown ID. Preparing writes nothing to the ledger. If the file is gone or unreadable, or the zip no longer holds the entry, that is the entry's new error, not a refusal. A zip that failed as a whole and now holds several files becomes an error asking the user to discard it and drop the zip again, since one entry can't stand for several. A file that now matches another listed file is refused with the duplicate sentence and the entry stays.
+`Core.RetryFile(id)` re-reads the source through `intake` and prepares it in the same list position, with the same ID and the user's stored edits. Only `error` and `unsupported` entries qualify; Go refuses any other status, an empty ID and an unknown ID. Preparing writes nothing to the ledger but the stored list. If the file is gone or unreadable (the message carries the system's cause), or the zip no longer holds the entry, that is the entry's new error, not a refusal. A zip that failed as a whole and now holds several files becomes an error asking the user to discard it and drop the zip again, since one entry can't stand for several. A file that now matches another listed file is refused with the duplicate sentence and the entry stays.
 
 The page shows Retry on those two statuses (`canRetry`). While Go works, the button reads "Retrying…" and is disabled; a failure is a toast with Go's text and the button comes back.
 
@@ -212,3 +212,15 @@ A one-statement file's card shows its account on the header line next to the for
 ## Toasts slide when the stack changes
 
 The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place instead of jumping, so the user sees that an earlier toast was pushed up rather than replaced. Under reduced motion they move without animation.
+
+## The files list survives a restart
+
+*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-02
+
+Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and the restore save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name) and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
+
+On the first `Boot` that opens the ledger, the list is rebuilt from the table: each source is read again through `intake` (a zip once for all its entries), prepared through the same path as `AddFiles`, up to 4 at a time, under its stored ID, and its edits are applied one by one as `EditFile` would. An edit naming a removed account, or one that no longer applies, is dropped and the entry shows its normal state. A source that is gone becomes an `error` entry that Retry and Discard handle; a failed entry keeps its edits for the retry. New IDs continue after the highest stored one.
+
+The restore runs pdftotext, so `Boot` returns first and hands `c.mu` to a goroutine that restores and then unlocks. Every later call, `PendingFiles` included, waits for the whole list; the page needs no new event. Restored entries are also emitted as `file:prepared`.
+
+**Why:** the user re-found and re-dropped every statement after each restart. Remembering paths keeps no copies of statements on disk. Saving the whole list keeps its order exact, including a re-drop that takes a committed entry's place, and the list is small. A failed save while adding is logged and the files stay listed for the session; `EditFile`, `RetryFile` and `DiscardFile` return the error and change nothing.

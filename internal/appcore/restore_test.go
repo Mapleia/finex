@@ -1,0 +1,195 @@
+package appcore
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/ledger"
+	"finex/internal/statement"
+)
+
+// addPeriodless registers a parser that reads any ".nop" file as one CAD
+// chequing statement with no period, and adds two accounts it could be.
+func addPeriodless(t *testing.T, c *Core) {
+	t.Helper()
+	c.reg.Add(statement.Parser{ID: "test-nop", Institution: "Test", Format: "NOP",
+		Kinds: []statement.Kind{statement.Chequing}, Proof: statement.ProofNone,
+		Detect: func(f statement.File) statement.Confidence {
+			if strings.HasSuffix(f.Name, ".nop") {
+				return statement.Content
+			}
+			return statement.None
+		},
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Account: "0000", Currency: "CAD", Kind: statement.Chequing, IDMethod: "content",
+				Txns: []statement.Txn{{Date: time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC), Amount: 100, Description: "Sample"}}}}, nil
+		},
+	})
+	for _, id := range []string{"nop-a", "nop-b"} {
+		addTestAccount(t, c, ledger.Account{ID: id, Institution: "Test", Kind: statement.Chequing,
+			Formats: []string{"test-nop"}, Currency: "CAD", Wallet: id})
+	}
+}
+
+// writeFiles writes files with distinct bytes under the given names and returns their paths.
+func writeFiles(t *testing.T, names ...string) []string {
+	t.Helper()
+	dir := t.TempDir()
+	var paths []string
+	for i, n := range names {
+		p := filepath.Join(dir, n)
+		if err := os.WriteFile(p, fmt.Appendf(nil, "file-%d", i), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, p)
+	}
+	return paths
+}
+
+// ids returns the entry IDs of vs, in order.
+func ids(vs []FileView) []string {
+	var out []string
+	for _, v := range vs {
+		out = append(out, v.ID)
+	}
+	return out
+}
+
+func TestRestoreRoundTrip(t *testing.T) {
+	c, _ := newTestCore(t)
+	addPeriodless(t, c)
+	p := writeFiles(t, "a.nop", "b.nop", "c.nop")
+	copyB := filepath.Join(t.TempDir(), "b-copy.nop")
+	data, _ := os.ReadFile(p[1])
+	if err := os.WriteFile(copyB, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	views := c.AddFiles(append(p, copyB))
+	if views[3].Status != "duplicate" || views[3].ID != "" {
+		t.Fatalf("copy = %+v, want a duplicate Go doesn't keep", views[3])
+	}
+	edited, err := c.EditFile(views[1].SHA, []StatementEdit{{Index: 0, AccountID: "nop-a", From: "2024-05-01", To: "2024-05-31"}})
+	if err != nil || edited.Status != "balanced" {
+		t.Fatalf("EditFile = %s, %v; want balanced", edited.Status, err)
+	}
+	if _, err := c.EditFile(views[2].SHA, []StatementEdit{{Index: 0, AccountID: "nop-b"}}); err != nil {
+		t.Fatal(err)
+	}
+	before := c.PendingFiles()
+
+	c = restart(t, c)
+	after := c.PendingFiles()
+	if !slices.Equal(ids(after), ids(before)) || len(after) != 3 {
+		t.Fatalf("restored IDs %v, want %v", ids(after), ids(before))
+	}
+	for i := range after {
+		b, a := before[i], after[i]
+		if a.Name != b.Name || a.SHA != b.SHA || a.Status != b.Status ||
+			a.Statements[0].AccountID != b.Statements[0].AccountID || a.Statements[0].From != b.Statements[0].From || a.Statements[0].To != b.Statements[0].To {
+			t.Errorf("entry %d = %+v, want %+v", i, a, b)
+		}
+	}
+	if after[1].Status != "balanced" || after[2].Status != "needs-period" {
+		t.Errorf("statuses %s, %s; want balanced, needs-period", after[1].Status, after[2].Status)
+	}
+	// A later drop gets an ID no restored entry has.
+	if v := c.AddFiles(writeFiles(t, "d.nop"))[0]; slices.Contains(ids(after), v.ID) {
+		t.Errorf("new entry ID %q is already taken", v.ID)
+	}
+}
+
+func TestRestoreSkipsDiscardedAndCommitted(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	views := c.AddFiles(writePDFs(t, 3))
+	if err := c.DiscardFile(views[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.CommitFile(views[1].SHA); err != nil {
+		t.Fatal(err)
+	}
+	c = restart(t, c)
+	if got := c.PendingFiles(); len(got) != 1 || got[0].ID != views[2].ID {
+		t.Errorf("restored %+v, want only %s", got, views[2].ID)
+	}
+}
+
+func TestRestoreKeepsFileWhoseCommitRolledBack(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	wantRolledBack(t, c, func() any { return c.PendingFiles() }, func() error { _, err := c.CommitFile(v.SHA); return err })
+	c = restart(t, c)
+	if got := c.PendingFiles(); len(got) != 1 || got[0].ID != v.ID || got[0].Status != "balanced" {
+		t.Errorf("restored %+v, want %s balanced", got, v.ID)
+	}
+}
+
+func TestRestoreMovedFile(t *testing.T) {
+	c, _ := newTestCore(t)
+	addVisas(t, c, "visa-a", "visa-b")
+	p := writePDFs(t, 3)
+	views := c.AddFiles(p)
+	if _, err := c.EditFile(views[1].SHA, []StatementEdit{{Index: 0, AccountID: "visa-a"}}); err != nil {
+		t.Fatal(err)
+	}
+	moved := p[1] + ".moved"
+	if err := os.Rename(p[1], moved); err != nil {
+		t.Fatal(err)
+	}
+	c = restart(t, c)
+	got := c.PendingFiles()
+	if !slices.Equal(ids(got), ids(views)) {
+		t.Fatalf("restored IDs %v, want %v", ids(got), ids(views))
+	}
+	// The message carries the system's cause, without the path the card already names.
+	if m := got[1].Message; got[1].Status != "error" || !strings.HasPrefix(m, "This file can't be read: ") ||
+		strings.Contains(m, p[1]) || got[1].Name != "statement-2.pdf" {
+		t.Errorf("moved entry = %+v, want a can't-be-read error with its cause, named statement-2.pdf", got[1])
+	}
+	if got[0].Status != "needs-account" || got[2].Status != "needs-account" {
+		t.Errorf("other entries = %s, %s; want both needs-account", got[0].Status, got[2].Status)
+	}
+	// Put back, a retry brings the edit back too.
+	if err := os.Rename(moved, p[1]); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.RetryFile(got[1].ID); err != nil || v.Status != "balanced" || v.Statements[0].AccountID != "visa-a" {
+		t.Errorf("retry = %+v, %v; want balanced on visa-a", v, err)
+	}
+}
+
+func TestRestoreZipEntry(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	z := writeZip(t, "docs.zip", []zipEntry{pdfEntry("jan/a.pdf", 1), pdfEntry("b.pdf", 2)})
+	views := c.AddFiles([]string{z})
+	c = restart(t, c)
+	got := c.PendingFiles()
+	if !slices.Equal(ids(got), ids(views)) || viewNames(got) != "docs.zip › a.pdf|docs.zip › b.pdf" ||
+		got[0].Status != "balanced" || got[1].Status != "balanced" {
+		t.Errorf("restored %+v, want both zip entries balanced", got)
+	}
+}
+
+func TestRestoreDropsEditForRemovedAccount(t *testing.T) {
+	c, _ := newTestCore(t)
+	addVisas(t, c, "visa-a", "visa-b", "visa-c")
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if got, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0, AccountID: "visa-a"}}); err != nil || got.Status != "balanced" {
+		t.Fatalf("EditFile = %s, %v", got.Status, err)
+	}
+	if err := c.RemoveAccount("visa-a"); err != nil {
+		t.Fatal(err)
+	}
+	c = restart(t, c)
+	got := c.PendingFiles()
+	if len(got) != 1 || got[0].ID != v.ID || got[0].Status != "needs-account" || got[0].Statements[0].AccountID != "" {
+		t.Errorf("restored %+v, want %s needing an account", got, v.ID)
+	}
+}

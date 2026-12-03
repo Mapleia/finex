@@ -70,11 +70,13 @@ type StatementEdit struct {
 }
 
 // fileEntry is one file in the list. The preview never leaves Go. src is where
-// the file was read from, so a failed one can be read again.
+// the file was read from, so a failed one can be read again. edits are the
+// user's edits, the latest per statement, applied again after a re-read.
 type fileEntry struct {
 	preview ingest.Preview
 	view    FileView
 	src     source
+	edits   []ledger.PendingEdit
 }
 
 // set stores p and its fresh view, keeping the entry's name and ID.
@@ -129,6 +131,25 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	for _, p := range paths {
 		items = append(items, c.intake(p)...)
 	}
+	views := c.add(items)
+	if c.ready() == nil {
+		if err := c.savePending(); err != nil {
+			c.fail("add files save", err) // the files stay listed for this session
+		}
+	}
+	return views
+}
+
+// add prepares items, at most maxExtract at a time, and adds them to the
+// list. An item without an ID gets a new one, except a repeat of a file
+// already listed, which isn't kept. The caller holds c.mu.
+func (c *Core) add(items []intake) []FileView {
+	id := func(it intake) string {
+		if it.id != "" {
+			return it.id
+		}
+		return c.newID()
+	}
 	views := make([]FileView, len(items))
 	previews := make([]ingest.Preview, len(items))
 	// Every view with an ID is kept, failed ones too, so they can be retried.
@@ -137,7 +158,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 			if v.ID == "" {
 				continue
 			}
-			e := &fileEntry{previews[i], v, items[i].src}
+			e := &fileEntry{preview: previews[i], view: v, src: items[i].src}
 			if j, _ := c.entry(v.SHA); j >= 0 {
 				c.files[j] = e // the committed entry of a re-drop
 			} else {
@@ -155,8 +176,8 @@ func (c *Core) AddFiles(paths []string) []FileView {
 		done(i, v)
 	}
 	if err := c.ready(); err != nil {
-		for i := range items {
-			fail(i, c.newID(), err.Error())
+		for i, it := range items {
+			fail(i, id(it), err.Error())
 		}
 		return views
 	}
@@ -176,10 +197,10 @@ func (c *Core) AddFiles(paths []string) []FileView {
 	var jobs []job
 	for i, it := range items {
 		if it.err != "" {
-			fail(i, c.newID(), it.err)
+			fail(i, id(it), it.err)
 			continue
 		}
-		v := FileView{Name: it.name, Statements: []StatementView{}}
+		v := FileView{ID: it.id, Name: it.name, Statements: []StatementView{}} // a restored repeat keeps its ID
 		sha := ledger.FileSHA(it.data)
 		if first, ok := seen[sha]; ok {
 			v.Status, v.Message = "duplicate", fmt.Sprintf("The same file is already in the list, as %q.", first)
@@ -187,7 +208,7 @@ func (c *Core) AddFiles(paths []string) []FileView {
 			continue
 		}
 		seen[sha] = v.Name
-		jobs = append(jobs, job{i, c.newID(), statement.NewFile(it.file, it.data, c.cfg.PDF)})
+		jobs = append(jobs, job{i, id(it), statement.NewFile(it.file, it.data, c.cfg.PDF)})
 	}
 	if len(jobs) == 0 {
 		return views
@@ -224,7 +245,8 @@ func errView(name, msg string) FileView {
 	return FileView{Name: name, Status: "error", Message: msg, Statements: []StatementView{}}
 }
 
-// readFile reads a dropped path; a folder is refused.
+// readFile reads a dropped path; a folder is refused. A read error gives the
+// system's cause without the path, which the card already names.
 func (c *Core) readFile(path string) ([]byte, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return nil, errors.New("This is a folder. Drop the files inside it instead.")
@@ -232,7 +254,11 @@ func (c *Core) readFile(path string) ([]byte, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		c.fail("read file", err)
-		return nil, errors.New("This file can't be read.")
+		var pe *os.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return nil, sentence(fmt.Errorf("This file can't be read: %w", err))
 	}
 	return data, nil
 }
@@ -338,7 +364,8 @@ func rowsSumOffBy(opening, closing *money.Minor, rows money.Minor) (rowsSum, off
 	return rowsSum, offBy
 }
 
-// EditFile applies the page's edits to the stored preview and re-checks it.
+// EditFile applies the page's edits to the stored preview, re-checks it and
+// stores the edits so they survive a restart.
 func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -349,40 +376,70 @@ func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 	if e == nil {
 		return FileView{}, errors.New("This file isn't in the list.")
 	}
-	switch e.view.Status {
-	case "committed", "duplicate", "unsupported", "error":
-		return FileView{}, errors.New("Only a file waiting to be committed can be edited.")
-	}
-	p := e.preview
-	p.Statements = slices.Clone(p.Statements)
-	for _, ed := range edits {
-		if ed.Index < 0 || ed.Index >= len(p.Statements) {
-			return FileView{}, fmt.Errorf("This file has no statement %d.", ed.Index+1)
-		}
-		pl := &p.Statements[ed.Index]
-		from, err := editDate(ed.From, pl.St.From, pl.NeedsPeriod)
-		if err != nil {
-			return FileView{}, fmt.Errorf("Statement %d: %w", ed.Index+1, err)
-		}
-		to, err := editDate(ed.To, pl.St.To, pl.NeedsPeriod)
-		if err != nil {
-			return FileView{}, fmt.Errorf("Statement %d: %w", ed.Index+1, err)
-		}
-		if !from.IsZero() && !to.IsZero() && from.After(to) {
-			return FileView{}, fmt.Errorf("Statement %d: the period ends before it starts.", ed.Index+1)
-		}
-		pl.AccountID, pl.St.From, pl.St.To = strings.TrimSpace(ed.AccountID), from, to
-	}
-	p = ingest.Revise(c.reg, c.led, p)
-	if p.Err != "" {
-		return FileView{}, c.fail("revise file", errors.New(p.Err))
-	}
 	accounts, err := c.led.Accounts()
 	if err != nil {
 		return FileView{}, c.fail("edit file", err)
 	}
-	e.set(c, p, accounts)
+	old := *e
+	if err := c.edit(e, edits, accounts); err != nil {
+		return FileView{}, err
+	}
+	if err := c.savePending(); err != nil {
+		*e = old
+		return FileView{}, c.fail("edit file save", err)
+	}
 	return e.view, nil
+}
+
+// settled reports whether an entry with that status can no longer be edited
+// or revised.
+func settled(status string) bool {
+	switch status {
+	case "committed", "duplicate", "unsupported", "error":
+		return true
+	}
+	return false
+}
+
+// edit applies edits to e's preview, re-checks it and records them in
+// e.edits. On an error e is unchanged. The caller holds c.mu.
+func (c *Core) edit(e *fileEntry, edits []StatementEdit, accounts []ledger.Account) error {
+	if settled(e.view.Status) {
+		return errors.New("Only a file waiting to be committed can be edited.")
+	}
+	p := e.preview
+	p.Statements = slices.Clone(p.Statements)
+	var done []ledger.PendingEdit
+	for _, ed := range edits {
+		if ed.Index < 0 || ed.Index >= len(p.Statements) {
+			return fmt.Errorf("This file has no statement %d.", ed.Index+1)
+		}
+		pl := &p.Statements[ed.Index]
+		from, err := editDate(ed.From, pl.St.From, pl.NeedsPeriod)
+		if err != nil {
+			return fmt.Errorf("Statement %d: %w", ed.Index+1, err)
+		}
+		to, err := editDate(ed.To, pl.St.To, pl.NeedsPeriod)
+		if err != nil {
+			return fmt.Errorf("Statement %d: %w", ed.Index+1, err)
+		}
+		if !from.IsZero() && !to.IsZero() && from.After(to) {
+			return fmt.Errorf("Statement %d: the period ends before it starts.", ed.Index+1)
+		}
+		pl.AccountID, pl.St.From, pl.St.To = strings.TrimSpace(ed.AccountID), from, to
+		done = append(done, ledger.PendingEdit{Index: ed.Index, AccountID: pl.AccountID, From: day(from), To: day(to)})
+	}
+	p = ingest.Revise(c.reg, c.led, p)
+	if p.Err != "" {
+		return c.fail("revise file", errors.New(p.Err))
+	}
+	e.set(c, p, accounts)
+	kept := slices.Clone(e.edits) // a copy, so a caller's saved entry keeps its own
+	for _, d := range done {
+		kept = append(slices.DeleteFunc(kept, func(x ledger.PendingEdit) bool { return x.Index == d.Index }), d)
+	}
+	e.edits = kept
+	return nil
 }
 
 // editDate parses a period date the user set. A period the parser read
@@ -428,6 +485,9 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 		if res, err = ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now()); err != nil {
 			return err
 		}
+		if err := c.led.DeletePendingFile(e.view.ID); err != nil {
+			return err
+		}
 		if n, err = categorize.ApplyRules(c.led); err != nil {
 			return notSaved("the rules couldn't run", err)
 		}
@@ -443,7 +503,8 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	return *v, nil
 }
 
-// DiscardFile removes the entry with that ID from the list. It writes nothing to the ledger.
+// DiscardFile removes the entry with that ID from the list, and from the
+// stored list. It writes nothing else to the ledger.
 func (c *Core) DiscardFile(id string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -453,6 +514,9 @@ func (c *Core) DiscardFile(id string) error {
 	i, _ := c.entryByID(id)
 	if i < 0 {
 		return errors.New("This file isn't in the list.")
+	}
+	if err := c.led.DeletePendingFile(id); err != nil {
+		return c.fail("discard file", err)
 	}
 	c.files = slices.Delete(c.files, i, i+1)
 	return nil
@@ -482,8 +546,7 @@ func (c *Core) reviseFiles() {
 		return
 	}
 	for _, e := range c.files {
-		switch e.view.Status {
-		case "committed", "duplicate", "unsupported", "error":
+		if settled(e.view.Status) {
 			continue
 		}
 		p := ingest.Revise(c.reg, c.led, e.preview)
@@ -496,8 +559,9 @@ func (c *Core) reviseFiles() {
 }
 
 // RetryFile reads an error or unsupported entry again from where it came from
-// and prepares it in its place. It writes nothing to the ledger. A source that
-// has gone becomes the entry's new error.
+// and prepares it in its place, with the user's stored edits. It writes
+// nothing to the ledger but the stored list. A source that has gone becomes
+// the entry's new error.
 func (c *Core) RetryFile(id string) (FileView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -512,8 +576,6 @@ func (c *Core) RetryFile(id string) (FileView, error) {
 		return FileView{}, errors.New("Only a file that failed or isn't supported can be tried again.")
 	}
 	it := c.reintake(e.src, e.view.Name)
-	p, v := ingest.Preview{}, errView(it.name, it.err)
-	v.ID = id
 	if it.err == "" {
 		sha := ledger.FileSHA(it.data)
 		for j, o := range c.files {
@@ -521,12 +583,97 @@ func (c *Core) RetryFile(id string) (FileView, error) {
 				return FileView{}, fmt.Errorf("The same file is already in the list, as %q.", o.view.Name)
 			}
 		}
-		accounts, err := c.led.Accounts()
-		if err != nil {
-			return FileView{}, c.fail("retry file", err)
-		}
+	}
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		return FileView{}, c.fail("retry file", err)
+	}
+	old := *e
+	p, v := ingest.Preview{}, errView(it.name, it.err)
+	if it.err == "" {
 		p, v = c.prepare(statement.NewFile(it.file, it.data, c.cfg.PDF), it.name, id, accounts)
 	}
-	*e = fileEntry{p, v, it.src}
-	return v, nil
+	v.ID = id
+	*e = fileEntry{p, v, it.src, e.edits}
+	c.reapply(e, accounts)
+	if err := c.savePending(); err != nil {
+		*e = old
+		return FileView{}, c.fail("retry file save", err)
+	}
+	return e.view, nil
+}
+
+// reapply applies e's stored edits to its fresh preview one by one, as
+// EditFile does, and drops each that no longer applies, such as one naming a
+// removed account. A settled entry keeps them for a retry. The caller holds c.mu.
+func (c *Core) reapply(e *fileEntry, accounts []ledger.Account) {
+	if settled(e.view.Status) {
+		return
+	}
+	edits := e.edits
+	e.edits = nil
+	for _, ed := range edits {
+		if ed.AccountID != "" && !slices.ContainsFunc(accounts, func(a ledger.Account) bool { return a.ID == ed.AccountID }) {
+			continue
+		}
+		if err := c.edit(e, []StatementEdit{StatementEdit(ed)}, accounts); err != nil {
+			c.fail("reapply edit", err)
+		}
+	}
+}
+
+// savePending stores the list's unsettled entries, in order, so they survive
+// a restart. The caller holds c.mu.
+func (c *Core) savePending() error {
+	var fs []ledger.PendingFile
+	for _, e := range c.files {
+		if e.view.Status != "committed" {
+			fs = append(fs, ledger.PendingFile{ID: e.view.ID, Path: e.src.path, Entry: e.src.entry, Edits: e.edits})
+		}
+	}
+	return c.led.SavePendingFiles(fs)
+}
+
+// restoreFiles rebuilds the list from the stored one when the app starts:
+// each entry is read again from its source under its stored ID, as RetryFile
+// does, and gets its edits back. A source that has gone becomes an error
+// entry. The caller holds c.mu and c.files is empty.
+func (c *Core) restoreFiles() {
+	stored, err := c.led.PendingFiles()
+	if err != nil {
+		c.fail("restore files", err)
+		return
+	}
+	read := map[string][]intake{} // a zip is read once for all its entries
+	items := make([]intake, len(stored))
+	for i, f := range stored {
+		s := source{f.Path, f.Entry}
+		if _, ok := read[s.path]; !ok {
+			read[s.path] = c.intake(s.path)
+		}
+		items[i] = pick(read[s.path], s, s.name())
+		items[i].id = f.ID
+		if n, err := strconv.Atoi(strings.TrimPrefix(f.ID, "f")); err == nil {
+			c.lastID = max(c.lastID, n)
+		}
+	}
+	c.add(items)
+	edits := map[string][]ledger.PendingEdit{}
+	for _, f := range stored {
+		edits[f.ID] = f.Edits
+	}
+	for _, e := range c.files {
+		e.edits = edits[e.view.ID]
+	}
+	accounts, err := c.led.Accounts()
+	if err != nil {
+		c.fail("restore files", err)
+		return
+	}
+	for _, e := range c.files {
+		c.reapply(e, accounts)
+	}
+	if err := c.savePending(); err != nil {
+		c.fail("restore files save", err)
+	}
 }

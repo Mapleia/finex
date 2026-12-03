@@ -76,8 +76,25 @@ func newTestCore(t *testing.T, opts ...func(*Config)) (*Core, *recorder) {
 	for _, o := range opts {
 		o(&cfg)
 	}
+	return bootTestCore(t, parsers.Registry(), cfg)
+}
+
+// restart closes c and returns a new booted Core on the same data folder and
+// parsers, as when the app is opened again.
+func restart(t *testing.T, c *Core) *Core {
+	t.Helper()
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	n, _ := bootTestCore(t, c.reg, c.cfg)
+	return n
+}
+
+// bootTestCore returns a booted Core over reg and cfg, closed when the test ends.
+func bootTestCore(t *testing.T, reg *statement.Registry, cfg Config) (*Core, *recorder) {
+	t.Helper()
 	rec := &recorder{}
-	c := New(rec.emit, debuglog.New(filepath.Join(cfg.DataDir, "logs"), false), parsers.Registry(), cfg)
+	c := New(rec.emit, debuglog.New(filepath.Join(cfg.DataDir, "logs"), false), reg, cfg)
 	t.Cleanup(func() { c.Close() })
 	if s := c.Boot(); s.Error != "" {
 		t.Fatalf("Boot: %s", s.Error)

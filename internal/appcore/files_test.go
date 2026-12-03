@@ -237,13 +237,20 @@ func TestAddFilesWithoutPDFReader(t *testing.T) {
 	}
 }
 
-func TestEditFileWrongAccountIsRefused(t *testing.T) {
-	c, _ := newTestCore(t)
-	for _, id := range []string{"visa-a", "visa-b"} {
+// addVisas adds RBC Visa accounts with no match text, so each is a candidate
+// for the PDF fake's statement and none is picked for it.
+func addVisas(t *testing.T, c *Core, ids ...string) {
+	t.Helper()
+	for _, id := range ids {
 		a := rbcAccount
 		a.ID, a.Wallet, a.Match = id, id, ""
 		addTestAccount(t, c, a)
 	}
+}
+
+func TestEditFileWrongAccountIsRefused(t *testing.T) {
+	c, _ := newTestCore(t)
+	addVisas(t, c, "visa-a", "visa-b")
 	usd := rbcAccount
 	usd.ID, usd.Wallet, usd.Currency = "visa-usd", "visa-usd", "USD"
 	addTestAccount(t, c, usd)

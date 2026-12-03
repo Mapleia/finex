@@ -79,15 +79,33 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
-// setting. Later calls return the same state.
+// setting. Later calls return the same state. Once the ledger is open, the
+// files list is restored after Boot returns, since that runs pdftotext; every
+// later call waits until the list is whole.
 func (c *Core) Boot() BootState {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.boot != nil {
+		defer c.mu.Unlock()
 		s := *c.boot
 		s.DebugLog = c.Log.Enabled()
 		return s
 	}
+	s := c.firstBoot()
+	if s.Error != "" {
+		c.mu.Unlock()
+		return s
+	}
+	// ponytail: the restore holds c.mu, so the first screen's calls wait for
+	// it too; extract outside the lock if a long list makes that slow.
+	go func() {
+		defer c.mu.Unlock() // handed over from Boot
+		c.restoreFiles()
+	}()
+	return s
+}
+
+// firstBoot opens the ledger and applies the debug-log setting. The caller holds c.mu.
+func (c *Core) firstBoot() BootState {
 	s := BootState{PDFReader: c.cfg.PDF != nil, LogDir: c.Log.Dir()}
 	c.boot = &s
 	if err := c.open(); err != nil {
