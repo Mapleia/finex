@@ -130,6 +130,15 @@ export function chipField({ id, known, onChange }: ChipOptions) {
       const r = resolveLabel(input.value, known(), chips);
       return r.kind === "skip" ? [...chips] : [...chips, r.label];
     },
+    // clear removes every chip and any typed text.
+    clear: () => {
+      chips = [];
+      input.value = "";
+      ask.hidden = true;
+      close();
+      renderChips();
+      onChange();
+    },
     // flush turns leftover text into a chip as typed, closing any open question.
     flush: () => {
       const r = resolveLabel(input.value, known(), chips);
