@@ -204,3 +204,7 @@ Every view `AddFiles` keeps has an `ID`, handed out by the Core and never reused
 The page shows Retry on those two statuses (`canRetry`). While Go works, the button reads "Retrying…" and is disabled; a failure is a toast with Go's text and the button comes back.
 
 **Why:** the usual cause of a failed parse is outside the app (a file still being written, a missing PDF reader, a wrong zip), and dropping the file again would lose its place in the list.
+
+## The account sits beside the format
+
+A one-statement file's card shows its account on the header line next to the format, for example `Amex PDF · Wallet (91001)`. The format and the account together say where the file goes, so they're read in one place. The statement box shows the account only while it's being picked, or when a file holds several statements, which can belong to different accounts.

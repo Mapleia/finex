@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount } from "./files-state.ts";
 
 test("upsertFile replaces by SHA and appends new files", () => {
   const a = { SHA: "a", Status: "needs-account" };
@@ -70,4 +70,12 @@ test("commitText gives the card's stored count and the toast's ledger-wide count
   assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 1, Paired: 0 }), { stored: "", ledger: "1 row categorized" });
   assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 0, Paired: 1 }), { stored: "", ledger: "1 pair made" });
   assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 0, Paired: 0 }), { stored: "", ledger: "" });
+});
+
+test("headerAccount names a one-statement file's settled account", () => {
+  const st = { Account: "91001", AccountID: "a", Candidates: [{ ID: "a", Wallet: "Test card" }], NeedsPeriod: false };
+  assert.equal(headerAccount({ Status: "balanced", Statements: [st] }), "Test card (91001)");
+  assert.equal(headerAccount({ Status: "balanced", Statements: [{ ...st, Account: "" }] }), "Test card");
+  assert.equal(headerAccount({ Status: "needs-account", Statements: [{ ...st, AccountID: "" }] }), "", "still being picked");
+  assert.equal(headerAccount({ Status: "balanced", Statements: [st, { ...st, Index: 1 }] }), "", "several statements");
 });

@@ -1,6 +1,6 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
@@ -45,10 +45,11 @@ function card(view: FileView) {
   const form = el("form", { className: "file-card" });
   form.addEventListener("submit", (e) => e.preventDefault());
 
+  const account = headerAccount(view); // shown once, in the header, when settled
   form.append(
     el("header", {},
       el("strong", { className: "name", text: view.Name }),
-      el("span", { className: "parser", text: view.Parser }),
+      el("span", { className: "parser", text: [view.Parser, account].filter(Boolean).join(" · ") }),
       el("span", { className: "pill", text: statusText(view.Status) })),
   );
   form.querySelector<HTMLElement>(".pill")!.dataset.status = view.Status;
@@ -57,7 +58,7 @@ function card(view: FileView) {
   const editable = needsInput(view);
   // AlreadyKnown is per file: on the Rows line of a one-statement file, else on a line of its own.
   const stored = view.Status === "committed" ? commitText(view).stored : "";
-  for (const s of view.Statements) form.append(statement(s, editable, view.Statements.length === 1 ? stored : ""));
+  for (const s of view.Statements) form.append(statement(s, editable, view.Statements.length === 1 ? stored : "", !account));
   if (stored && view.Statements.length > 1) form.append(el("p", { className: "hint", text: stored }));
   if (editable) {
     form.addEventListener("change", async (e) => {
@@ -111,7 +112,7 @@ function card(view: FileView) {
   return form;
 }
 
-function statement(s: StatementView, editable: boolean, stored: string) {
+function statement(s: StatementView, editable: boolean, stored: string, showAccount: boolean) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
   const cands = s.Candidates;
@@ -121,9 +122,8 @@ function statement(s: StatementView, editable: boolean, stored: string) {
     for (const c of cands) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
     box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
     if (cands.length === 0) box.append(el("p", { className: "hint", text: "No account fits this statement. Add one on the Setup screen." }));
-  } else {
-    const wallet = cands.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;
-    box.append(el("p", { text: `Account: ${wallet}${s.Account ? ` (${s.Account})` : ""}` }));
+  } else if (showAccount) {
+    box.append(el("p", { text: `Account: ${accountLabel(s)}` }));
   }
 
   if (editable && s.NeedsPeriod) {
