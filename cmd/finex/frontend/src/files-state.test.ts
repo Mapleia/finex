@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, resultChips } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText } from "./files-state.ts";
 
 test("upsertFile replaces by SHA and appends new files", () => {
   const a = { SHA: "a", Status: "needs-account" };
@@ -64,10 +64,10 @@ test("commitLabel says Commit anyway only for a red file", () => {
   assert.equal(commitLabel({}), "Commit");
 });
 
-test("resultChips lists the non-zero outcomes in order", () => {
-  assert.deepEqual(resultChips({ New: 26, AlreadyKnown: 3, Categorized: 4, Paired: 2 }),
-    ["26 new", "3 already stored", "4 categorized", "2 paired"]);
-  assert.deepEqual(resultChips({ New: 26, AlreadyKnown: 0, Categorized: 0, Paired: 0 }), ["26 new"]);
-  assert.deepEqual(resultChips({ New: 12, AlreadyKnown: 6, Categorized: 0, Paired: 0 }), ["12 new", "6 already stored"]);
-  assert.deepEqual(resultChips({ New: 0, AlreadyKnown: 0, Categorized: 0, Paired: 0 }), []);
+test("commitText gives the card's stored count and the toast's ledger-wide counts", () => {
+  assert.deepEqual(commitText({ AlreadyKnown: 6, Categorized: 4, Paired: 2 }),
+    { stored: "6 already stored", ledger: "4 rows categorized, 2 pairs made" });
+  assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 1, Paired: 0 }), { stored: "", ledger: "1 row categorized" });
+  assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 0, Paired: 1 }), { stored: "", ledger: "1 pair made" });
+  assert.deepEqual(commitText({ AlreadyKnown: 0, Categorized: 0, Paired: 0 }), { stored: "", ledger: "" });
 });

@@ -1,9 +1,9 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
 // the page sends account picks and dates only.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, resultChips } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
-import { toastError, errorText } from "./toast.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { FileView, StatementView } from "./models.d.ts";
 
@@ -55,10 +55,10 @@ function card(view: FileView) {
   if (view.Message) form.append(el("p", { className: "message", text: view.Message }));
 
   const editable = needsInput(view);
-  for (const s of view.Statements) form.append(statement(s, editable));
-  if (view.Status === "committed") {
-    form.append(el("p", { className: "results" }, ...resultChips(view).map((t) => el("span", { className: "pill", text: t }))));
-  }
+  // AlreadyKnown is per file: on the Rows line of a one-statement file, else on a line of its own.
+  const stored = view.Status === "committed" ? commitText(view).stored : "";
+  for (const s of view.Statements) form.append(statement(s, editable, view.Statements.length === 1 ? stored : ""));
+  if (stored && view.Statements.length > 1) form.append(el("p", { className: "hint", text: stored }));
   if (editable) {
     form.addEventListener("change", async (e) => {
       // The form has no file inputs, so every value is a string.
@@ -78,6 +78,8 @@ function card(view: FileView) {
     try {
       const done = await App.CommitFile(view.SHA);
       replace(view, done);
+      const { ledger } = commitText(done);
+      if (ledger) toast(ledger);
     } catch (err) {
       commit.disabled = false;
       fail(err);
@@ -109,7 +111,7 @@ function card(view: FileView) {
   return form;
 }
 
-function statement(s: StatementView, editable: boolean) {
+function statement(s: StatementView, editable: boolean, stored: string) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
   const cands = s.Candidates;
@@ -132,7 +134,7 @@ function statement(s: StatementView, editable: boolean) {
   }
 
   box.append(el("p", { className: "hint", text:
-    `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}` }));
+    `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}${stored ? ` · ${stored}` : ""}` }));
   const lines = sumLines(s);
   if (lines.length) box.append(sumsTable(lines));
   const problems = s.Problems;

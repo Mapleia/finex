@@ -30,14 +30,13 @@
 }
 #files .name { font: 600 16px/1.3 var(--head); overflow-wrap: anywhere; }
 #files .parser { grid-column: 1; color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
-#files .file-card header .pill { grid-column: 2; grid-row: 1 / span 2; }
+#files .file-card .pill { grid-column: 2; grid-row: 1 / span 2; }
 
 #files .pill:is([data-status="balanced"], [data-status="committed"]) { --tone: var(--proof); }
 #files .pill:is([data-status="red"], [data-status="refused"], [data-status="error"]) { --tone: var(--error); background: var(--error); color: var(--on-ink); }
 #files .pill:is([data-status^="needs-"], [data-status="duplicate"]) { --tone: var(--warn); }
 
 #files .message { margin: 8px 0 0; }
-#files .results { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; } /* outcome chips: .pill tags in the default muted tone */
 #files .statement { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
 #files .statement p { margin: 2px 0; }
 #files .statement label { display: inline-flex; gap: 6px; align-items: center; margin: 2px 8px 2px 0; }

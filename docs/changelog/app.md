@@ -64,7 +64,7 @@ A Files card and the Wallets statement detail show a statement as a short schedu
 
 Go supplies every figure as text (`RowsSum` and `OffBy` come from `statementFigures`); the page does no money maths, and `sumLines` only picks which lines to show. A closing counts as proven only when `RowsSum` is present and equals `Closing`. A red file's commit button reads "Commit anyway".
 
-A committed file has no Message. Its card shows `Rows: N` per statement, then one chip per non-zero outcome in `FileView`, in the order `N new`, `N already stored`, `N categorized`, `N paired` (`resultChips`). The chips are `.pill` tags in the muted tone, so the words carry the meaning. **Why:** the old one-line sentence repeated the row count and was easy to skim past. `Categorized` and `Paired` count rows across the whole ledger, not only this file.
+A committed file has no Message. Its card shows only what belongs to that file, as plain text: ` · N already stored` is appended to the statement's `Rows: N` line when above zero (a file with several statements shows `N already stored` on a line under them, since `AlreadyKnown` is per file). New rows are not shown, since Rows minus stored gives them. `Categorized` and `Paired` count rows across the whole ledger, not this file, so they leave the card: after a successful commit the page shows one toast such as "4 rows categorized, 2 pairs made", dropping a zero part and showing nothing when both are zero. `commitText` words both. **Why:** the one-line sentence repeated the row count, and ledger-wide counts read as if they described the file.
 
 **Why:** the card shows the proof itself, so a statement that doesn't add up says by how much without the user doing sums. Leaving the arithmetic in Go keeps the page untrusted and exact.
 
