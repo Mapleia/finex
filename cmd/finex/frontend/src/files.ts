@@ -1,6 +1,8 @@
 // The files screen: a drop zone and one card per file. Go keeps each preview;
-// the page sends account picks and dates only.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine } from "./files-state.ts";
+// the page sends account picks and dates only. Cards select like Explorer's
+// files, and with two or more selected a bar commits or discards them one by
+// one through the same calls as the cards' buttons.
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
@@ -12,15 +14,30 @@ let list: FileView[] = [];
 let cards: HTMLDivElement;
 let progress: HTMLParagraphElement;
 let batch: string[] = []; // readingLine's batch
+let bar: HTMLDivElement;
+let sel = none; // selected entry IDs; survives render
+let busy = false; // a bulk action is running
 
 export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
   const pick = el("button", { type: "button", text: "or pick files" });
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
   const zone = el("div", { className: "dropzone" }, el("p", { text: "Drop statements here" }), pick);
-  cards = el("div", { className: "file-cards" });
   progress = el("p", { className: "hint", role: "status", hidden: true });
-  section.append(progress, zone, cards);
+  bar = el("div", { className: "bulk", role: "group", "aria-label": "Selected files", hidden: true });
+  cards = el("div", { className: "file-cards", role: "listbox", "aria-multiselectable": "true", "aria-label": "Files" });
+  section.append(progress, bar, zone, cards);
+  document.addEventListener("keydown", (e) => {
+    if (section.hidden) return;
+    if (e.key === "Escape" && sel.ids.size) {
+      sel = none;
+      paint();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "a" && !(e.target as Element).closest("input, textarea, select, [contenteditable]")) {
+      e.preventDefault();
+      sel = selectAll(sel, order());
+      paint();
+    }
+  });
   on("file:prepared", (view) => {
     list = upsertFile(list, view);
     render();
@@ -44,7 +61,91 @@ function render() {
   batch = r.batch;
   progress.textContent = r.line;
   progress.hidden = !r.line;
-  cards.replaceChildren(...list.map(card));
+  sel = prune(sel, order());
+  cards.replaceChildren(...list.map((v) => selectable(card(v), v)));
+  paint();
+}
+
+// order is the IDs of the cards that can be selected, in list order.
+const order = () => list.filter((v) => v.ID).map((v) => v.ID);
+
+// A click on one of these does its own job and leaves the selection alone.
+const OWN_CLICK = "button, select, input, label, a, textarea";
+
+// selectable makes a card an option of the cards' listbox. An entry without an
+// ID (one Go doesn't keep) can't be selected.
+function selectable(form: HTMLElement, view: FileView) {
+  const id = view.ID;
+  if (!id) return form;
+  form.dataset.id = id;
+  form.tabIndex = 0;
+  form.setAttribute("role", "option");
+  const own = (e: Event) => (e.target as Element).closest(OWN_CLICK);
+  form.addEventListener("mousedown", (e) => {
+    if (e.shiftKey && !own(e)) e.preventDefault(); // Shift+click is a range, not a text selection
+  });
+  form.addEventListener("click", (e) => {
+    if (own(e)) return;
+    sel = select(sel, order(), id, { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey });
+    paint();
+  });
+  form.addEventListener("keydown", (e) => {
+    if (e.key !== " " || e.target !== form) return;
+    e.preventDefault(); // not a page scroll
+    sel = select(sel, order(), id, { ctrl: true, shift: false });
+    paint();
+  });
+  return form;
+}
+
+// paint shows the selection on the cards and in the bar without rebuilding them,
+// so focus and half-filled fields stay.
+function paint() {
+  for (const c of cards.querySelectorAll<HTMLElement>("[data-id]")) c.setAttribute("aria-selected", String(sel.ids.has(c.dataset.id ?? "")));
+  const n = sel.ids.size;
+  bar.hidden = n < 2;
+  if (n < 2) return bar.replaceChildren();
+  const plan = bulkPlan(list, sel.ids);
+  const commit = el("button", { type: "button", className: "primary", text: `Commit ${plan.commit.length}`, disabled: busy || !plan.commit.length });
+  const discard = el("button", { type: "button", text: `Discard ${plan.discard.length}`, disabled: busy || !plan.discard.length });
+  commit.addEventListener("click", () => bulk(true, plan.commit));
+  discard.addEventListener("click", () => bulk(false, plan.discard));
+  bar.replaceChildren(el("strong", { text: `${n} selected` }), el("span", { className: "hint", text: bulkNote(plan) }), commit, discard);
+}
+
+// bulk commits or discards each file in turn through the card's own Go call. A
+// file that fails doesn't stop the rest. One toast sums the batch up, one
+// more the ledger counts; then the list is read again and the selection ends.
+async function bulk(commit: boolean, targets: FileView[]) {
+  busy = true;
+  paint();
+  const errors: string[] = [];
+  let ok = 0, categorized = 0, paired = 0;
+  for (const v of targets) {
+    try {
+      if (commit) {
+        const done = await App.CommitFile(v.SHA);
+        categorized += done.Categorized;
+        paired += done.Paired;
+      } else {
+        await App.DiscardFile(v.ID);
+      }
+      ok++;
+    } catch (err) {
+      errors.push(errorText(err));
+    }
+  }
+  busy = false;
+  sel = none;
+  toast(bulkResult(commit ? "Committed" : "Discarded", ok, errors), { error: errors.length > 0 });
+  const { ledger } = commitText({ AlreadyKnown: 0, Categorized: categorized, Paired: paired });
+  if (ledger) toast(ledger);
+  try {
+    await show();
+  } catch (err) {
+    toastError(err);
+    paint();
+  }
 }
 
 function card(view: FileView) {
