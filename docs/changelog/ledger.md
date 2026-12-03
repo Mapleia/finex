@@ -10,9 +10,9 @@
 
 ## Migrations are an append-only slice
 
-*Where:* `internal/ledger/ledger.go` · *Updated:* 2026-11-30
+*Where:* `internal/ledger/ledger.go` · *Updated:* 2026-12-03
 
-Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction with the version bump, so a failed one leaves the previous version. A shipped migration is never edited; a change is a new entry at the end. A migration that only adds tables and indexes (as the pairs migration does), or a column with a default (as `txns.held` does), leaves every existing row as it was.
+Schema changes are functions in the `migrations` slice. `PRAGMA user_version` records how many have run, and each migration runs in its own transaction with the version bump, so a failed one leaves the previous version. A shipped migration is never edited; a change is a new entry at the end. A migration that only adds tables and indexes (as the pairs migration does), or a column with a default (as `txns.held` does), leaves every existing row as it was. Migration 8 also writes rows: it rebuilds `rules` and backfills `txns.rule_id` (see "A row records the rule that set its category").
 
 A file whose `user_version` is higher than the slice length is refused with an error saying the app is older than the data, and is never opened for writing.
 
@@ -49,6 +49,16 @@ The `rules` table stores mode (`contains` or `exact`), pattern, category and lab
 `SetLabelsEach(txns, rules, drop)` writes the label lists of transactions and rules verbatim and deletes the rules in `drop`, in one SQL transaction. It writes only labels, so exported rows are allowed and keep their `batch_id` and category. It refuses an empty call, an unknown id, and a bad label, and then writes nothing.
 
 **Why:** an empty pattern would match every transaction, so it is refused in Go with a clear error and again by a schema `CHECK`. Spendee's CSV separates labels with commas, so a label holding one would split on export. Labels are finex's own record and don't affect batching, so `SetLabelsEach` is the one write allowed on an exported row. ID order gives a stable priority without a priority field.
+
+## A row records the rule that set its category
+
+*Where:* `internal/ledger/ledger.go`, `records.go`, `pairs.go` · *Updated:* 2026-12-03
+
+`txns.rule_id` (`Txn.RuleID`, 0 for NULL) is the id of the rule that set the row's category. `SetCategoryEach` writes `CategoryChange.RuleID`, and 0 stores NULL: `categorize.ApplyRules` passes the rule, every hand write passes 0. `setTransfer` gives `Transfer` to a row that is uncategorized or has a `rule_id`, and blanks `rule_id`; `clearTransfer` and a category removal in `EditCategories` blank it with the category. A rename keeps it, since the rules are renamed too. `SetLabelsEach` keeps it: its caller, `RemoveLabel`, edits the rules the same way. A `CHECK` allows `rule_id` only on a categorized row, and only above 0.
+
+Migration 8 rebuilds `rules` with `INTEGER PRIMARY KEY AUTOINCREMENT`, keeping the ids, and adds `txns.rule_id`. It then backfills in Go, in the same transaction: an unexported categorized row gets a rule id only when exactly one rule that sets a category matches its description, and the row has that rule's category and, ignoring case, all its labels. No match, two category rules matching, or a different category or label leaves it NULL. Labels-only rules don't count. Exported rows stay NULL.
+
+**Why:** pairing may take a row a rule categorized, since a broad rule such as `contains PAYMENT` would otherwise hide a card payment from pairing. A row the user categorized stays theirs. Ids are never reused, so `rule_id` keeps meaning "a rule set this" after the rule is deleted, and deleting a rule doesn't make its rows manual; for that reason there is no foreign key with `SET NULL`. The backfill runs in Go so it matches with `MatchMode.Matches`, not SQL's ASCII-only `lower()`, and it is conservative: a row it can't attribute to one rule stays manual, and pairing leaves it alone. Exported rows can't change, so they need no id.
 
 ## `Atomic` runs several operations in one transaction
 

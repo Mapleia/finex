@@ -499,7 +499,7 @@ func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error)
 		return nil, err
 	}
 	for i, r := range removed {
-		if removed[i].Rows, err = affected(tx, `UPDATE txns SET category='' WHERE category=? AND `+unexported, r.Name); err != nil {
+		if removed[i].Rows, err = affected(tx, `UPDATE txns SET category='', rule_id=NULL WHERE category=? AND `+unexported, r.Name); err != nil {
 			return nil, err
 		}
 		if removed[i].Rules, err = affected(tx, `DELETE FROM rules WHERE category=?`, r.Name); err != nil {

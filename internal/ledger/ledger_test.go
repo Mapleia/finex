@@ -267,6 +267,69 @@ func TestMigrateV4LedgerWithExports(t *testing.T) {
 	}
 }
 
+// TestMigrateBackfillsRuleID: an unexported categorized row gets a rule id
+// only when exactly one category rule matches it and that rule's category and
+// labels are on the row. Rule ids survive the rules table's rebuild.
+func TestMigrateBackfillsRuleID(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "finex.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range migrations[:7] {
+		if err := m(tx); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := tx.Exec(`PRAGMA user_version = 7;
+		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
+		INSERT INTO categories VALUES (0, 'Food'), (1, 'Rent');
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
+		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
+			VALUES (1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', NULL, NULL, '[]', '');
+		INSERT INTO batches (id, account_id, opening, confirmed_at, anchor) VALUES (1, 'chq', NULL, '2024-07-02T00:00:00Z', '2024-06-01');
+		INSERT INTO rules (id, mode, pattern, category, labels) VALUES
+			(2, 'contains', 'cafe', 'Food', '["Trip"]'),
+			(5, 'contains', 'landlord', 'Rent', '[]'),
+			(6, 'exact', 'sample landlord two', 'Food', '[]'),
+			(7, 'contains', 'shop', '', '["Extra"]');
+		INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description, source_id,
+			foreign_amount, foreign_currency, rate, category, labels, batch_id) VALUES
+			(1, 'chq', 0, '2024-06-01', '', -100, 'SAMPLE CAFE', '', 0, '', '', 'Food', '["trip","Home"]', NULL),
+			(1, 'chq', 1, '2024-06-02', '', -100, 'SAMPLE CAFE', '', 0, '', '', 'Food', '[]', NULL),
+			(1, 'chq', 2, '2024-06-03', '', -100, 'SAMPLE CAFE', '', 0, '', '', 'Rent', '["Trip"]', NULL),
+			(1, 'chq', 3, '2024-06-04', '', -100, 'SAMPLE LANDLORD TWO', '', 0, '', '', 'Rent', '[]', NULL),
+			(1, 'chq', 4, '2024-06-05', '', -100, 'SAMPLE BAKERY', '', 0, '', '', 'Food', '[]', NULL),
+			(1, 'chq', 5, '2024-06-06', '', -100, 'SAMPLE CAFE', '', 0, '', '', 'Food', '["Trip"]', 1),
+			(1, 'chq', 6, '2024-06-07', '', -100, 'SAMPLE LANDLORD SHOP', '', 0, '', '', 'Rent', '[]', NULL),
+			(1, 'chq', 7, '2024-06-08', '', -100, 'SAMPLE CAFE', '', 0, '', '', '', '["Trip"]', NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var got []int64
+	for _, x := range mustTxns(t, l, "chq") {
+		got = append(got, x.RuleID)
+	}
+	// Labels case-insensitively held; rule label missing; other category;
+	// two category rules match; no rule matches; exported; a labels-only
+	// rule also matches; uncategorized.
+	if want := []int64{2, 0, 0, 0, 0, 0, 5, 0}; !slices.Equal(got, want) {
+		t.Errorf("RuleIDs = %v, want %v", got, want)
+	}
+}
+
 // TestOpenClearsHeld: a saved export doesn't outlive the app, so reopening
 // the ledger releases its rows.
 func TestOpenClearsHeld(t *testing.T) {

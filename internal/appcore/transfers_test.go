@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"finex/internal/categorize"
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
@@ -138,12 +139,10 @@ const xferOutCSV = `"TransferWise ID",Date,"Date Time",Amount,Currency,Descripti
 OUT-1,02-01-2024,02-01-2024 09:00:00.000,-100.00,CAD,Sent money to Sample Person,,0.00,,,,,Sample Person,,,,,,,0.00,,,
 `
 
-func TestCoreCommitPairs(t *testing.T) {
-	c := xferCore(t)
-	first := commitOne(t, c, walletsFixture(walletsJan))
-	if first.Paired != 0 || first.Message != "" {
-		t.Fatalf("first file = %+v, want nothing paired and no message", first)
-	}
+// xferCommitOut commits xferOutCSV, account b's -100.00 to Sample Person,
+// the other side of walletsJan's +100.00.
+func xferCommitOut(t *testing.T, c *Core) FileView {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "statement_33333333_CAD_2024-01-01_2024-01-31.csv")
 	if err := os.WriteFile(path, []byte(xferOutCSV), 0o644); err != nil {
 		t.Fatal(err)
@@ -156,11 +155,96 @@ func TestCoreCommitPairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Paired != 1 || got.Message != "" {
+	return got
+}
+
+func TestCoreCommitPairs(t *testing.T) {
+	c := xferCore(t)
+	first := commitOne(t, c, walletsFixture(walletsJan))
+	if first.Paired != 0 || first.Message != "" {
+		t.Fatalf("first file = %+v, want nothing paired and no message", first)
+	}
+	if got := xferCommitOut(t, c); got.Paired != 1 || got.Message != "" {
 		t.Errorf("second file = %+v, want 1 paired and no message", got)
 	}
 	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 || ps[0].How != "amount" || ps[0].Out.Wallet != "Wise b" || ps[0].In.Wallet != "Wise a" {
 		t.Errorf("Pairs = %+v", ps)
+	}
+}
+
+// xferRule adds category cat and a contains rule for pattern, returning its id.
+func xferRule(t *testing.T, c *Core, pattern, cat string) int64 {
+	t.Helper()
+	if err := c.led.AddCategories(cat); err != nil {
+		t.Fatal(err)
+	}
+	id, err := c.led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: pattern, Category: cat})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// xferRow returns the one row of account with this description.
+func xferRow(t *testing.T, c *Core, account, desc string) ledger.Txn {
+	t.Helper()
+	var found []ledger.Txn
+	for _, x := range ledgertest.Txns(t, c.led, account) {
+		if x.Description == desc {
+			found = append(found, x)
+		}
+	}
+	if len(found) != 1 {
+		t.Fatalf("%d rows of %s described %q, want 1", len(found), account, desc)
+	}
+	return found[0]
+}
+
+// TestCoreCommitPairsRuleCategorized: pairing takes rows a rule categorized,
+// both the side the rules met in an earlier file and the one they met in the
+// same commit, and the taken rows lose their rule.
+func TestCoreCommitPairsRuleCategorized(t *testing.T) {
+	c := xferCore(t)
+	income := xferRule(t, c, "Received money", "Income")
+	bills := xferRule(t, c, "Sent money", "Bills")
+	commitOne(t, c, walletsFixture(walletsJan))
+	const in, out = "Received money from Sample Payer with reference TEST", "Sent money to Sample Person"
+	if x := xferRow(t, c, "a", in); x.Category != "Income" || x.RuleID != income {
+		t.Fatalf("after the first file: %q rule %d, want Income rule %d", x.Category, x.RuleID, income)
+	}
+	if got := xferCommitOut(t, c); got.Paired != 1 {
+		t.Fatalf("second file paired %d, want 1", got.Paired)
+	}
+	for _, x := range []ledger.Txn{xferRow(t, c, "a", in), xferRow(t, c, "b", out)} {
+		if x.Category != ledger.TransferCategory || x.RuleID != 0 {
+			t.Errorf("paired %q = %q rule %d, want %s and no rule", x.Description, x.Category, x.RuleID, ledger.TransferCategory)
+		}
+	}
+	if x := xferRow(t, c, "a", out); x.Category != "Bills" || x.RuleID != bills {
+		t.Errorf("unpartnered payment = %q rule %d, want Bills rule %d", x.Category, x.RuleID, bills)
+	}
+}
+
+// TestCoreUnpairRerunsRules: unpairing gives a side the rules match its
+// rule's category back, and the other side stays uncategorized.
+func TestCoreUnpairRerunsRules(t *testing.T) {
+	c := xferCore(t)
+	bills := xferRule(t, c, "SAMPLE OUT", "Bills")
+	xferAdd(t, c,
+		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
+		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
+	if _, err := categorize.ApplyRules(c.led); err != nil {
+		t.Fatal(err)
+	}
+	if n := xferAuto(t, c); n != 1 {
+		t.Fatalf("pairAll = %d, want 1", n)
+	}
+	xferWrote(t, c.Unpair(xferTransfers(t, c).Pairs[0].ID))
+	if x := xferRow(t, c, "a", "SAMPLE OUT"); x.Category != "Bills" || x.RuleID != bills {
+		t.Errorf("unpaired out side = %q rule %d, want Bills rule %d", x.Category, x.RuleID, bills)
+	}
+	if x := xferRow(t, c, "b", "SAMPLE IN"); x.Category != "" || x.RuleID != 0 {
+		t.Errorf("unpaired in side = %q rule %d, want uncategorized", x.Category, x.RuleID)
 	}
 }
 

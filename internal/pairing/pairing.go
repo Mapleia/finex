@@ -152,9 +152,11 @@ func load(led *ledger.Ledger) (*state, error) {
 // hasn't confirmed yet (ledger.Hold); pairing changes neither.
 func exported(x ledger.Txn) bool { return x.BatchID != 0 || x.Held }
 
-// movable reports whether pairing may give n category Transfer.
+// movable reports whether pairing may give n category Transfer: n is
+// uncategorized, already Transfer, or categorized by a rule. A category set
+// by hand stays.
 func movable(n *node) bool {
-	return n.Txn.Category == "" || n.Txn.Category == ledger.TransferCategory
+	return n.Txn.Category == "" || n.Txn.Category == ledger.TransferCategory || n.Txn.RuleID != 0
 }
 
 // matching returns the rules that match n on its own account.

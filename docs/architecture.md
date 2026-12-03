@@ -146,7 +146,7 @@ flowchart TD
     confirm -->|"2. mark the rows"| ledger
 ```
 
-Pairing runs over every open row in the ledger after each change that can create a candidate: a file commit, a categorize, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair and a removed pair rule. It runs in the same SQL transaction as the change, so if it fails the change is rolled back too. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it goes through `ingest.Prepare` as if it had been dropped.
+Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, or categorized by a rule (`txns.rule_id` set); a category set by hand stays. Unpairing runs the rules again on the two sides, in the same transaction. Pairing runs over every open row in the ledger after each change that can create a candidate: a file commit, a categorize, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair and a removed pair rule. It runs in the same SQL transaction as the change, so if it fails the change is rolled back too. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it goes through `ingest.Prepare` as if it had been dropped.
 
 `Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't go into Spendee twice.
 
@@ -197,7 +197,7 @@ erDiagram
     }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. Saving Setup › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings` and `pending_files` stand alone too. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Setup › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings` and `pending_files` stand alone too. `txns.rule_id` names the rule that set the row's category, with no foreign key: it stays when that rule is deleted, and `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `export.Confirm` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
