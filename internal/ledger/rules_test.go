@@ -5,20 +5,25 @@ import (
 	"testing"
 )
 
+// TestRulesRoundTrip: Rules lists by priority: exact first, then the longer
+// pattern, then the older rule.
 func TestRulesRoundTrip(t *testing.T) {
 	l := openTemp(t)
-	want := []Rule{
+	added := []Rule{
 		{Mode: Contains, Pattern: "  shop ", Category: "Food & Drink"},
+		{Mode: Contains, Pattern: "corner shop", Category: "Food & Drink"},
+		{Mode: Contains, Pattern: "cafe", Category: "Food & Drink"},
 		{Mode: Exact, Pattern: "PAYROLL ACME", Category: "Salary", Labels: []string{"Acme"}},
 	}
-	for i, r := range want {
+	for i, r := range added {
 		id, err := l.AddRule(r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		want[i].ID = id
+		added[i].ID = id
 	}
-	want[0].Pattern = "shop"
+	added[0].Pattern = "shop"
+	want := []Rule{added[3], added[1], added[0], added[2]}
 	got, err := l.Rules()
 	if err != nil {
 		t.Fatal(err)
@@ -34,6 +39,15 @@ func TestRulesRoundTrip(t *testing.T) {
 	}
 	if err := l.RemoveRule(999); err == nil {
 		t.Error("RemoveRule(999) succeeded")
+	}
+}
+
+// TestAddRuleRefusesTransfer: Transfer belongs to pairing, and the refusal
+// is a sentence the page can show.
+func TestAddRuleRefusesTransfer(t *testing.T) {
+	_, err := openTemp(t).AddRule(Rule{Mode: Contains, Pattern: "shop", Category: TransferCategory})
+	if want := "Transfer is set by pairing, not by rules."; err == nil || err.Error() != want {
+		t.Errorf("AddRule(Transfer) = %v, want %q", err, want)
 	}
 }
 
@@ -82,8 +96,9 @@ func TestMatchModeValid(t *testing.T) {
 	}
 }
 
-// TestRuleIDOutlivesItsRule: a row keeps the id of the rule that set it after
-// that rule is deleted, and the id is never given to a new rule.
+// TestRuleIDOutlivesItsRule: RemoveRule alone leaves rule_id on its rows
+// (appcore re-checks them in the same transaction), and the id is never
+// given to a new rule.
 func TestRuleIDOutlivesItsRule(t *testing.T) {
 	l := pairLedger(t)
 	if err := l.AddCategories("Bills"); err != nil {

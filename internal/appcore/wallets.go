@@ -495,7 +495,7 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 		if err := c.holdSaved(); err != nil {
 			return notSaved("its rows couldn't be held", err)
 		}
-		if _, err := c.pairAll(); err != nil {
+		if _, _, err := c.pairAll(); err != nil {
 			return err
 		}
 		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
@@ -579,7 +579,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 		if err := c.holdSaved(); err != nil {
 			return notSaved("the saved exports' rows couldn't be held", err)
 		}
-		_, err := c.pairAll()
+		_, _, err := c.pairAll()
 		return err
 	})
 	if err != nil {

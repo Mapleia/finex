@@ -213,7 +213,7 @@ func catLedger(t *testing.T) (*Ledger, catRows) {
 	return l, r
 }
 
-// ruleCategories lists each rule's category, oldest first.
+// ruleCategories lists each rule's category in priority order: LANDLORD before CAFE.
 func ruleCategories(t *testing.T, l *Ledger) []string {
 	t.Helper()
 	rules, err := l.Rules()
@@ -249,7 +249,7 @@ func TestEditCategoriesRenameKeepsExportedRows(t *testing.T) {
 	if got, want := rowCategories(t, l, r.food, r.exported, r.held, r.rent), []string{"Dining", "Food", "Food", "Rent"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("row categories = %q, want %q", got, want)
 	}
-	if got, want := ruleCategories(t, l), []string{"Dining", "Rent"}; !reflect.DeepEqual(got, want) {
+	if got, want := ruleCategories(t, l), []string{"Rent", "Dining"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("rule categories = %q, want %q", got, want)
 	}
 }
@@ -265,7 +265,7 @@ func TestEditCategoriesSwap(t *testing.T) {
 	if got, want := rowCategories(t, l, r.food, r.rent), []string{"Rent", "Food"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("row categories = %q, want %q", got, want)
 	}
-	if got, want := ruleCategories(t, l), []string{"Rent", "Food"}; !reflect.DeepEqual(got, want) {
+	if got, want := ruleCategories(t, l), []string{"Food", "Rent"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("rule categories = %q, want %q", got, want)
 	}
 }
@@ -283,7 +283,7 @@ func TestEditCategoriesRemove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []RemovedCategory{{Name: "Food", Rows: 1, Rules: 1}, {Name: "Unused"}}; !reflect.DeepEqual(removed, want) {
+	if want := []RemovedCategory{{Name: "Food", IDs: []int64{r.food}, Rules: 1}, {Name: "Unused"}}; !reflect.DeepEqual(removed, want) {
 		t.Errorf("removed = %+v, want %+v", removed, want)
 	}
 	if got, want := rowCategories(t, l, r.food, r.exported, r.held), []string{"", "Food", "Food"}; !reflect.DeepEqual(got, want) {

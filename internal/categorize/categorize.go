@@ -183,67 +183,64 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	return res, err
 }
 
-// ApplyRules runs the saved rules over rows with no category and no batch and
-// returns how many rows changed. A row's category comes from the first
-// matching rule (by ID) whose category is still in the list, and the row
-// records that rule's ID; its labels come from every matching rule, in their
-// canonical spelling (see Spellings).
-func ApplyRules(led *ledger.Ledger) (int, error) {
-	return applyRules(led, func(ledger.Txn) bool { return true })
-}
-
-// ApplyRulesTo is ApplyRules over the listed rows only. No ids changes nothing.
-func ApplyRulesTo(led *ledger.Ledger, ids []int64) (int, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	return applyRules(led, func(x ledger.Txn) bool { return slices.Contains(ids, x.ID) })
-}
-
-// applyRules runs the rules over the queue rows keep accepts.
-func applyRules(led *ledger.Ledger, keep func(ledger.Txn) bool) (int, error) {
+// ApplyRules re-checks every row the rules may set and returns the ids of the
+// rows whose category or labels changed. Those rows are unexported, not held
+// (a held row must match its saved file), and either uncategorized or
+// categorized by a rule; rows set by hand and pairing's Transfer rows stay. A row's category comes from the first matching rule in
+// ledger.Rules' priority order whose category is in the list, and the row
+// records that rule's ID; with none, a rule-set row goes back to the queue.
+// Labels come from every matching rule, in their canonical spelling (see
+// Spellings), and are only added: a label an earlier rule gave stays.
+// ponytail: rows x rules substring checks on every call; fine for a personal
+// ledger, index patterns or check only changed rows if it ever lags.
+func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 	rules, err := led.Rules()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	categories, err := led.Categories()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	queue, err := Queue(led)
+	open, err := rows(led, func(x ledger.Txn) bool {
+		return x.BatchID == 0 && !x.Held && (x.Category == "" || x.RuleID != 0)
+	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	spell, err := Spellings(led)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var changes []ledger.CategoryChange
-	for _, m := range queue {
-		if !keep(m.Txn) {
-			continue
-		}
-		c := ledger.CategoryChange{ID: m.Txn.ID, Labels: m.Txn.Labels}
+	var changed []int64
+	for _, m := range open {
+		x := m.Txn
+		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
 		for _, r := range rules {
-			if !r.Mode.Matches(r.Pattern, m.Txn.Description) {
+			if !r.Mode.Matches(r.Pattern, x.Description) {
 				continue
 			}
-			if c.Category == "" && slices.Contains(categories, r.Category) {
+			if c.RuleID == 0 && slices.Contains(categories, r.Category) {
 				c.Category, c.RuleID = r.Category, r.ID
 			}
 			c.Labels = addLabels(c.Labels, canonical(r.Labels, spell))
 		}
-		if c.Category != "" || len(c.Labels) != len(m.Txn.Labels) {
+		moved := c.Category != x.Category || len(c.Labels) != len(x.Labels)
+		if moved {
+			changed = append(changed, x.ID)
+		}
+		if moved || c.RuleID != x.RuleID {
 			changes = append(changes, c)
 		}
 	}
 	if len(changes) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	if err := led.SetCategoryEach(changes); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return len(changes), nil
+	return changed, nil
 }
 
 // Span splits description around the part that matches pattern under mode,

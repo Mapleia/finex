@@ -210,7 +210,8 @@ async function loadRules() {
     const remove = el("button", { type: "button", text: "Remove" });
     remove.addEventListener("click", () => run(async () => {
       await app.RemoveRule(r.ID);
-      await loadRules();
+      // The rule's rows fall to the next rule or back to the queue.
+      await Promise.all([loadQueue(), loadRules(), search()]);
     }));
     return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }),
       el("td", { text: r.Category }), el("td", { text: r.Labels.join(", ") }), el("td", {}, remove));

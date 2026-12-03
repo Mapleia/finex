@@ -18,11 +18,11 @@ A search or rule compares its text with a transaction's description, ignoring ca
 
 ## Labels ignore case, and Apply only adds them
 
-*Where:* `internal/categorize/categorize.go`, `internal/categorize/labels.go` · *Updated:* 2026-11-27
+*Where:* `internal/categorize/categorize.go`, `internal/categorize/labels.go` · *Updated:* 2026-12-03
 
 Two labels that differ only in case are one label. A label's canonical spelling is the one used most on rows and rules, and on a tie the one that sorts first (`Spellings`); `Core.Labels()` suggests that spelling. `Apply` and the rules add labels to a row's existing labels, keeping the existing ones and their order. Added labels are trimmed, blanks are dropped, each appears once ignoring case, and a label containing `,` is refused (the same rule as `ledger.AddRule`). A label already in use under another spelling is stored, on the row and on a remembered rule, in its canonical spelling, and a row that already holds any spelling of it gets no second copy. Go decides the spelling; the page's spelling is not trusted. Rows that already hold case-duplicates keep them until a removal touches them.
 
-`ledger.SetCategoryEach` writes category and labels exactly as given. `Apply` and `ApplyRules` therefore pass each row's current category when the change or rule sets none, so a labels-only change never blanks a category.
+`ledger.SetCategoryEach` writes category and labels exactly as given. `Apply` therefore passes each row's current category when the change sets none, so a labels-only change never blanks a category. `ApplyRules` sets the category only from a rule that has one, so a labels-only rule never blanks one either.
 
 **Why:** "home" and "Home" are one label to the user, and Spendee would show both. Choosing the most used spelling keeps the one the user has typed most.
 
@@ -46,13 +46,33 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 **Why:** a manual row is never taken by pairing, and the user's pick is a manual choice. The page's ids can be old: rows may have been recategorized, or the search text changed, since the list was drawn. Go re-checks and the page is not trusted.
 
-## Rules: first category, every label
+## Rules: the most specific category, every label
 
-*Where:* `internal/categorize/categorize.go` · *Updated:* 2026-12-03
+*Where:* `internal/categorize/categorize.go`, `internal/ledger/rules.go` · *Updated:* 2026-12-03
 
-`ApplyRules` looks at rows with no category and no export batch. For each row, the category comes from the first matching rule (lowest ID) that has one, and the row records that rule's id (`RuleID`). `ApplyRulesTo` does the same for listed rows only; no rows changes nothing. The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only. A row counts as changed only if its category or labels changed, so a second run changes nothing.
+When several rules match a row, the category comes from the most specific one: `exact` before `contains`, then the longer pattern, then the older rule (lower id). `ledger.Rules()` returns the rules in that order, and it is the only place the order is written: `ApplyRules` takes the first matching rule that has a category, and the Categorize page lists the rules as Go returns them, so the list shows what applies. The row records the winning rule's id (`RuleID`). The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only.
 
-**Why:** a labels-only rule (say, label `Acme`) saved before a category rule (`Salary`) must not hide it, or a payroll row would get the label and stay uncategorized. A category that was removed from the list cannot be exported as a known category, so the rule contributes only its labels.
+**Why:** with `UBER` and `UBER EATS` both saved, the food delivery should be Food whichever rule came first. Specificity gives that without the user ordering rules by hand, which the user chose not to have. A labels-only rule (say, label `Acme`) never hides a category rule, or a payroll row would get the label and stay uncategorized. A category removed from the list can't be exported as a known category, so its rule contributes only labels.
+
+## The rules are re-checked after every change
+
+*Where:* `internal/categorize/categorize.go`, `internal/appcore/transfers.go` · *Updated:* 2026-12-03
+
+`ApplyRules` re-checks every row the rules may set: unexported, not held, and either uncategorized or categorized by a rule (`RuleID` set). Each such row gets the current winner's category and id; a rule-set row that no rule matches any more becomes uncategorized and returns to the queue. Rows set by hand, pairing's `Transfer` rows (no rule id), and exported or held rows are never touched. A held row is in a saved export, so it must keep matching that file until the export is confirmed or rebuilt. A row is written when its category, rule or labels changed, so a second run changes nothing; `ApplyRules` returns the ids of the rows whose category or labels changed.
+
+`Core.pairAll` runs `ApplyRules`, then pairing, then `ApplyRules` again, inside the caller's transaction. Every write that can change a rule or a row's category ends with it: a commit, Apply (with or without Remember), `RemoveRule`, Unpair, the other Transfers answers, account edits and removal, category edits, and saving or confirming an export. So a new rule categorizes open rows at once, a more specific rule takes over rows an older one set, and a deleted rule's rows fall to the next matching rule or back to the queue. `pairAll` reports the distinct rows the two passes changed; a commit shows that as Categorized. If pairing or the rules fail, the rule write and the re-check roll back together, and the error starts with "Not saved:".
+
+Labels only add. They aren't tracked per rule, so a re-check can't remove a label an old or deleted rule gave a row.
+
+**Why:** what the rules list shows should be what the rows have, without waiting for the next commit. The second pass covers rows pairing lets go inside the same run (an automatic pair dropped for a rival row). Pairing treats uncategorized and rule-set rows alike, so running the rules on both sides of it changes no pairing result. Rows × rules substring checks on every write are cheap at personal-ledger scale.
+
+## Transfer belongs to pairing
+
+*Where:* `internal/ledger/rules.go`, `internal/ledger/ledger.go` · *Updated:* 2026-12-03
+
+`AddRule` refuses a rule whose category is `Transfer`: "Transfer is set by pairing, not by rules." Apply with Remember and category `Transfer` therefore saves nothing; Apply without Remember still sets it by hand. Migration 9 clears the ledgers that already hold such a rule: a `Transfer` rule with labels keeps only its labels, one without is deleted, and each unexported, unheld row such a rule set goes back to uncategorized with no rule id, for the rules and pairing to decide at the next write.
+
+**Why:** a `Transfer` row with a rule id would sit outside both the re-check and pairing's own logic, so a deleted or narrowed rule could never release it. Pairing decides what is a transfer; a rule that says so would also skip the candidate check that keeps top-ups and refunds from being paired.
 
 ## The side panel sends a query, IDs and a change
 

@@ -175,3 +175,89 @@ func TestAddCategory(t *testing.T) {
 		t.Errorf("Categories() after refusals = %q, want [Severance]", got)
 	}
 }
+
+// TestCoreRuleWritesRecheck: a saved rule applies to open rows at once, a more
+// specific one takes over rows an older rule set, and deleting a rule hands
+// its rows to the next match or back to the queue. Manual rows stay; labels
+// only add.
+func TestCoreRuleWritesRecheck(t *testing.T) {
+	c := xferCore(t)
+	for _, name := range []string{"Travel", "Food"} {
+		if err := c.AddCategory(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	xferAdd(t, c,
+		xrow{"a", "2024-06-01", -1100, "UBER EATS 1"},
+		xrow{"a", "2024-06-02", -1200, "UBER TRIP 2"},
+		xrow{"a", "2024-06-03", -1300, "UBER EATS 3"},
+		xrow{"a", "2024-06-04", -1400, "UBER EATS 4"})
+	apply := func(text, desc, cat string, labels []string, remember bool) {
+		t.Helper()
+		_, err := c.Apply(ApplyRequest{Text: text, Mode: "contains", IDs: []int64{xferRow(t, c, "a", desc).ID},
+			Category: cat, Labels: labels, Remember: remember})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	ruleID := func(pattern string) int64 {
+		t.Helper()
+		rules, err := c.Rules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range rules {
+			if r.Pattern == pattern {
+				return r.ID
+			}
+		}
+		t.Fatalf("no rule %q in %+v", pattern, rules)
+		return 0
+	}
+	want := func(step, desc, cat string, rule int64, labels ...string) {
+		t.Helper()
+		if x := xferRow(t, c, "a", desc); x.Category != cat || x.RuleID != rule || !slices.Equal(x.Labels, labels) {
+			t.Errorf("%s: %q = %q rule %d %v, want %q rule %d %v", step, desc, x.Category, x.RuleID, x.Labels, cat, rule, labels)
+		}
+	}
+
+	apply("UBER EATS 3", "UBER EATS 3", "Travel", nil, false)
+	apply("UBER", "UBER TRIP 2", "Travel", nil, true)
+	uber := ruleID("UBER")
+	want("UBER saved", "UBER EATS 1", "Travel", uber)
+
+	apply("UBER EATS", "UBER EATS 4", "Food", []string{"Delivery"}, true)
+	eats := ruleID("UBER EATS")
+	want("UBER EATS saved", "UBER EATS 1", "Food", eats, "Delivery")
+	want("UBER EATS saved", "UBER EATS 3", "Travel", 0)
+
+	if err := c.RemoveRule(eats); err != nil {
+		t.Fatal(err)
+	}
+	want("UBER EATS removed", "UBER EATS 1", "Travel", uber, "Delivery")
+	if err := c.RemoveRule(uber); err != nil {
+		t.Fatal(err)
+	}
+	want("UBER removed", "UBER EATS 1", "", 0, "Delivery")
+	want("UBER removed", "UBER TRIP 2", "Travel", 0)
+}
+
+// TestCoreRemoveRuleRollsBackWhenPairingFails: the deleted rule and the rows
+// it handed back are restored together.
+func TestCoreRemoveRuleRollsBackWhenPairingFails(t *testing.T) {
+	c := xferCore(t)
+	id := xferRule(t, c, "SAMPLE OUT", "Bills")
+	xferAdd(t, c, xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"})
+	xferAuto(t, c)
+	state := func() any {
+		rules, err := c.Rules()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []any{xferRow(t, c, "a", "SAMPLE OUT"), rules}
+	}
+	if x := xferRow(t, c, "a", "SAMPLE OUT"); x.RuleID != id {
+		t.Fatalf("row rule = %d, want %d before the removal", x.RuleID, id)
+	}
+	wantRolledBack(t, c, state, func() error { return c.RemoveRule(id) })
+}

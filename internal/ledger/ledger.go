@@ -271,6 +271,17 @@ var migrations = []func(*sql.Tx) error{
 		}
 		return backfillRuleIDs(tx)
 	},
+	func(tx *sql.Tx) error {
+		// Transfer belongs to pairing. A Transfer rule keeps only its labels,
+		// or goes when it has none, and the open rows such a rule set go back
+		// to the rules and pairing, so none stays Transfer out of their reach.
+		_, err := tx.Exec(`
+			UPDATE txns SET category = '', rule_id = NULL
+				WHERE category = 'Transfer' AND rule_id IS NOT NULL AND ` + unexported + `;
+			UPDATE rules SET category = '' WHERE category = 'Transfer' AND labels <> '[]';
+			DELETE FROM rules WHERE category = 'Transfer';`)
+		return err
+	},
 }
 
 // backfillRuleIDs gives each unexported categorized row the id of the one

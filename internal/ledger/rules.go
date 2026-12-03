@@ -50,9 +50,10 @@ type Rule struct {
 	Labels   []string
 }
 
-// AddRule stores r after the existing rules and returns its id. It refuses a
-// blank pattern, an unknown mode, a rule that sets neither a category nor a
-// label, and a blank label or one containing ','.
+// AddRule stores r and returns its id. It refuses a blank pattern, an unknown
+// mode, a rule that sets neither a category nor a label, a rule that sets
+// TransferCategory (pairing alone sets it), and a blank label or one
+// containing ','.
 func (l *Ledger) AddRule(r Rule) (int64, error) {
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	r.Category = strings.TrimSpace(r.Category)
@@ -64,6 +65,9 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	}
 	if r.Category == "" && len(r.Labels) == 0 {
 		return 0, errors.New("rule sets no Category and no Labels")
+	}
+	if r.Category == TransferCategory {
+		return 0, fmt.Errorf("%s is set by pairing, not by rules.", TransferCategory)
 	}
 	for _, lb := range r.Labels {
 		if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {
@@ -78,9 +82,13 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	return res.LastInsertId()
 }
 
-// Rules returns every rule by ID, oldest first.
+// Rules returns every rule in priority order, the order categorize applies
+// them in: exact before contains, then the longer pattern, then the older
+// rule (lower ID). The most specific rule comes first, so no hand ordering
+// is needed.
 func (l *Ledger) Rules() ([]Rule, error) {
-	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, scanRule)
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules
+		ORDER BY mode <> 'exact', length(pattern) DESC, id`, scanRule)
 }
 
 // scanRule reads id, mode, pattern, category and labels.

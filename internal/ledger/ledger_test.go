@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -327,6 +328,64 @@ func TestMigrateBackfillsRuleID(t *testing.T) {
 	// rule also matches; uncategorized.
 	if want := []int64{2, 0, 0, 0, 0, 0, 5, 0}; !slices.Equal(got, want) {
 		t.Errorf("RuleIDs = %v, want %v", got, want)
+	}
+}
+
+// TestMigrateDropsTransferRules: Transfer belongs to pairing, so migration 9
+// turns a Transfer rule into a labels-only rule, or deletes it when it has no
+// labels, and hands the open rows those rules set back to the rules and
+// pairing. Exported rows and pairing's Transfer rows stay.
+func TestMigrateDropsTransferRules(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "finex.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range migrations[:8] {
+		if err := m(tx); err != nil {
+			t.Fatalf("migration %d: %v", i+1, err)
+		}
+	}
+	if _, err := tx.Exec(`PRAGMA user_version = 8;
+		INSERT INTO accounts VALUES ('chq', 'Sample Bank', 'chequing', '["sample-csv"]', 'CAD', 'Sample Chequing', '1111', '');
+		INSERT INTO categories VALUES (0, 'Transfer');
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2024-07-01T00:00:00Z');
+		INSERT INTO statements (id, file_sha, account_id, id_method, from_date, to_date, opening, closing, problems, accept_note)
+			VALUES (1, 'f1', 'chq', 'content', '2024-06-01', '2024-06-30', NULL, NULL, '[]', '');
+		INSERT INTO batches (id, account_id, opening, confirmed_at, anchor) VALUES (1, 'chq', NULL, '2024-07-02T00:00:00Z', '2024-06-01');
+		INSERT INTO rules (id, mode, pattern, category, labels) VALUES
+			(1, 'contains', 'sample out', 'Transfer', '[]'),
+			(2, 'contains', 'sample fee', 'Transfer', '["Bank"]');
+		INSERT INTO txns (statement_id, account_id, position, date, posted, amount, description, source_id,
+			foreign_amount, foreign_currency, rate, category, labels, batch_id, rule_id) VALUES
+			(1, 'chq', 0, '2024-06-01', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', NULL, 1),
+			(1, 'chq', 1, '2024-06-02', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', 1, 1),
+			(1, 'chq', 2, '2024-06-03', '', -100, 'SAMPLE OUT', '', 0, '', '', 'Transfer', '[]', NULL, NULL);`); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	var got []string
+	for _, x := range mustTxns(t, l, "chq") {
+		got = append(got, fmt.Sprintf("%s/%d", x.Category, x.RuleID))
+	}
+	if want := []string{"/0", "Transfer/1", "Transfer/0"}; !slices.Equal(got, want) {
+		t.Errorf("rows = %v, want %v", got, want)
+	}
+	rules, err := l.Rules()
+	if want := []Rule{{ID: 2, Mode: Contains, Pattern: "sample fee", Labels: []string{"Bank"}}}; err != nil || !reflect.DeepEqual(rules, want) {
+		t.Errorf("rules = %+v, %v; want %+v", rules, err, want)
 	}
 }
 

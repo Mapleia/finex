@@ -111,7 +111,7 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 			if err != nil {
 				return err
 			}
-			_, err = c.pairAll()
+			_, _, err = c.pairAll()
 			return err
 		})
 		if err != nil {
@@ -126,7 +126,7 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	})
 }
 
-// Rules lists the saved rules, oldest first.
+// Rules lists the saved rules in the order they apply (see ledger.Rules).
 func (c *Core) Rules() ([]RuleView, error) {
 	return call(c, "rules", func() ([]RuleView, error) {
 		rules, err := c.led.Rules()
@@ -142,9 +142,11 @@ func (c *Core) Rules() ([]RuleView, error) {
 	})
 }
 
-// RemoveRule deletes a saved rule. Rows it already categorized keep their category.
+// RemoveRule deletes a saved rule, then re-checks the rules and runs pairing
+// in the same transaction: rows the rule categorized go to the next matching
+// rule, or back to the queue.
 func (c *Core) RemoveRule(id int64) error {
-	return callErr(c, "remove rule", func() error { return c.led.RemoveRule(id) })
+	return c.pairedWrite("remove rule", func() error { return c.led.RemoveRule(id) })
 }
 
 // AddCategory appends name to the category list. A blank or repeated name is refused.
