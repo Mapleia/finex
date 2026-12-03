@@ -4,6 +4,7 @@
 package appcore
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -25,10 +26,10 @@ type Emit func(name string, data any)
 
 // Config is what the desktop shell passes to New.
 type Config struct {
-	DataDir string                                         // holds finex.db, backups\, logs\
-	PDF     func(data []byte, mode string) (string, error) // nil: no pdftotext was found
-	Header  []string                                       // first debug-log lines (version, Windows)
-	Now     func() time.Time                               // nil: time.Now
+	DataDir string                                                              // holds finex.db, backups\, logs\
+	PDF     func(ctx context.Context, data []byte, mode string) (string, error) // nil: no pdftotext was found; ending ctx stops it
+	Header  []string                                                            // first debug-log lines (version, Windows)
+	Now     func() time.Time                                                    // nil: time.Now
 }
 
 // Core runs every page operation, one at a time.
@@ -36,6 +37,8 @@ type Core struct {
 	Log *debuglog.Log
 
 	mu   sync.Mutex
+	ctx  context.Context // ends when Close starts, which stops the reads
+	stop context.CancelFunc
 	emit Emit
 	cfg  Config
 	reg  *statement.Registry
@@ -46,6 +49,7 @@ type Core struct {
 	setSetting func(l *ledger.Ledger, key, value string) error
 
 	files   []*fileEntry              // the files screen's list, in drop order
+	loading sync.WaitGroup            // the reads running outside c.mu; Close waits for them
 	lastID  int                       // the last file entry ID handed out
 	exports map[string]*walletsExport // the last export build per account ID
 }
@@ -74,14 +78,15 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 		}
 	}
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
-	return &Core{Log: log, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
+	ctx, stop := context.WithCancel(context.Background())
+	return &Core{Log: log, ctx: ctx, stop: stop, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
 		exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
 // setting. Later calls return the same state. Once the ledger is open, the
-// files list is restored after Boot returns, since that runs pdftotext; every
-// later call waits until the list is whole.
+// stored files list is listed as reading, and its files are read after Boot
+// returns, as AddFiles reads them.
 func (c *Core) Boot() BootState {
 	c.mu.Lock()
 	if c.boot != nil {
@@ -95,11 +100,13 @@ func (c *Core) Boot() BootState {
 		c.mu.Unlock()
 		return s
 	}
-	// ponytail: the restore holds c.mu, so the first screen's calls wait for
-	// it too; extract outside the lock if a long list makes that slow.
+	jobs := c.restoreFiles()
+	c.loading.Add(1)
+	c.mu.Unlock()
 	go func() {
-		defer c.mu.Unlock() // handed over from Boot
-		c.restoreFiles()
+		defer c.loading.Done()
+		c.reread(jobs)
+		c.load(jobs, false)
 	}()
 	return s
 }
@@ -144,7 +151,7 @@ func (c *Core) ready() error {
 		return errors.New("The app hasn't started yet.")
 	case c.boot.Error != "":
 		return errors.New(c.boot.Error)
-	case c.led == nil:
+	case c.led == nil || c.ctx.Err() != nil:
 		return errors.New("The app is closing.")
 	}
 	return nil
@@ -174,8 +181,13 @@ func (c *Core) header() {
 	}
 }
 
-// Close closes the ledger.
+// Close stops the reads in flight, which kills pdftotext, waits for them to
+// end and closes the ledger. Their results are dropped.
 func (c *Core) Close() error {
+	c.mu.Lock()
+	c.stop() // under c.mu, so no read starts after it: ready refuses
+	c.mu.Unlock()
+	c.loading.Wait()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.led == nil {

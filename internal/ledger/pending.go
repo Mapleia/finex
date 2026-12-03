@@ -50,7 +50,8 @@ func (l *Ledger) SavePendingFiles(fs []PendingFile) error {
 	return tx.Commit()
 }
 
-// PendingFiles returns the stored list, in order.
+// PendingFiles returns the stored list, in order. A row whose edits can't be
+// read comes back without them, so one bad cell can't lose the whole list.
 func (l *Ledger) PendingFiles() ([]PendingFile, error) {
 	return queryAll(l.q(), `SELECT id, path, entry, edits FROM pending_files ORDER BY position`, func(s scanner) (PendingFile, error) {
 		var f PendingFile
@@ -58,8 +59,8 @@ func (l *Ledger) PendingFiles() ([]PendingFile, error) {
 		if err := s.Scan(&f.ID, &f.Path, &f.Entry, &edits); err != nil {
 			return f, err
 		}
-		if err := json.Unmarshal([]byte(edits), &f.Edits); err != nil {
-			return f, fmt.Errorf("pending file %s edits: %w", f.ID, err)
+		if json.Unmarshal([]byte(edits), &f.Edits) != nil {
+			f.Edits = nil
 		}
 		return f, nil
 	})

@@ -63,16 +63,7 @@ func ids(vs []FileView) []string {
 func TestRestoreRoundTrip(t *testing.T) {
 	c, _ := newTestCore(t)
 	addPeriodless(t, c)
-	p := writeFiles(t, "a.nop", "b.nop", "c.nop")
-	copyB := filepath.Join(t.TempDir(), "b-copy.nop")
-	data, _ := os.ReadFile(p[1])
-	if err := os.WriteFile(copyB, data, 0o644); err != nil {
-		t.Fatal(err)
-	}
-	views := c.AddFiles(append(p, copyB))
-	if views[3].Status != "duplicate" || views[3].ID != "" {
-		t.Fatalf("copy = %+v, want a duplicate Go doesn't keep", views[3])
-	}
+	views := c.AddFiles(writeFiles(t, "a.nop", "b.nop", "c.nop"))
 	edited, err := c.EditFile(views[1].SHA, []StatementEdit{{Index: 0, AccountID: "nop-a", From: "2024-05-01", To: "2024-05-31"}})
 	if err != nil || edited.Status != "balanced" {
 		t.Fatalf("EditFile = %s, %v; want balanced", edited.Status, err)
@@ -191,5 +182,60 @@ func TestRestoreDropsEditForRemovedAccount(t *testing.T) {
 	got := c.PendingFiles()
 	if len(got) != 1 || got[0].ID != v.ID || got[0].Status != "needs-account" || got[0].Statements[0].AccountID != "" {
 		t.Errorf("restored %+v, want %s needing an account", got, v.ID)
+	}
+}
+
+// Boot lists the stored entries as reading and returns; the results follow.
+func TestRestoreListsReadingFirst(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	views := c.AddFiles(writePDFs(t, 2))
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	cfg := c.cfg
+	gatePDF(started, release)(&cfg)
+	n, rec := bootTestCore(t, c.reg, cfg)
+	waitStarted(t, started, 2)
+	status := func() []string {
+		var out []string
+		for _, e := range rec.all() {
+			v := e.data.(FileView)
+			out = append(out, v.ID+" "+v.Status)
+		}
+		return out
+	}
+	reading := []string{views[0].ID + " reading", views[1].ID + " reading"}
+	if got := status(); !slices.Equal(got, reading) {
+		t.Fatalf("events while reading = %v, want %v", got, reading)
+	}
+	close(release)
+	n.loading.Wait()
+	if got := status(); len(got) != 4 || !slices.Equal(got[:2], reading) ||
+		!slices.Contains(got[2:], views[0].ID+" balanced") || !slices.Contains(got[2:], views[1].ID+" balanced") {
+		t.Errorf("events = %v, want both reading, then both balanced", got)
+	}
+}
+
+// Two stored entries whose files now hold the same bytes: the one read second
+// is a duplicate that keeps its ID and can be discarded.
+func TestRestoreSameBytesTwice(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := writePDFs(t, 2)
+	c.AddFiles(p)
+	data, _ := os.ReadFile(p[0])
+	if err := os.WriteFile(p[1], data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c = restart(t, c)
+	got := c.PendingFiles()
+	dup := slices.IndexFunc(got, func(v FileView) bool { return v.Status == "duplicate" })
+	if len(got) != 2 || dup < 0 || got[1-dup].Status != "balanced" || got[dup].ID == "" || got[dup].SHA != "" {
+		t.Fatalf("restored %+v, want one balanced and one duplicate with an ID and no SHA", got)
+	}
+	if err := c.DiscardFile(got[dup].ID); err != nil {
+		t.Errorf("discard the duplicate: %v", err)
 	}
 }

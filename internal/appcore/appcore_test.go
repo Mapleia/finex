@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"os"
@@ -59,7 +60,7 @@ func testConfig(t *testing.T) Config {
 	}
 	return Config{
 		DataDir: t.TempDir(),
-		PDF: func(data []byte, _ string) (string, error) {
+		PDF: func(_ context.Context, data []byte, _ string) (string, error) {
 			if !bytes.HasPrefix(data, []byte("%PDF")) {
 				return "", errors.New("not a PDF")
 			}
@@ -80,13 +81,14 @@ func newTestCore(t *testing.T, opts ...func(*Config)) (*Core, *recorder) {
 }
 
 // restart closes c and returns a new booted Core on the same data folder and
-// parsers, as when the app is opened again.
+// parsers, as when the app is opened again, once its list is read back.
 func restart(t *testing.T, c *Core) *Core {
 	t.Helper()
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}
 	n, _ := bootTestCore(t, c.reg, c.cfg)
+	n.loading.Wait()
 	return n
 }
 
@@ -131,7 +133,7 @@ func ingestFixture(t *testing.T, c *Core, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile(filepath.Base(path), data, c.cfg.PDF))
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(filepath.Base(path), data, c.pdf(context.Background())))
 	if _, err := ingest.Commit(c.reg, c.led, p, c.cfg.Now()); err != nil {
 		t.Fatal(err)
 	}
@@ -252,7 +254,7 @@ func TestAppendCategories(t *testing.T) {
 // TestFixtureHelpersPDF checks the PDF fake feeds rbcvisa.
 func TestFixtureHelpersPDF(t *testing.T) {
 	c, _ := newTestCore(t)
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile("apr.pdf", []byte("%PDF-1.4"), c.cfg.PDF))
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile("apr.pdf", []byte("%PDF-1.4"), c.pdf(context.Background())))
 	if p.ParserID != "rbc-visa-pdf" {
 		t.Errorf("ParserID = %q, Err %q, Unsupported %q; want rbc-visa-pdf", p.ParserID, p.Err, p.Unsupported)
 	}

@@ -3,6 +3,7 @@ import { count } from "./count.ts";
 import type { FileView, StatementEdit, StatementView } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
+  reading: "Reading…",
   duplicate: "Duplicate",
   unsupported: "Not supported",
   error: "Error",
@@ -16,14 +17,28 @@ const LABELS: Record<string, string> = {
 
 const FIXED = ["committed", "duplicate", "unsupported", "error"];
 
-// upsertFile returns list with view in place of the file with its SHA, or
-// appended. A view without a SHA (one Go doesn't keep) is always appended.
+// upsertFile returns list with view in place of the entry with its ID, else
+// of the file with its SHA (a committed file dropped again), else appended. A
+// view without an ID (one Go doesn't keep) is always appended.
 export function upsertFile(list: FileView[] | null, view: FileView): FileView[] {
   const out = [...(list ?? [])];
-  const i = view.SHA ? out.findIndex((v) => v.SHA === view.SHA) : -1;
+  let i = view.ID ? out.findIndex((v) => v.ID === view.ID) : -1;
+  if (i < 0 && view.ID && view.SHA) i = out.findIndex((v) => v.SHA === view.SHA);
   if (i >= 0) out[i] = view;
   else out.push(view);
   return out;
+}
+
+// readingLine words the Files screen's progress line: "Reading N of M
+// files…" while some rows are reading, else "". N counts the rows reading
+// now. M counts the batch: the IDs of every row seen reading since the line
+// was last empty, so rows that finish still count. It returns the batch to
+// pass next time; the caller keeps it.
+export function readingLine(views: FileView[], batch: string[]): { line: string; batch: string[] } {
+  const now = views.filter((v) => v.Status === "reading").map((v) => v.ID);
+  if (!now.length) return { line: "", batch: [] };
+  const next = [...new Set([...batch, ...now])];
+  return { line: `Reading ${now.length} of ${count(next.length, "file", "files")}…`, batch: next };
 }
 
 // canRetry: a file that failed or wasn't recognised can be read again.

@@ -66,3 +66,22 @@ func TestPendingFilesRejectEmpty(t *testing.T) {
 		t.Errorf("after refused calls: %+v, want %+v", got, keep)
 	}
 }
+
+// A row whose edits can't be read keeps its place, without its edits.
+func TestPendingFilesBadEdits(t *testing.T) {
+	l := openTemp(t)
+	want := []PendingFile{
+		{ID: "f1", Path: `C:\in\a.pdf`, Edits: []PendingEdit{{Index: 0, AccountID: "chq"}}},
+		{ID: "f2", Path: `C:\in\b.pdf`},
+	}
+	if err := l.SavePendingFiles(want); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.q().Exec(`UPDATE pending_files SET edits = 'not json' WHERE id = 'f1'`); err != nil {
+		t.Fatal(err)
+	}
+	want[0].Edits = nil
+	if got := mustPendingFiles(t, l); !reflect.DeepEqual(got, want) {
+		t.Errorf("PendingFiles = %+v, want %+v", got, want)
+	}
+}

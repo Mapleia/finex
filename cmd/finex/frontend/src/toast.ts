@@ -46,7 +46,8 @@ export function toast(text: string, { error = false }: { error?: boolean } = {})
   const remove = () => slide(() => box.remove());
   close.addEventListener("click", remove);
   box.append(msg, close);
-  slide(() => region!.append(box));
+  const r = region; // narrowed, for the closure
+  slide(() => r.append(box));
   setTimeout(remove, SHOW_MS);
 }
 
@@ -57,8 +58,9 @@ function slide(change: () => void) {
   const still = typeof matchMedia !== "function" || matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (still || !region) return change();
   const kept = [...region.children] as HTMLElement[];
-  const before = kept.map((t) => t.getBoundingClientRect().top);
+  const before = kept.map((t) => t.getBoundingClientRect().top); // where each is drawn now, mid-slide too
   change();
+  kept.forEach((t) => t.getAnimations().forEach((a) => a.cancel())); // so after is layout alone
   kept.forEach((t, i) => {
     const dy = before[i] - t.getBoundingClientRect().top;
     if (t.isConnected && dy) t.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });

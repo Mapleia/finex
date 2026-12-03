@@ -40,16 +40,14 @@ type Preview struct {
 // Prepare detects f's format, parses it, matches each statement to the
 // ledger's accounts and checks it. It writes nothing.
 func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Preview {
+	return Check(reg, led, Parse(reg, f))
+}
+
+// Parse detects f's format and parses it, without the ledger. It is the slow
+// step, since it may run pdftotext, so it can run while the ledger is in use.
+// Check finishes the preview.
+func Parse(reg *statement.Registry, f statement.File) Preview {
 	p := Preview{SHA: ledger.FileSHA(f.Data), Name: f.Name}
-
-	if rec, ok, err := led.FileBySHA(p.SHA); err != nil {
-		p.Err = err.Error()
-		return p
-	} else if ok {
-		p.Duplicate = &rec
-		return p
-	}
-
 	parser, _, err := reg.Detect(f)
 	var unsupported *statement.UnsupportedError
 	if errors.As(err, &unsupported) {
@@ -67,32 +65,50 @@ func Prepare(reg *statement.Registry, led *ledger.Ledger, f statement.File) Prev
 		p.Err = err.Error()
 		return p
 	}
-	accounts, err := led.Accounts()
-	if err != nil {
-		p.Err = err.Error()
-		return p
-	}
 	for i, st := range sts {
 		if st.Kind == "" {
 			// Every parser sets Kind; an empty one would fit no account.
 			p.Err = fmt.Sprintf("parser %q gave statement %d no account kind", parser.ID, i+1)
 			return p
 		}
-		cands, auto := match(accounts, parser.ID, st)
-		pl := Planned{
-			St:          st,
-			AccountID:   auto,
-			Candidates:  cands,
-			Problems:    reconcile.Check(st, parser.Proof),
-			NeedsPeriod: st.From.IsZero() || st.To.IsZero(),
-		}
-		if auto != "" {
-			if pl.Refused, err = refusal(led, auto, st); err != nil {
+		p.Statements = append(p.Statements, Planned{St: st, NeedsPeriod: st.From.IsZero() || st.To.IsZero()})
+	}
+	return p
+}
+
+// Check finishes a preview from Parse against the ledger: a file already
+// ingested becomes a duplicate, and each statement is matched to the
+// accounts and checked. It writes nothing.
+func Check(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
+	if rec, ok, err := led.FileBySHA(p.SHA); err != nil {
+		return Preview{SHA: p.SHA, Name: p.Name, Err: err.Error()}
+	} else if ok {
+		return Preview{SHA: p.SHA, Name: p.Name, Duplicate: &rec}
+	}
+	if p.Unsupported != "" || p.Err != "" {
+		return p
+	}
+	parser, ok := reg.ByID(p.ParserID)
+	if !ok {
+		p.Err = fmt.Sprintf("unknown parser %q", p.ParserID)
+		return p
+	}
+	accounts, err := led.Accounts()
+	if err != nil {
+		p.Err = err.Error()
+		return p
+	}
+	p.Statements = slices.Clone(p.Statements)
+	for i := range p.Statements {
+		pl := &p.Statements[i]
+		pl.Candidates, pl.AccountID = match(accounts, parser.ID, pl.St)
+		pl.Problems = reconcile.Check(pl.St, parser.Proof)
+		if pl.AccountID != "" {
+			if pl.Refused, err = refusal(led, pl.AccountID, pl.St); err != nil {
 				p.Err = err.Error()
 				return p
 			}
 		}
-		p.Statements = append(p.Statements, pl)
 	}
 	return p
 }

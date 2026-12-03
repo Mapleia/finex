@@ -92,8 +92,8 @@ func TestAddFilesZipExpandsInPlace(t *testing.T) {
 	if e == nil || e.preview.Name != "a.pdf" {
 		t.Errorf("stored entry = %+v, want a preview named a.pdf", e)
 	}
-	if n := len(rec.all()); n != 4 {
-		t.Errorf("%d file:prepared events, want 4", n)
+	if n := len(rec.all()); n != 8 {
+		t.Errorf("%d file:prepared events, want 8: reading, then read", n)
 	}
 	if got := c.PendingFiles(); len(got) != 4 {
 		t.Errorf("PendingFiles has %d entries, want 4", len(got))
@@ -405,6 +405,27 @@ func TestRetryFileReadsZipEntryAgain(t *testing.T) {
 	got, err := c.RetryFile(views[1].ID)
 	if err != nil || got.Status != "balanced" || got.Name != "docs.zip › b.pdf" {
 		t.Fatalf("retried = %+v, %v; want docs.zip › b.pdf balanced", got, err)
+	}
+}
+
+// A retried zip entry whose zip now fails, or no longer holds it, says so.
+func TestRetryFileZipEntryGone(t *testing.T) {
+	c, _ := newTestCore(t)
+	z := writeZip(t, "docs.zip", []zipEntry{pdfEntry("a.pdf", 1), {name: "b.pdf", data: []byte("not a statement")}})
+	v := c.AddFiles([]string{z})[1]
+	for _, tc := range []struct {
+		data []byte
+		want string
+	}{
+		{[]byte("this is not a zip"), "Zip: not a valid zip file."},
+		{zipBytes(t, []zipEntry{pdfEntry("a.pdf", 1)}), "This file is no longer in the zip."},
+	} {
+		if err := os.WriteFile(z, tc.data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := c.RetryFile(v.ID); err != nil || got.Status != "error" || got.Message != tc.want || got.Name != "docs.zip › b.pdf" {
+			t.Errorf("RetryFile = %+v, %v; want error %q on docs.zip › b.pdf", got, err, tc.want)
+		}
 	}
 }
 

@@ -1,21 +1,32 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine } from "./files-state.ts";
 
-test("upsertFile replaces by SHA and appends new files", () => {
-  const a = { SHA: "a", Status: "needs-account" };
-  const b = { SHA: "b", Status: "balanced" };
+test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
+  const a = { ID: "f1", SHA: "", Status: "reading" };
+  const b = { ID: "f2", SHA: "b", Status: "committed" };
   const list = upsertFile(upsertFile([], a), b);
   assert.deepEqual(list, [a, b]);
-  const a2 = { SHA: "a", Status: "balanced" };
-  assert.deepEqual(upsertFile(list, a2), [a2, b]);
+  const a2 = { ID: "f1", SHA: "a", Status: "balanced" };
+  assert.deepEqual(upsertFile(list, a2), [a2, b], "by ID");
+  const b2 = { ID: "f3", SHA: "b", Status: "reading" };
+  assert.deepEqual(upsertFile(list, b2), [a, b2], "a re-dropped committed file, by SHA");
   assert.deepEqual(list, [a, b], "the input list is not changed");
 });
 
-test("upsertFile always appends a view without a SHA", () => {
-  const n = { SHA: "", Status: "error" };
+test("upsertFile always appends a view without an ID", () => {
+  const n = { ID: "", SHA: "", Status: "duplicate" };
   assert.equal(upsertFile(upsertFile([], n), { ...n }).length, 2);
   assert.equal(upsertFile(null, n).length, 1);
+});
+
+test("readingLine counts the rows reading out of the batch", () => {
+  const row = (ID: string, Status: string) => ({ ID, Status });
+  assert.deepEqual(readingLine([row("f1", "balanced")], ["f1", "f2"]), { line: "", batch: [] }, "none reading ends the batch");
+  assert.deepEqual(readingLine([row("f1", "balanced"), row("f2", "reading")], ["f1", "f2"]),
+    { line: "Reading 1 of 2 files…", batch: ["f1", "f2"] }, "some reading");
+  assert.deepEqual(readingLine([row("f1", "reading"), row("f2", "reading")], []),
+    { line: "Reading 2 of 2 files…", batch: ["f1", "f2"] }, "all reading");
 });
 
 test("canCommit is true only for red or balanced", () => {
@@ -31,7 +42,7 @@ test("canRetry is true only for error or unsupported", () => {
 });
 
 test("statusText names every status", () => {
-  for (const s of ["duplicate", "unsupported", "error", "needs-account", "needs-period", "refused", "red", "balanced", "committed"])
+  for (const s of ["reading", "duplicate", "unsupported", "error", "needs-account", "needs-period", "refused", "red", "balanced", "committed"])
     assert.notEqual(statusText(s), s, s);
 });
 
@@ -78,4 +89,7 @@ test("headerAccount names a one-statement file's settled account", () => {
   assert.equal(headerAccount({ Status: "balanced", Statements: [{ ...st, Account: "" }] }), "Test card");
   assert.equal(headerAccount({ Status: "needs-account", Statements: [{ ...st, AccountID: "" }] }), "", "still being picked");
   assert.equal(headerAccount({ Status: "balanced", Statements: [st, { ...st, Index: 1 }] }), "", "several statements");
+  const two = [...st.Candidates, { ID: "b", Wallet: "Other card" }];
+  assert.equal(headerAccount({ Status: "balanced", Statements: [{ ...st, Candidates: two }] }), "", "picked, but the select still shows");
+  assert.equal(headerAccount({ Status: "committed", Statements: [{ ...st, Candidates: two }] }), "Test card (91001)", "settled");
 });

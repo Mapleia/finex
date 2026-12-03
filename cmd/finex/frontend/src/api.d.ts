@@ -61,6 +61,8 @@ export interface GoApp {
 /** The events Go emits, with their data. */
 export interface Events {
   "file:prepared": FileView;
+  // A failed save of the files list, as Go's "Not saved: …" text.
+  "file:notsaved": string;
 }
 
 /** EventsOn subscribes to a Go event and returns the unsubscribe function. */

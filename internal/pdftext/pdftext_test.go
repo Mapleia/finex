@@ -1,6 +1,7 @@
 package pdftext
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -53,7 +54,7 @@ func TestExtractRealPDF(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	text, err := Extract(exe)(data, "-raw")
+	text, err := Extract(exe)(context.Background(), data, "-raw")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestExtractBadPDFReportsError(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	if _, err := Extract(exe)([]byte("not a pdf"), "-raw"); err == nil {
+	if _, err := Extract(exe)(context.Background(), []byte("not a pdf"), "-raw"); err == nil {
 		t.Error("want an error for non-PDF data")
 	}
 }

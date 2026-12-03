@@ -1,11 +1,12 @@
 package appcore
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -60,7 +61,7 @@ func commitOne(t *testing.T, c *Core, path string) FileView {
 }
 
 func TestAddFilesBalanced(t *testing.T) {
-	c, rec := newTestCore(t)
+	c, _ := newTestCore(t)
 	addTestAccount(t, c, rbcAccount)
 	views := c.AddFiles(writePDFs(t, 1))
 	if len(views) != 1 {
@@ -80,48 +81,49 @@ func TestAddFilesBalanced(t *testing.T) {
 	if len(st.Candidates) != 1 || st.Candidates[0] != (Choice{"rbc-visa", "RBC Visa"}) {
 		t.Errorf("Candidates = %+v", st.Candidates)
 	}
-	if evs := rec.all(); len(evs) != 1 || evs[0].name != "file:prepared" {
-		t.Errorf("events = %+v, want one file:prepared", evs)
-	}
 	if got := pendingBySHA(c, v.SHA); len(got) != 1 {
 		t.Errorf("PendingFiles has %d entries for the file, want 1", len(got))
 	}
 }
 
-func TestAddFilesExtractsAtMostFour(t *testing.T) {
-	var (
-		mu           sync.Mutex
-		active, peak int
-		release      = make(chan struct{})
-		started      = make(chan struct{}, 100)
-	)
-	c, _ := newTestCore(t, func(cfg *Config) {
+// gatePDF makes the PDF reader signal started, then wait for release or the
+// read's end before answering.
+func gatePDF(started chan<- struct{}, release <-chan struct{}) func(*Config) {
+	return func(cfg *Config) {
 		pdf := cfg.PDF
-		cfg.PDF = func(data []byte, mode string) (string, error) {
-			mu.Lock()
-			active++
-			peak = max(peak, active)
-			mu.Unlock()
+		cfg.PDF = func(ctx context.Context, data []byte, mode string) (string, error) {
 			started <- struct{}{}
-			<-release
-			mu.Lock()
-			active--
-			mu.Unlock()
-			return pdf(data, mode)
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return "", ctx.Err()
+			}
+			return pdf(ctx, data, mode)
 		}
-	})
+	}
+}
+
+// waitStarted waits for n reads to start.
+func waitStarted(t *testing.T, started <-chan struct{}, n int) {
+	t.Helper()
+	deadline := time.After(2 * time.Second)
+	for range n {
+		select {
+		case <-started:
+		case <-deadline:
+			t.Fatalf("fewer than %d reads started within 2 s", n)
+		}
+	}
+}
+
+func TestAddFilesExtractsAtMostFour(t *testing.T) {
+	started, release := make(chan struct{}, 100), make(chan struct{})
+	c, _ := newTestCore(t, gatePDF(started, release))
 	addTestAccount(t, c, rbcAccount)
 	done := make(chan []FileView)
 	go func() { done <- c.AddFiles(writePDFs(t, 8)) }()
 
-	deadline := time.After(2 * time.Second)
-	for range 4 {
-		select {
-		case <-started:
-		case <-deadline:
-			t.Fatal("fewer than 4 extractions started within 2 s")
-		}
-	}
+	waitStarted(t, started, 4)
 	select {
 	case <-started:
 		t.Fatal("a 5th extraction started while 4 were running")
@@ -129,9 +131,6 @@ func TestAddFilesExtractsAtMostFour(t *testing.T) {
 	}
 	close(release)
 	views := <-done
-	if peak != 4 {
-		t.Errorf("peak = %d, want 4", peak)
-	}
 	if len(views) != 8 {
 		t.Fatalf("got %d views, want 8", len(views))
 	}
@@ -139,6 +138,147 @@ func TestAddFilesExtractsAtMostFour(t *testing.T) {
 		if want := fmt.Sprintf("statement-%d.pdf", i+1); v.Name != want || v.Status != "balanced" {
 			t.Errorf("views[%d] = %s %s, want %s balanced", i, v.Name, v.Status, want)
 		}
+	}
+}
+
+// TestReadingEntry checks that a file being read holds no lock other calls
+// need, and that it can't be edited, committed, retried or discarded.
+func TestReadingEntry(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	c, rec := newTestCore(t, gatePDF(started, release))
+	addTestAccount(t, c, rbcAccount)
+	done := make(chan []FileView)
+	go func() { done <- c.AddFiles(writePDFs(t, 1)) }()
+	waitStarted(t, started, 1)
+
+	answered := make(chan struct{})
+	go func() { c.Accounts(); close(answered) }()
+	select {
+	case <-answered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Accounts waited for the read")
+	}
+	list := c.PendingFiles()
+	if len(list) != 1 || list[0].Status != "reading" || list[0].Name != "statement-1.pdf" || list[0].ID == "" {
+		t.Fatalf("list = %+v, want one reading entry", list)
+	}
+	v := list[0]
+	refusals := map[string]error{"edit": nil, "commit": nil, "retry": nil, "discard": c.DiscardFile(v.ID)}
+	_, refusals["edit"] = c.EditFile(v.SHA, []StatementEdit{{Index: 0, AccountID: rbcAccount.ID}})
+	_, refusals["commit"] = c.CommitFile(v.SHA)
+	_, refusals["retry"] = c.RetryFile(v.ID)
+	for call, err := range refusals {
+		if err == nil || err.Error() != "This file is still being read." {
+			t.Errorf("%s of a reading entry = %v, want still being read", call, err)
+		}
+	}
+
+	close(release)
+	if got := (<-done)[0]; got.Status != "balanced" || got.ID != v.ID {
+		t.Errorf("AddFiles = %+v, want %s balanced", got, v.ID)
+	}
+	if evs := rec.all(); len(evs) != 2 || evs[0].data.(FileView).Status != "reading" || evs[1].data.(FileView).Status != "balanced" {
+		t.Errorf("events = %+v, want reading, then balanced", evs)
+	}
+}
+
+// A file whose list is cleared while it is read doesn't come back when its
+// read ends. Discard refuses a reading entry, so Start over clears it.
+func TestReadEndsAfterListCleared(t *testing.T) {
+	started, release := make(chan struct{}, 1), make(chan struct{})
+	c, _ := newTestCore(t, gatePDF(started, release))
+	addTestAccount(t, c, rbcAccount)
+	done := make(chan []FileView)
+	go func() { done <- c.AddFiles(writePDFs(t, 1)) }()
+	waitStarted(t, started, 1)
+	if _, err := c.StartOver(); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("list = %+v, want it empty", got)
+	}
+	if stored, err := c.led.PendingFiles(); err != nil || len(stored) != 0 {
+		t.Errorf("stored = %+v, %v; want none", stored, err)
+	}
+}
+
+func TestReadPanicBecomesError(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	c.reg.Add(statement.Parser{ID: "test-panic", Institution: "Test", Format: "Panic",
+		Detect: func(f statement.File) statement.Confidence {
+			if strings.HasSuffix(f.Name, ".boom") {
+				panic("synthetic parser bug")
+			}
+			return statement.None
+		},
+	})
+	views := c.AddFiles(append(writeFiles(t, "bad.boom"), writePDFs(t, 1)...))
+	if views[0].Status != "error" || views[0].ID == "" || strings.Contains(views[0].Message, "synthetic") {
+		t.Errorf("panicking file = %+v, want an error entry without the panic text", views[0])
+	}
+	if views[1].Status != "balanced" {
+		t.Errorf("other file = %s, want balanced", views[1].Status)
+	}
+}
+
+func TestReadTimeoutBecomesError(t *testing.T) {
+	defer func(d time.Duration) { extractTimeout = d }(extractTimeout)
+	extractTimeout = 10 * time.Millisecond
+	c, _ := newTestCore(t, gatePDF(make(chan struct{}, 10), nil)) // never released
+	addTestAccount(t, c, rbcAccount)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if v.Status != "error" || v.Message != "Reading this file took too long." {
+		t.Errorf("view = %s %q, want the took-too-long error", v.Status, v.Message)
+	}
+	if _, err := c.RetryFile(v.ID); err != nil {
+		t.Errorf("retry: %v", err)
+	}
+	if err := c.DiscardFile(v.ID); err != nil {
+		t.Errorf("discard: %v", err)
+	}
+}
+
+// TestFailedSaveRevertsAndSaysNotSaved breaks the stored list and checks each
+// write that saves it: nothing changes and the error says so.
+func TestFailedSaveRevertsAndSaysNotSaved(t *testing.T) {
+	c, rec := newTestCore(t)
+	addVisas(t, c, "visa-a", "visa-b")
+	bad := writeBadPDF(t, "bad.pdf")
+	views := c.AddFiles([]string{writePDFs(t, 1)[0], bad})
+	if err := os.WriteFile(bad, []byte("%PDF-fake-9"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, c, "DROP TABLE pending_files")
+	before := c.PendingFiles()
+	writes := map[string]func() error{
+		"edit": func() error {
+			_, err := c.EditFile(views[0].SHA, []StatementEdit{{Index: 0, AccountID: "visa-a"}})
+			return err
+		},
+		"retry":   func() error { _, err := c.RetryFile(views[1].ID); return err },
+		"discard": func() error { return c.DiscardFile(views[1].ID) },
+	}
+	for name, write := range writes {
+		if err := write(); err == nil || !strings.HasPrefix(err.Error(), "Not saved: ") {
+			t.Errorf("%s = %v, want a Not saved error", name, err)
+		}
+		if after := c.PendingFiles(); !reflect.DeepEqual(after, before) {
+			t.Errorf("after the failed %s: %+v; want %+v", name, after, before)
+		}
+	}
+
+	c.AddFiles(writePDFs(t, 1))
+	var told []string
+	for _, e := range rec.all() {
+		if e.name == "file:notsaved" {
+			told = append(told, e.data.(string))
+		}
+	}
+	if len(told) != 1 || !strings.HasPrefix(told[0], "Not saved: ") {
+		t.Errorf("file:notsaved events = %q, want one Not saved message", told)
 	}
 }
 
@@ -369,7 +509,7 @@ func walletsJanView(t *testing.T, edit func(*statement.Statement)) StatementView
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.cfg.PDF))
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.pdf(context.Background())))
 	if len(p.Statements) != 1 {
 		t.Fatalf("Prepare: %d statements, Err %q", len(p.Statements), p.Err)
 	}
@@ -463,22 +603,52 @@ func TestRetryFilePreparesAfterFix(t *testing.T) {
 	}
 }
 
-func TestRetryFileMissingFile(t *testing.T) {
+// A retried file that now holds the bytes of a listed one becomes a duplicate
+// entry, and the listed one is untouched.
+func TestRetryFileSameAsListed(t *testing.T) {
 	c, _ := newTestCore(t)
-	bad := writeBadPDF(t, "gone.pdf")
-	v := c.AddFiles([]string{bad})[0]
-	if err := os.Remove(bad); err != nil {
+	addTestAccount(t, c, rbcAccount)
+	p := writePDFs(t, 1)[0]
+	bad := writeBadPDF(t, "later.pdf")
+	views := c.AddFiles([]string{p, bad})
+	data, _ := os.ReadFile(p)
+	if err := os.WriteFile(bad, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	got, err := c.RetryFile(v.ID)
-	if err != nil {
+	got, err := c.RetryFile(views[1].ID)
+	if err != nil || got.Status != "duplicate" || got.ID != views[1].ID || !strings.Contains(got.Message, `"statement-1.pdf"`) {
+		t.Errorf("retried = %+v, %v; want a duplicate of statement-1.pdf", got, err)
+	}
+	if list := pendingBySHA(c, views[0].SHA); len(list) != 1 || list[0].Status != "balanced" {
+		t.Errorf("listed file = %+v, want it balanced", list)
+	}
+}
+
+// A retried file that is a stale committed entry's file again takes over
+// from it, so it can be committed.
+func TestRetryFileReplacesStaleCommitted(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	p := writePDFs(t, 1)[0]
+	bad := writeBadPDF(t, "later.pdf")
+	failed := c.AddFiles([]string{bad})[0]
+	sha := commitOne(t, c, p).SHA
+	if err := c.led.RemoveAccount(rbcAccount.ID); err != nil { // the ledger forgets the file
 		t.Fatal(err)
 	}
-	if got.Status != "error" || !strings.Contains(got.Message, "can't be read") || got.Name != "gone.pdf" || got.ID != v.ID {
-		t.Errorf("retried = %+v, want a can't-be-read error on the same entry", got)
+	addTestAccount(t, c, rbcAccount)
+	data, _ := os.ReadFile(p)
+	if err := os.WriteFile(bad, data, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if list := c.PendingFiles(); len(list) != 1 || list[0].Message != got.Message {
-		t.Errorf("list = %+v, want the entry kept with the new error", list)
+	if got, err := c.RetryFile(failed.ID); err != nil || got.Status != "balanced" || got.SHA != sha {
+		t.Fatalf("retried = %+v, %v; want balanced", got, err)
+	}
+	if got := pendingBySHA(c, sha); len(got) != 1 || got[0].ID != failed.ID {
+		t.Errorf("entries for the SHA = %+v, want only the retried one", got)
+	}
+	if _, err := c.CommitFile(sha); err != nil {
+		t.Errorf("commit: %v", err)
 	}
 }
 
