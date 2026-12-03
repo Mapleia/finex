@@ -1,7 +1,9 @@
 // The files screen's logic, without the DOM.
-import type { FileView, StatementEdit } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { FileView, StatementEdit, StatementView } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
+  reading: "Reading…",
   duplicate: "Duplicate",
   unsupported: "Not supported",
   error: "Error",
@@ -15,14 +17,33 @@ const LABELS: Record<string, string> = {
 
 const FIXED = ["committed", "duplicate", "unsupported", "error"];
 
-// upsertFile returns list with view in place of the file with its SHA, or
-// appended. A view without a SHA (one Go doesn't keep) is always appended.
+// upsertFile returns list with view in place of the entry with its ID, else
+// of the file with its SHA (a committed file dropped again), else appended. A
+// view without an ID (one Go doesn't keep) is always appended.
 export function upsertFile(list: FileView[] | null, view: FileView): FileView[] {
   const out = [...(list ?? [])];
-  const i = view.SHA ? out.findIndex((v) => v.SHA === view.SHA) : -1;
+  let i = view.ID ? out.findIndex((v) => v.ID === view.ID) : -1;
+  if (i < 0 && view.ID && view.SHA) i = out.findIndex((v) => v.SHA === view.SHA);
   if (i >= 0) out[i] = view;
   else out.push(view);
   return out;
+}
+
+// readingLine words the Files screen's progress line: "Reading N of M
+// files…" while some rows are reading, else "". N counts the rows reading
+// now. M counts the batch: the IDs of every row seen reading since the line
+// was last empty, so rows that finish still count. It returns the batch to
+// pass next time; the caller keeps it.
+export function readingLine(views: FileView[], batch: string[]): { line: string; batch: string[] } {
+  const now = views.filter((v) => v.Status === "reading").map((v) => v.ID);
+  if (!now.length) return { line: "", batch: [] };
+  const next = [...new Set([...batch, ...now])];
+  return { line: `Reading ${now.length} of ${count(next.length, "file", "files")}…`, batch: next };
+}
+
+// canRetry: a file that failed or wasn't recognised can be read again.
+export function canRetry(view: FileView): boolean {
+  return view.Status === "error" || view.Status === "unsupported";
 }
 
 export function canCommit(view: FileView): boolean {
@@ -31,6 +52,16 @@ export function canCommit(view: FileView): boolean {
 
 // commitLabel names the commit button; a red file commits with its problems on record.
 export const commitLabel = (view: FileView): string => (view.Status === "red" ? "Commit anyway" : "Commit");
+
+// commitText words a commit's outcome. stored belongs on the file's card.
+// ledger counts rows across the whole ledger, so it goes in a toast; each
+// part is left out when zero, and both are "" when there is nothing to say.
+export function commitText(view: Pick<FileView, "AlreadyKnown" | "Categorized" | "Paired">): { stored: string; ledger: string } {
+  const parts = [];
+  if (view.Categorized > 0) parts.push(`${count(view.Categorized, "row", "rows")} categorized`);
+  if (view.Paired > 0) parts.push(`${count(view.Paired, "pair", "pairs")} made`);
+  return { stored: view.AlreadyKnown > 0 ? `${view.AlreadyKnown} already stored` : "", ledger: parts.join(", ") };
+}
 
 export function statusText(status: string): string {
   return LABELS[status] ?? status;
@@ -43,6 +74,21 @@ export function needsInput(view: FileView): boolean {
   return view.Statements.some((s) => s.Candidates.length > 1 || !s.AccountID || s.NeedsPeriod);
 }
 
+// accountLabel names a statement's account: its wallet, then the printed account number.
+export function accountLabel(s: Pick<StatementView, "Account" | "AccountID" | "Candidates">): string {
+  const wallet = s.Candidates.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;
+  return s.Account ? `${wallet} (${s.Account})` : wallet;
+}
+
+// headerAccount is the account shown in a one-statement card's header, beside
+// the format; "" while the account is still being picked or the file has several statements.
+export function headerAccount(view: FileView): string {
+  if (view.Statements.length !== 1) return "";
+  const s = view.Statements[0];
+  if (!s.AccountID || (!FIXED.includes(view.Status) && s.Candidates.length > 1)) return "";
+  return accountLabel(s);
+}
+
 // editsFromForm turns form values named account-<i>, from-<i> and to-<i>
 // into StatementEdits; a missing field keeps the statement's current value.
 export function editsFromForm(view: FileView, values: Record<string, string>): StatementEdit[] {
@@ -53,4 +99,84 @@ export function editsFromForm(view: FileView, values: Record<string, string>): S
     From: get(`from-${s.Index}`, s.From),
     To: get(`to-${s.Index}`, s.To),
   }));
+}
+
+// Multi-select, as in Explorer. A selection is a set of entry IDs and the anchor
+// a Shift range starts from. order is the list order of the IDs that can be
+// selected (entries without an ID can't); nothing here changes its input.
+export interface Selection {
+  ids: ReadonlySet<string>;
+  anchor: string;
+}
+
+/** The empty selection. */
+export const none: Selection = { ids: new Set(), anchor: "" };
+
+// select applies a click on clicked: plain selects only it, Ctrl toggles it, Shift
+// selects the range from the anchor (Ctrl+Shift adds that range). Only a plain or
+// Ctrl click moves the anchor, as in Explorer. A card not in order changes nothing.
+export function select(sel: Selection, order: string[], clicked: string, { ctrl, shift }: { ctrl: boolean; shift: boolean }): Selection {
+  const at = order.indexOf(clicked);
+  if (at < 0) return sel;
+  if (shift) {
+    const from = order.indexOf(sel.anchor);
+    if (from < 0) return { ids: new Set([...(ctrl ? sel.ids : []), clicked]), anchor: clicked }; // no anchor to range from
+    const range = order.slice(Math.min(from, at), Math.max(from, at) + 1);
+    return { ids: new Set([...(ctrl ? sel.ids : []), ...range]), anchor: sel.anchor };
+  }
+  if (ctrl) {
+    const ids = new Set(sel.ids);
+    if (!ids.delete(clicked)) ids.add(clicked);
+    return { ids, anchor: clicked };
+  }
+  return { ids: new Set([clicked]), anchor: clicked };
+}
+
+// selectAll is Ctrl+A: every card, keeping the anchor if it is still in the list.
+export function selectAll(sel: Selection, order: string[]): Selection {
+  if (!order.length) return none;
+  return { ids: new Set(order), anchor: order.includes(sel.anchor) ? sel.anchor : order[0] };
+}
+
+// prune drops the IDs and anchor that are no longer in order.
+export function prune(sel: Selection, order: string[]): Selection {
+  return { ids: new Set([...sel.ids].filter((id) => order.includes(id))), anchor: order.includes(sel.anchor) ? sel.anchor : "" };
+}
+
+// BulkPlan is what each bulk button will act on, in list order.
+export interface BulkPlan {
+  commit: FileView[];
+  red: FileView[];
+  discard: FileView[];
+}
+
+// bulkPlan sorts the selected views. Commit takes balanced files only: a red
+// file's "Commit anyway" stays a one-file decision, so red ones are listed apart.
+// Discard takes anything that isn't reading or committed, as the card's Discard does.
+// An entry with no ID can't be selected, and one with no SHA can't be committed.
+export function bulkPlan(views: FileView[], selected: ReadonlySet<string>): BulkPlan {
+  const picked = views.filter((v) => v.ID && selected.has(v.ID));
+  return {
+    commit: picked.filter((v) => v.Status === "balanced" && v.SHA),
+    red: picked.filter((v) => v.Status === "red"),
+    discard: picked.filter((v) => v.Status !== "reading" && v.Status !== "committed"),
+  };
+}
+
+// bulkNote says what the bar's buttons leave out and why one is off; "" if nothing.
+export function bulkNote(plan: BulkPlan): string {
+  const notes = [];
+  const red = plan.red.length;
+  if (red) notes.push(`${count(red, "red file is", "red files are")} left out; commit ${red === 1 ? "it" : "them"} one at a time.`);
+  else if (!plan.commit.length) notes.push("None of these can be committed.");
+  if (!plan.discard.length) notes.push("None of these can be discarded.");
+  return notes.join(" ");
+}
+
+// bulkResult sums a batch up for one toast: how many succeeded, then how many
+// failed with the first error's own text.
+export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: string[]): string {
+  const done = ok > 0 || !errors.length ? `${verb} ${count(ok, "file", "files")}.` : "";
+  const failed = errors.length ? `${errors.length} failed: ${errors[0]}` : "";
+  return [done, failed].filter(Boolean).join(" ");
 }

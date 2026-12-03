@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
-  isNear, rankSuggestions, resolveLabel,
+  isNear, rankSuggestions, resolveLabel, groupByWallet,
 } from "./categorize-state.ts";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
@@ -99,4 +99,18 @@ test("resolveLabel: existing spelling, near-duplicate prompt, repeats and blanks
   assert.deepEqual(resolveLabel("Travel", known, []), { kind: "add", label: "Travel" });
   assert.deepEqual(resolveLabel("HOME", known, ["Home"]), { kind: "skip" });
   assert.deepEqual(resolveLabel("   ", known, []), { kind: "skip" });
+});
+
+test("groupByWallet groups rows by wallet in order of first appearance", () => {
+  const q = [
+    { ID: 1, Wallet: "Amex" }, { ID: 2, Wallet: "WS" }, { ID: 3, Wallet: "Amex" }, { ID: 4, Wallet: "Visa" }, { ID: 5, Wallet: "WS" },
+  ];
+  const g = groupByWallet(q);
+  assert.deepEqual(g.map((x) => x.wallet), ["Amex", "WS", "Visa"]);
+  assert.deepEqual(g.map((x) => x.rows.map((r) => r.ID)), [[1, 3], [2, 5], [4]]);
+});
+
+test("groupByWallet: one wallet is one group, empty is none", () => {
+  assert.equal(groupByWallet([{ ID: 1, Wallet: "Amex" }, { ID: 2, Wallet: "Amex" }]).length, 1);
+  assert.deepEqual(groupByWallet([]), []);
 });

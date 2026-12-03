@@ -3,11 +3,9 @@
 package amexpdf
 
 import (
-	"bytes"
 	"fmt"
 	"regexp"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -28,21 +26,46 @@ var (
 	openingRe = regexp.MustCompile(`Previous Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	closingRe = regexp.MustCompile(`New Balance[ \t]+(-?\$[\d,]+\.\d{2})`)
 	// rowRe matches a line starting with the transaction and posted dates;
-	// days are not zero-padded.
-	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) (\d{1,2}) {2,}([A-Z][a-z]{2}) (\d{1,2}) {2,}(.*)$`)
+	// days are not zero-padded, and pdftotext may pad month and day apart.
+	rowRe = regexp.MustCompile(`^([A-Z][a-z]{2}) +(\d{1,2}) {2,}([A-Z][a-z]{2}) +(\d{1,2}) {2,}(.*)$`)
 	// restRe splits the rest of a row into description and amount. A
 	// negative amount (payment, credit) is assumed; the real file had none.
 	restRe = regexp.MustCompile(`^(.+?) {2,}(-?\d{1,3}(?:,\d{3})*\.\d{2})$`)
 	// fxRe reads a foreign detail line such as
 	// "UNITED STATES DOLLAR 115.00 @ 1.3633": currency name, amount, rate.
 	// A refund's minus is assumed; the group keeps the magnitude only.
-	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) -?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
+	fxRe = regexp.MustCompile(`^([A-Z]+(?: [A-Z]+)*) +-?(\d{1,3}(?:,\d{3})*(?:\.\d+)?) @ (\d*\.?\d+)$`)
 )
 
-// currencyNames maps the currency names the foreign line prints to codes.
-// A name not listed here is an error.
+// currencyNames maps the currency names the foreign line prints to codes:
+// ISO 4217 English names in upper case, plus the names Amex prints where they
+// differ. Every currency money supports needs a name here. A name not listed
+// is an error.
 var currencyNames = map[string]string{
+	"AUSTRALIAN DOLLAR":    "AUD",
+	"CANADIAN DOLLAR":      "CAD",
+	"SWISS FRANC":          "CHF",
+	"YUAN RENMINBI":        "CNY",
+	"CHINESE YUAN":         "CNY",
+	"EURO":                 "EUR",
+	"POUND STERLING":       "GBP",
+	"BRITISH POUND":        "GBP",
+	"HONG KONG DOLLAR":     "HKD",
+	"INDONESIAN RUPIAH":    "IDR",
+	"RUPIAH":               "IDR",
+	"JAPANESE YEN":         "JPY",
+	"YEN":                  "JPY",
+	"SOUTH KOREAN WON":     "KRW",
+	"WON":                  "KRW",
+	"MALAYSIAN RINGGIT":    "MYR",
+	"NEW ZEALAND DOLLAR":   "NZD",
+	"PHILIPPINE PESO":      "PHP",
+	"SINGAPORE DOLLAR":     "SGD",
+	"THAI BAHT":            "THB",
+	"BAHT":                 "THB",
 	"UNITED STATES DOLLAR": "USD",
+	"VIETNAMESE DONG":      "VND",
+	"DONG":                 "VND",
 }
 
 // Parser returns the Amex PDF parser.
@@ -61,7 +84,7 @@ func Parser() statement.Parser {
 // detect claims a PDF whose text names American Express and prints both
 // balance labels. The file name is a bare date, so it never decides.
 func detect(f statement.File) statement.Confidence {
-	if !bytes.HasPrefix(f.Data, []byte("%PDF-")) {
+	if !f.IsPDF() {
 		return statement.None
 	}
 	text, err := f.Text("-table")
@@ -90,13 +113,11 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if err != nil {
 		return nil, err
 	}
-	fromYear, _ := strconv.Atoi(m[3])
-	toYear, _ := strconv.Atoi(m[6])
-	if st.From, err = civil(fromYear, m[1], m[2]); err != nil {
-		return nil, err
+	if st.From, err = statement.CivilDate(m[3], m[1], m[2]); err != nil {
+		return nil, fmt.Errorf("amexpdf: %w", err)
 	}
-	if st.To, err = civil(toYear, m[4], m[5]); err != nil {
-		return nil, err
+	if st.To, err = statement.CivilDate(m[6], m[4], m[5]); err != nil {
+		return nil, fmt.Errorf("amexpdf: %w", err)
 	}
 
 	if st.Opening, err = balance(text, openingRe, "Previous Balance"); err != nil {
@@ -136,11 +157,7 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 		if rest == nil {
 			return nil, fmt.Errorf("amexpdf: row %q has no readable amount", line)
 		}
-		date, err := statement.YearlessDate(to, m[1], m[2])
-		if err != nil {
-			return nil, fmt.Errorf("amexpdf: %w", err)
-		}
-		posted, err := statement.YearlessDate(to, m[3], m[4])
+		date, posted, err := statement.YearlessDates(to, m[1], m[2], m[3], m[4])
 		if err != nil {
 			return nil, fmt.Errorf("amexpdf: %w", err)
 		}
@@ -161,20 +178,17 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 func foreign(tx *statement.Txn, m []string) error {
 	code, ok := currencyNames[m[1]]
 	if !ok {
-		return fmt.Errorf("amexpdf: unknown foreign currency %q", m[1])
+		return fmt.Errorf("amexpdf: unknown foreign currency %q: this currency name is not supported yet", m[1])
 	}
-	decimals, ok := money.Decimals(code)
-	if !ok {
-		return fmt.Errorf("amexpdf: unsupported foreign currency %s", code)
+	decimals, err := money.DecimalsOf(code)
+	if err != nil {
+		return fmt.Errorf("amexpdf: %w", err)
 	}
 	amount, err := money.Parse(m[2], decimals)
 	if err != nil {
 		return err
 	}
-	tx.ForeignAmount, tx.ForeignCurrency, tx.Rate = amount, code, m[3]
-	if strings.HasPrefix(tx.Rate, ".") {
-		tx.Rate = "0" + tx.Rate
-	}
+	tx.SetForeign(code, amount, m[3])
 	return nil
 }
 
@@ -210,19 +224,5 @@ func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error)
 	if err != nil {
 		return nil, err
 	}
-	v, err := money.Parse(m[1], 2)
-	if err != nil {
-		return nil, err
-	}
-	v = -v
-	return &v, nil
-}
-
-// civil turns a year, "Mon" and "D" into a date at UTC midnight.
-func civil(year int, month, day string) (time.Time, error) {
-	t, err := time.Parse("Jan 2 2006", fmt.Sprintf("%s %s %04d", month, day, year))
-	if err != nil {
-		return time.Time{}, fmt.Errorf("amexpdf: bad date %s %s: %w", month, day, err)
-	}
-	return t, nil
+	return money.Owed(m[1], 2)
 }

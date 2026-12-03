@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"finex/internal/money"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
@@ -28,10 +29,6 @@ func qbo(text string) statement.File {
 	return statement.NewFile("download.qbo", []byte(text), nil)
 }
 
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
-
 func TestParserInfo(t *testing.T) {
 	p := Parser()
 	if p.ID != "rbc-chequing-qbo" || p.Institution != "RBC" || p.Format != "QBO" || p.Proof != statement.ProofFinal {
@@ -47,18 +44,11 @@ func TestParseSample(t *testing.T) {
 	if c := Parser().Detect(f); c != statement.Content {
 		t.Fatalf("Detect = %v, want Content", c)
 	}
-	sts, err := Parser().Parse(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	s := sts[0]
+	s := parsertest.ParseOne(t, Parser(), f)
 	if s.Account != "12345-5551234" || s.IDMethod != "content" || s.Kind != statement.Chequing || s.Currency != "CAD" {
 		t.Errorf("header = %q %q %q %q", s.Account, s.IDMethod, s.Kind, s.Currency)
 	}
-	if !s.From.Equal(date(2024, 1, 1)) || !s.To.Equal(date(2024, 3, 31)) {
+	if !s.From.Equal(parsertest.Date(2024, 1, 1)) || !s.To.Equal(parsertest.Date(2024, 3, 31)) {
 		t.Errorf("period = %v..%v", s.From, s.To)
 	}
 	if s.Closing == nil || *s.Closing != 300000 || s.Opening == nil || *s.Opening != 61234 {
@@ -67,7 +57,7 @@ func TestParseSample(t *testing.T) {
 	wantAmounts := []money.Minor{-1234, 250000, -10000}
 	wantIDs := []string{"90000000001", "90000000002", "90000000003"}
 	wantDescs := []string{"Interac purchase - 0005 / SAMPLE BOOKSTORE", "Payroll deposit / ACME", "Online transfer"}
-	wantDates := []time.Time{date(2024, 1, 5), date(2024, 2, 1), date(2024, 3, 15)}
+	wantDates := []time.Time{parsertest.Date(2024, 1, 5), parsertest.Date(2024, 2, 1), parsertest.Date(2024, 3, 15)}
 	if len(s.Txns) != len(wantIDs) {
 		t.Fatalf("got %d txns, want %d", len(s.Txns), len(wantIDs))
 	}
@@ -106,7 +96,7 @@ func TestBalanceAfterEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("2-day gap: %v", err)
 	}
-	if s := sts[0]; !s.To.Equal(date(2024, 4, 2)) || *s.Closing != 300000 {
+	if s := sts[0]; !s.To.Equal(parsertest.Date(2024, 4, 2)) || *s.Closing != 300000 {
 		t.Errorf("2-day gap: To %v, closing %d; want 2024-04-02, 300000", s.To, *s.Closing)
 	}
 	for _, d := range []string{"20240408", "20240330"} {
@@ -196,51 +186,35 @@ var ledgerBal = regexp.MustCompile(`<LEDGERBAL>\s*<BALAMT>\s*([^<\s]+)`)
 // TestRealStatements checks every real file in FINEX_PRIVATE_SAMPLES/rbcqbo.
 // It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "rbcqbo", "*.qbo"))
-	if len(paths) == 0 {
-		t.Skip("no rbcqbo samples")
-	}
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, nil)
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil || len(sts) == 0 {
-			t.Errorf("%s: parse failed", name) // the error text may quote file lines
+	for _, s := range parsertest.Samples(t, "rbcqbo", "*.qbo", false) {
+		sts := parsertest.MustParse(t, Parser(), s)
+		if len(sts) == 0 {
 			continue
 		}
 		// Opening is derived from the rows, so the check that can fail is the
 		// closing against the file's <LEDGERBAL>, read here independently.
 		var want money.Minor
 		ok := false
-		if m := ledgerBal.FindSubmatch(data); m != nil {
-			decimals, _ := money.Decimals(sts[0].Currency)
+		if m := ledgerBal.FindSubmatch(s.Data); m != nil {
+			decimals, _ := money.DecimalsOf(sts[0].Currency)
 			var err error
 			want, err = money.Parse(strings.TrimPrefix(string(m[1]), "+"), decimals)
 			ok = err == nil
 		}
-		for _, s := range sts {
+		for _, st := range sts {
 			seen := map[string]bool{}
-			for _, tx := range s.Txns {
+			for _, tx := range st.Txns {
 				if tx.SourceID == "" || seen[tx.SourceID] {
-					t.Errorf("%s: empty or repeated FITID", name)
+					t.Errorf("%s: empty or repeated FITID", s.Name)
 				}
 				seen[tx.SourceID] = true
 			}
-			if !ok || *s.Closing != want || len(s.Txns) == 0 {
-				t.Errorf("%s: does not reconcile", name)
+			if !ok || *st.Closing != want || len(st.Txns) == 0 {
+				t.Errorf("%s: does not reconcile", s.Name)
 			}
 		}
-		t.Logf("%s: ok", name)
+		if !t.Failed() {
+			t.Logf("%s: ok", s.Name)
+		}
 	}
 }

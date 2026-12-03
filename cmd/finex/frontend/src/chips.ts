@@ -2,18 +2,13 @@
 // (an ARIA combobox) and a prompt when a label nearly repeats a known one.
 // Text goes in via textContent only.
 import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
+import { el } from "./dom.ts";
 
 /** What chipField needs: the input id, the known labels and a change hook. */
 export interface ChipOptions {
   id: string;
   known: () => string[];
   onChange: () => void;
-}
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
-  return n;
 }
 
 // chipField builds the field. known() returns the labels used before;
@@ -37,10 +32,10 @@ export function chipField({ id, known, onChange }: ChipOptions) {
 
   function renderChips() {
     list.replaceChildren(...chips.map((c) => {
-      const x = el("button", { type: "button", textContent: "×" });
+      const x = el("button", { type: "button", text: "×" });
       x.setAttribute("aria-label", `Remove label ${c}`);
       x.addEventListener("click", () => { chips = chips.filter((v) => v !== c); renderChips(); onChange(); input.focus(); });
-      return el("li", { className: "chip" }, el("span", { textContent: c }), x);
+      return el("li", { className: "chip" }, el("span", { text: c }), x);
     }));
   }
 
@@ -58,7 +53,7 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     if (options.length === 0) return close();
     if (active >= options.length) active = options.length - 1;
     listbox.replaceChildren(...options.map((o, i) => {
-      const li = el("li", { id: `${listID}-${i}`, textContent: o });
+      const li = el("li", { id: `${listID}-${i}`, text: o });
       li.setAttribute("role", "option");
       li.setAttribute("aria-selected", String(i === active));
       li.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the input
@@ -86,11 +81,11 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     if (r.kind === "skip") { input.value = ""; close(); return; }
     if (r.kind === "add") return add(r.label);
     close();
-    const use = el("button", { type: "button", textContent: "Use" });
-    const keep = el("button", { type: "button", textContent: "Keep mine" });
+    const use = el("button", { type: "button", text: "Use" });
+    const keep = el("button", { type: "button", text: "Keep mine" });
     use.addEventListener("click", () => { add(r.suggest); input.focus(); });
     keep.addEventListener("click", () => { add(r.label); input.focus(); });
-    ask.replaceChildren(el("span", { textContent: `Use "${r.suggest}"?` }), use, keep);
+    ask.replaceChildren(el("span", { text: `Use "${r.suggest}"?` }), use, keep);
     ask.hidden = false;
   }
 
@@ -134,6 +129,15 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     withTyped: () => {
       const r = resolveLabel(input.value, known(), chips);
       return r.kind === "skip" ? [...chips] : [...chips, r.label];
+    },
+    // clear removes every chip and any typed text.
+    clear: () => {
+      chips = [];
+      input.value = "";
+      ask.hidden = true;
+      close();
+      renderChips();
+      onChange();
     },
     // flush turns leftover text into a chip as typed, closing any open question.
     flush: () => {

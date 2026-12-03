@@ -1,5 +1,6 @@
 // Setup screen logic with no DOM and no Go calls.
-import type { AccountForm, AccountView, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { AccountForm, AccountView, CategoryEdit, FormatChoice, LabelChange, LabelView, SetupOptions } from "./models.d.ts";
 
 /** The step onboarding opens on. */
 export type OnboardingStep = "accounts" | "categories" | "done";
@@ -16,9 +17,30 @@ export function formatsFor(options: SetupOptions, institution: string, kind: str
   return inst?.Kinds.find((k) => k.Kind === kind)?.Formats ?? [];
 }
 
+/** The kind of an account with no statements; its rows come from Transfers. */
+export const MIRRORED = "mirrored";
+
+/**
+ * The form after choosing a kind. Formats always reset. A mirrored form also clears Match and
+ * keeps Institution as free text; any other kind keeps Institution only when it is a supported one.
+ */
+export function formFor(options: SetupOptions, form: AccountForm, kind: string): AccountForm {
+  const supported = (options?.Institutions ?? []).some((i) => i.Name === form.Institution);
+  if (kind === MIRRORED) return { ...form, Kind: kind, Formats: [], Match: "" };
+  return { ...form, Kind: kind, Formats: [], Institution: supported ? form.Institution : "" };
+}
+
 /** An empty form for a new account. */
 export function blankForm(): AccountForm {
   return { ID: "", Institution: "", Kind: "", Formats: [], Currency: "", Wallet: "", Match: "", Start: "" };
+}
+
+/**
+ * keepForm is form when it is for a new account or for an account that still
+ * exists, else a blank form: Start over can delete the account being edited.
+ */
+export function keepForm(form: AccountForm, accounts: { ID: string }[]): AccountForm {
+  return !form.ID || accounts.some((a) => a.ID === form.ID) ? form : blankForm();
 }
 
 /** The editable fields of an AccountView. */
@@ -27,23 +49,29 @@ export function formFromAccount(view: AccountView): AccountForm {
   return { ID, Institution, Kind, Formats: [...Formats], Currency, Wallet, Match, Start };
 }
 
-/** Fields the form must not let the user change. */
-export function lockedFields(view: { Exported?: boolean }): string[] {
-  return view.Exported ? ["currency"] : [];
+/** Fields the form must not let the user change: Currency when Go gives a CurrencyLock reason. */
+export function lockedFields(view: { CurrencyLock?: string }): string[] {
+  return view.CurrencyLock ? ["currency"] : [];
 }
 
 export function canRemove(view: AccountView): boolean {
   return !view.Exported;
 }
 
-/** Category names trimmed; blanks and repeats dropped, first wins. */
-export function cleanCategories(names: string[]): string[] {
-  const out: string[] = [];
-  for (const raw of names ?? []) {
-    const name = raw.trim();
-    if (name && !out.includes(name)) out.push(name);
-  }
-  return out;
+/**
+ * The category rows as SaveCategories takes them, names trimmed. Every loaded
+ * row is sent, even blank, so Go can refuse it; a new row is dropped when
+ * blank or when another row already has its name.
+ */
+export function categoryEdits(rows: CategoryEdit[]): CategoryEdit[] {
+  const trimmed = rows.map((r) => ({ Was: r.Was, Name: r.Name.trim() }));
+  const taken = new Set(trimmed.filter((r) => r.Was).map((r) => r.Name));
+  return trimmed.filter((r) => {
+    if (r.Was) return true;
+    if (!r.Name || taken.has(r.Name)) return false;
+    taken.add(r.Name);
+    return true;
+  });
 }
 
 /** Which onboarding step to open on: "accounts", "categories" or "done". */
@@ -51,8 +79,6 @@ export function onboardingStep(accounts: AccountView[], categories: string[]): O
   if (!accounts?.length) return "accounts";
   return categories?.length ? "done" : "categories";
 }
-
-const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 /** The delete confirmation's question for a LabelUsage row. */
 export function deleteLabelText(u: LabelView): string {
@@ -67,8 +93,7 @@ export function exportedNote(u: LabelView): string {
 // spendeeNote reminds the user to change rows already exported in Spendee too.
 function spendeeNote(n: number, verb: string): string {
   if (!n) return "";
-  const rows = n === 1 ? "1 row" : `${n} rows`;
-  return `${rows} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
+  return `${count(n, "row", "rows")} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
 }
 
 /** The toast after RemoveLabel, from its {Rows, InSpendee, Rules, RulesDeleted} result. */

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
 	"finex/internal/parsers"
 	"finex/internal/statement"
@@ -37,11 +38,7 @@ func wiseAccount(id, currency, match string) ledger.Account {
 // openLedger opens a temp ledger holding the given accounts.
 func openLedger(t *testing.T, accounts ...ledger.Account) *ledger.Ledger {
 	t.Helper()
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
+	led := ledgertest.Open(t)
 	reg := parsers.Registry()
 	for _, a := range accounts {
 		if err := led.AddAccount(reg, a); err != nil {
@@ -575,31 +572,18 @@ func TestBlankMatchItemFitsNothing(t *testing.T) {
 
 func TestMatchFiltersByKind(t *testing.T) {
 	// One parser serves chequing and savings, as Simplii's does.
-	var reg statement.Registry
-	reg.Add(statement.Parser{
-		ID: "test-bank", Institution: "Test", Kinds: []statement.Kind{statement.Chequing, statement.Savings}, Proof: statement.ProofNone,
-		Detect: func(statement.File) statement.Confidence { return statement.Content },
-		Parse: func(statement.File) ([]statement.Statement, error) {
-			return []statement.Statement{{Currency: "CAD", Kind: statement.Savings, IDMethod: "content",
-				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
-		},
-	})
+	reg, led := stubBank(t, []statement.Kind{statement.Chequing, statement.Savings}, statement.Savings)
 	acct := func(id string, k statement.Kind, match string) ledger.Account {
 		return ledger.Account{ID: id, Institution: "Test", Kind: k, Formats: []string{"test-bank"}, Currency: "CAD", Wallet: id, Match: match}
 	}
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
 	for _, a := range []ledger.Account{acct("chq", statement.Chequing, ""), acct("sav", statement.Savings, "")} {
-		if err := led.AddAccount(&reg, a); err != nil {
+		if err := led.AddAccount(reg, a); err != nil {
 			t.Fatal(err)
 		}
 	}
 
 	// No identifier: only the savings account is offered, and none is automatic.
-	p := Prepare(&reg, led, statement.NewFile("s.csv", []byte("x"), nil))
+	p := Prepare(reg, led, statement.NewFile("s.csv", []byte("x"), nil))
 	if p.Err != "" || len(p.Statements) != 1 {
 		t.Fatalf("preview = %+v", p)
 	}
@@ -621,22 +605,46 @@ func TestMatchFiltersByKind(t *testing.T) {
 }
 
 func TestPrepareRefusesEmptyKind(t *testing.T) {
-	var reg statement.Registry
-	reg.Add(statement.Parser{
-		ID: "test-bank", Institution: "Test", Kinds: []statement.Kind{statement.Chequing}, Proof: statement.ProofNone,
-		Detect: func(statement.File) statement.Confidence { return statement.Content },
-		Parse: func(statement.File) ([]statement.Statement, error) {
-			return []statement.Statement{{Currency: "CAD", IDMethod: "content",
-				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
-		},
-	})
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
-	p := Prepare(&reg, led, statement.NewFile("s.csv", []byte("x"), nil))
+	reg, led := stubBank(t, []statement.Kind{statement.Chequing}, "")
+	p := Prepare(reg, led, statement.NewFile("s.csv", []byte("x"), nil))
 	if want := `parser "test-bank" gave statement 1 no account kind`; p.Err != want {
 		t.Fatalf("Err = %q, want %q", p.Err, want)
 	}
+}
+
+// A mirrored wallet has no statements: picking it by hand is refused with a
+// sentence that says so, in Revise and in Commit.
+func TestMirroredAccountTakesNoStatement(t *testing.T) {
+	gic := ledger.Account{ID: "gic", Institution: "Sample Bank", Kind: statement.Mirrored, Currency: "CAD", Wallet: "Sample GIC"}
+	led := openLedger(t, wiseAccount("wise-cad", "CAD", "11111111"), gic)
+	reg := parsers.Registry()
+	p := Prepare(reg, led, cadFixture(t, cadName))
+	p.Statements[0].AccountID = "gic"
+	want := `wallet "Sample GIC" is mirrored: it has no statements`
+	if r := Revise(reg, led, p).Statements[0].Refused; r != want {
+		t.Errorf("Refused = %q, want %q", r, want)
+	}
+	if _, err := Commit(reg, led, p, now); err == nil || !strings.Contains(err.Error(), want) {
+		t.Errorf("Commit error = %v, want %q", err, want)
+	}
+	if txns, _ := led.Txns("gic"); len(txns) != 0 {
+		t.Errorf("gic got %d rows", len(txns))
+	}
+}
+
+// stubBank returns a registry whose "test-bank" parser serves kinds and parses
+// any file to one May 2024 statement of the given kind (possibly empty), and an
+// empty temp ledger.
+func stubBank(t *testing.T, kinds []statement.Kind, kind statement.Kind) (*statement.Registry, *ledger.Ledger) {
+	t.Helper()
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{
+		ID: "test-bank", Institution: "Test", Kinds: kinds, Proof: statement.ProofNone,
+		Detect: func(statement.File) statement.Confidence { return statement.Content },
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Currency: "CAD", Kind: kind, IDMethod: "content",
+				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
+		},
+	})
+	return reg, ledgertest.Open(t)
 }

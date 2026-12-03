@@ -12,7 +12,7 @@ import (
 func (a *App) PickFiles() []appcore.FileView {
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title:   "Add statements",
-		Filters: []runtime.FileFilter{{DisplayName: "Statements (*.pdf, *.csv, *.qbo, *.xlsx)", Pattern: "*.pdf;*.csv;*.qbo;*.xlsx"}},
+		Filters: []runtime.FileFilter{{DisplayName: "Statements (*.pdf, *.csv, *.qbo, *.xlsx, *.zip)", Pattern: "*.pdf;*.csv;*.qbo;*.xlsx;*.zip"}},
 	})
 	if err != nil || len(paths) == 0 {
 		return []appcore.FileView{}
@@ -29,7 +29,10 @@ func (a *App) EditFile(sha string, edits []appcore.StatementEdit) (appcore.FileV
 func (a *App) CommitFile(sha string) (appcore.FileView, error) { return a.core.CommitFile(sha) }
 
 // DiscardFile removes a file from the list.
-func (a *App) DiscardFile(sha string) error { return a.core.DiscardFile(sha) }
+func (a *App) DiscardFile(id string) error { return a.core.DiscardFile(id) }
+
+// RetryFile reads a failed file again and prepares it in its place.
+func (a *App) RetryFile(id string) (appcore.FileView, error) { return a.core.RetryFile(id) }
 
 // PendingFiles returns the files list.
 func (a *App) PendingFiles() []appcore.FileView { return a.core.PendingFiles() }

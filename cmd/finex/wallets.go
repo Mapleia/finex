@@ -31,9 +31,9 @@ func (a *App) BuildExport(accountID string) (appcore.ExportView, error) {
 	return a.core.BuildExport(accountID)
 }
 
-// SaveExport asks where to save the built file and writes it there. false,
-// nil means the user cancelled; a dialog failure counts as a cancel.
-func (a *App) SaveExport(accountID string, newCategoriesOK bool) (bool, error) {
+// SaveExport asks where to save the built file and writes it there. Saved is
+// false when the user cancelled; a dialog failure counts as a cancel.
+func (a *App) SaveExport(accountID string, newCategoriesOK bool) (appcore.SaveExportResult, error) {
 	return a.core.SaveExport(accountID, newCategoriesOK, func(name string) string {
 		path, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 			DefaultFilename: name,

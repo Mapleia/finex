@@ -1,5 +1,14 @@
 # Parsers debugging notes
 
+## A real Wise file yields zero statements
+
+*Where:* `internal/parsers/wise` · *Updated:* 2026-11-30
+
+**Symptom:** one real Wise CSV parses to no statements and no error.
+**Cause:** not a parser fault. The file is the export of a balance that was never used: the 23-column header alone, with no BOM and no line ending. Zero statements is the intended result. The other real files (USD, CAD, JPY, two MYR) each parse to one statement holding every row; JPY's zero decimals parse correctly. The two MYR files are byte-identical exports with different end dates in the name.
+**Fix:** `TestRealStatements` now expects zero statements only from a header-only file and uses `parsertest.MustParse` with a row-count check for the rest, so a file with rows that yields nothing fails. Guarded by `TestEmptyBalanceYieldsNoStatement` and `TestHeaderOnlyWithoutBOMOrNewline`.
+**If it comes back:** count the file's CSV records (header plus rows) and compare the header names with the parser's required columns.
+
 ## RBC QBO not detected: no `<FI><ORG>`
 
 *Where:* `internal/parsers/rbcqbo` · *Updated:* 2026-11-29
@@ -62,14 +71,23 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 
 **Check:** compare two real exports taken some time apart. Confirm that old rows keep their description text, and see whether the file has a time or id column that should join or replace the key.
 
-## Wealthsimple Cash PDF: "want an opening and a closing BALANCE line"
+## Wealthsimple Cash/Chequing PDF: "parse failed", "does not reconcile" or not detected
 
-*Where:* `internal/parsers/wscash` · *Updated:* 2026-11-29
+*Where:* `internal/parsers/wscash` · *Updated:* 2026-12-03
 
-**Symptom:** a real Wealthsimple Cash PDF fails to parse; `TestRealStatements` reports `parse failed` and `no rows read from any sample`.
-**Cause:** the real layout differs from the one the spec described. The summary prints `<MON D> BALANCE` on its own line with the amount on the next line, and a negative row amount starts with an en dash (`–$N`), not a hyphen. With `-enc UTF-8` the ® after `Interac e-Transfer` prints as a real ®, not U+FFFD, and the page footer has an address line above `Page N of M`.
-**Fix:** `balanceRe` matches the label alone and the amount is read from the next line (`amountRe`). The amount regexps accept `–` or `-`, and `parseAmount` reads `–` as a minus. `clean` drops ®. `footerRe` keeps the address line out of a row split by a page break. Guarded by `testdata/jan.txt` (rebuilt to the real shape with synthetic values), `TestRowAcrossPageBreak` and the BALANCE cases in `TestParseErrors`.
-**If it comes back:** run `pdftotext -raw -enc UTF-8` on the file and compare the shapes of the BALANCE lines and of a negative row's amount (never copy values).
+**Symptom:** real statements fail with `want an opening and a closing BALANCE line` or `parse failed`; one parses but `does not reconcile`; from 2025-04 `TestRealStatements` reports `detect 1, want Content`.
+**Cause:** two things. First, `pdftotext -raw` breaks lines inside numbers on some pages: an amount, a balance or a row date is split after a `1` and finished on the next line, so rows either fail or are dropped (the one that reconciled wrongly lost a row this way), and from 2025-04 `-raw` puts the first BALANCE label on the summary's heading line. Second, the layout changed over time: a POSTED DATE column from 2024-04, an `Account number:` line from 2024-08, `(CAD)` instead of `($CAD)` and no sub-heading under the summary from 2024-10, and the title `Wealthsimple Chequing monthly statement` from 2025-04, which detection did not know.
+**Fix:** the parser reads `-table`, which keeps each row, and the two balances, on whole lines. `titleRe` accepts Cash or Chequing; `rowRe` takes an optional posted date; the balances are the two amounts on the line under the two BALANCE labels; a wrapped description is the indented lines under its row. Guarded by the fixtures `jan`, `decjan`, `apr` and `chequing` (`.table.txt`), `TestParsePostedDate`, `TestParseChequing` and `TestDetect`. `TestRealStatements` now also chains each run of back-to-back months.
+**If it comes back:** run `pdftotext -table -enc UTF-8` on the file and compare the shapes of the title, the BALANCE labels and a row (never copy values). If the error says the PDF doesn't allow copying its text (`*pdftext.CopyProtectedError`), the PDF is encrypted with copying off (`pdfinfo` shows `copy:no`) and the pinned pdftotext refuses it; download the statement again.
+
+## Amex PDF rows dropped: "does not reconcile" on a real statement
+
+*Where:* `internal/parsers/amexpdf` · *Updated:* 2026-12-01
+
+**Symptom:** `TestRealStatements` reports `<file>: does not reconcile` for a statement that parses without error. A foreign line may also come out without foreign fields.
+**Cause:** on some pages pdftotext `-table` pads the month and day apart (`Oct   14`), and puts two spaces between a foreign line's currency name and its amount. `rowRe` and `fxRe` needed single spaces, so those rows and lines were skipped without an error and the proof was short.
+**Fix:** both regexps accept one or more spaces there. Guarded by `TestParseWideSpacing`. The real-statement chain check now runs per run of back-to-back statements, since the sample folder may skip months.
+**If it comes back:** print only the shape of the unmatched lines (letters as `a`/`A`, digits as `9`) between the first and last row; look for a line that starts like a date but matches no regexp.
 
 ## Amex PDF real statement: "parse failed"
 

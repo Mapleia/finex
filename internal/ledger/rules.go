@@ -16,6 +16,31 @@ const (
 	Exact    MatchMode = "exact"    // case-insensitive, whole description, surrounding spaces ignored
 )
 
+// Valid reports whether m is a known mode.
+func (m MatchMode) Valid() bool { return m == Contains || m == Exact }
+
+// Matches reports whether description fits pattern under m, ignoring case
+// and surrounding spaces. A blank pattern or an unknown mode matches nothing.
+func (m MatchMode) Matches(pattern, description string) bool {
+	pattern = strings.ToLower(strings.TrimSpace(pattern))
+	description = strings.ToLower(strings.TrimSpace(description))
+	if pattern == "" {
+		return false
+	}
+	switch m {
+	case Contains:
+		return strings.Contains(description, pattern)
+	case Exact:
+		return description == pattern
+	}
+	return false
+}
+
+// HasLabel reports whether labels holds l, ignoring case.
+func HasLabel(labels []string, l string) bool {
+	return slices.ContainsFunc(labels, func(h string) bool { return strings.EqualFold(h, l) })
+}
+
 // Rule is a stored categorization rule; internal/categorize applies it.
 type Rule struct {
 	ID       int64
@@ -25,27 +50,31 @@ type Rule struct {
 	Labels   []string
 }
 
-// AddRule stores r after the existing rules and returns its id. It refuses a
-// blank pattern, an unknown mode, a rule that sets neither a category nor a
-// label, and a blank label or one containing ','.
+// AddRule stores r and returns its id. It refuses a blank pattern, an unknown
+// mode, a rule that sets neither a category nor a label, a rule that sets
+// TransferCategory (pairing alone sets it), and a blank label or one
+// containing ','.
 func (l *Ledger) AddRule(r Rule) (int64, error) {
 	r.Pattern = strings.TrimSpace(r.Pattern)
 	r.Category = strings.TrimSpace(r.Category)
 	if r.Pattern == "" {
 		return 0, errors.New("rule Pattern is empty")
 	}
-	if r.Mode != Contains && r.Mode != Exact {
+	if !r.Mode.Valid() {
 		return 0, fmt.Errorf("rule Mode %q is not supported", r.Mode)
 	}
 	if r.Category == "" && len(r.Labels) == 0 {
 		return 0, errors.New("rule sets no Category and no Labels")
+	}
+	if r.Category == TransferCategory {
+		return 0, fmt.Errorf("%s is set by pairing, not by rules.", TransferCategory)
 	}
 	for _, lb := range r.Labels {
 		if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {
 			return 0, fmt.Errorf("rule Labels: %q is blank or contains ','", lb)
 		}
 	}
-	res, err := l.db.Exec(`INSERT INTO rules (mode, pattern, category, labels) VALUES (?, ?, ?, ?)`,
+	res, err := l.q().Exec(`INSERT INTO rules (mode, pattern, category, labels) VALUES (?, ?, ?, ?)`,
 		r.Mode, r.Pattern, r.Category, jsonList(r.Labels))
 	if err != nil {
 		return 0, err
@@ -53,31 +82,32 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	return res.LastInsertId()
 }
 
-// Rules returns every rule by ID, oldest first.
+// Rules returns every rule in priority order, the order categorize applies
+// them in: exact before contains, then the longer pattern, then the older
+// rule (lower ID). The most specific rule comes first, so no hand ordering
+// is needed.
 func (l *Ledger) Rules() ([]Rule, error) {
-	rows, err := l.db.Query(`SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`)
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules
+		ORDER BY mode <> 'exact', length(pattern) DESC, id`, scanRule)
+}
+
+// scanRule reads id, mode, pattern, category and labels.
+func scanRule(s scanner) (Rule, error) {
+	var r Rule
+	var labels string
+	err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
 	if err != nil {
-		return nil, err
+		return r, err
 	}
-	defer rows.Close()
-	var out []Rule
-	for rows.Next() {
-		var r Rule
-		var labels string
-		if err := rows.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels); err != nil {
-			return nil, err
-		}
-		if r.Labels, err = parseList(labels); err != nil {
-			return nil, fmt.Errorf("rule %d labels: %w", r.ID, err)
-		}
-		out = append(out, r)
+	if r.Labels, err = parseList(labels); err != nil {
+		return r, fmt.Errorf("rule %d labels: %w", r.ID, err)
 	}
-	return out, rows.Err()
+	return r, nil
 }
 
 // RemoveRule deletes a rule. An unknown id is an error.
 func (l *Ledger) RemoveRule(id int64) error {
-	res, err := l.db.Exec(`DELETE FROM rules WHERE id=?`, id)
+	res, err := l.q().Exec(`DELETE FROM rules WHERE id=?`, id)
 	if err != nil {
 		return err
 	}
@@ -92,7 +122,9 @@ type LabelEdit struct {
 
 // SetLabelsEach writes the labels of each listed transaction and rule
 // verbatim and deletes the rules in drop, in one SQL transaction. It changes
-// only labels, so exported transactions are allowed and keep their batch. It
+// only labels, so exported transactions are allowed and keep their batch, and
+// each row keeps its RuleID: categorize.RemoveLabel, its caller, edits the
+// rules alike. It
 // refuses an empty call, an unknown id, and a blank label or one containing
 // ','. On a refusal nothing is written.
 func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
@@ -106,7 +138,7 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 			}
 		}
 	}
-	tx, err := l.db.Begin()
+	tx, err := l.begin()
 	if err != nil {
 		return err
 	}
@@ -144,22 +176,9 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 // Labels returns every label spelling used on a transaction or a rule, with
 // the number of uses. It is never nil.
 func (l *Ledger) Labels() (map[string]int, error) {
-	rows, err := l.db.Query(`SELECT value, COUNT(*) FROM (
+	return queryMap(l.q(), `SELECT value, COUNT(*) FROM (
 		SELECT j.value FROM txns, json_each(txns.labels) j
 		UNION ALL
-		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	out := map[string]int{}
-	for rows.Next() {
-		var name string
-		var n int
-		if err := rows.Scan(&name, &n); err != nil {
-			return nil, err
-		}
-		out[name] = n
-	}
-	return out, rows.Err()
+		SELECT j.value FROM rules, json_each(rules.labels) j) GROUP BY value`,
+		func(r scanner) (name string, n int, err error) { err = r.Scan(&name, &n); return name, n, err })
 }

@@ -21,5 +21,8 @@ func (a *App) RemoveAccount(id string) error { return a.core.RemoveAccount(id) }
 // Categories returns the user's category list.
 func (a *App) Categories() ([]string, error) { return a.core.Categories() }
 
-// SaveCategories replaces the category list.
-func (a *App) SaveCategories(names []string) error { return a.core.SaveCategories(names) }
+// SaveCategories stores the category list, renaming and removing categories
+// on rows and rules, and returns the status line.
+func (a *App) SaveCategories(edits []appcore.CategoryEdit) (string, error) {
+	return a.core.SaveCategories(edits)
+}

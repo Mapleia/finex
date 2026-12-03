@@ -2,20 +2,15 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
-  emptyMatchesText,
+  emptyMatchesText, groupByWallet,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
-import { toast, errorText } from "./toast.ts";
+import { el } from "./dom.ts";
+import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { ApplyRequest, MatchView } from "./models.d.ts";
 
 const SEARCH_DELAY_MS = 200;
-
-function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Partial<HTMLElementTagNameMap[K]> = {}, ...children: (Node | string)[]): HTMLElementTagNameMap[K] {
-  const node = Object.assign(document.createElement(tag), props);
-  node.append(...children);
-  return node;
-}
 
 // check is a checkbox with its label text after it.
 function check(text: string, input: HTMLInputElement) {
@@ -25,19 +20,19 @@ function check(text: string, input: HTMLInputElement) {
 // formRow is one row of the form grid: label, field, then an optional extra.
 // cell is what fills the field column when it wraps the input.
 function formRow(text: string, input: HTMLElement, extra: HTMLElement = el("span"), cell: HTMLElement = input) {
-  return [el("label", { htmlFor: input.id, textContent: text }), cell, extra];
+  return [el("label", { htmlFor: input.id, text: text }), cell, extra];
 }
 
 // described renders Description with the matched part in a <mark>, from
 // Go's Before/Hit/After; without a hit it is the plain text.
 function described(m: MatchView): (Node | string)[] {
   if (!m.Hit) return [m.Description];
-  return [m.Before ?? "", el("mark", { textContent: m.Hit }), m.After ?? ""];
+  return [m.Before ?? "", el("mark", { text: m.Hit }), m.After ?? ""];
 }
 
 // emptyRow is a muted one-line row spanning the table.
 function emptyRow(cols: number, text: string) {
-  return el("tr", {}, el("td", { className: "cz-empty", colSpan: cols, textContent: text }));
+  return el("tr", {}, el("td", { className: "cz-empty", colSpan: cols, text: text }));
 }
 
 /** The screen's controls, made once by mount. */
@@ -64,6 +59,7 @@ interface UI {
 let app: GoApp, section: HTMLElement;
 let queue: MatchView[] = [], matches: MatchView[] = [], categories: string[] = [], knownLabels: string[] = [], selection = new Set<number>();
 let searchSeq = 0, searchTimer = 0, picked: number | null = null;
+const closedWallets = new Set<string>(); // queue groups the user collapsed; survives reloads, not restarts
 const ui = {} as UI; // filled by mount before anything reads it
 
 export function mount(sec: HTMLElement, App: GoApp) {
@@ -74,11 +70,11 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.category = el("input", { type: "text", id: "cz-category", autocomplete: "off" });
   ui.category.setAttribute("list", "cz-categories");
   ui.datalist = el("datalist", { id: "cz-categories" });
-  ui.addCategory = el("button", { type: "button", hidden: true, textContent: "Add to list" });
+  ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
   ui.similar = el("input", { type: "text", id: "cz-similar" });
   ui.similar.setAttribute("aria-describedby", "cz-similar-hint");
-  ui.mode = el("select", {}, el("option", { value: "contains", textContent: "contains" }), el("option", { value: "exact", textContent: "is exactly" }));
+  ui.mode = el("select", {}, el("option", { value: "contains", text: "contains" }), el("option", { value: "exact", text: "is exactly" }));
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.only = el("input", { type: "checkbox" });
   ui.summary = el("span");
@@ -89,12 +85,12 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.apply = el("button", { type: "button", className: "primary", disabled: true });
   ui.status = el("p", { className: "cz-status", role: "status" });
   ui.rules = el("tbody");
-  ui.rulesCount = el("summary", { textContent: "Rules" });
+  ui.rulesCount = el("summary", { text: "Rules" });
 
   const table = el("table", { className: "cz-matches" },
     el("thead", {}, el("tr", {},
-      el("th", {}, ui.all), el("th", { textContent: "Date" }), el("th", { textContent: "Account" }),
-      el("th", { textContent: "Description" }), el("th", { className: "num", textContent: "Amount" }), el("th", { textContent: "Current" }))),
+      el("th", {}, ui.all), el("th", { text: "Date" }), el("th", { text: "Account" }),
+      el("th", { text: "Description" }), el("th", { className: "num", text: "Amount" }), el("th", { text: "Current" }))),
     ui.rows);
 
   section.append(
@@ -107,7 +103,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
           ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
           el("span"),
           el("p", { id: "cz-similar-hint", className: "cz-hint",
-            textContent: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
+            text: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
           el("span")),
         el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),
@@ -115,8 +111,8 @@ export function mount(sec: HTMLElement, App: GoApp) {
         ui.status)),
     el("details", { className: "cz-rules" }, ui.rulesCount,
       el("table", {}, el("thead", {}, el("tr", {},
-        el("th", { textContent: "Match" }), el("th", { textContent: "Text" }), el("th", { textContent: "Category" }),
-        el("th", { textContent: "Labels" }), el("th"))), ui.rules)));
+        el("th", { text: "Match" }), el("th", { text: "Text" }), el("th", { text: "Category" }),
+        el("th", { text: "Labels" }), el("th"))), ui.rules)));
 
   ui.similar.addEventListener("input", scheduleSearch);
   ui.mode.addEventListener("change", scheduleSearch);
@@ -169,22 +165,38 @@ async function loadQueue() {
   queue = await app.Queue();
   ui.queueCount.textContent = `Review queue · ${queue.length} left`;
   if (queue.length === 0) {
-    ui.queueList.replaceChildren(el("li", { className: "cz-empty", textContent: "Nothing to review: every row has a category." }));
+    ui.queueList.replaceChildren(el("li", { className: "cz-empty", text: "Nothing to review: every row has a category." }));
     return;
   }
-  ui.queueList.replaceChildren(...queue.map((m) => {
-    const pick = el("button", { type: "button", className: "cz-pick" },
-      el("span", { textContent: m.Date }), " ", el("span", { className: "cz-desc", textContent: m.Description }), " ",
-      el("span", { className: "num", textContent: m.Amount }));
-    pick.setAttribute("aria-current", String(m.ID === picked));
-    pick.addEventListener("click", () => {
-      picked = m.ID;
-      for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
-      ui.similar.value = m.Description;
-      run(search);
+  ui.queueList.replaceChildren(...groupByWallet(queue).map(({ wallet, rows }) => {
+    const group = el("details", { open: !closedWallets.has(wallet) },
+      el("summary", { text: `${wallet} · ${rows.length}` }),
+      el("ul", {}, ...rows.map(queueRow)));
+    group.addEventListener("toggle", () => {
+      if (group.open) closedWallets.delete(wallet);
+      else closedWallets.add(wallet);
     });
-    return el("li", {}, pick);
+    return el("li", { className: "cz-group" }, group);
   }));
+}
+
+// queueRow is one pickable queue row; picking it fills the search and clears the form.
+function queueRow(m: MatchView) {
+  const pick = el("button", { type: "button", className: "cz-pick" },
+    el("span", { text: m.Date }), " ", el("span", { className: "cz-desc", text: m.Description }), " ",
+    el("span", { className: "num", text: m.Amount }));
+  pick.setAttribute("aria-current", String(m.ID === picked));
+  pick.addEventListener("click", () => {
+    picked = m.ID;
+    for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", String(b === pick));
+    // A new row starts from an empty form, so nothing from the last row carries over.
+    ui.category.value = "";
+    ui.labels.clear();
+    ui.remember.checked = false;
+    ui.similar.value = m.Description;
+    run(search);
+  });
+  return el("li", {}, pick);
 }
 
 async function loadRules() {
@@ -195,13 +207,14 @@ async function loadRules() {
     return;
   }
   ui.rules.replaceChildren(...rules.map((r) => {
-    const remove = el("button", { type: "button", textContent: "Remove" });
+    const remove = el("button", { type: "button", text: "Remove" });
     remove.addEventListener("click", () => run(async () => {
       await app.RemoveRule(r.ID);
-      await loadRules();
+      // The rule's rows fall to the next rule or back to the queue.
+      await Promise.all([loadQueue(), loadRules(), search()]);
     }));
-    return el("tr", {}, el("td", { textContent: r.Mode }), el("td", { textContent: r.Pattern }),
-      el("td", { textContent: r.Category }), el("td", { textContent: r.Labels.join(", ") }), el("td", {}, remove));
+    return el("tr", {}, el("td", { text: r.Mode }), el("td", { text: r.Pattern }),
+      el("td", { text: r.Category }), el("td", { text: r.Labels.join(", ") }), el("td", {}, remove));
   }));
 }
 
@@ -227,7 +240,7 @@ async function addCategory() {
     await app.AddCategory(name);
   } catch (err) {
     ui.category.focus();
-    toast(errorText(err), { error: true });
+    toastError(err);
     return;
   }
   ui.category.value = name;
@@ -263,7 +276,7 @@ async function apply() {
     const res = await app.Apply(req);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
   } catch (err) {
-    toast(errorText(err), { error: true });
+    toastError(err);
   } finally {
     await Promise.all([loadQueue(), loadRules(), loadLabels(), search()]);
   }
@@ -295,10 +308,10 @@ function renderMatches() {
     });
     const current = [m.Category, ...m.Labels].filter(Boolean).join(" · ");
     const row = el("tr", { className: m.Category ? "cz-done" : "" },
-      el("td", {}, tick), el("td", { textContent: m.Date }), el("td", { textContent: m.Wallet }),
-      el("td", {}, ...described(m)), el("td", { className: "num", textContent: m.Amount }),
-      el("td", { textContent: current || "—" }));
-    if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", textContent: "In Spendee" }));
+      el("td", {}, tick), el("td", { text: m.Date }), el("td", { text: m.Wallet }),
+      el("td", {}, ...described(m)), el("td", { className: "num", text: m.Amount }),
+      el("td", { text: current || "—" }));
+    if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "In Spendee" }));
     return row;
   }));
   renderControls();

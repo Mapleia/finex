@@ -1,0 +1,37 @@
+Wealthsimple                                                           Chequing monthly statement
+
+                                                                                      Nov 1 - Nov 30, 2025
+
+SAMPLE PERSON
+
+Account number: 00000000
+
+      Your November summary                                            NOV 1 BALANCE  NOV 30 BALANCE
+
+                                                                       $500.00      $425.00
+
+Activity
+
+DATE         POSTED DATE    DESCRIPTION                                               AMOUNT (CAD)  BALANCE (CAD)
+
+2025-11-01   2025-11-01     Interest earned                                           $1.00         $501.00
+
+2025-11-03   2025-11-03     Interac e-Transfer® Out                                   –$20.00       $481.00
+
+Page 1 of 2                                                       Wealthsimple Payments Inc., 1 Sample St, Sampletown
+
+DATE         POSTED DATE                     DESCRIPTION                                          AMOUNT (CAD)               BALANCE (CAD)
+
+2025-11-14   2025-11-14                      Direct deposit from SAMPLE EMPLOYER                  $100.00                    $581.00
+
+2025-11-21   2025-11-21                      Online bill payment for SAMPLE CARD                  –$156.00                   $425.00
+
+                                             SERVICES, account ∙∙∙∙9999 (executed at
+
+                                             2025-11-21)
+
+Date is      when the transaction happened.
+
+Posted       date is when the transaction is processed  and  finalized.  Use  this  for  accounting purposes.
+
+Page 2 of 2                                                       Wealthsimple Payments Inc., 1 Sample St, Sampletown

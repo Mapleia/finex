@@ -1,21 +1,17 @@
 package export
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
 	"finex/internal/parsers/wise"
-	"finex/internal/reconcile"
 	"finex/internal/statement"
 )
 
@@ -36,11 +32,7 @@ func minor(m money.Minor) *money.Minor { return &m }
 // setup opens a temp ledger with one Wise CAD account starting on start.
 func setup(t *testing.T, start time.Time) (*ledger.Ledger, ledger.Account) {
 	t.Helper()
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
+	led := ledgertest.Open(t)
 	reg := &statement.Registry{}
 	reg.Add(wise.Parser())
 	acct := ledger.Account{
@@ -56,28 +48,7 @@ func setup(t *testing.T, start time.Time) (*ledger.Ledger, ledger.Account) {
 // ingest parses data as a Wise statement, checks it, and stores it for acct.
 func ingest(t *testing.T, led *ledger.Ledger, acct ledger.Account, name string, data []byte) {
 	t.Helper()
-	p := wise.Parser()
-	sts, err := p.Parse(statement.NewFile(name, data, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recs []ledger.StatementRecord
-	for _, st := range sts {
-		recs = append(recs, ledger.StatementRecord{AccountID: acct.ID, IDMethod: "content", St: st, Problems: reconcile.Check(st, p.Proof)})
-	}
-	sum := sha256.Sum256(data)
-	if _, err := led.Ingest(ledger.FileRecord{SHA: hex.EncodeToString(sum[:]), Name: name, ParserID: p.ID, IngestedAt: now}, recs); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func fixture(t *testing.T, name string) []byte {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "parsers", "wise", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return data
+	ledgertest.IngestWise(t, led, acct.ID, name, data, now)
 }
 
 // store ingests one synthetic statement for acct. A nil opening or closing is
@@ -128,7 +99,7 @@ func mustBuild(t *testing.T, led *ledger.Ledger, acct ledger.Account) File {
 // no opening row, and TRANSFER-1 is exported although it is dated before Start.
 func TestBuildFirstExportZeroOpening(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
@@ -152,13 +123,13 @@ func TestBuildFirstExportZeroOpening(t *testing.T) {
 
 func TestBuildSecondExportOnlyNew(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
-	if err := Confirm(led, t.TempDir(), mustBuild(t, led, acct), now); err != nil {
+	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
 		t.Fatal(err)
 	}
 
-	ingest(t, led, acct, febCSV, fixture(t, febCSV))
+	ingest(t, led, acct, febCSV, ledgertest.WiseFixture(t, febCSV))
 	// The synthetic February file opens at 0, not January's 37.16: accept the break.
 	sts, _ := led.Statements(acct.ID)
 	if err := led.Accept(sts[1].ID, "synthetic fixture"); err != nil {
@@ -178,7 +149,7 @@ func TestBuildSecondExportOnlyNew(t *testing.T) {
 
 func TestBuildBlockedByRedStatement(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	bad := strings.Replace(string(fixture(t, janCSV)), ",37.16,", ",37.15,", 1)
+	bad := strings.Replace(string(ledgertest.WiseFixture(t, janCSV)), ",37.16,", ",37.15,", 1)
 	ingest(t, led, acct, janCSV, []byte(bad))
 	categorizeAll(t, led, acct)
 
@@ -197,7 +168,7 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 
 func TestBuildExportsRowsBeforeStart(t *testing.T) {
 	led, acct := setup(t, day(2024, 2, 1))
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
 
 	f := mustBuild(t, led, acct)
@@ -212,7 +183,7 @@ func TestBuildExportsRowsBeforeStart(t *testing.T) {
 
 func TestBlockersNameStatement(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	bad := strings.Replace(string(fixture(t, janCSV)), ",37.16,", ",37.15,", 1)
+	bad := strings.Replace(string(ledgertest.WiseFixture(t, janCSV)), ",37.16,", ",37.15,", 1)
 	ingest(t, led, acct, janCSV, []byte(bad))
 	sts, _ := led.Statements(acct.ID)
 
@@ -231,8 +202,8 @@ func TestBlockersNameStatement(t *testing.T) {
 
 func TestBlockersChainBreak(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
-	ingest(t, led, acct, febCSV, fixture(t, febCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
+	ingest(t, led, acct, febCSV, ledgertest.WiseFixture(t, febCSV))
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
@@ -244,8 +215,8 @@ func TestBlockersChainBreak(t *testing.T) {
 
 func TestBuildBlockedByChainBreak(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
-	ingest(t, led, acct, febCSV, fixture(t, febCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
+	ingest(t, led, acct, febCSV, ledgertest.WiseFixture(t, febCSV))
 	categorizeAll(t, led, acct)
 
 	_, err := Build(led, acct, today)
@@ -257,7 +228,7 @@ func TestBuildBlockedByChainBreak(t *testing.T) {
 
 func TestBuildUncategorized(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	_, err := Build(led, acct, today)
 	if !errors.Is(err, ErrUncategorized) || !strings.Contains(err.Error(), "4 of 4") {
 		t.Fatalf("err = %v, want ErrUncategorized with the count 4", err)
@@ -269,9 +240,9 @@ func TestBuildNothingNew(t *testing.T) {
 	if _, err := Build(led, acct, today); !errors.Is(err, ErrNothing) {
 		t.Fatalf("empty ledger: err = %v, want ErrNothing", err)
 	}
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
-	if err := Confirm(led, t.TempDir(), mustBuild(t, led, acct), now); err != nil {
+	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Build(led, acct, today); !errors.Is(err, ErrNothing) {
@@ -351,7 +322,7 @@ func TestBuildOpeningUsesPostedDate(t *testing.T) {
 
 func TestBuildNewCategories(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	if err := led.SetCategories([]string{"Food & Drink"}); err != nil {
+	if err := led.AddCategories("Food & Drink"); err != nil {
 		t.Fatal(err)
 	}
 	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(1000), minor(5000),
@@ -413,30 +384,16 @@ func TestBuildNameReplacesUnsafeChars(t *testing.T) {
 	}
 }
 
-func TestConfirmBacksUpFirst(t *testing.T) {
+func TestConfirmRecordsAnchor(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	ingest(t, led, acct, janCSV, fixture(t, janCSV))
+	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
 	categorizeAll(t, led, acct)
 	f := mustBuild(t, led, acct)
-
-	notDir := filepath.Join(t.TempDir(), "file")
-	if err := os.WriteFile(notDir, nil, 0o644); err != nil {
+	if err := Confirm(led, f, now); err != nil {
 		t.Fatal(err)
 	}
-	if err := Confirm(led, notDir, f, now); err == nil {
-		t.Fatal("Confirm with an unwritable backup folder succeeded")
-	}
-	if has, _ := led.HasBatch(acct.ID); has {
-		t.Fatal("a failed backup still recorded the batch")
-	}
-
-	dir := t.TempDir()
-	if err := Confirm(led, dir, f, now); err != nil {
-		t.Fatal(err)
-	}
-	entries, _ := os.ReadDir(dir)
-	if has, _ := led.HasBatch(acct.ID); !has || len(entries) != 1 {
-		t.Fatalf("HasBatch = %v, backups = %d; want true and 1", has, len(entries))
+	if has, _ := led.HasBatch(acct.ID); !has {
+		t.Fatal("HasBatch = false after Confirm")
 	}
 	if a, ok, err := led.ExportAnchor(acct.ID); err != nil || !ok || !a.Equal(f.Anchor) || a.IsZero() {
 		t.Errorf("ExportAnchor = %v, %v, %v; want the file's anchor %v", a, ok, err, f.Anchor)
@@ -532,11 +489,7 @@ func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
 }
 
 func TestBuildInvestmentOpensAtZero(t *testing.T) {
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
+	led := ledgertest.Open(t)
 	reg := &statement.Registry{}
 	reg.Add(statement.Parser{ID: "sample-invest", Institution: "Sample Broker", Kinds: []statement.Kind{statement.Investment}})
 	acct := ledger.Account{ID: "sample-tfsa", Institution: "Sample Broker", Kind: statement.Investment,
@@ -625,5 +578,198 @@ func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
 	want := "the rows stored for this account add up to 800.00 by 2024-04-30, but the statement for 2024-04-01 to 2024-04-30 closes at 700.00"
 	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].Reason != want {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
+	}
+}
+
+// xferLedger holds chq (CAD chequing "Sample Chequing"), visa (CAD credit
+// "Sample Visa") and gic (CAD mirrored "Sample GIC").
+func xferLedger(t *testing.T) *ledger.Ledger {
+	t.Helper()
+	led := ledgertest.Open(t)
+	reg := &statement.Registry{}
+	reg.Add(statement.Parser{ID: "sample-csv", Institution: "Sample Bank", Kinds: []statement.Kind{statement.Chequing, statement.Credit}})
+	for _, a := range []ledger.Account{
+		{ID: "chq", Kind: statement.Chequing, Formats: []string{"sample-csv"}, Match: "1111", Wallet: "Sample Chequing"},
+		{ID: "visa", Kind: statement.Credit, Formats: []string{"sample-csv"}, Match: "2222", Wallet: "Sample Visa"},
+		{ID: "gic", Kind: statement.Mirrored, Wallet: "Sample GIC"},
+	} {
+		a.Institution, a.Currency = "Sample Bank", "CAD"
+		if err := led.AddAccount(reg, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return led
+}
+
+var xferSeq int
+
+// xferRow stores one row in account, in its own statement that opens at 0,
+// and returns its id.
+func xferRow(t *testing.T, led *ledger.Ledger, account string, date time.Time, amount money.Minor, desc string) int64 {
+	t.Helper()
+	return xferStore(t, led, account, statement.Txn{Date: date, Amount: amount, Description: desc})
+}
+
+// xferStore stores x in account, in its own statement that opens at 0, and
+// returns its id.
+func xferStore(t *testing.T, led *ledger.Ledger, account string, x statement.Txn) int64 {
+	t.Helper()
+	a := xferAccount(t, led, account)
+	xferSeq++
+	sha := fmt.Sprintf("xfer-%d", xferSeq)
+	st := statement.Statement{Currency: "CAD", Kind: a.Kind, From: x.Date, To: x.Date, Opening: minor(0), Txns: []statement.Txn{x}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: sha, Name: sha + ".csv", ParserID: "sample-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
+		t.Fatal(err)
+	}
+	var id int64
+	for _, x := range ledgertest.Txns(t, led, account) {
+		id = max(id, x.ID)
+	}
+	return id
+}
+
+func xferAccount(t *testing.T, led *ledger.Ledger, id string) ledger.Account {
+	t.Helper()
+	a, ok, err := led.Account(id)
+	if err != nil || !ok {
+		t.Fatalf("Account(%q) = %v, %v", id, ok, err)
+	}
+	return a
+}
+
+func xferBuild(t *testing.T, led *ledger.Ledger, account string) File {
+	t.Helper()
+	return mustBuild(t, led, xferAccount(t, led, account))
+}
+
+func mirror(t *testing.T, led *ledger.Ledger, ids ...int64) {
+	t.Helper()
+	if _, err := led.AddMirrorRows("gic", ids, nil, now); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBuildMirroredOpensAtZero(t *testing.T) {
+	led := xferLedger(t)
+	buy := xferRow(t, led, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE")
+	redeem := xferRow(t, led, "chq", day(2024, 9, 3), 51000, "SAMPLE GIC REDEMPTION")
+	mirror(t, led, buy, redeem)
+
+	f := xferBuild(t, led, "gic")
+	want := []string{
+		"Date,Type,Category,Amount,Labels,Note",
+		"2024/06/03,Income,Transfer,500.00,,SAMPLE GIC PURCHASE",
+		"2024/09/03,Expense,Transfer,-510.00,,SAMPLE GIC REDEMPTION",
+	}
+	if f.Opening != nil || !f.Anchor.Equal(day(2024, 6, 3)) || !slices.Equal(csvLines(f), want) {
+		t.Fatalf("Opening = %v, Anchor = %v, CSV\n%s\nwant nil, 2024-06-03 and\n%s", show(f.Opening), f.Anchor, f.CSV, strings.Join(want, "\n"))
+	}
+}
+
+func TestBuildMirroredLaterOlderRow(t *testing.T) {
+	led := xferLedger(t)
+	mirror(t, led, xferRow(t, led, "chq", day(2024, 6, 3), -50000, "SAMPLE GIC PURCHASE"))
+	if err := Confirm(led, xferBuild(t, led, "gic"), now); err != nil {
+		t.Fatal(err)
+	}
+	mirror(t, led, xferRow(t, led, "chq", day(2024, 5, 1), -10000, "SAMPLE GIC TOP UP"))
+
+	f := xferBuild(t, led, "gic")
+	want := []string{"Date,Type,Category,Amount,Labels,Note", "2024/05/01,Income,Transfer,100.00,,SAMPLE GIC TOP UP"}
+	if f.Opening != nil || !slices.Equal(csvLines(f), want) || len(f.TxnIDs) != 1 {
+		t.Fatalf("Opening = %v, TxnIDs = %v, CSV\n%s\nwant nil, one row and\n%s", show(f.Opening), f.TxnIDs, f.CSV, strings.Join(want, "\n"))
+	}
+}
+
+// pairChqVisa stores chq -35000 and visa +35000 with the given descriptions
+// and pairs them ByAmount.
+func pairChqVisa(t *testing.T, led *ledger.Ledger, chqDesc, visaDesc string) (out, in int64) {
+	t.Helper()
+	out = xferRow(t, led, "chq", day(2024, 6, 10), -35000, chqDesc)
+	in = xferRow(t, led, "visa", day(2024, 6, 11), 35000, visaDesc)
+	if err := led.AddPairs([]ledger.NewPair{{OutID: out, InID: in, How: ledger.ByAmount}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	return out, in
+}
+
+func TestBuildPairedRows(t *testing.T) {
+	led := xferLedger(t)
+	pairChqVisa(t, led, "PAYMENT SAMPLE VISA", "PAYMENT THANK YOU")
+
+	chq := xferBuild(t, led, "chq")
+	visa := xferBuild(t, led, "visa")
+	if got := csvLines(chq)[1]; got != "2024/06/10,Expense,Transfer,-350.00,,PAYMENT SAMPLE VISA" {
+		t.Errorf("chq line %q", got)
+	}
+	if got := csvLines(visa)[1]; got != "2024/06/11,Income,Transfer,350.00,,PAYMENT THANK YOU" {
+		t.Errorf("visa line %q", got)
+	}
+	if len(chq.NewCategories)+len(visa.NewCategories) != 0 {
+		t.Errorf("NewCategories = %v, %v; want none", chq.NewCategories, visa.NewCategories)
+	}
+}
+
+func TestBuildPairedEmptyDescription(t *testing.T) {
+	led := xferLedger(t)
+	pairChqVisa(t, led, "", " ")
+	alone := xferRow(t, led, "chq", day(2024, 6, 12), -500, "")
+	ledgertest.SetCategory(t, led, alone, "Food")
+
+	if got := csvLines(xferBuild(t, led, "chq"))[1:]; !slices.Equal(got, []string{
+		"2024/06/10,Expense,Transfer,-350.00,,Transfer to Sample Visa",
+		"2024/06/12,Expense,Food,-5.00,,",
+	}) {
+		t.Errorf("chq lines %q", got)
+	}
+	if got := csvLines(xferBuild(t, led, "visa"))[1]; got != "2024/06/11,Income,Transfer,350.00,,Transfer from Sample Chequing" {
+		t.Errorf("visa line %q", got)
+	}
+}
+
+func TestMaybeTransfers(t *testing.T) {
+	led := xferLedger(t)
+	open := xferRow(t, led, "chq", day(2024, 6, 1), -50000, "SAMPLE WITHDRAWAL")
+	ledgertest.SetCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 2), -20000, "SAMPLE TRANSFER"), ledger.TransferCategory)
+	pairChqVisa(t, led, "PAYMENT SAMPLE VISA", "PAYMENT THANK YOU")
+	ledgertest.SetCategory(t, led, xferRow(t, led, "chq", day(2024, 6, 4), -1000, "SAMPLE CAFE"), "Coffee")
+	rule, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE CARD", Category: "Bills"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ruled := xferRow(t, led, "chq", day(2024, 6, 3), -9000, "SAMPLE CARD PAYMENT")
+	if err := led.SetCategoryEach([]ledger.CategoryChange{{ID: ruled, Category: "Bills", RuleID: rule}}); err != nil {
+		t.Fatal(err)
+	}
+	exported := xferRow(t, led, "chq", day(2024, 6, 5), -7000, "SAMPLE OLD")
+	if _, err := led.ConfirmBatch("chq", []int64{exported}, nil, day(2024, 6, 1), now); err != nil {
+		t.Fatal(err)
+	}
+
+	if n, err := MaybeTransfers(led, "chq"); n != 3 || err != nil {
+		t.Fatalf("MaybeTransfers = %d, %v; want 3", n, err)
+	}
+	ledgertest.SetCategory(t, led, open, "Rent")
+	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 2 {
+		t.Fatalf("File.MaybeTransfers = %d, want 2", f.MaybeTransfers)
+	}
+	for id, want := range map[string]string{"": "export: account ID is empty", "nope": `export: no account "nope"`} {
+		if _, err := MaybeTransfers(led, id); err == nil || err.Error() != want {
+			t.Errorf("MaybeTransfers(%q) err = %v, want %q", id, err, want)
+		}
+	}
+}
+
+func TestBuildPairedEmptyDescriptionForeign(t *testing.T) {
+	led := xferLedger(t)
+	out := xferStore(t, led, "chq", statement.Txn{Date: day(2024, 6, 10), Amount: -30000,
+		ForeignAmount: 20000, ForeignCurrency: "EUR", Rate: "1.500000"})
+	in := xferRow(t, led, "visa", day(2024, 6, 11), 30000, "PAYMENT THANK YOU")
+	if err := led.AddPairs([]ledger.NewPair{{OutID: out, InID: in, How: ledger.ByAmount}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := csvLines(xferBuild(t, led, "chq"))[1], "2024/06/10,Expense,Transfer,-300.00,,Transfer to Sample Visa (EUR 200.00 @ 1.500000)"; got != want {
+		t.Fatalf("chq line %q, want %q", got, want)
 	}
 }

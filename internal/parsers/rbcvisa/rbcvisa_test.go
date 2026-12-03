@@ -3,26 +3,16 @@ package rbcvisa
 import (
 	"os"
 	"path/filepath"
-	"sort"
+	"strings"
 	"testing"
-	"time"
 
-	"finex/internal/pdftext"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
-func date(y int, m time.Month, d int) time.Time {
-	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
-}
-
-// textFile builds a File whose -raw text is text.
+// textFile builds a PDF File whose -raw text is text.
 func textFile(name, text string) statement.File {
-	return statement.File{Name: name, Text: func(mode string) (string, error) {
-		if mode != "-raw" {
-			return "", nil
-		}
-		return text, nil
-	}}
+	return parsertest.PDF(name, map[string]string{"-raw": text})
 }
 
 func parseFixture(t *testing.T, fixture, name string) statement.Statement {
@@ -31,14 +21,7 @@ func parseFixture(t *testing.T, fixture, name string) statement.Statement {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sts, err := Parser().Parse(textFile(name, string(b)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(sts) != 1 {
-		t.Fatalf("got %d statements, want 1", len(sts))
-	}
-	return sts[0]
+	return parsertest.ParseOne(t, Parser(), textFile(name, string(b)))
 }
 
 func TestParserInfo(t *testing.T) {
@@ -56,7 +39,7 @@ func TestParseApr(t *testing.T) {
 	if st.Account != "4321" || st.Currency != "CAD" || st.IDMethod != "content" || st.Kind != statement.Credit {
 		t.Fatalf("%+v", st)
 	}
-	if !st.From.Equal(date(2021, 4, 7)) || !st.To.Equal(date(2021, 5, 6)) {
+	if !st.From.Equal(parsertest.Date(2021, 4, 7)) || !st.To.Equal(parsertest.Date(2021, 5, 6)) {
 		t.Fatal("period")
 	}
 	if *st.Opening != -4730 || *st.Closing != -9258 {
@@ -66,7 +49,7 @@ func TestParseApr(t *testing.T) {
 		t.Fatal(len(st.Txns))
 	}
 	t0, t1, t2, t3 := st.Txns[0], st.Txns[1], st.Txns[2], st.Txns[3]
-	if t0.Amount != -317 || !t0.Date.Equal(date(2021, 4, 3)) || !t0.Posted.Equal(date(2021, 4, 6)) {
+	if t0.Amount != -317 || !t0.Date.Equal(parsertest.Date(2021, 4, 3)) || !t0.Posted.Equal(parsertest.Date(2021, 4, 6)) {
 		t.Fatalf("%+v", t0)
 	}
 	if t0.SourceID != "55134220034000000000001" || t0.Description != "SOME BOOKSTORE SPRINGFIELD ON" {
@@ -81,17 +64,17 @@ func TestParseApr(t *testing.T) {
 	if t2.Amount != 4730 {
 		t.Fatal("payment must be positive")
 	}
-	if t3.Amount != -6891 || !t3.Date.Equal(date(2021, 4, 27)) {
+	if t3.Amount != -6891 || !t3.Date.Equal(parsertest.Date(2021, 4, 27)) {
 		t.Fatalf("%+v", t3)
 	}
 }
 
 func TestParseDecJan(t *testing.T) { // STATEMENT FROM DEC 07, 2020 TO JAN 06, 2021
 	st := parseFixture(t, "decjan.txt", "x.pdf")
-	if !st.From.Equal(date(2020, 12, 7)) || !st.To.Equal(date(2021, 1, 6)) {
+	if !st.From.Equal(parsertest.Date(2020, 12, 7)) || !st.To.Equal(parsertest.Date(2021, 1, 6)) {
 		t.Fatal("period")
 	}
-	if !st.Txns[0].Date.Equal(date(2020, 12, 20)) || !st.Txns[1].Date.Equal(date(2021, 1, 2)) {
+	if !st.Txns[0].Date.Equal(parsertest.Date(2020, 12, 20)) || !st.Txns[1].Date.Equal(parsertest.Date(2021, 1, 2)) {
 		t.Fatal("year inference")
 	}
 }
@@ -102,7 +85,7 @@ func TestParseFromYearInferred(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !sts[0].From.Equal(date(2020, 12, 7)) {
+	if !sts[0].From.Equal(parsertest.Date(2020, 12, 7)) {
 		t.Fatal(sts[0].From)
 	}
 }
@@ -130,8 +113,11 @@ func TestParseErrors(t *testing.T) {
 		"row inside a row": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nAPR 04 APR 06 OTHER SHOP\n$1.00\n",
 		"unknown currency": head + bal + "APR 03 APR 06 SOME BOOKSTORE\nForeign Currency-XYZ 1.00 Exchange rate-1.000000\n$1.00\n",
 	} {
-		if _, err := Parser().Parse(textFile("x.pdf", text)); err == nil {
+		_, err := Parser().Parse(textFile("x.pdf", text))
+		if err == nil {
 			t.Errorf("%s: want an error", name)
+		} else if name == "unknown currency" && !strings.Contains(err.Error(), "foreign currency") {
+			t.Errorf("%s: error %q should say foreign currency", name, err)
 		}
 	}
 }
@@ -156,56 +142,17 @@ func TestDetect(t *testing.T) {
 // TestRealStatementsReconcileAndChain checks every real statement in
 // FINEX_PRIVATE_SAMPLES/rbcvisa. It reports file names only, never values.
 func TestRealStatementsReconcileAndChain(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	exe, err := pdftext.Find(os.Getenv, "")
-	if err != nil {
-		t.Skip(err)
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "rbcvisa", "*.pdf"))
-	if len(paths) == 0 {
-		t.Skip("no rbcvisa samples")
+	var all []parsertest.Named
+	for _, s := range parsertest.Samples(t, "rbcvisa", "*.pdf", true) {
+		for _, st := range parsertest.MustParse(t, Parser(), s) {
+			if parsertest.ClosingFromRows(st) != *st.Closing || len(st.Txns) == 0 {
+				t.Errorf("%s: does not reconcile", s.Name)
+			}
+			all = append(all, parsertest.Named{Name: s.Name, Statement: st})
+		}
 	}
 
-	type parsed struct {
-		name string
-		st   statement.Statement
-	}
-	var all []parsed
-	for _, path := range paths {
-		name := filepath.Base(path)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		f := statement.NewFile(name, data, pdftext.Extract(exe))
-		if c := Parser().Detect(f); c != statement.Content {
-			t.Errorf("%s: detect %v, want Content", name, c)
-		}
-		sts, err := Parser().Parse(f)
-		if err != nil {
-			t.Errorf("%s: parse failed", name) // the error text may quote statement lines
-			continue
-		}
-		st := sts[0]
-		sum := *st.Opening
-		for _, tx := range st.Txns {
-			sum += tx.Amount
-		}
-		if sum != *st.Closing || len(st.Txns) == 0 {
-			t.Errorf("%s: does not reconcile", name)
-		}
-		all = append(all, parsed{name, st})
-	}
-
-	sort.Slice(all, func(i, j int) bool { return all[i].st.From.Before(all[j].st.From) })
-	for i := 1; i < len(all); i++ {
-		if *all[i-1].st.Closing != *all[i].st.Opening {
-			t.Errorf("%s does not chain to %s", all[i-1].name, all[i].name)
-		}
-	}
+	parsertest.Chain(t, all)
 	if !t.Failed() {
 		t.Logf("%d statements reconciled and chained", len(all))
 	}
@@ -218,7 +165,7 @@ func TestParseInlineAmount(t *testing.T) {
 		t.Fatal(len(st.Txns))
 	}
 	t0, t1, t2, t3 := st.Txns[0], st.Txns[1], st.Txns[2], st.Txns[3]
-	if t0.Amount != 10000 || t0.Description != "SAMPLE PAYMENT - THANK YOU" || !t0.Date.Equal(date(2024, 11, 6)) {
+	if t0.Amount != 10000 || t0.Description != "SAMPLE PAYMENT - THANK YOU" || !t0.Date.Equal(parsertest.Date(2024, 11, 6)) {
 		t.Fatalf("payment must be positive and lose its amount: %+v", t0)
 	}
 	if t1.Amount != -2000 || t1.Description != "SAMPLE STORE $5.00 OFF COUPON" || t1.SourceID != "55134220034000000000005" {
@@ -233,11 +180,7 @@ func TestParseInlineAmount(t *testing.T) {
 	if t3.Amount != -500 || t3.SourceID != "55134220034000000000007" {
 		t.Fatalf("%+v", t3)
 	}
-	sum := *st.Opening
-	for _, tx := range st.Txns {
-		sum += tx.Amount
-	}
-	if sum != *st.Closing {
+	if sum := parsertest.ClosingFromRows(st); sum != *st.Closing {
 		t.Fatalf("opening + sum = %d, closing %d", sum, *st.Closing)
 	}
 }

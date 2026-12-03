@@ -1,9 +1,8 @@
-// Package wscash parses Wealthsimple Cash (chequing) monthly statements
-// downloaded as PDF, working from pdftotext's -raw text.
+// Package wscash parses Wealthsimple Cash and Chequing monthly statements
+// downloaded as PDF, working from pdftotext's -table text.
 package wscash
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"regexp"
@@ -14,34 +13,26 @@ import (
 	"finex/internal/statement"
 )
 
-// title marks a Wealthsimple Cash statement's text.
-const title = "Wealthsimple Cash monthly statement"
+// amount matches one printed amount; a minus prints as an en dash or a hyphen.
+const amount = `([-–]?\$[\d,]+\.\d{2})`
 
 var (
+	// titleRe matches the title line, which -table pads after "Wealthsimple".
+	// The account is named Chequing from 2025-04 and Cash before.
+	titleRe = regexp.MustCompile(`(?m)^Wealthsimple\s+(?:Cash|Chequing) monthly statement\s*$`)
 	// fileNameRe captures the account id and the 3-letter currency that ends it.
 	fileNameRe = regexp.MustCompile(`^Chequing-monthly-statement-([A-Za-z0-9]+)([A-Z]{3})-(\d{4})-(\d{2})-v_\d+\.pdf$`)
-	// periodRe matches "Dec 15 - Jan 14, 2024"; only the closing date has a
-	// year. Verified on one real file.
+	// periodRe matches "Dec 15 - Jan 14, 2024"; only the closing date has a year.
 	periodRe = regexp.MustCompile(`([A-Z][a-z]{2}) (\d{1,2}) - ([A-Z][a-z]{2}) (\d{1,2}), (\d{4})`)
-	// balanceRe matches the summary label "JAN 1 BALANCE"; its amount is the
-	// next line. The first is the opening, the last the closing. Verified on
-	// one real file.
-	balanceRe = regexp.MustCompile(`^[A-Z]{3} \d{1,2} BALANCE$`)
-	// amountRe matches one amount. A minus may print as "-" or as an en dash
-	// (the en dash verified on one real file).
-	amountRe = regexp.MustCompile(`^[-–]?\$[\d,]+\.\d{2}$`)
-	// rowRe matches a row start: a date, then the description and maybe the
-	// amounts. Verified on one real file.
-	rowRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})(?:\s+(.*))?$`)
-	// amountsRe matches a line that ends in the amount and the balance after
-	// it. Verified on one real file, inline and on a line of its own.
-	amountsRe = regexp.MustCompile(`^(?:(.*?)\s+)?([-–]?\$[\d,]+\.\d{2}) ([-–]?\$[\d,]+\.\d{2})$`)
-	// pageRe matches the page footer, such as "Page 1 of 2". Verified on one
-	// real file.
-	pageRe = regexp.MustCompile(`^Page \d+ of \d+$`)
-	// footerRe matches the issuer's address line printed above the page
-	// footer. Verified on one real file.
-	footerRe = regexp.MustCompile(`^Wealthsimple Payments Inc\.,`)
+	// labelsRe matches the summary line ending "JAN 1 BALANCE  JAN 31 BALANCE".
+	labelsRe = regexp.MustCompile(`[A-Z]{3} \d{1,2} BALANCE\s+[A-Z]{3} \d{1,2} BALANCE$`)
+	// balancesRe matches the line under the labels, which ends in both amounts.
+	balancesRe = regexp.MustCompile(amount + `\s+` + amount + `$`)
+	// dateRe matches a line that starts at the left margin with a date.
+	dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\b`)
+	// rowRe matches a row: the date, the posted date (printed from 2024-04),
+	// the description, the amount and the balance after it.
+	rowRe = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})\s+(?:(\d{4}-\d{2}-\d{2})\s+)?(.*?)\s+` + amount + `\s+` + amount + `$`)
 )
 
 // Parser returns the Wealthsimple Cash PDF parser.
@@ -58,10 +49,10 @@ func Parser() statement.Parser {
 }
 
 func detect(f statement.File) statement.Confidence {
-	if !bytes.HasPrefix(f.Data, []byte("%PDF-")) {
+	if !f.IsPDF() {
 		return statement.None
 	}
-	if text, err := f.Text("-raw"); err == nil && strings.Contains(text, title) {
+	if text, err := f.Text("-table"); err == nil && titleRe.MatchString(text) {
 		return statement.Content
 	}
 	if fileNameRe.MatchString(f.Name) {
@@ -71,7 +62,7 @@ func detect(f statement.File) statement.Confidence {
 }
 
 func parse(f statement.File) ([]statement.Statement, error) {
-	text, err := f.Text("-raw")
+	text, err := f.Text("-table")
 	if err != nil {
 		return nil, err
 	}
@@ -88,8 +79,8 @@ func parse(f statement.File) ([]statement.Statement, error) {
 	if m == nil {
 		return nil, errors.New("wscash: no statement period line")
 	}
-	if st.To, err = time.Parse("Jan 2 2006", m[3]+" "+m[4]+" "+m[5]); err != nil {
-		return nil, fmt.Errorf("wscash: bad date in statement period: %w", err)
+	if st.To, err = statement.CivilDate(m[5], m[3], m[4]); err != nil {
+		return nil, fmt.Errorf("wscash: statement period: %w", err)
 	}
 	if st.From, err = statement.YearlessDate(st.To, m[1], m[2]); err != nil {
 		return nil, fmt.Errorf("wscash: %w", err)
@@ -97,84 +88,118 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 	lines := strings.Split(text, "\n")
 	for i := range lines {
-		lines[i] = strings.TrimSpace(lines[i])
+		lines[i] = strings.TrimRight(lines[i], " \t\r")
 	}
-	var balances []money.Minor
-	for i, line := range lines {
-		if !balanceRe.MatchString(line) {
-			continue
-		}
-		if i+1 == len(lines) || !amountRe.MatchString(lines[i+1]) {
-			return nil, fmt.Errorf("wscash: %s: BALANCE line not followed by an amount", line)
-		}
-		v, err := parseAmount(lines[i+1])
-		if err != nil {
-			return nil, err
-		}
-		balances = append(balances, v)
+	if st.Opening, st.Closing, err = balances(lines); err != nil {
+		return nil, err
 	}
-	if len(balances) < 2 {
-		return nil, errors.New("wscash: want an opening and a closing BALANCE line")
-	}
-	st.Opening, st.Closing = &balances[0], &balances[len(balances)-1]
-
 	if st.Txns, err = rows(lines); err != nil {
 		return nil, err
 	}
 	return []statement.Statement{st}, nil
 }
 
-// rows reads the transaction rows. A row starts with a dated line and ends at
-// the first line that ends in an amount and a balance; lines in between are
-// its wrapped description. Inside a row the page footer and the next page's
-// title and period lines are skipped. Lines outside a row are ignored.
-func rows(lines []string) ([]statement.Txn, error) {
-	var txns []statement.Txn
-	var cur *statement.Txn
-	var desc []string
-	for _, line := range lines {
-		if cur == nil {
-			m := rowRe.FindStringSubmatch(line)
-			if m == nil {
-				continue
-			}
-			d, err := time.Parse(time.DateOnly, m[1])
-			if err != nil {
-				return nil, fmt.Errorf("wscash: bad row date %q: %w", m[1], err)
-			}
-			cur, desc, line = &statement.Txn{Date: d}, nil, m[2]
-		} else if rowRe.MatchString(line) || balanceRe.MatchString(line) {
-			return nil, fmt.Errorf("wscash: row %q has no amount and balance", strings.Join(desc, " "))
-		} else if pageRe.MatchString(line) || footerRe.MatchString(line) || line == title || periodRe.FindString(line) == line {
+// balances reads the opening and closing balances from the summary: a line
+// ending in two BALANCE labels, then a non-blank line ending in two amounts.
+func balances(lines []string) (opening, closing *money.Minor, err error) {
+	for i, line := range lines {
+		if !labelsRe.MatchString(line) {
 			continue
 		}
+		next := ""
+		for _, l := range lines[i+1:] {
+			if next = strings.TrimSpace(l); next != "" {
+				break
+			}
+		}
+		m := balancesRe.FindStringSubmatch(next)
+		if m == nil {
+			return nil, nil, errors.New("wscash: BALANCE labels not followed by two amounts")
+		}
+		o, err := parseAmount(m[1])
+		if err != nil {
+			return nil, nil, err
+		}
+		c, err := parseAmount(m[2])
+		if err != nil {
+			return nil, nil, err
+		}
+		return &o, &c, nil
+	}
+	return nil, nil, errors.New("wscash: no opening and closing BALANCE labels")
+}
 
-		am := amountsRe.FindStringSubmatch(line)
-		if am == nil {
+// rows reads the transaction rows. A row is one line that starts with a date
+// at the left margin and ends in its amount and balance. A wrapped
+// description goes on in the indented lines below it, up to the next line
+// that starts at the margin; blank lines are skipped.
+func rows(lines []string) ([]statement.Txn, error) {
+	var txns []statement.Txn
+	open := false // the last row may still take description lines
+	var desc []string
+	// closeRow sets the open row's description from its lines.
+	closeRow := func() error {
+		if !open {
+			return nil
+		}
+		open = false
+		tx := &txns[len(txns)-1]
+		if tx.Description = clean(strings.Join(desc, " ")); tx.Description == "" {
+			return fmt.Errorf("wscash: row on %s has no description", tx.Date.Format(time.DateOnly))
+		}
+		return nil
+	}
+	for _, line := range lines {
+		if strings.TrimSpace(line) == "" {
+			continue
+		}
+		if open && (line[0] == ' ' || line[0] == '\t') {
 			desc = append(desc, line)
 			continue
 		}
-		desc = append(desc, am[1])
-		amount, err := parseAmount(am[2])
+		if err := closeRow(); err != nil {
+			return nil, err
+		}
+		if !dateRe.MatchString(line) {
+			continue
+		}
+		m := rowRe.FindStringSubmatch(line)
+		if m == nil {
+			return nil, fmt.Errorf("wscash: row %q has no amount and balance", line)
+		}
+		tx, err := row(m)
 		if err != nil {
 			return nil, err
 		}
-		bal, err := parseAmount(am[3])
-		if err != nil {
-			return nil, err
-		}
-		cur.Amount, cur.Balance = amount, &bal
-		cur.Description = clean(strings.Join(desc, " "))
-		if cur.Description == "" {
-			return nil, fmt.Errorf("wscash: row on %s has no description", cur.Date.Format(time.DateOnly))
-		}
-		txns = append(txns, *cur)
-		cur = nil
+		txns, desc, open = append(txns, tx), []string{m[3]}, true
 	}
-	if cur != nil {
-		return nil, fmt.Errorf("wscash: row %q has no amount and balance", strings.Join(desc, " "))
+	if err := closeRow(); err != nil {
+		return nil, err
 	}
 	return txns, nil
+}
+
+// row builds a transaction from a rowRe match, all but its description.
+func row(m []string) (statement.Txn, error) {
+	var tx statement.Txn
+	var err error
+	if tx.Date, err = time.Parse(time.DateOnly, m[1]); err != nil {
+		return tx, fmt.Errorf("wscash: bad row date %q: %w", m[1], err)
+	}
+	if m[2] != "" {
+		if tx.Posted, err = time.Parse(time.DateOnly, m[2]); err != nil {
+			return tx, fmt.Errorf("wscash: bad row date %q: %w", m[2], err)
+		}
+	}
+	if tx.Amount, err = parseAmount(m[4]); err != nil {
+		return tx, err
+	}
+	bal, err := parseAmount(m[5])
+	if err != nil {
+		return tx, err
+	}
+	tx.Balance = &bal
+	return tx, nil
 }
 
 // parseAmount parses a printed amount, reading an en dash as a minus sign.

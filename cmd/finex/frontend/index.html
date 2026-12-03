@@ -9,6 +9,8 @@
 <link rel="stylesheet" href="files.css">
 <link rel="stylesheet" href="wallets.css">
 <link rel="stylesheet" href="categorize.css">
+<link rel="stylesheet" href="transfers.css">
+<link rel="stylesheet" href="settings.css">
 <script type="module" src="js/app.js"></script>
 </head>
 <body>
@@ -18,8 +20,10 @@
   <nav class="tabs" aria-label="Screens">
     <button type="button" data-screen="setup">Setup</button>
     <button type="button" data-screen="files">Files</button>
+    <button type="button" data-screen="transfers">Transfers</button>
     <button type="button" data-screen="categorize">Categorize</button>
     <button type="button" data-screen="wallets">Wallets</button>
+    <button type="button" data-screen="settings">Settings</button>
   </nav>
 </header>
 
@@ -28,14 +32,11 @@
 <main>
   <section id="setup" hidden></section>
   <section id="files" hidden></section>
+  <section id="transfers" hidden></section>
   <section id="categorize" hidden></section>
   <section id="wallets" hidden></section>
+  <section id="settings" hidden></section>
 </main>
-
-<footer>
-  <label><input type="checkbox" id="debug-log"> Debug log</label>
-  <button type="button" id="open-logs">Open log folder</button>
-</footer>
 
 </body>
 </html>

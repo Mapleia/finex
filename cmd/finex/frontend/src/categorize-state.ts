@@ -100,3 +100,10 @@ export function resolveLabel(text: string, known: string[], chips: string[]): La
   if (near) return { kind: "ask", label: t, suggest: near };
   return { kind: "add", label: t };
 }
+
+/** The queue split by wallet, wallets in order of first appearance, rows in queue order. */
+export function groupByWallet<T extends { Wallet: string }>(queue: T[]): { wallet: string; rows: T[] }[] {
+  const groups = new Map<string, T[]>();
+  for (const m of queue) groups.set(m.Wallet, [...(groups.get(m.Wallet) ?? []), m]);
+  return [...groups].map(([wallet, rows]) => ({ wallet, rows }));
+}

@@ -30,6 +30,7 @@ type WalletView struct {
 	Blockers                                 []BlockerView
 	Unexported, Uncategorized                int // every row not yet exported, whatever its date
 	Exported                                 bool
+	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
 }
 
 // RowView is one stored row, with its amount as text.
@@ -78,7 +79,14 @@ type ExportView struct {
 	Opening                 string
 	Mapping                 []string // spendee.Mapping
 	NewCategories           []string
+	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
+}
+
+// SaveExportResult is what SaveExport returns. Saved is false when the user
+// cancelled.
+type SaveExportResult struct {
+	Saved bool
 }
 
 // walletsExport is the last build for one account, and whether it was saved.
@@ -91,24 +99,21 @@ var errExportChanged = errors.New("The ledger changed since this export was buil
 
 // Wallets lists every account with its coverage, blockers and row counts.
 func (c *Core) Wallets() ([]WalletView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	accts, err := c.led.Accounts()
-	if err != nil {
-		return nil, c.fail("wallets", err)
-	}
-	out := []WalletView{}
-	for _, a := range accts {
-		w, err := c.walletView(a)
+	return call(c, "wallets", func() ([]WalletView, error) {
+		accts, err := c.led.Accounts()
 		if err != nil {
-			return nil, c.fail("wallets", err)
+			return nil, err
 		}
-		out = append(out, w)
-	}
-	return out, nil
+		out := []WalletView{}
+		for _, a := range accts {
+			w, err := c.walletView(a)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, w)
+		}
+		return out, nil
+	})
 }
 
 func (c *Core) walletView(a ledger.Account) (WalletView, error) {
@@ -146,7 +151,11 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 			}
 		}
 	}
-	w.Exported, err = c.led.HasBatch(a.ID)
+	if w.Exported, err = c.led.HasBatch(a.ID); err != nil {
+		return w, err
+	}
+	n, err := export.MaybeTransfers(c.led, a.ID)
+	w.MaybeTransfers = maybeTransfersText(n)
 	return w, err
 }
 
@@ -205,11 +214,10 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
 		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
-	dec, ok := money.Decimals(a.Currency)
-	if !ok {
-		return d, fmt.Errorf("unknown currency %q", a.Currency)
+	text, err := currencyText(a.Currency)
+	if err != nil {
+		return d, err
 	}
-	text := func(m money.Minor) string { return money.Format(m, dec) }
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
 		return d, err
@@ -222,16 +230,16 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 		sum += x.Amount
 		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
 	}
-	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s, sum, text)
+	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 	return d, nil
 }
 
 // statementFigures formats a statement's printed balances with its row sum
 // and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
-func statementFigures(s ledger.Statement, rows money.Minor, text func(money.Minor) string) (opening, closing, rowsSum, offBy string) {
-	rs, ob := rowsSumOffBy(s.Opening, s.Closing, rows)
+func statementFigures(opening, closing *money.Minor, rows money.Minor, text func(money.Minor) string) (openingText, closingText, rowsSum, offBy string) {
+	rs, ob := rowsSumOffBy(opening, closing, rows)
 	var out [4]string
-	for i, m := range []*money.Minor{s.Opening, s.Closing, rs, ob} {
+	for i, m := range []*money.Minor{opening, closing, rs, ob} {
 		if m != nil {
 			out[i] = text(*m)
 		}
@@ -260,11 +268,10 @@ func (c *Core) WalletDetail(accountID string) (WalletDetailView, error) {
 
 func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	v := WalletDetailView{AccountID: a.ID, Wallet: a.Wallet, Currency: a.Currency, Statements: []StatementBlock{}}
-	dec, ok := money.Decimals(a.Currency)
-	if !ok {
-		return v, fmt.Errorf("unknown currency %q", a.Currency)
+	text, err := currencyText(a.Currency)
+	if err != nil {
+		return v, err
 	}
-	text := func(m money.Minor) string { return money.Format(m, dec) }
 	w, err := c.walletView(a)
 	if err != nil {
 		return v, err
@@ -315,7 +322,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			}
 			b.Rows = append(b.Rows, r)
 		}
-		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s, sum, text)
+		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "")
 		v.Statements = append(v.Statements, b)
 	}
@@ -407,12 +414,16 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	delete(c.exports, accountID)
+	if err := c.holdSaved(); err != nil {
+		return ExportView{}, c.fail("build export", err)
+	}
 	a, f, err := c.walletsBuild(accountID)
 	if err != nil {
 		return ExportView{}, err
 	}
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
-		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...)}
+		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
+		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
 	if f.Opening != nil {
 		v.Rows++
 		if v.Opening, err = amountText(*f.Opening, a.Currency); err != nil {
@@ -425,42 +436,139 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 
 // SaveExport writes the kept build to the path pick returns, after checking
 // a fresh build still matches it. New categories need newCategoriesOK. pick
-// returning "" means the user cancelled: (false, nil).
-func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (bool, error) {
+// runs without c.mu, so other calls go on while the dialog is open; the
+// checks run again once it returns. pick returning "" means the user
+// cancelled: Saved is false. Writing the file, holding its rows and pairing
+// are one unit (see writeExport); an error means none of them happened.
+func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
+	c.mu.Lock()
+	kept, err := c.savable(accountID, newCategoriesOK)
+	c.mu.Unlock()
+	if err != nil {
+		return SaveExportResult{}, err
+	}
+	path := pick(kept.file.Name)
+	if path == "" {
+		return SaveExportResult{}, nil
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if kept, err = c.savable(accountID, newCategoriesOK); err != nil {
+		return SaveExportResult{}, err
+	}
+	if err := c.writeExport(kept, path); err != nil {
+		return SaveExportResult{}, c.fail("save export", err)
+	}
+	return SaveExportResult{Saved: true}, nil
+}
+
+// savable returns the account's kept build once a fresh build still matches
+// it and its new categories, if any, are OK. The caller holds c.mu.
+func (c *Core) savable(accountID string, newCategoriesOK bool) (*walletsExport, error) {
 	if err := c.ready(); err != nil {
-		return false, err
+		return nil, err
 	}
 	kept, ok := c.exports[accountID]
 	if !ok {
-		return false, errors.New("Build the export first.")
+		return nil, errors.New("Build the export first.")
 	}
 	_, f, err := c.walletsBuild(accountID)
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	if !sameBuild(f, kept.file) {
-		return false, errExportChanged
+		return nil, errExportChanged
 	}
 	if len(f.NewCategories) > 0 && !newCategoriesOK {
-		return false, errors.New(`Check the new category names and tick "These names are right".`)
+		return nil, errors.New(`Check the new category names and tick "These names are right".`)
 	}
-	path := pick(f.Name)
-	if path == "" {
-		return false, nil
+	return kept, nil
+}
+
+// writeExport writes kept's CSV to path and holds its rows. A file write
+// can't join a transaction, so the CSV goes to a temp file beside path first;
+// then holding, pairing and renaming the temp file into place run in one
+// transaction, the rename last, so a failed rename rolls the rest back. A
+// file already at path is first moved aside to a second temp name. It is
+// deleted once the commit succeeds, and put back if anything fails. The
+// caller holds c.mu.
+func (c *Core) writeExport(kept *walletsExport, path string) error {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
 	}
-	if err := os.WriteFile(path, f.CSV, 0o644); err != nil {
-		return false, c.fail("save export", err)
+	defer os.Remove(tmp.Name()) // gone already once renamed
+	_, err = tmp.Write(kept.file.CSV)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
+	if err != nil {
+		return err
+	}
+	was, renamed, old := kept.saved, false, tmp.Name()+".old"
 	kept.saved = true
-	return true, nil
+	err = c.atomic(func() error {
+		if err := c.holdSaved(); err != nil {
+			return notSaved("its rows couldn't be held", err)
+		}
+		if _, _, err := c.pairAll(); err != nil {
+			return err
+		}
+		if fi, err := os.Stat(path); err == nil && fi.Mode().IsRegular() {
+			if err := os.Rename(path, old); err != nil {
+				return notSaved("the file couldn't be written", err)
+			}
+		}
+		if err := os.Rename(tmp.Name(), path); err != nil {
+			return notSaved("the file couldn't be written", err)
+		}
+		renamed = true
+		return nil
+	})
+	if err == nil {
+		os.Remove(old)
+		return nil
+	}
+	kept.saved = was
+	if renamed {
+		os.Remove(path)
+	}
+	os.Rename(old, path) // fails, harmlessly, when nothing was moved aside
+	return err
+}
+
+// holdSaved marks the rows of every saved, unconfirmed export as held, so
+// pairing leaves them as they are in the file. It first forgets a saved
+// export with a row no longer stored. The caller holds c.mu.
+func (c *Core) holdSaved() error {
+	var ids []int64
+	for id, e := range c.exports {
+		if !e.saved {
+			continue
+		}
+		txns, err := c.led.Txns(e.file.AccountID)
+		if err != nil {
+			return err
+		}
+		stored := map[int64]bool{}
+		for _, x := range txns {
+			stored[x.ID] = true
+		}
+		if slices.ContainsFunc(e.file.TxnIDs, func(t int64) bool { return !stored[t] }) {
+			delete(c.exports, id)
+			continue
+		}
+		ids = append(ids, e.file.TxnIDs...)
+	}
+	return c.led.Hold(ids)
 }
 
 // ConfirmExport records the saved build as imported and adds its new
 // categories to the list. The user has already imported that file, so it is
 // recorded as saved, not rebuilt; ConfirmBatch refuses ids that are gone or
-// already exported.
+// already exported. It backs the ledger up first; then recording, adding the
+// categories, resetting the held rows and pairing are one transaction. An
+// error means nothing was recorded and Confirm can be retried.
 func (c *Core) ConfirmExport(accountID string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -472,12 +580,27 @@ func (c *Core) ConfirmExport(accountID string) error {
 		return errors.New("Save the file first, then import it into Spendee.")
 	}
 	f := kept.file
-	if err := export.Confirm(c.led, filepath.Join(c.cfg.DataDir, "backups"), f, c.cfg.Now()); err != nil {
-		return c.fail("confirm export", err)
+	// VACUUM INTO can't run inside a transaction, so the backup comes first.
+	if _, err := c.led.Backup(c.BackupDir(), c.cfg.Now()); err != nil {
+		return c.fail("confirm export", fmt.Errorf("backup before confirming: %w", err))
 	}
-	delete(c.exports, accountID)
-	if err := c.appendCategories(f.NewCategories...); err != nil {
-		return c.fail("confirm export categories", err)
+	err := c.atomic(func() error {
+		if err := export.Confirm(c.led, f, c.cfg.Now()); err != nil {
+			return err
+		}
+		delete(c.exports, accountID)
+		if err := c.led.AddCategories(f.NewCategories...); err != nil {
+			return notSaved("its new categories couldn't be added to the list", err)
+		}
+		if err := c.holdSaved(); err != nil {
+			return notSaved("the saved exports' rows couldn't be held", err)
+		}
+		_, _, err := c.pairAll()
+		return err
+	})
+	if err != nil {
+		c.exports[accountID] = kept
+		return c.fail("confirm export", err)
 	}
 	return nil
 }

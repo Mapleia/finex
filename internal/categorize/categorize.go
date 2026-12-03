@@ -32,27 +32,10 @@ func (q Query) check() error {
 	if strings.TrimSpace(q.Text) == "" {
 		return errors.New("search text is empty")
 	}
-	if q.Mode != ledger.Contains && q.Mode != ledger.Exact {
+	if !q.Mode.Valid() {
 		return fmt.Errorf("search mode %q is not supported", q.Mode)
 	}
 	return nil
-}
-
-// matches reports whether description fits pattern under mode, ignoring case
-// and surrounding spaces. A blank pattern or unknown mode matches nothing.
-func matches(mode ledger.MatchMode, pattern, description string) bool {
-	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	description = strings.ToLower(strings.TrimSpace(description))
-	if pattern == "" {
-		return false
-	}
-	switch mode {
-	case ledger.Contains:
-		return strings.Contains(description, pattern)
-	case ledger.Exact:
-		return description == pattern
-	}
-	return false
 }
 
 // rows returns the transactions of every account that keep accepts, newest first.
@@ -85,7 +68,7 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	if err := q.check(); err != nil {
 		return nil, err
 	}
-	return rows(led, func(x ledger.Txn) bool { return matches(q.Mode, q.Text, x.Description) })
+	return rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
 }
 
 // Queue returns the transactions with no category and no export batch, newest first.
@@ -109,7 +92,7 @@ type Result struct {
 func addLabels(have, add []string) []string {
 	out := slices.Clone(have)
 	for _, l := range add {
-		if !slices.ContainsFunc(out, func(h string) bool { return strings.EqualFold(h, l) }) {
+		if !ledger.HasLabel(out, l) {
 			out = append(out, l)
 		}
 	}
@@ -140,7 +123,9 @@ func (c Change) clean(categories []string) (Change, error) {
 }
 
 // Apply adds c to the rows ids. Each id must be in Search(led, q) now and
-// listed once, or nothing is written. With remember it then saves q and c as a rule.
+// listed once, or nothing is written. Every row it writes becomes manual (no
+// RuleID), since the user picked it. With remember it then saves q and c as a
+// rule, which later rows get by ApplyRules.
 // A label already in use under another spelling is stored in its canonical one.
 func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (Result, error) {
 	var res Result
@@ -198,58 +183,72 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	return res, err
 }
 
-// ApplyRules runs the saved rules over rows with no category and no batch and
-// returns how many rows changed. A row's category comes from the first
-// matching rule (by ID) whose category is still in the list; its labels come
-// from every matching rule, in their canonical spelling (see Spellings).
-func ApplyRules(led *ledger.Ledger) (int, error) {
+// ApplyRules re-checks every row the rules may set and returns the ids of the
+// rows whose category or labels changed. Those rows are unexported, not held
+// (a held row must match its saved file), and either uncategorized or
+// categorized by a rule; rows set by hand and pairing's Transfer rows stay. A row's category comes from the first matching rule in
+// ledger.Rules' priority order whose category is in the list, and the row
+// records that rule's ID; with none, a rule-set row goes back to the queue.
+// Labels come from every matching rule, in their canonical spelling (see
+// Spellings), and are only added: a label an earlier rule gave stays.
+// ponytail: rows x rules substring checks on every call; fine for a personal
+// ledger, index patterns or check only changed rows if it ever lags.
+func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 	rules, err := led.Rules()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	categories, err := led.Categories()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	queue, err := Queue(led)
+	open, err := rows(led, func(x ledger.Txn) bool {
+		return x.BatchID == 0 && !x.Held && (x.Category == "" || x.RuleID != 0)
+	})
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	spell, err := Spellings(led)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	var changes []ledger.CategoryChange
-	for _, m := range queue {
-		category, labels := "", m.Txn.Labels
+	var changed []int64
+	for _, m := range open {
+		x := m.Txn
+		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
 		for _, r := range rules {
-			if !matches(r.Mode, r.Pattern, m.Txn.Description) {
+			if !r.Mode.Matches(r.Pattern, x.Description) {
 				continue
 			}
-			if category == "" && slices.Contains(categories, r.Category) {
-				category = r.Category
+			if c.RuleID == 0 && slices.Contains(categories, r.Category) {
+				c.Category, c.RuleID = r.Category, r.ID
 			}
-			labels = addLabels(labels, canonical(r.Labels, spell))
+			c.Labels = addLabels(c.Labels, canonical(r.Labels, spell))
 		}
-		if category != "" || len(labels) != len(m.Txn.Labels) {
-			changes = append(changes, ledger.CategoryChange{ID: m.Txn.ID, Category: category, Labels: labels})
+		moved := c.Category != x.Category || len(c.Labels) != len(x.Labels)
+		if moved {
+			changed = append(changed, x.ID)
+		}
+		if moved || c.RuleID != x.RuleID {
+			changes = append(changes, c)
 		}
 	}
 	if len(changes) == 0 {
-		return 0, nil
+		return nil, nil
 	}
 	if err := led.SetCategoryEach(changes); err != nil {
-		return 0, err
+		return nil, err
 	}
-	return len(changes), nil
+	return changed, nil
 }
 
 // Span splits description around the part that matches pattern under mode,
-// by the same rules as matches, so before+hit+after == description. hit
-// keeps the description's own case. ok is false where matches is false.
+// by the same rules as ledger.MatchMode.Matches, so before+hit+after == description. hit
+// keeps the description's own case. ok is false where Matches is false.
 func Span(mode ledger.MatchMode, pattern, description string) (before, hit, after string, ok bool) {
 	pattern = strings.ToLower(strings.TrimSpace(pattern))
-	if pattern == "" || (mode != ledger.Contains && mode != ledger.Exact) {
+	if pattern == "" || !mode.Valid() {
 		return "", "", "", false
 	}
 	trimmed := strings.TrimSpace(description)

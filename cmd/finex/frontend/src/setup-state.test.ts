@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  cleanCategories, onboardingStep, deleteLabelText, exportedNote, deletedText,
+  categoryEdits, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
 
 const options = {
@@ -35,17 +35,30 @@ test("formFromAccount copies the form fields and drops the view fields", () => {
   assert.notEqual(f.Formats, view.Formats);
 });
 
-test("an exported account locks its currency and can't be removed", () => {
-  assert.deepEqual(lockedFields({ Exported: true }), ["currency"]);
-  assert.deepEqual(lockedFields({ Exported: false }), []);
+test("Go's CurrencyLock locks the currency; an exported account can't be removed", () => {
+  assert.deepEqual(lockedFields({ CurrencyLock: "Account Currency can't change: it has rows paired as transfers in CAD." }), ["currency"]);
+  assert.deepEqual(lockedFields({ CurrencyLock: "" }), []);
+  assert.deepEqual(lockedFields({}), []);
   assert.equal(canRemove({ Exported: true }), false);
   assert.equal(canRemove({ Exported: false }), true);
 });
 
-test("cleanCategories trims, drops blanks and repeats", () => {
-  assert.deepEqual(cleanCategories(["Food & Drink", "", " Salary ", "Salary"]), ["Food & Drink", "Salary"]);
-  assert.deepEqual(cleanCategories([]), []);
-  assert.deepEqual(cleanCategories(null), []);
+test("categoryEdits trims, keeps every loaded row and drops blank or repeated new rows", () => {
+  assert.deepEqual(categoryEdits([
+    { Was: "Food", Name: " Dining " },
+    { Was: "", Name: "" },
+    { Was: "", Name: " Salary " },
+    { Was: "", Name: "Salary" },
+    { Was: "", Name: "Rent" },
+    { Was: "Rent", Name: "Rent" },
+    { Was: "Gifts", Name: " " },
+  ]), [
+    { Was: "Food", Name: "Dining" },
+    { Was: "", Name: "Salary" },
+    { Was: "Rent", Name: "Rent" },
+    { Was: "Gifts", Name: "" },
+  ]);
+  assert.deepEqual(categoryEdits([]), []);
 });
 
 test("onboardingStep", () => {
@@ -75,4 +88,33 @@ test("deletedText reports rows, rules, deleted rules and rows in Spendee", () =>
     "Deleted 'Homs' from 5 rows and 0 rules. Of those rows, 3 rows are already in Spendee; change the label there too.");
   assert.equal(deletedText("Homs", { Rows: 5, InSpendee: 1, Rules: 0 }),
     "Deleted 'Homs' from 5 rows and 0 rules. Of those rows, 1 row is already in Spendee; change the label there too.");
+});
+
+test("a mirrored form keeps the Institution text and clears Formats and Match", () => {
+  const f = formFor(options, { ...blankForm(), Institution: "Cash jar", Kind: "credit", Formats: ["x"], Match: "1234" }, MIRRORED);
+  assert.equal(MIRRORED, "mirrored");
+  assert.deepEqual([f.Kind, f.Institution, f.Formats, f.Match], ["mirrored", "Cash jar", [], ""]);
+});
+
+test("leaving mirrored keeps Institution only when it is a supported one", () => {
+  const mirrored = { ...blankForm(), Kind: MIRRORED };
+  assert.equal(formFor(options, { ...mirrored, Institution: "Cash jar" }, "").Institution, "");
+  assert.equal(formFor(options, { ...mirrored, Institution: "RBC" }, "credit").Institution, "RBC");
+});
+
+test("formFor keeps Currency, Wallet, Start and ID, for a mirrored form and any other", () => {
+  const form = { ...blankForm(), ID: "a1", Wallet: "Cash jar", Currency: "CAD", Start: "2026-01-01", Institution: "RBC" };
+  for (const kind of [MIRRORED, "credit"]) {
+    const f = formFor(options, form, kind);
+    assert.deepEqual([f.ID, f.Wallet, f.Currency, f.Start], ["a1", "Cash jar", "CAD", "2026-01-01"], kind);
+  }
+});
+
+test("keepForm keeps a form for a new account or for an account still there, and blanks any other", () => {
+  const acct = { ...blankForm(), ID: "a1" };
+  const draft = { ...blankForm(), Wallet: "Draft" };
+  assert.equal(keepForm(draft, []), draft);
+  assert.equal(keepForm(acct, [{ ID: "a1" }]), acct);
+  assert.deepEqual(keepForm(acct, [{ ID: "a2" }]), blankForm());
+  assert.deepEqual(keepForm(acct, []), blankForm());
 });

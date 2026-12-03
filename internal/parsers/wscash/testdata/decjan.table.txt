@@ -1,0 +1,13 @@
+Wealthsimple                                                Cash monthly statement
+
+                                                            Dec 15 - Jan 14, 2024
+
+      Your January summary                                  DEC 15 BALANCE  JAN 14 BALANCE
+
+      Here's how you used your Cash account                 $10.00      $15.00
+
+Activity
+
+DATE         DESCRIPTION                                                    AMOUNT ($CAD)       BALANCE ($CAD)
+
+2023-12-20   Sample� deposit                                                        $5.00      $15.00

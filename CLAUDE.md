@@ -18,7 +18,8 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 
 ## Review setup
 
-- One reviewer per wave, reading the combined diff, on a mid-tier model. It checks spec compliance and quality by hand. Use opus only for waves that touch money or the ledger.
+- One reviewer per wave, reading the combined diff, on a mid-tier model (sonnet), even for money or ledger waves. It checks spec compliance and quality by hand, including test overlap: tests that repeat coverage another test already gives, table rows that exercise no new branch, and copied setup a package helper already covers. Its findings are collected in the plan's ledger file.
+- Opus reviews once per plan, at the final whole-branch review, with every collected finding in hand. Be conservative with opus reviews.
 - Run the `code-review` (high) and `ponytail:ponytail-review` skills once, at the final whole-branch review. Use max or ultra only when the user asks.
 - A one-line fix gets no separate re-review; the next wave's reviewer checks it.
 
@@ -48,25 +49,28 @@ Only these are allowed:
 - `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run` in `go generate`; not in go.mod)
 - `typescript` (npm, dev-only compiler, pinned in package-lock.json)
 
-Ask the user in chat before adding anything else. Put this list in every implementation agent's brief. The policy is recorded in `docs/changelog/build.md`.
+Ask the user in chat before adding anything else. Briefs point here instead of repeating the list. The policy is recorded in `docs/changelog/build.md`.
 
 ## Code
 
 - Write code a human can read and maintain: a doc comment on every exported identifier, Effective Go naming, `gofmt` and `go vet` clean.
 - Keep comments concise: say what the code does or why, in plain words, in as few lines as it takes. Leave out filler, restating the code, and wordy or flowery language. The same goes for changelog entries and reports.
 - Name packages for what they hold. Create no `util` or `common` package.
+- Write it once. Before adding a helper (code or test), search the repo for one that does the job and extend it instead of adding a near-copy. A function two packages need lives in the lowest package that owns its concept. Reviews flag duplicates.
+- Every brief has a "Reuse" list naming the existing helpers that the task's area already has. Every report has a "Reuse" section: what was reused, and for each new helper, the search run and why nothing fit.
 - Work test-first. The agent captures the RED output before writing the implementation and shows it in its report.
 
 ## Changelog and debugging
 
-- Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Load only the area you work in.
+- Every agent adds or rewrites entries in its area's file under `docs/changelog/`: [`docs/changelog/README.md`](docs/changelog/README.md). Don't read the whole file: grep its headings and read only the entries you touch. An entry records a decision and its reason; leave out detail the code already shows.
 - Diagnosed problems go in `docs/debugging/<area>.md`: [`docs/debugging/README.md`](docs/debugging/README.md). Look there first when an area misbehaves.
+- An agent whose work changes the layout, import graph, data flow or state updates `docs/architecture.md` in the same branch. Each brief names the sections that agent owns, so parallel agents never edit the same section.
 - Each entry stands alone and states what is true now. When a decision is overridden, rewrite the entry; never write "was X, now Y".
 - When reviewing, check that entries are standalone and describe the current state.
 
 ## Defect checklist
 
-Put this checklist in every agent brief, and check it in every review.
+Briefs point to this checklist; every review checks it.
 
 - Real personal or financial values appear nowhere: code, tests, fixtures, docs and comments use synthetic values.
 - Every check can fail. A check that passes when nothing was checked is a bug.

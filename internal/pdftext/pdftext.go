@@ -3,6 +3,7 @@ package pdftext
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -35,9 +36,10 @@ func Find(getenv func(string) string, exeDir string) (string, error) {
 
 // Extract returns a function that runs the pdftotext at exe on PDF bytes and
 // returns the text. mode is a pdftotext layout flag such as "-raw" or
-// "-table". The text is UTF-8 with Unix line endings.
-func Extract(exe string) func(data []byte, mode string) (string, error) {
-	return func(data []byte, mode string) (string, error) {
+// "-table". The text is UTF-8 with Unix line endings. Ending ctx kills
+// pdftotext.
+func Extract(exe string) func(ctx context.Context, data []byte, mode string) (string, error) {
+	return func(ctx context.Context, data []byte, mode string) (string, error) {
 		tmp, err := os.CreateTemp("", "finex-*.pdf")
 		if err != nil {
 			return "", err
@@ -51,13 +53,36 @@ func Extract(exe string) func(data []byte, mode string) (string, error) {
 			return "", werr
 		}
 
-		cmd := exec.Command(exe, "-enc", "UTF-8", "-eol", "unix", mode, tmp.Name(), "-")
+		cmd := exec.CommandContext(ctx, exe, "-enc", "UTF-8", "-eol", "unix", mode, tmp.Name(), "-")
 		proc.Hide(cmd)
 		var out, stderr bytes.Buffer
 		cmd.Stdout, cmd.Stderr = &out, &stderr
 		if err := cmd.Run(); err != nil {
-			return "", fmt.Errorf("pdftotext %s: %w: %s", mode, err, strings.TrimSpace(stderr.String()))
+			return "", runErr(mode, err, stderr.String())
 		}
 		return out.String(), nil
 	}
+}
+
+// copyRefusal is what pdftotext prints for a PDF whose permissions forbid
+// copying its text.
+const copyRefusal = "Copying of text from this document is not allowed"
+
+// CopyProtectedError is the error for a PDF that pdftotext won't read because
+// its permissions forbid copying text. Its message tells the user what to do.
+type CopyProtectedError struct{}
+
+// Error returns the sentence shown to the user.
+func (e *CopyProtectedError) Error() string {
+	return "This PDF doesn't allow copying its text, so finex can't read it. Download the statement again, or save it with copying allowed."
+}
+
+// runErr turns a failed pdftotext run into an error: a copy refusal becomes a
+// *CopyProtectedError, anything else carries the tool's stderr.
+func runErr(mode string, err error, stderr string) error {
+	stderr = strings.TrimSpace(stderr)
+	if strings.Contains(stderr, copyRefusal) {
+		return &CopyProtectedError{}
+	}
+	return fmt.Errorf("pdftotext %s: %w: %s", mode, err, stderr)
 }

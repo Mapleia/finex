@@ -62,6 +62,7 @@ export interface LabelChange {
 }
 
 export interface FileView {
+  ID: string;
   SHA: string;
   Name: string;
   Parser: string;
@@ -71,6 +72,7 @@ export interface FileView {
   New: number;
   AlreadyKnown: number;
   Categorized: number;
+  Paired: number;
 }
 
 export interface StatementEdit {
@@ -98,7 +100,13 @@ export interface AccountForm {
 
 export interface AccountView extends AccountForm {
   Exported: boolean;
+  CurrencyLock: string;
   Statements: number;
+}
+
+export interface CategoryEdit {
+  Was: string;
+  Name: string;
 }
 
 export interface WalletView {
@@ -113,6 +121,7 @@ export interface WalletView {
   Unexported: number;
   Uncategorized: number;
   Exported: boolean;
+  MaybeTransfers: string;
 }
 
 export interface StatementDetail {
@@ -144,7 +153,38 @@ export interface ExportView {
   Opening: string;
   Mapping: string[];
   NewCategories: string[];
+  MaybeTransfers: string;
   Saved: boolean;
+}
+
+export interface SaveExportResult {
+  Saved: boolean;
+}
+
+export interface TransfersView {
+  Questions: TransferQuestion[];
+  Offers: MirrorOffer[];
+  Pairs: PairView[];
+  Rules: PairRuleView[];
+}
+
+export interface PairRequest {
+  OutID: number;
+  InID: number;
+  RuleTxnID: number;
+  Pattern: string;
+}
+
+export interface MirrorRequest {
+  TxnID: number;
+  AccountID: string;
+  Remember: boolean;
+  Pattern: string;
+}
+
+export interface StartOverResult {
+  Backup: string;
+  Warning: string;
 }
 
 export interface StatementView {
@@ -200,6 +240,34 @@ export interface StatementBlock {
   Rows: TxnRow[];
 }
 
+export interface TransferQuestion {
+  Row: TransferSide;
+  Candidates: TransferCandidate[];
+  SendTo: WalletChoice;
+  Note: string;
+}
+
+export interface MirrorOffer {
+  Row: TransferSide;
+  Wallets: WalletChoice[];
+}
+
+export interface PairView {
+  ID: number;
+  How: string;
+  Out: TransferSide;
+  In: TransferSide;
+  Refusal: string;
+}
+
+export interface PairRuleView {
+  ID: number;
+  Wallet: string;
+  Mode: string;
+  Pattern: string;
+  OtherWallet: string;
+}
+
 export interface Choice {
   ID: string;
   Wallet: string;
@@ -218,6 +286,26 @@ export interface TxnRow {
   Category: string;
   Labels: string[];
   Exported: string;
+}
+
+export interface TransferSide {
+  TxnID: number;
+  Wallet: string;
+  Date: string;
+  Description: string;
+  Amount: string;
+  Exported: boolean;
+  Held: boolean;
+  Out: boolean;
+}
+
+export interface TransferCandidate extends TransferSide {
+  MirrorWallet: string;
+}
+
+export interface WalletChoice {
+  AccountID: string;
+  Wallet: string;
 }
 
 export interface FormatChoice {

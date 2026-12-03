@@ -1,16 +1,14 @@
 package categorize
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
-	"os"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"testing"
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
+	"finex/internal/money"
 	"finex/internal/parsers/wise"
 	"finex/internal/statement"
 )
@@ -26,11 +24,7 @@ const (
 // fixture statement. The first account starts on start.
 func setup(t *testing.T, start time.Time) *ledger.Ledger {
 	t.Helper()
-	led, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { led.Close() })
+	led := ledgertest.Open(t)
 	reg := &statement.Registry{}
 	reg.Add(wise.Parser())
 	for _, a := range []ledger.Account{
@@ -43,35 +37,14 @@ func setup(t *testing.T, start time.Time) *ledger.Ledger {
 			t.Fatal(err)
 		}
 	}
-	ingest(t, led, "wise-jan", janCSV)
-	ingest(t, led, "wise-feb", febCSV)
+	ledgertest.IngestWise(t, led, "wise-jan", janCSV, ledgertest.WiseFixture(t, janCSV), now)
+	ledgertest.IngestWise(t, led, "wise-feb", febCSV, ledgertest.WiseFixture(t, febCSV), now)
 	return led
 }
 
-// ingest stores the fixture file name for the account.
-func ingest(t *testing.T, led *ledger.Ledger, accountID, name string) {
+func addCategories(t *testing.T, led *ledger.Ledger, names ...string) {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join("..", "parsers", "wise", "testdata", name))
-	if err != nil {
-		t.Fatal(err)
-	}
-	sts, err := wise.Parser().Parse(statement.NewFile(name, data, nil))
-	if err != nil {
-		t.Fatal(err)
-	}
-	var recs []ledger.StatementRecord
-	for _, st := range sts {
-		recs = append(recs, ledger.StatementRecord{AccountID: accountID, IDMethod: "content", St: st})
-	}
-	sum := sha256.Sum256(data)
-	if _, err := led.Ingest(ledger.FileRecord{SHA: hex.EncodeToString(sum[:]), Name: name, ParserID: "wise-balance-csv", IngestedAt: now}, recs); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func setCategories(t *testing.T, led *ledger.Ledger, names ...string) {
-	t.Helper()
-	if err := led.SetCategories(names); err != nil {
+	if err := led.AddCategories(names...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -221,7 +194,7 @@ func TestQueueIncludesRowsBeforeStart(t *testing.T) {
 
 func TestApplyRejectsIDsOutsideSearch(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	ms, _ := Search(led, cafe)
 	other := find(t, led, "Sent money")
 	_, err := Apply(led, cafe, append(ids(ms), other.ID), Change{Category: "Food"}, false)
@@ -238,7 +211,7 @@ func TestApplyRejectsIDsOutsideSearch(t *testing.T) {
 
 func TestApplyEmptySelection(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Groceries")
+	addCategories(t, led, "Groceries")
 	ms, _ := Search(led, cafe)
 	one := ids(ms)[:1]
 	food := Change{Category: "Groceries"}
@@ -275,7 +248,7 @@ func TestApplyAddsLabelsKeepsOthers(t *testing.T) {
 
 func TestApplyCountsExported(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	x := find(t, led, "12.34 CAD")
 	if _, err := led.ConfirmBatch("wise-jan", []int64{x.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
@@ -291,7 +264,7 @@ func TestApplyCountsExported(t *testing.T) {
 
 func TestApplyRemember(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	ms, _ := Search(led, cafe)
 	res := mustApply(t, led, cafe, ids(ms), Change{Category: "Food", Labels: []string{"Cafe"}}, true)
 	if res.RuleID == 0 || res.Changed != 3 {
@@ -312,7 +285,7 @@ func TestApplyRemember(t *testing.T) {
 
 func TestApplyLabelsOnlyKeepsCategories(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	refund := find(t, led, "Refund from")
 	if err := led.SetCategory([]int64{refund.ID}, "Food", nil); err != nil {
 		t.Fatal(err)
@@ -330,38 +303,42 @@ func TestApplyLabelsOnlyKeepsCategories(t *testing.T) {
 	}
 }
 
-func TestApplyRulesFirstMatchWins(t *testing.T) {
+// TestApplyRulesTieGoesToOlder: rules equally specific; the older one wins.
+func TestApplyRulesTieGoesToOlder(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food", "Eating out")
+	addCategories(t, led, "Food", "Eating out")
 	for _, c := range []string{"Food", "Eating out"} {
 		if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: c}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	n, err := ApplyRules(led)
+	n, err := applyCount(led)
 	if err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	if got := find(t, led, "12.34 CAD").Category; got != "Food" {
 		t.Errorf("category = %q, want the older rule's Food", got)
 	}
-	if n, err := ApplyRules(led); err != nil || n != 0 {
+	if n, err := applyCount(led); err != nil || n != 0 {
 		t.Errorf("second run = %d, %v; want 0", n, err)
 	}
 }
 
 func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Salary")
+	addCategories(t, led, "Salary")
+	var salary int64
 	for _, r := range []ledger.Rule{
 		{Mode: ledger.Contains, Pattern: "received money", Labels: []string{"Acme"}},
 		{Mode: ledger.Contains, Pattern: "received money", Category: "Salary"},
 	} {
-		if _, err := led.AddRule(r); err != nil {
+		id, err := led.AddRule(r)
+		if err != nil {
 			t.Fatal(err)
 		}
+		salary = id
 	}
-	if n, err := ApplyRules(led); err != nil || n != 2 {
+	if n, err := applyCount(led); err != nil || n != 2 {
 		t.Fatalf("ApplyRules = %d, %v; want 2", n, err)
 	}
 	ms, _ := Search(led, Query{Text: "Received money", Mode: ledger.Contains})
@@ -369,47 +346,153 @@ func TestApplyRulesLabelsRuleFirst(t *testing.T) {
 		t.Fatalf("found %d received-money rows, want 2", len(ms))
 	}
 	for _, m := range ms {
-		if m.Txn.Category != "Salary" || !slices.Equal(m.Txn.Labels, []string{"Acme"}) {
-			t.Errorf("%q = %q %q, want Salary [Acme]", m.Txn.Description, m.Txn.Category, m.Txn.Labels)
+		if m.Txn.Category != "Salary" || !slices.Equal(m.Txn.Labels, []string{"Acme"}) || m.Txn.RuleID != salary {
+			t.Errorf("%q = %q %q rule %d, want Salary [Acme] rule %d", m.Txn.Description, m.Txn.Category, m.Txn.Labels, m.Txn.RuleID, salary)
 		}
 	}
 }
 
 func TestApplyRulesStaleCategory(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	// A rule left from before removals deleted their rules: Food isn't listed.
+	addCategories(t, led, "Other")
 	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food", Labels: []string{"Cafe"}}); err != nil {
 		t.Fatal(err)
 	}
-	setCategories(t, led, "Other")
-	n, err := ApplyRules(led)
+	n, err := applyCount(led)
 	if err != nil || n != 3 {
 		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
 	}
 	got := find(t, led, "12.34 CAD")
-	if got.Category != "" || !slices.Equal(got.Labels, []string{"Cafe"}) {
-		t.Errorf("row = %q %q, want uncategorized [Cafe]", got.Category, got.Labels)
+	if got.Category != "" || !slices.Equal(got.Labels, []string{"Cafe"}) || got.RuleID != 0 {
+		t.Errorf("row = %q %q rule %d, want uncategorized [Cafe] and no rule", got.Category, got.Labels, got.RuleID)
 	}
-	if n, _ := ApplyRules(led); n != 0 {
+	if n, _ := applyCount(led); n != 0 {
 		t.Errorf("second run = %d, want 0: the labels are already there", n)
 	}
 }
 
-func TestMatches(t *testing.T) {
-	for _, c := range []struct {
-		mode          ledger.MatchMode
-		pattern, desc string
-		want          bool
-	}{
-		{ledger.Contains, "CAFE", "Sample cafe visit", true},
-		{ledger.Exact, "sample cafe", " Sample Cafe ", true},
-		{ledger.Exact, "cafe", "Sample Cafe", false},
-		{ledger.Contains, "", "anything", false},
-		{ledger.Exact, " ", "", false},
-		{"regex", "a", "a", false},
-	} {
-		if got := matches(c.mode, c.pattern, c.desc); got != c.want {
-			t.Errorf("matches(%q, %q, %q) = %v, want %v", c.mode, c.pattern, c.desc, got, c.want)
+// TestApplyClearsRuleID: a hand change to a rule-categorized row, of its
+// category or only its labels, makes it manual.
+func TestApplyClearsRuleID(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food", "Other")
+	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "sample cafe", Category: "Food"}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := applyCount(led); err != nil || n != 3 {
+		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
+	}
+	ms, _ := Search(led, cafe)
+	if ms[0].Txn.RuleID == 0 {
+		t.Fatal("ApplyRules set no rule id")
+	}
+	mustApply(t, led, cafe, ids(ms)[:1], Change{Category: "Other"}, false)
+	mustApply(t, led, cafe, ids(ms)[1:2], Change{Labels: []string{"Cafe"}}, false)
+	after, _ := Search(led, cafe)
+	want := []int64{0, 0, ms[2].Txn.RuleID} // category changed, labels changed, untouched
+	for i, m := range after {
+		if m.Txn.RuleID != want[i] {
+			t.Errorf("row %d rule = %d, want %d", i, m.Txn.RuleID, want[i])
 		}
+	}
+}
+
+// applyCount is ApplyRules counting the rows it changed.
+func applyCount(led *ledger.Ledger) (int, error) {
+	ids, err := ApplyRules(led)
+	return len(ids), err
+}
+
+// storeRows stores synthetic June rows in wise-jan and returns their ids.
+func storeRows(t *testing.T, led *ledger.Ledger, descs ...string) []int64 {
+	t.Helper()
+	rows := make([]ledgertest.Row, len(descs))
+	for i, d := range descs {
+		rows[i] = ledgertest.Row{Account: "wise-jan", Date: "2024-06-01", Amount: money.Minor(-100 * (i + 1)), Desc: d}
+	}
+	return ledgertest.Store(t, led, now, rows...)
+}
+
+// addRules stores rules in order and returns their ids.
+func addRules(t *testing.T, led *ledger.Ledger, rules ...ledger.Rule) []int64 {
+	t.Helper()
+	ids := make([]int64, len(rules))
+	for i, r := range rules {
+		id, err := led.AddRule(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = id
+	}
+	return ids
+}
+
+var (
+	uber     = ledger.Rule{Mode: ledger.Contains, Pattern: "UBER", Category: "Travel", Labels: []string{"Ride"}}
+	uberEats = ledger.Rule{Mode: ledger.Contains, Pattern: "UBER EATS", Category: "Food", Labels: []string{"Delivery"}}
+)
+
+// TestApplyRulesBySpecificity: the most specific matching rule sets the
+// category and the rule id, whatever the creation order: exact before
+// contains, then the longer pattern. Labels come from every matching rule.
+func TestApplyRulesBySpecificity(t *testing.T) {
+	cases := []struct {
+		name  string
+		rules []ledger.Rule // in creation order
+		win   int           // index of the rule that sets the category
+	}{
+		{"specific rule newer", []ledger.Rule{uber, uberEats}, 1},
+		{"specific rule older", []ledger.Rule{uberEats, uber}, 0},
+		{"exact beats an older contains", []ledger.Rule{
+			{Mode: ledger.Contains, Pattern: "uber eats 1", Category: "Travel", Labels: []string{"Ride"}},
+			{Mode: ledger.Exact, Pattern: "UBER EATS 1", Category: "Food", Labels: []string{"Delivery"}}}, 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			led := setup(t, time.Time{})
+			addCategories(t, led, "Travel", "Food")
+			storeRows(t, led, "UBER EATS 1")
+			ruleIDs := addRules(t, led, tc.rules...)
+			if _, err := applyCount(led); err != nil {
+				t.Fatal(err)
+			}
+			x := find(t, led, "UBER EATS 1")
+			labels := slices.Sorted(slices.Values(x.Labels))
+			if x.Category != tc.rules[tc.win].Category || x.RuleID != ruleIDs[tc.win] || !slices.Equal(labels, []string{"Delivery", "Ride"}) {
+				t.Errorf("row = %q rule %d %v; want %q rule %d [Delivery Ride]",
+					x.Category, x.RuleID, x.Labels, tc.rules[tc.win].Category, ruleIDs[tc.win])
+			}
+		})
+	}
+}
+
+// TestApplyRulesSkipsClosedRows: exported, held and Transfer rows keep what
+// they have when a more specific rule arrives.
+func TestApplyRulesSkipsClosedRows(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Travel", "Food")
+	rows := storeRows(t, led, "UBER EATS 1", "UBER EATS 2", "UBER EATS 3")
+	addRules(t, led, uber)
+	if n, err := applyCount(led); err != nil || n != 3 {
+		t.Fatalf("ApplyRules = %d, %v; want 3", n, err)
+	}
+	if _, err := led.ConfirmBatch("wise-jan", rows[:1], nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := led.Hold(rows[1:2]); err != nil {
+		t.Fatal(err)
+	}
+	// Transfer as pairing writes it: no rule id.
+	if err := led.SetCategoryEach([]ledger.CategoryChange{{ID: rows[2], Category: ledger.TransferCategory}}); err != nil {
+		t.Fatal(err)
+	}
+	before := ledgertest.Txns(t, led, "wise-jan")
+	addRules(t, led, uberEats)
+	if n, err := applyCount(led); err != nil || n != 0 {
+		t.Errorf("ApplyRules = %d, %v; want 0", n, err)
+	}
+	if after := ledgertest.Txns(t, led, "wise-jan"); !reflect.DeepEqual(after, before) {
+		t.Errorf("rows changed:\n got  %+v\n want %+v", after, before)
 	}
 }

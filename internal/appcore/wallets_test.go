@@ -2,13 +2,16 @@ package appcore
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"finex/internal/export"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
 	"finex/internal/money"
@@ -49,7 +52,7 @@ func walletsReady(t *testing.T, c *Core) {
 	t.Helper()
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
 	ingestFixture(t, c, walletsFixture(walletsJan))
-	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
 	walletsCategorizeAll(t, c, "a", "Food")
@@ -63,7 +66,7 @@ func walletsIngestRed(t *testing.T, c *Core) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.cfg.PDF))
+	p := ingest.Prepare(c.reg, c.led, statement.NewFile(walletsJan, data, c.pdf(context.Background())))
 	if len(p.Statements) != 1 {
 		t.Fatalf("Prepare: %d statements, Err %q", len(p.Statements), p.Err)
 	}
@@ -213,9 +216,9 @@ func TestExportRoundTrip(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "out.csv")
 	var offered string
-	ok, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
-	if err != nil || !ok {
-		t.Fatalf("SaveExport = %v, %v", ok, err)
+	res, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
+	if err != nil || res != (SaveExportResult{Saved: true}) {
+		t.Fatalf("SaveExport = %+v, %v", res, err)
 	}
 	if offered != v.Name {
 		t.Errorf("pick got %q, want %q", offered, v.Name)
@@ -295,10 +298,41 @@ func TestSaveExportRefusesChangedLedger(t *testing.T) {
 	}
 }
 
+// TestSaveExportDialogHoldsNoLock: other calls run while the save dialog is
+// open, and a change made meanwhile refuses the save.
+func TestSaveExportDialogHoldsNoLock(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	_, err := c.SaveExport("a", false, func(string) string {
+		listed := make(chan struct{})
+		go func() { c.PendingFiles(); close(listed) }()
+		select {
+		case <-listed:
+		case <-time.After(2 * time.Second):
+			t.Error("another call waited for the save dialog")
+		}
+		txns, _ := c.led.Txns("a")
+		if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
+			t.Error(err)
+		}
+		return path
+	})
+	if err == nil {
+		t.Error("SaveExport after a change made during the dialog: no error")
+	}
+	if _, err := os.Stat(path); err == nil {
+		t.Error("the file was written")
+	}
+}
+
 func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
-	if err := c.led.SetCategories([]string{"Food"}); err != nil {
+	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
 	opening, closing := money.Minor(10000), money.Minor(12500)
@@ -325,8 +359,8 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	if _, err := c.SaveExport("a", false, pick); err == nil {
 		t.Error("SaveExport without newCategoriesOK: no error")
 	}
-	if ok, err := c.SaveExport("a", true, pick); err != nil || !ok {
-		t.Fatalf("SaveExport(true) = %v, %v", ok, err)
+	if res, err := c.SaveExport("a", true, pick); err != nil || !res.Saved {
+		t.Fatalf("SaveExport(true) = %+v, %v", res, err)
 	}
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
@@ -366,9 +400,9 @@ func TestSaveExportCancelled(t *testing.T) {
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	ok, err := c.SaveExport("a", false, func(string) string { return "" })
-	if ok || err != nil {
-		t.Errorf("SaveExport cancelled = %v, %v; want false, nil", ok, err)
+	res, err := c.SaveExport("a", false, func(string) string { return "" })
+	if res != (SaveExportResult{}) || err != nil {
+		t.Errorf("SaveExport cancelled = %+v, %v; want nothing saved, nil", res, err)
 	}
 	if err := c.ConfirmExport("a"); err == nil {
 		t.Error("ConfirmExport with nothing saved: no error")
@@ -652,5 +686,208 @@ func TestWalletDetailRefusesBadID(t *testing.T) {
 		if v, err := c.WalletDetail(id); err == nil {
 			t.Errorf("WalletDetail(%q) = %+v, want an error", id, v)
 		}
+	}
+}
+
+// TestRemoveAccountForgetsSavedExport: removing an account with a saved,
+// unconfirmed export drops that export, so later builds don't hold its
+// deleted rows.
+func TestRemoveAccountForgetsSavedExport(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.RemoveAccount("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.exports["a"]; ok {
+		t.Error("the removed account's export is still kept")
+	}
+	if _, err := c.BuildExport("a"); err == nil || err.Error() != "That wallet doesn't exist any more." {
+		t.Errorf("BuildExport after removal error = %v, want the missing wallet", err)
+	}
+}
+
+// TestHoldSavedDropsExportsWithMissingRows: a saved export whose rows are gone
+// is forgotten instead of failing every later hold.
+func TestHoldSavedDropsExportsWithMissingRows(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	c.exports["gone"] = &walletsExport{file: export.File{AccountID: "gone", TxnIDs: []int64{999}}, saved: true}
+	c.mu.Lock()
+	err := c.holdSaved()
+	c.mu.Unlock()
+	if err != nil {
+		t.Errorf("holdSaved = %v, want the stale export dropped", err)
+	}
+	if _, ok := c.exports["gone"]; ok {
+		t.Error("the stale export is still kept")
+	}
+}
+
+// TestExportWritesRollBackWhenPairingFails: a failed SaveExport writes no
+// file and holds no rows; a failed ConfirmExport records nothing and can be
+// retried.
+func TestExportWritesRollBackWhenPairingFails(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	state := func() any {
+		txns, err := c.led.Txns("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		has, err := c.led.HasBatch("a")
+		if err != nil {
+			t.Fatal(err)
+		}
+		files, _ := os.ReadDir(dir)
+		return []any{txns, has, len(files)}
+	}
+	save := func() error {
+		_, err := c.SaveExport("a", false, func(string) string { return filepath.Join(dir, "out.csv") })
+		return err
+	}
+	wantRolledBack(t, c, state, save)
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport after a failed save: no error")
+	}
+	if err := save(); err != nil {
+		t.Fatal(err)
+	}
+	wantRolledBack(t, c, state, func() error { return c.ConfirmExport("a") })
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatalf("retried ConfirmExport: %v", err)
+	}
+	if has, _ := c.led.HasBatch("a"); !has {
+		t.Error("the retried export wasn't recorded")
+	}
+}
+
+// noHoldTrigger makes holding a row fail; failCommitOnHold lets it work but
+// breaks a key that is checked only at COMMIT.
+const (
+	noHoldTrigger = `CREATE TRIGGER no_hold BEFORE UPDATE OF held ON txns WHEN NEW.held = 1
+		BEGIN SELECT RAISE(ABORT, 'hold refused'); END`
+	failCommitOnHold = `CREATE TABLE late (txn_id INTEGER REFERENCES txns(id) DEFERRABLE INITIALLY DEFERRED);
+		CREATE TRIGGER late_key AFTER UPDATE OF held ON txns WHEN NEW.held = 1
+		BEGIN INSERT INTO late VALUES (999999); END`
+)
+
+// TestSaveExportFailureLeavesNothing: when the rows can't be held, or the
+// file can't be moved into place or the commit fails, SaveExport says so and leaves no file and
+// no held row.
+func TestSaveExportFailureLeavesNothing(t *testing.T) {
+	cases := []struct {
+		name string
+		path func(t *testing.T, c *Core, dir string) string
+		want string
+	}{
+		{"hold refused", func(t *testing.T, c *Core, dir string) string {
+			execSQL(t, c, noHoldTrigger)
+			return filepath.Join(dir, "out.csv")
+		}, "Not saved: its rows couldn't be held: "},
+		{"commit refused", func(t *testing.T, c *Core, dir string) string {
+			execSQL(t, c, failCommitOnHold)
+			return filepath.Join(dir, "out.csv")
+		}, "Not saved: "},
+		{"rename fails", func(t *testing.T, c *Core, dir string) string {
+			path := filepath.Join(dir, "out.csv")
+			if err := os.Mkdir(path, 0o755); err != nil { // a folder can't be replaced by a file
+				t.Fatal(err)
+			}
+			return path
+		}, "Not saved: "},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			if _, err := c.BuildExport("a"); err != nil {
+				t.Fatal(err)
+			}
+			dir := t.TempDir()
+			path := tc.path(t, c, dir)
+			before, _ := os.ReadDir(dir)
+			_, err := c.SaveExport("a", false, func(string) string { return path })
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want) {
+				t.Errorf("SaveExport error = %v, want it to start %q", err, tc.want)
+			}
+			if after, _ := os.ReadDir(dir); len(after) != len(before) {
+				t.Errorf("%d entries in the folder, want the %d that were there", len(after), len(before))
+			}
+			txns, err := c.led.Txns("a")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.ContainsFunc(txns, func(x ledger.Txn) bool { return x.Held }) {
+				t.Error("rows are held for a file that wasn't saved")
+			}
+		})
+	}
+}
+
+// TestConfirmExportBacksUpFirst: when the backup fails, nothing is recorded.
+func TestConfirmExportBacksUpFirst(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.BackupDir(), []byte("not a folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport without a backup: no error")
+	}
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("a failed backup still recorded the batch")
+	}
+}
+
+// TestSaveExportOverExistingFile: saving over a file replaces it, and if the
+// commit fails the file that was there stays, with no stray temp file.
+func TestSaveExportOverExistingFile(t *testing.T) {
+	for _, commitFails := range []bool{false, true} {
+		t.Run(fmt.Sprintf("commit fails %v", commitFails), func(t *testing.T) {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			if _, err := c.BuildExport("a"); err != nil {
+				t.Fatal(err)
+			}
+			if commitFails {
+				execSQL(t, c, failCommitOnHold)
+			}
+			dir := t.TempDir()
+			path := filepath.Join(dir, "out.csv")
+			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			_, err := c.SaveExport("a", false, func(string) string { return path })
+			if (err != nil) != commitFails {
+				t.Fatalf("SaveExport error = %v, want failure %v", err, commitFails)
+			}
+			want := c.exports["a"].file.CSV
+			if commitFails {
+				want = []byte("old")
+			}
+			if got, _ := os.ReadFile(path); !bytes.Equal(got, want) {
+				t.Errorf("file = %q, want %q", got, want)
+			}
+			if files, _ := os.ReadDir(dir); len(files) != 1 {
+				t.Errorf("%d entries in the folder, want only the file", len(files))
+			}
+		})
 	}
 }

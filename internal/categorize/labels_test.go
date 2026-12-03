@@ -76,7 +76,7 @@ func TestApplyRulesIgnoresLabelCase(t *testing.T) {
 	if _, err := led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "Sample Cafe", Labels: []string{"trip"}}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ApplyRules(led); err != nil {
+	if _, err := applyCount(led); err != nil {
 		t.Fatal(err)
 	}
 	if got := find(t, led, "12.34 CAD").Labels; !slices.Equal(got, []string{"Trip"}) {
@@ -112,7 +112,7 @@ func TestUsageCountsAcrossCase(t *testing.T) {
 
 func TestRemoveLabel(t *testing.T) {
 	led := setup(t, time.Time{})
-	setCategories(t, led, "Food")
+	addCategories(t, led, "Food")
 	labelled(t, led, "Sent money", "Home", "Trip")
 	labelled(t, led, "Refund from", "home")
 	labelled(t, led, "12.34 CAD", "HOME")

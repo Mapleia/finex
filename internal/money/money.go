@@ -24,11 +24,25 @@ var currencyDecimals = map[string]int{
 	"JPY": 0, "KRW": 0, "VND": 0,
 }
 
-// Decimals returns the number of decimal places of a currency code, and false
-// if the currency is not supported.
-func Decimals(currency string) (int, bool) {
+// DecimalsOf returns the number of decimal places of a currency code, and an
+// error naming the code if the currency is not supported.
+func DecimalsOf(currency string) (int, error) {
 	d, ok := currencyDecimals[currency]
-	return d, ok
+	if !ok {
+		return 0, fmt.Errorf("unsupported currency %q", currency)
+	}
+	return d, nil
+}
+
+// Owed parses a printed card balance and negates it: an owed balance is money
+// out of the wallet.
+func Owed(s string, decimals int) (*Minor, error) {
+	v, err := Parse(s, decimals)
+	if err != nil {
+		return nil, err
+	}
+	owed := -v
+	return &owed, nil
 }
 
 // Currencies returns every supported currency code, sorted.

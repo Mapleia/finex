@@ -114,7 +114,7 @@ func TestIngestAndReadBack(t *testing.T) {
 		want := Txn{
 			ID: g.ID, StatementID: st.ID, AccountID: "stub-visa", Position: i,
 			Date: w.Date, Posted: w.Posted, Amount: w.Amount, Description: w.Description, SourceID: w.SourceID,
-			ForeignAmount: w.ForeignAmount, ForeignCurrency: w.ForeignCurrency, Rate: w.Rate,
+			ForeignAmount: w.ForeignAmount, ForeignCurrency: w.ForeignCurrency, Rate: w.Rate, Format: "stub-pdf",
 		}
 		if !reflect.DeepEqual(g, want) {
 			t.Errorf("txn %d:\n got  %+v\n want %+v", i, g, want)
@@ -614,5 +614,42 @@ func TestStatementFilesAndBatchDates(t *testing.T) {
 	}
 	if other, err := l.BatchDates("other-visa"); err != nil || len(other) != 0 {
 		t.Errorf("BatchDates(other-visa) = %v, %v; want empty", other, err)
+	}
+}
+
+// TestEmptyReadsNilSlicesEmptyMaps pins the empty-ledger results: list reads
+// return nil, map reads return a non-nil empty map.
+func TestEmptyReadsNilSlicesEmptyMaps(t *testing.T) {
+	l := openTemp(t)
+	slices := map[string]func() (bool, error){
+		"Accounts":       func() (bool, error) { v, err := l.Accounts(); return v == nil, err },
+		"Categories":     func() (bool, error) { v, err := l.Categories(); return v == nil, err },
+		"MirrorRefusals": func() (bool, error) { v, err := l.MirrorRefusals(); return v == nil, err },
+		"Pairs":          func() (bool, error) { v, err := l.Pairs(); return v == nil, err },
+		"PairRules":      func() (bool, error) { v, err := l.PairRules(); return v == nil, err },
+		"Rules":          func() (bool, error) { v, err := l.Rules(); return v == nil, err },
+		"Statements":     func() (bool, error) { v, err := l.Statements("none"); return v == nil, err },
+		"Txns":           func() (bool, error) { v, err := l.Txns("none"); return v == nil, err },
+	}
+	maps := map[string]func() (bool, error){
+		"PairPartners":   func() (bool, error) { v, err := l.PairPartners("none"); return v != nil && len(v) == 0, err },
+		"Labels":         func() (bool, error) { v, err := l.Labels(); return v != nil && len(v) == 0, err },
+		"StatementFiles": func() (bool, error) { v, err := l.StatementFiles("none"); return v != nil && len(v) == 0, err },
+		"BatchDates":     func() (bool, error) { v, err := l.BatchDates("none"); return v != nil && len(v) == 0, err },
+	}
+	for _, set := range []map[string]func() (bool, error){slices, maps} {
+		for name, read := range set {
+			if ok, err := read(); err != nil || !ok {
+				t.Errorf("%s on an empty ledger: ok=%v err=%v", name, ok, err)
+			}
+		}
+	}
+}
+
+func TestFileSHA(t *testing.T) {
+	// SHA-256 of "abc", a published test vector.
+	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+	if got := FileSHA([]byte("abc")); got != want {
+		t.Errorf("FileSHA = %q, want %q", got, want)
 	}
 }

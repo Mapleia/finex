@@ -1,6 +1,8 @@
 package wise
 
 import (
+	"bytes"
+	"encoding/csv"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"finex/internal/money"
+	"finex/internal/parsers/parsertest"
 	"finex/internal/statement"
 )
 
@@ -96,6 +99,19 @@ func TestEmptyBalanceYieldsNoStatement(t *testing.T) {
 	}
 }
 
+// TestHeaderOnlyWithoutBOMOrNewline covers the form Wise exports for an unused
+// balance: the header line alone, with no BOM and no line ending.
+func TestHeaderOnlyWithoutBOMOrNewline(t *testing.T) {
+	f := statement.NewFile("statement_22222222_IDR_2024-01-01_2024-01-31.csv", []byte(
+		`"TransferWise ID",Date,"Date Time",Amount,Currency,Description,"Payment Reference","Running Balance"`), nil)
+	if got := Parser().Detect(f); got != statement.Content {
+		t.Fatalf("Detect = %v, want Content", got)
+	}
+	if stmts, err := Parser().Parse(f); err != nil || len(stmts) != 0 {
+		t.Fatalf("Parse = %v, %v; want no statements and no error", stmts, err)
+	}
+}
+
 func TestRejectsTransactionHistory(t *testing.T) {
 	p := Parser()
 	f := load(t, "testdata/transaction-history.csv")
@@ -122,37 +138,49 @@ func TestNoFilenameLeavesAccountEmpty(t *testing.T) {
 	}
 }
 
+// TestRealStatements requires every real file to parse. A header-only file is
+// the export of a balance that was never used and must yield no statement;
+// every other file must yield one statement holding all its rows.
 func TestRealStatements(t *testing.T) {
-	dir := os.Getenv("FINEX_PRIVATE_SAMPLES")
-	if dir == "" {
-		t.Skip("FINEX_PRIVATE_SAMPLES not set")
-	}
-	paths, _ := filepath.Glob(filepath.Join(dir, "wise", "*.csv"))
-	if len(paths) == 0 {
-		t.Skip("no Wise samples")
-	}
-	for _, path := range paths {
-		f := load(t, path)
-		stmts, err := Parser().Parse(f)
-		if err != nil {
-			t.Errorf("%s: %v", filepath.Base(path), err)
+	parsed := 0
+	for _, smp := range parsertest.Samples(t, "wise", "*.csv", false) {
+		recs, err := csv.NewReader(bytes.NewReader(smp.Data)).ReadAll()
+		if err != nil || len(recs) == 0 {
+			t.Errorf("%s: not a CSV file", smp.Name)
 			continue
 		}
-		for _, s := range stmts {
-			seen := map[string]bool{}
-			running := *s.Opening
-			for i, tx := range s.Txns {
-				if seen[tx.SourceID] {
-					t.Errorf("%s: row %d repeats a SourceID", filepath.Base(path), i)
-				}
-				seen[tx.SourceID] = true
-				running += tx.Amount
-				if tx.Balance == nil || *tx.Balance != running {
-					t.Errorf("%s: row %d balance does not follow the previous balance", filepath.Base(path), i)
-					break
-				}
+		if len(recs) == 1 {
+			if c := Parser().Detect(smp.File); c != statement.Content {
+				t.Errorf("%s: detect %v, want Content", smp.Name, c)
+			}
+			if stmts, err := Parser().Parse(smp.File); err != nil || len(stmts) != 0 {
+				t.Errorf("%s: header-only file gave %d statements (error %t), want none", smp.Name, len(stmts), err != nil)
+			}
+			continue
+		}
+		stmts := parsertest.MustParse(t, Parser(), smp)
+		if len(stmts) != 1 || len(stmts[0].Txns) != len(recs)-1 {
+			t.Errorf("%s: want one statement holding all %d rows", smp.Name, len(recs)-1)
+			continue
+		}
+		parsed++
+		s := stmts[0]
+		seen := map[string]bool{}
+		running := *s.Opening
+		for i, tx := range s.Txns {
+			if seen[tx.SourceID] {
+				t.Errorf("%s: row %d repeats a SourceID", smp.Name, i)
+			}
+			seen[tx.SourceID] = true
+			running += tx.Amount
+			if tx.Balance == nil || *tx.Balance != running {
+				t.Errorf("%s: row %d balance does not follow the previous balance", smp.Name, i)
+				break
 			}
 		}
+	}
+	if parsed == 0 {
+		t.Error("no real file held transactions; nothing was checked")
 	}
 }
 

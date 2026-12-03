@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/statement"
 )
 
@@ -189,20 +191,74 @@ func TestCategoriesStartEmpty(t *testing.T) {
 	}
 }
 
-func TestSaveCategoriesTrimsAndDedupes(t *testing.T) {
-	c, _ := newTestCore(t)
-	if err := c.SaveCategories([]string{" Food ", "", "Food", "Salary"}); err != nil {
+// catPair returns a core listing Food and Transfer with an out in "a" and its
+// opposite in "b", both Food, so neither can pair yet.
+func catPair(t *testing.T) *Core {
+	t.Helper()
+	c := xferCore(t)
+	if err := c.led.AddCategories("Food", ledger.TransferCategory); err != nil {
 		t.Fatal(err)
 	}
-	got, _ := c.Categories()
-	if want := []string{"Food", "Salary"}; !slices.Equal(got, want) {
-		t.Errorf("Categories() = %q, want %q", got, want)
-	}
-	if err := c.SaveCategories([]string{}); err != nil {
+	xferAdd(t, c, xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"}, xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
+	if err := c.led.SetCategory([]int64{xferID(t, c, "SAMPLE OUT"), xferID(t, c, "SAMPLE IN")}, "Food", nil); err != nil {
 		t.Fatal(err)
 	}
-	if got, _ := c.Categories(); len(got) != 0 {
-		t.Errorf("Categories() = %q after saving none", got)
+	if n := xferAuto(t, c); n != 0 {
+		t.Fatalf("categorized rows paired: %d", n)
+	}
+	return c
+}
+
+// TestSaveCategoriesRemovePairs: removing Food frees the pair's rows, so the
+// same save pairs them, and a rule takes the shop row; the message counts
+// where the rows ended up.
+func TestSaveCategoriesRemovePairs(t *testing.T) {
+	c := catPair(t)
+	xferRule(t, c, "SAMPLE SHOP", "Rent")
+	xferAdd(t, c, xrow{"c", "2024-06-01", -1234, "SAMPLE SHOP"})
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE SHOP"), "Food")
+	msg, err := c.SaveCategories([]CategoryEdit{{Was: ledger.TransferCategory, Name: ledger.TransferCategory}, {Was: "Rent", Name: "Rent"}})
+	if want := "Saved 2 categories. Food removed: 1 row moved to another rule, 2 rows paired as transfers."; err != nil || msg != want {
+		t.Fatalf("SaveCategories = %q, %v; want %q", msg, err, want)
+	}
+	if ps := xferTransfers(t, c).Pairs; len(ps) != 1 {
+		t.Errorf("Pairs = %+v, want the two rows paired", ps)
+	}
+}
+
+func TestSaveCategoriesRollsBackWhenPairingFails(t *testing.T) {
+	c := catPair(t)
+	state := func() any {
+		cats, err := c.led.Categories()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return []any{cats, ledgertest.Txns(t, c.led, "a")}
+	}
+	wantRolledBack(t, c, state, func() error {
+		_, err := c.SaveCategories([]CategoryEdit{{Was: ledger.TransferCategory, Name: ledger.TransferCategory}})
+		return err
+	})
+}
+
+func TestCategoriesSavedText(t *testing.T) {
+	tests := []struct {
+		removed []removedCategory
+		want    string
+	}{
+		{nil, "Saved 0 categories."},
+		{[]removedCategory{{name: "Unused"}}, "Saved 0 categories."},
+		{[]removedCategory{{name: "Dining", uncategorized: 1, rules: 1}}, "Saved 0 categories. Dining removed: 1 row uncategorized, 1 rule deleted."},
+		{[]removedCategory{{name: "Dining", uncategorized: 40, ruled: 2, rules: 3}, {name: "Gifts", rules: 3}},
+			"Saved 0 categories. Dining removed: 40 rows uncategorized, 2 rows moved to another rule, 3 rules deleted. Gifts removed: 3 rules deleted."},
+	}
+	for _, tt := range tests {
+		if got := categoriesSavedText(0, tt.removed); got != tt.want {
+			t.Errorf("categoriesSavedText(%+v) = %q, want %q", tt.removed, got, tt.want)
+		}
+	}
+	if got := categoriesSavedText(1, nil); got != "Saved 1 category." {
+		t.Errorf("one category: %q", got)
 	}
 }
 
@@ -220,4 +276,23 @@ func TestSetupOptionsKindsNotNil(t *testing.T) {
 		}
 	}
 	t.Fatal("Bare institution missing from SetupOptions")
+}
+
+// TestAccountViewCurrencyLock: the view carries the ledger's reason the
+// currency can't change, "" when it can.
+func TestAccountViewCurrencyLock(t *testing.T) {
+	c, _ := newTestCore(t)
+	a, err := c.SaveAccount(wiseForm())
+	if err != nil || a.CurrencyLock != "" {
+		t.Fatalf("new account = %+v, %v; want no lock", a, err)
+	}
+	ingestFixture(t, c, wiseFile)
+	exportOne(t, c, a.ID)
+	got, _ := c.Accounts()
+	f := a.AccountForm
+	f.Currency = "USD"
+	_, err = c.SaveAccount(f)
+	if err == nil || got[0].CurrencyLock != err.Error() {
+		t.Errorf("CurrencyLock = %q, want SaveAccount's refusal %v", got[0].CurrencyLock, err)
+	}
 }

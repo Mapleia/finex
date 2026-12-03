@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -18,10 +19,58 @@ const backupsKept = 20
 // second backup in the same second gets a "-001", "-002", ... suffix instead of
 // overwriting or failing. It returns the new file's path.
 func (l *Ledger) Backup(dir string, now time.Time) (string, error) {
+	path, err := l.snapshot(dir, "finex-", now)
+	if err != nil {
+		return "", err
+	}
+	return path, pruneBackups(dir)
+}
+
+// BackupReset writes a copy of the ledger to dir/finex-reset-YYYYMMDD-HHMMSS.db
+// for Start over, then checks that the copy opens, passes SQLite's quick check
+// and reads, so a bad copy is an error before anything is emptied. Pruning never matches
+// this name, so the copy stays until the user deletes it.
+func (l *Ledger) BackupReset(dir string, now time.Time) (string, error) {
+	path, err := l.snapshot(dir, "finex-reset-", now)
+	if err != nil {
+		return "", err
+	}
+	if err := checkReadable(path); err != nil {
+		os.Remove(path)
+		return "", fmt.Errorf("backup check: %w", err)
+	}
+	return path, nil
+}
+
+// checkReadable opens the ledger copy at path, runs SQLite's quick integrity
+// check over every table and index, and reads its accounts.
+func checkReadable(path string) error {
+	b, err := Open(path)
+	if err != nil {
+		return err
+	}
+	defer b.Close()
+	var res string
+	if err := b.db.QueryRow("PRAGMA quick_check").Scan(&res); err != nil {
+		return err
+	}
+	if res != "ok" {
+		return fmt.Errorf("integrity check: %s", res)
+	}
+	_, err = b.Accounts()
+	return err
+}
+
+// snapshot writes a VACUUM INTO copy to dir/<prefix>YYYYMMDD-HHMMSS.db and
+// returns its path.
+func (l *Ledger) snapshot(dir, prefix string, now time.Time) (string, error) {
+	if l.tx != nil {
+		return "", errors.New("backup: can't run inside a transaction")
+	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
-	stem := "finex-" + now.UTC().Format("20060102-150405")
+	stem := prefix + now.UTC().Format("20060102-150405")
 	path := filepath.Join(dir, stem+".db")
 	// The suffix is one more than the highest already in the folder, so a
 	// pruned name is never reused (that would make a new backup sort as old).
@@ -34,7 +83,7 @@ func (l *Ledger) Backup(dir string, now time.Time) (string, error) {
 		os.Remove(path) // don't leave a partial file that pruning would count
 		return "", fmt.Errorf("backup: %w", err)
 	}
-	return path, pruneBackups(dir)
+	return path, nil
 }
 
 // sameSecond returns the suffix number the next backup named stem needs: 0 if

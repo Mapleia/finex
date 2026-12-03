@@ -47,8 +47,9 @@ type AccountForm struct {
 // AccountView is a stored account plus its export and statement state.
 type AccountView struct {
 	AccountForm
-	Exported   bool // Currency is fixed and Remove is refused; Start can still change
-	Statements int
+	Exported     bool   // Remove is refused; Start can still change
+	CurrencyLock string // "" or the sentence saying why Currency can't change
+	Statements   int
 }
 
 // SetupOptions lists the institutions, kinds and formats the parsers read.
@@ -105,19 +106,24 @@ func (c *Core) view(a ledger.Account) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, err
 	}
-	start := ""
-	if !a.Start.IsZero() {
-		start = a.Start.Format(time.DateOnly)
+	lock, err := c.led.CurrencyLock(a)
+	if err != nil {
+		return AccountView{}, err
+	}
+	if lock != "" {
+		lock = sentence(errors.New(lock)).Error()
 	}
 	return AccountView{
 		AccountForm: AccountForm{ID: a.ID, Institution: a.Institution, Kind: a.Kind, Formats: slices.Clone(a.Formats),
-			Currency: a.Currency, Wallet: a.Wallet, Match: a.Match, Start: start},
-		Exported: exported, Statements: len(sts),
+			Currency: a.Currency, Wallet: a.Wallet, Match: a.Match, Start: day(a.Start)},
+		Exported: exported, CurrencyLock: lock, Statements: len(sts),
 	}, nil
 }
 
 // SaveAccount adds the account when f.ID is empty, with an ID that is a slug
 // of Wallet, and otherwise edits the account f.ID, whose ID never changes.
+// An edit of Currency or Kind changes which rows can pair, so pairing runs
+// in the same transaction; if it fails, the edit isn't saved.
 func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -133,17 +139,29 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 		}
 		a.Start = t
 	}
-	if strings.TrimSpace(a.ID) == "" {
-		id, err := c.newAccountID(a.Wallet)
+	err := c.atomic(func() error {
+		if strings.TrimSpace(a.ID) == "" {
+			id, err := c.newAccountID(a.Wallet)
+			if err != nil {
+				return err
+			}
+			a.ID = id
+			return c.led.AddAccount(c.reg, a)
+		}
+		old, _, err := c.led.Account(strings.TrimSpace(a.ID))
 		if err != nil {
-			return AccountView{}, c.fail("save account id", err)
+			return err
 		}
-		a.ID = id
-		if err := c.led.AddAccount(c.reg, a); err != nil {
-			return AccountView{}, c.fail("add account", err)
+		if err := c.led.UpdateAccount(c.reg, a); err != nil {
+			return err
 		}
-	} else if err := c.led.UpdateAccount(c.reg, a); err != nil {
-		return AccountView{}, c.fail("update account", err)
+		if old.ID != "" && (a.Currency != old.Currency || a.Kind != old.Kind) {
+			_, _, err = c.pairAll()
+		}
+		return err
+	})
+	if err != nil {
+		return AccountView{}, c.fail("save account", err)
 	}
 	stored, ok, err := c.led.Account(strings.TrimSpace(a.ID))
 	if err == nil && !ok {
@@ -196,46 +214,140 @@ func slugify(s string) string {
 	return b.String()
 }
 
-// RemoveAccount deletes an unexported account with its statements and rows.
+// RemoveAccount deletes an unexported account with its statements and rows,
+// and forgets its built export. Pairing runs in the same transaction, since
+// the other side of a removed row may now have one candidate.
 func (c *Core) RemoveAccount(id string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
+	return callErr(c, "remove account", func() error {
+		err := c.atomic(func() error {
+			if err := c.led.RemoveAccount(id); err != nil {
+				return err
+			}
+			_, _, err := c.pairAll()
+			return err
+		})
+		if err == nil {
+			delete(c.exports, id)
+		}
 		return err
-	}
-	if err := c.led.RemoveAccount(id); err != nil {
-		return c.fail("remove account", err)
-	}
-	return nil
+	})
 }
 
 // Categories returns the user's category list; it starts empty.
 func (c *Core) Categories() ([]string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	list, err := c.led.Categories()
-	if err != nil {
-		return nil, c.fail("categories", err)
-	}
-	if list == nil {
-		list = []string{}
-	}
-	return list, nil
+	return call(c, "categories", func() ([]string, error) {
+		list, err := c.led.Categories()
+		if list == nil {
+			list = []string{}
+		}
+		return list, err
+	})
 }
 
-// SaveCategories replaces the list; names are trimmed and de-duplicated, and
-// an empty list is allowed.
-func (c *Core) SaveCategories(names []string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
+// CategoryEdit is one row of Setup's category list: Was is the name it was
+// loaded with, or "" for a new row; Name is what it says now. A loaded row
+// left out is removed.
+type CategoryEdit struct{ Was, Name string }
+
+// SaveCategories stores the list and carries renames and removals to rows and
+// rules (see ledger.EditCategories), then runs the rules and pairing, since a
+// removal can leave rows uncategorized. It is one transaction: an error means
+// nothing was saved. It returns the sentence for the status line, which
+// counts where a removed category's rows ended up after all of that.
+func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
+	return call(c, "save categories", func() (string, error) {
+		es := make([]ledger.CategoryEdit, len(edits))
+		for i, e := range edits {
+			es[i] = ledger.CategoryEdit(e)
+		}
+		var removed []removedCategory
+		err := c.atomic(func() error {
+			edited, err := c.led.EditCategories(es)
+			if err != nil {
+				return err
+			}
+			if _, _, err = c.pairAll(); err != nil {
+				return err
+			}
+			removed, err = c.removedWhere(edited)
+			return err
+		})
+		if err != nil {
+			return "", err
+		}
+		return categoriesSavedText(len(edits), removed), nil
+	})
+}
+
+// removedCategory is where a removed category's rows ended up once the whole
+// save, rules and pairing included, is done, and how many rules it took.
+type removedCategory struct {
+	name                                string
+	uncategorized, ruled, paired, rules int
+}
+
+// removedWhere reads where each removed category's rows are now: paired as
+// Transfer, set by another rule, or uncategorized.
+func (c *Core) removedWhere(removed []ledger.RemovedCategory) ([]removedCategory, error) {
+	accts, err := c.led.Accounts()
+	if err != nil {
+		return nil, err
 	}
-	if err := c.led.SetCategories(names); err != nil {
-		return c.fail("save categories", err)
+	rows := map[int64]ledger.Txn{}
+	for _, a := range accts {
+		txns, err := c.led.Txns(a.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, x := range txns {
+			rows[x.ID] = x
+		}
 	}
-	return nil
+	out := make([]removedCategory, len(removed))
+	for i, r := range removed {
+		out[i] = removedCategory{name: r.Name, rules: r.Rules}
+		for _, id := range r.IDs {
+			switch x := rows[id]; {
+			case x.Category == ledger.TransferCategory:
+				out[i].paired++
+			case x.RuleID != 0:
+				out[i].ruled++
+			default:
+				out[i].uncategorized++
+			}
+		}
+	}
+	return out, nil
+}
+
+// categoriesSavedText says how many categories were saved and, for each
+// removed one still in use, what its removal changed.
+func categoriesSavedText(n int, removed []removedCategory) string {
+	plural := func(n int, one, many string) string {
+		if n == 1 {
+			return "1 " + one
+		}
+		return fmt.Sprintf("%d %s", n, many)
+	}
+	msg := "Saved " + plural(n, "category", "categories") + "."
+	for _, r := range removed {
+		var parts []string
+		for _, p := range []struct {
+			n         int
+			one, many string
+		}{
+			{r.uncategorized, "row uncategorized", "rows uncategorized"},
+			{r.ruled, "row moved to another rule", "rows moved to another rule"},
+			{r.paired, "row paired as a transfer", "rows paired as transfers"},
+			{r.rules, "rule deleted", "rules deleted"},
+		} {
+			if p.n > 0 {
+				parts = append(parts, plural(p.n, p.one, p.many))
+			}
+		}
+		if len(parts) > 0 {
+			msg += fmt.Sprintf(" %s removed: %s.", r.name, strings.Join(parts, ", "))
+		}
+	}
+	return msg
 }

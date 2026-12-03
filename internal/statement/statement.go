@@ -5,8 +5,10 @@
 package statement
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"finex/internal/money"
@@ -81,6 +83,11 @@ func NewFile(name string, data []byte, pdf func(data []byte, mode string) (strin
 	}
 }
 
+// IsPDF reports whether the file starts with the PDF header.
+func (f File) IsPDF() bool {
+	return bytes.HasPrefix(f.Data, []byte("%PDF-"))
+}
+
 // Txn is one transaction row.
 type Txn struct {
 	Date, Posted    time.Time   // civil dates at UTC midnight; Posted may be zero
@@ -91,6 +98,15 @@ type Txn struct {
 	ForeignCurrency string
 	Rate            string       // as printed, with a leading "." written as "0."
 	Balance         *money.Minor // running balance after this row, if printed
+}
+
+// SetForeign fills the row's foreign fields: the printed magnitude, its
+// currency code, and the rate with a leading "." written as "0.".
+func (t *Txn) SetForeign(currency string, amount money.Minor, rate string) {
+	if strings.HasPrefix(rate, ".") {
+		rate = "0" + rate
+	}
+	t.ForeignCurrency, t.ForeignAmount, t.Rate = currency, amount, rate
 }
 
 // Statement is one account's statement for one period.
@@ -105,13 +121,35 @@ type Statement struct {
 	Txns              []Txn        // in statement order, oldest first
 }
 
+// Flow sums the rows into money in (positive) and money out (negative).
+func (s Statement) Flow() (in, out money.Minor) {
+	for _, t := range s.Txns {
+		if t.Amount > 0 {
+			in += t.Amount
+		} else {
+			out += t.Amount
+		}
+	}
+	return in, out
+}
+
+// RowsSum is the net of all rows.
+func (s Statement) RowsSum() money.Minor {
+	in, out := s.Flow()
+	return in + out
+}
+
 // Parser is one supported (institution, format) pair.
 type Parser struct {
 	ID, Institution, Format string // for example "rbc-visa-pdf", "RBC", "PDF"
 	Kinds                   []Kind
 	Proof                   Proof
-	Detect                  func(File) Confidence
-	Parse                   func(File) ([]Statement, error)
+	// SharedIDs is true when the two sides of a transfer between two of this
+	// format's accounts carry the same SourceID, apart from a "/in" or "/out"
+	// suffix. Pairing links such rows by that id.
+	SharedIDs bool
+	Detect    func(File) Confidence
+	Parse     func(File) ([]Statement, error)
 	// Reject is optional. It returns a hint when the file is a wrong export
 	// from this parser's institution, and "" otherwise.
 	Reject func(File) string

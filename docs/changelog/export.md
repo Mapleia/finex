@@ -4,77 +4,64 @@
 
 *Where:* `internal/export/spendee` · *Updated:* 2026-11-27
 
-`spendee.Write` writes the header `Date,Type,Category,Amount,Labels,Note`, then one line per row. Dates are `YYYY/MM/DD`. Type is `Income` for a positive amount and `Expense` otherwise. Amounts are signed plain decimals with the wallet currency's decimals (`-1.23`, JPY `-1000`). Labels are joined with `,` in one quoted field, so a label that itself contains `,` is refused. `spendee.Mapping` lists how each column is matched on Spendee's import screen.
+`spendee.Write` writes the header `Date,Type,Category,Amount,Labels,Note`, then one line per row. Dates are `YYYY/MM/DD`. Type is `Income` for a positive amount, else `Expense`. Amounts are signed plain decimals with the wallet currency's decimals (`-1.23`, JPY `-1000`). Labels are joined with `,` in one quoted field. `spendee.Mapping` lists how each column is matched on Spendee's import screen.
 
-**Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so it's an error instead.
+**Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so a label containing one is refused.
 
 ## Blockers: which statements stop an export
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-28
 
-`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note. The blocker is on the later statement. Last comes the final-balance check on the latest statement with a closing balance (see "The latest closing balance must match the stored rows" in `reconciliation.md`). Each reason names the statement's period (`2024-02-01 to 2024-02-29`). Accepting the statement removes its blocker.
+`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note (the blocker is on the later statement), then the final-balance check on the latest statement with a closing balance (`reconciliation.md`). Each reason names the statement's period. Accepting a statement removes its blocker.
 
-**Why:** the wallets overview must name each red statement so the user can open and accept it, and `Build` refuses on the same list. One function serves both, so the overview and the export can't disagree.
-
-## New categories in a built file
-
-*Where:* `internal/export/export.go` · *Updated:* 2026-11-27
-
-`File.NewCategories` lists the categories written in the file that aren't in `ledger.Categories()`, sorted, each once. It includes `Opening balance` when the file has the opening row.
-
-**Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a new category in the wallet. Showing the unfamiliar names before the import lets the user catch it.
+**Why:** the wallets overview must name each red statement so the user can open and accept it, and `Build` refuses on the same list. One function serves both, so they can't disagree.
 
 ## What Build exports, and when it refuses
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-27
 
-`export.Build` works on one account and changes nothing in the ledger. In order:
+`export.Build` works on one account and changes nothing in the ledger. It refuses with a `BlockedError` (reasons in the blockers' order) when `Blockers` lists any statement. The rows are every unexported transaction of the account; no rows gives `ErrNothing` and any row without a category gives `ErrUncategorized` with the count. The `Start` date plays no part, so a row dated before it is exported like any other. The note is the description, with ` (MYR 20.00 @ 0.314000)` appended for a foreign row (currency, printed foreign amount in that currency's decimals, rate as printed). The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` and control characters replaced by `_`. `File.NewCategories` lists, sorted and once each, the categories in the file that aren't in `ledger.Categories()`, `Opening balance` included when the file has that row.
 
-1. It refuses with a `BlockedError` when `Blockers` lists any statement. The error's reasons are the blockers' reasons, in the same order.
-2. The rows are every unexported transaction of the account. The account's `Start` plays no part: it only tells the backfill guide how far back statements are expected, so a row dated before it is exported like any other.
-3. No rows gives `ErrNothing`. Any row without a category gives `ErrUncategorized`, with the count in the message.
-4. The note is the description. A foreign row gets ` (MYR 20.00 @ 0.314000)` appended: currency, the printed foreign amount with that currency's decimals, then the rate as printed.
-
-The file is named `<Wallet> YYYY-MM-DD.csv` from today's date, with `<>:"/\|?*` and control characters replaced by `_`.
-
-**Why:** a statement that doesn't add up may be missing rows, and Spendee has no way to take back an import, so the export waits until the user has looked and written a note. Leaving rows out for being before `Start` would make the wallet in Spendee differ from the institution, and Spendee has no start-date field that could explain why.
+**Why:** a statement that doesn't add up may be missing rows and Spendee can't take back an import, so the export waits until the user has looked and written a note. Leaving rows out for being before `Start` would make the Spendee wallet differ from the institution, with no start-date field in Spendee to explain it. Spendee creates a category for any name it hasn't seen, so a typo becomes a stray category; showing unfamiliar names before the import lets the user catch it.
 
 ## The opening-balance row
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-28
 
-Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the balance before the first stored row: the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted on Feb 1 is on the February statement and inside its printed opening. It's left out when that amount is zero. The file's `Anchor` is that statement's `From`, set on the first export only, whether or not the row is left out. When no statement prints an opening balance, Build fails with an error saying no opening balance is known, except for an investment account (see "Investment wallets open at 0").
+Until the account has a confirmed batch, Build puts one extra row first: category and note `Opening balance`, dated the first exported row's date. Its amount is the `Opening` of the account's earliest statement (by `From`) that prints one, less the sum of the stored rows posted before that statement's `From`. A row's posting date is used, or its date when it has none, because statement periods are in posting dates: a card purchase on Jan 30 posted Feb 1 is on the February statement and inside its printed opening. The row is left out when the amount is zero. The file's `Anchor` is that statement's `From`, set on the first export only, row or not. When no statement prints an opening, Build fails with "no opening balance is known", except for investment and mirrored accounts (below).
 
-**Why:** the wallet in Spendee starts empty, so the first export must bring it to the real balance before the first row. Every stored row is exported, so the balance before the first row plus all the rows reaches the real balance, and each row counts exactly once even when statements overlap (Wise range exports). An earlier statement that prints no opening may still have stored rows, and those rows sit before the first printed opening, so they are taken out of it. Taking a later statement's own opening would be wrong with overlaps: a row already stored from an earlier file isn't stored again under the later one, so that opening plus the stored rows doesn't add up.
+**Why:** the Spendee wallet starts empty, so the first export must bring it to the real balance before the first row. Every stored row is exported, so that balance plus all rows reaches the real balance, with each row counted once even when statements overlap (Wise range exports). An earlier statement that prints no opening may still have stored rows before the first printed opening, so they are taken out of it. A later statement's own opening would be wrong with overlaps: a row stored from an earlier file isn't stored again under the later one.
+
+## Investment and mirrored wallets open at 0
+
+*Where:* `internal/export/export.go` · *Updated:* 2026-11-29
+
+For an `investment` or `mirrored` account whose statements print no opening, the first export opens at 0 with no opening-balance row, and its `Anchor` is the earliest statement's `From`. A mirrored wallet's statements are the generated ones, which never print an opening. An investment account whose statements print an opening uses it like any other account.
+
+**Why:** a TFSA, RRSP or GIC wallet in Spendee tracks net contributions, not market value, so it starts empty. Refusing a missing opening would leave those wallets unexportable.
 
 ## Confirm backs up before it records
 
-*Where:* `internal/export/export.go` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/wallets.go`, `internal/export/export.go` · *Updated:* 2026-12-02
 
-`export.Confirm` is called after the user has imported the file into Spendee. It runs `ledger.Backup` into the backup folder first, and only when that succeeds calls `ledger.ConfirmBatch` with the file's transaction ids, opening amount and anchor. A failed backup records nothing, so the same file can be confirmed again.
+`ConfirmExport` runs after the user has imported the file into Spendee. It runs `ledger.Backup` first and only on success calls `export.Confirm`, which calls `ledger.ConfirmBatch` with the file's transaction ids, opening amount and anchor. A failed backup records nothing, so the same file can be confirmed again. The backup sits in `appcore`, not `export.Confirm`, because `export.Confirm` runs inside a transaction and `VACUUM INTO` can't.
 
-**Why:** the batch record is the only thing that keeps a row from going into Spendee twice. A copy of the ledger from just before each change means a mistaken confirm can be undone by restoring it.
+**Why:** the batch record is the only thing keeping a row from going into Spendee twice, and a copy from just before each change lets a mistaken confirm be undone by restoring it.
 
 ## Save checks a fresh build; Confirm records the saved file
 
-*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-12-03
 
-The wallets screen exports in three calls, all keyed by account ID only. `BuildExport` runs `export.Build` and keeps the file in Go. `SaveExport` builds again and refuses with "The ledger changed since this export was built. Build it again." unless the CSV, the transaction ids and the new-category list all match the kept build; then it asks for a path, writes the CSV and marks the build as saved. `ConfirmExport` ("I imported it into Spendee") refuses unless that build was saved, then calls `export.Confirm` on the saved build itself, with the backup folder `<DataDir>\backups`, adds that build's new category names to the category list, and forgets the build, so a second Confirm is refused. It doesn't rebuild. `ledger.ConfirmBatch` still refuses ids that are gone, already exported or repeated. A cancelled save dialog saves nothing and leaves Confirm refused. Blocked, uncategorized and nothing-new builds come back as plain sentences (`Nothing new.`). The panel lists the Spendee import steps, including `spendee.Mapping` column by column.
+The wallets screen exports in three calls keyed by account ID only. `BuildExport` runs `export.Build` and keeps the file in Go. `SaveExport` builds again and refuses ("The ledger changed since this export was built. Build it again.") unless the CSV, transaction ids and new-category list match the kept build, then asks for a path. The Save dialog runs without the Core's lock, so background reads and `Close` don't wait on it; once it returns, `SaveExport` takes the lock and runs the same checks again, then writes the CSV and marks the build saved; its rows are held (`ledger.Hold`) so pairing can't change them before Confirm. When the file has `NewCategories`, the panel lists them with a "These names are right" checkbox and `SaveExport` refuses unless it is ticked. `ConfirmExport` ("I imported it into Spendee") refuses unless that build was saved, then calls `export.Confirm` on the saved build itself (backups in `<DataDir>\backups`), adds the build's new category names to the category list and forgets the build, so a second Confirm is refused. It doesn't rebuild; `ledger.ConfirmBatch` still refuses ids that are gone, already exported or repeated. A cancelled save dialog leaves Confirm refused. Blocked, uncategorized and nothing-new builds come back as plain sentences (`Nothing new.`). The panel lists the Spendee import steps, including `spendee.Mapping`.
 
-**Why:** a batch recorded for rows other than those in the imported file puts the Spendee wallet off for good. The page could send back a stale or forged file, so Go never takes the file or the ids from the page. Before saving, nothing has reached Spendee, so a ledger change since the build (a row recategorized) is refused and the user builds again. Confirm comes after the import, which Spendee can't undo, so the saved file is what Spendee holds and is what gets recorded. Refusing there and asking for a new build would leave the imported rows unrecorded, and the new file would import them a second time. The cost is that a row edited between Save and Confirm is recorded as exported in its saved form, which the next balance check shows.
+**Why:** a batch recorded for rows other than those in the imported file puts the Spendee wallet off for good, and the page could send a stale or forged file, so Go never takes the file or ids from the page. Before saving nothing has reached Spendee, so a ledger change since the build is refused and the user builds again. Confirm comes after an import Spendee can't undo, so the saved file is what Spendee holds and what gets recorded; asking for a new build there would leave the imported rows unrecorded and the new file would import them twice. The cost: a row edited between Save and Confirm is recorded as exported in its saved form, which the next balance check shows. The ticked names join the list so the next export doesn't flag them again.
 
-## New category names need a tick and join the list on confirm
+## Transfers in Spendee
 
-*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-11-27
+*Where:* `internal/export/export.go` · *Updated:* 2026-12-03
 
-When the built file has `NewCategories` (it may include `Opening balance`), the export panel lists them with a "These names are right" checkbox, and `SaveExport` refuses unless it is ticked. Confirming adds those names to the category list, so the next export doesn't flag them again.
+A pair goes out as two ordinary rows: an Expense on the wallet the money left and an Income on the wallet it reached, both in category `Transfer`, with the bank's description as the note. Only a paired row whose description is empty after trimming gets `Transfer to <other wallet>` (negative) or `Transfer from <other wallet>` (positive), the foreign suffix still following; an unpaired empty description stays empty. `Build` reads `ledger.PairPartners` once per build.
 
-**Why:** Spendee creates a category for any name it hasn't seen, so a typo becomes a stray category in the wallet. After the import the names exist in Spendee, so the list should know them too.
+`export.MaybeTransfers` counts the account's rows that are unexported, in no unrefused pair, and uncategorized, `Transfer` or categorized by a rule (`ledger.Txn.Movable`); `Build` puts it in `File.MaybeTransfers` and it never blocks a build. A blank or unknown account ID is an error. In a successful build only `Transfer` and rule-set rows can count, since uncategorized rows are refused.
 
-## Investment wallets open at 0
-
-*Where:* `internal/export/export.go` · *Updated:* 2026-11-28
-
-For an account of kind `investment` whose statements print no opening balance, the first export opens at 0, so it has no opening-balance row, and its `Anchor` is the earliest statement's `From`. An investment account whose statements do print an opening uses it like any other account. Other kinds still fail with "no opening balance is known".
-
-**Why:** a TFSA or RRSP wallet in Spendee tracks net contributions (deposits less withdrawals), not market value, so it starts empty. Its statements print no opening, and refusing them would leave those wallets unexportable.
+**Why:** Spendee's CSV import has no transfer type, so a transfer arrives as one row per wallet. The bank's wording is what the user recognises, so it stays; an empty note would say nothing. A row's counterpart may sit in a bank whose files aren't imported yet, and pairing doesn't depend on import order, so the export warns instead of waiting for files that may never come.
