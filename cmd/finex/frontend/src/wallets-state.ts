@@ -79,3 +79,10 @@ export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
   const to = sts.map((s) => s.To).reduce((a, b) => (b > a ? b : a));
   return `${from} to ${to}`;
 }
+
+// editLock is why a row's category and labels can't be edited here, or "" when
+// they can. Go refuses the same rows.
+export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
+  if (r.Exported) return "In Spendee";
+  return r.Held ? "In a saved export" : "";
+}

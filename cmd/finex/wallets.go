@@ -16,6 +16,9 @@ func (a *App) WalletDetail(accountID string) (appcore.WalletDetailView, error) {
 	return a.core.WalletDetail(accountID)
 }
 
+// EditRow sets one row's category and labels from the wallet screen.
+func (a *App) EditRow(r appcore.EditRowRequest) error { return a.core.EditRow(r) }
+
 // StatementDetail returns one of the account's statements with its rows.
 func (a *App) StatementDetail(accountID string, id int64) (appcore.StatementDetail, error) {
 	return a.core.StatementDetail(accountID, id)

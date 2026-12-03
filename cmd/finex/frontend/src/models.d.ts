@@ -286,6 +286,7 @@ export interface TxnRow {
   Category: string;
   Labels: string[];
   Exported: string;
+  Held: boolean;
 }
 
 export interface TransferSide {

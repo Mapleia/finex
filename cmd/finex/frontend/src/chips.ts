@@ -125,6 +125,8 @@ export function chipField({ id, known, onChange }: ChipOptions) {
     root,
     input,
     values: () => [...chips],
+    // set replaces the chips, e.g. with a row's current labels.
+    set: (labels: string[]) => { chips = [...labels]; renderChips(); },
     // withTyped is the chips plus any text not yet turned into one.
     withTyped: () => {
       const r = resolveLabel(input.value, known(), chips);

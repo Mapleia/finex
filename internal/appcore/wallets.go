@@ -70,6 +70,7 @@ type TxnRow struct {
 	Date, Description, Amount, Category string
 	Labels                              []string
 	Exported                            string
+	Held                                bool // in a saved export not yet confirmed; can't be edited
 }
 
 // ExportView is a built export as the page shows it.
@@ -312,7 +313,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		for _, x := range xs {
 			sum += x.Amount
 			r := TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
-				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...)}
+				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...), Held: x.Held}
 			if x.BatchID != 0 {
 				at, ok := dates[x.BatchID]
 				if !ok {

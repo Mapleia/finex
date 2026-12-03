@@ -113,9 +113,6 @@ func (c Change) clean(categories []string) (Change, error) {
 		}
 	}
 	c.Labels = labels
-	if c.Category == "" && len(c.Labels) == 0 {
-		return c, errors.New("change sets no category and no labels")
-	}
 	if c.Category != "" && !slices.Contains(categories, c.Category) {
 		return c, fmt.Errorf("category %q is not in the category list", c.Category)
 	}
@@ -141,6 +138,9 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	}
 	if c, err = c.clean(categories); err != nil {
 		return res, err
+	}
+	if c.Category == "" && len(c.Labels) == 0 {
+		return res, errors.New("change sets no category and no labels")
 	}
 	spell, err := Spellings(led)
 	if err != nil {
@@ -181,6 +181,40 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels})
 	}
 	return res, err
+}
+
+// Edit sets row id's category and its exact label list, by hand: a label left
+// out is removed, and category "" leaves the row uncategorized. A row in an
+// export batch or held in a saved export is refused, since Spendee already has
+// it or a saved file must match it. The row becomes manual (no RuleID).
+func Edit(led *ledger.Ledger, id int64, category string, labels []string) error {
+	found, err := rows(led, func(x ledger.Txn) bool { return id != 0 && x.ID == id })
+	if err != nil {
+		return err
+	}
+	if len(found) != 1 {
+		return fmt.Errorf("transaction %d does not exist", id)
+	}
+	x := found[0].Txn
+	switch {
+	case x.BatchID != 0:
+		return errors.New("this row is already in Spendee; change it there")
+	case x.Held:
+		return errors.New("this row is in a saved export; confirm or rebuild that export first")
+	}
+	categories, err := led.Categories()
+	if err != nil {
+		return err
+	}
+	c, err := Change{Category: category, Labels: labels}.clean(categories)
+	if err != nil {
+		return err
+	}
+	spell, err := Spellings(led)
+	if err != nil {
+		return err
+	}
+	return led.SetCategoryEach([]ledger.CategoryChange{{ID: id, Category: c.Category, Labels: canonical(c.Labels, spell)}})
 }
 
 // ApplyRules re-checks every row the rules may set and returns the ids of the

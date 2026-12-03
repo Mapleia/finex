@@ -99,3 +99,11 @@ Apply sends the search text and mode, the IDs of the ticked rows that are visibl
 The Category field suggests the user's own list. A name that is not in the list disables Apply and shows an "Add to list" button. That button is the only way a new name gets in from this screen; `AddCategory` trims the name, refuses a blank or repeated one, and runs the rules and pairing in the same transaction. Go refuses a category outside the list in `Apply` too.
 
 **Why:** free typing on each apply would fill the list with typos ("Grocries"), and each one becomes a new category in Spendee.
+
+## Editing one row from the wallet screen
+
+*Where:* `internal/categorize/categorize.go` (`Edit`), `internal/appcore/categorize.go` (`EditRow`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-03
+
+On the wallet screen, an unexported row's category and labels can be edited. The form sets the row's exact state: a blank category leaves the row uncategorized, and a label left out is removed. That is unlike Apply, which only adds labels. The row becomes manual (no rule_id), and pairing runs in the same transaction. Amount, date and description can't be edited, because they prove the statement balances and dedupe reads them. Go refuses a row that is exported or held in a saved export, and the page shows "In Spendee" or "In a saved export" in place of the Edit button.
+
+**Why:** Apply works from a search, which is slow for fixing one row while reading a statement. Removing a label here is safe because it is an explicit edit of one row. Exported rows are locked because Spendee can't update an imported row.

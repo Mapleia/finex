@@ -891,3 +891,32 @@ func TestSaveExportOverExistingFile(t *testing.T) {
 		})
 	}
 }
+
+func TestEditRowSavesAndShowsHeld(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	if err := c.led.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	txns, _ := c.led.Txns("a")
+	if err := c.EditRow(EditRowRequest{ID: txns[0].ID, Category: "Food", Labels: []string{"cash"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.led.Hold([]int64{txns[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EditRow(EditRowRequest{ID: txns[1].ID, Category: "Food"}); err == nil || !strings.Contains(err.Error(), "saved export") {
+		t.Errorf("editing a held row: err = %v, want the saved-export refusal", err)
+	}
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := v.Statements[1].Rows
+	if r := rows[0]; r.Category != "Food" || !slices.Equal(r.Labels, []string{"cash"}) || r.Held {
+		t.Errorf("edited row = %+v", r)
+	}
+	if !rows[1].Held || rows[1].Category != "" {
+		t.Errorf("held row = %+v, want Held and unchanged", rows[1])
+	}
+}

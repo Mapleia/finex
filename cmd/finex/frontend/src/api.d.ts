@@ -4,7 +4,7 @@
 // Wails drops any value returned with it. A write that fails stores nothing,
 // so after its error the page reloads what it shows.
 import type {
-  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, ExportView, FileView, LabelChange,
+  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportView, FileView, LabelChange,
   LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SaveExportResult, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
@@ -43,6 +43,7 @@ export interface GoApp {
 
   Wallets(): Promise<WalletView[]>;
   WalletDetail(accountID: string): Promise<WalletDetailView>;
+  EditRow(r: EditRowRequest): Promise<void>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;

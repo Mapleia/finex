@@ -126,6 +126,29 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	})
 }
 
+// EditRowRequest is one row's edit from the wallet screen: its category ("" =
+// uncategorized) and its full label list.
+type EditRowRequest struct {
+	ID       int64
+	Category string
+	Labels   []string
+}
+
+// EditRow sets one unexported, unheld row's category and labels (see
+// categorize.Edit), then runs pairing in the same transaction, since the
+// change can undo or allow a pair. An error means nothing was saved.
+func (c *Core) EditRow(r EditRowRequest) error {
+	return callErr(c, "edit row", func() error {
+		return c.atomic(func() error {
+			if err := categorize.Edit(c.led, r.ID, r.Category, r.Labels); err != nil {
+				return err
+			}
+			_, _, err := c.pairAll()
+			return err
+		})
+	})
+}
+
 // Rules lists the saved rules in the order they apply (see ledger.Rules).
 func (c *Core) Rules() ([]RuleView, error) {
 	return call(c, "rules", func() ([]RuleView, error) {

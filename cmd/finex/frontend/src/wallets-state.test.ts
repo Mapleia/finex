@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -113,4 +113,10 @@ test("statusLabel names each statement status", () => {
   assert.equal(statusLabel("balanced"), "Balanced");
   assert.equal(statusLabel("red"), "Doesn't add up");
   assert.equal(statusLabel("accepted"), "Accepted");
+});
+
+test("editLock says why a row can't be edited, else empty", () => {
+  assert.equal(editLock({ Exported: "", Held: false }), "");
+  assert.equal(editLock({ Exported: "2026-03-05", Held: false }), "In Spendee");
+  assert.equal(editLock({ Exported: "", Held: true }), "In a saved export");
 });

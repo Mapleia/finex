@@ -496,3 +496,53 @@ func TestApplyRulesSkipsClosedRows(t *testing.T) {
 		t.Errorf("rows changed:\n got  %+v\n want %+v", after, before)
 	}
 }
+
+func TestEditSetsExactCategoryAndLabels(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food")
+	x := find(t, led, "Refund from")
+	if err := led.SetCategory([]int64{x.ID}, "", []string{"Old", "Keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(led, x.ID, " Food ", []string{" Keep ", "", "New", "keep"}); err != nil {
+		t.Fatal(err)
+	}
+	got := find(t, led, "Refund from")
+	if got.Category != "Food" || !slices.Equal(got.Labels, []string{"Keep", "New"}) || got.RuleID != 0 {
+		t.Errorf("row = %q %v rule %d, want Food [Keep New] rule 0", got.Category, got.Labels, got.RuleID)
+	}
+	if err := Edit(led, x.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, led, "Refund from"); got.Category != "" || len(got.Labels) != 0 {
+		t.Errorf("cleared row = %q %v, want uncategorized with no labels", got.Category, got.Labels)
+	}
+}
+
+func TestEditRefuses(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food")
+	exported, held := find(t, led, "12.34 CAD"), find(t, led, "Refund from")
+	if _, err := led.ConfirmBatch("wise-jan", []int64{exported.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := led.Hold([]int64{held.ID}); err != nil {
+		t.Fatal(err)
+	}
+	other := find(t, led, "Sent money")
+	for name, run := range map[string]func() error{
+		"exported":         func() error { return Edit(led, exported.ID, "Food", nil) },
+		"held":             func() error { return Edit(led, held.ID, "Food", nil) },
+		"unknown row":      func() error { return Edit(led, 999999, "Food", nil) },
+		"zero id":          func() error { return Edit(led, 0, "Food", nil) },
+		"unknown category": func() error { return Edit(led, other.ID, "Fod", nil) },
+		"comma label":      func() error { return Edit(led, other.ID, "", []string{"a,b"}) },
+	} {
+		if run() == nil {
+			t.Errorf("%s: Edit returned no error", name)
+		}
+	}
+	if x := find(t, led, "Sent money"); x.Category != "" || len(x.Labels) != 0 {
+		t.Errorf("a refused Edit changed a row to %q %v", x.Category, x.Labels)
+	}
+}
