@@ -3,7 +3,6 @@ package appcore
 import (
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -82,15 +81,33 @@ type MirrorRequest struct {
 	Pattern   string // the words to remember; required when Remember, else ignored
 }
 
-// pairAll runs the automatic pairing over the whole ledger and returns how many
-// rows or pairs it made. A failure is notSaved, for atomic to roll back. The
-// caller holds c.mu.
-func (c *Core) pairAll() (int, error) {
+// pairAll re-checks the rules (categorize.ApplyRules), runs the automatic
+// pairing over the whole ledger, then re-checks the rules again for the rows
+// pairing let go (a pair dropped for a rival row). It returns how many rows or
+// pairs pairing made and how many rows the rules changed. Every write that can
+// change a rule or a row's category ends with it, so the rules hold
+// everywhere. A failure is notSaved, for atomic to roll back. The caller holds
+// c.mu.
+func (c *Core) pairAll() (paired, ruled int, err error) {
+	rules := func() error {
+		n, err := categorize.ApplyRules(c.led)
+		ruled += n
+		if err != nil {
+			return notSaved("the rules couldn't run", err)
+		}
+		return nil
+	}
+	if err := rules(); err != nil {
+		return 0, 0, err
+	}
 	res, err := c.auto(c.led, c.cfg.Now())
 	if err != nil {
-		return 0, notSaved("pairing couldn't finish", err)
+		return 0, 0, notSaved("pairing couldn't finish", err)
 	}
-	return res.ByID + res.ByAmount + res.Mirrored, nil
+	if err := rules(); err != nil {
+		return 0, 0, err
+	}
+	return res.ByID + res.ByAmount + res.Mirrored, ruled, nil
 }
 
 // errNotSaved starts every error for a write that was rolled back.
@@ -131,16 +148,16 @@ func (c *Core) atomic(fn func() error) error {
 	return err
 }
 
-// pairedWrite runs write and then pairing in one transaction, under c.mu once
-// the app is ready. An error, logged under step, means nothing was saved:
-// write's own refusal as it is, or notSaved.
+// pairedWrite runs write and then pairAll (the rules and pairing) in one
+// transaction, under c.mu once the app is ready. An error, logged under step,
+// means nothing was saved: write's own refusal as it is, or notSaved.
 func (c *Core) pairedWrite(step string, write func() error) error {
 	return callErr(c, step, func() error {
 		return c.atomic(func() error {
 			if err := write(); err != nil {
 				return err
 			}
-			_, err := c.pairAll()
+			_, _, err := c.pairAll()
 			return err
 		})
 	})
@@ -303,27 +320,10 @@ func (c *Core) NoneOfThese(rowID int64) error {
 }
 
 // Unpair undoes a pair. The ledger refuses one already in Spendee or a saved
-// export on both sides, or a mirrored row that is. The rules then run on the
-// two sides, so a side pairing took from a rule gets its category back, and
-// pairing runs again.
+// export on both sides, or a mirrored row that is. The rules and pairing then
+// run (pairAll), so a side pairing took from a rule gets its category back.
 func (c *Core) Unpair(id int64) error {
-	return c.pairedWrite("unpair", func() error {
-		ps, err := c.led.Pairs()
-		if err != nil {
-			return err
-		}
-		var sides []int64
-		if i := slices.IndexFunc(ps, func(p ledger.Pair) bool { return p.ID == id }); i >= 0 {
-			sides = []int64{ps[i].OutID, ps[i].InID}
-		}
-		if err := c.led.Unpair(id); err != nil {
-			return err
-		}
-		if _, err := categorize.ApplyRulesTo(c.led, sides); err != nil {
-			return notSaved("the rules couldn't run", err)
-		}
-		return nil
-	})
+	return c.pairedWrite("unpair", func() error { return c.led.Unpair(id) })
 }
 
 // RemovePairRule deletes a pair rule and runs pairing again, since rows the

@@ -156,7 +156,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 			return err
 		}
 		if old.ID != "" && (a.Currency != old.Currency || a.Kind != old.Kind) {
-			_, err = c.pairAll()
+			_, _, err = c.pairAll()
 		}
 		return err
 	})
@@ -223,7 +223,7 @@ func (c *Core) RemoveAccount(id string) error {
 			if err := c.led.RemoveAccount(id); err != nil {
 				return err
 			}
-			_, err := c.pairAll()
+			_, _, err := c.pairAll()
 			return err
 		})
 		if err == nil {
@@ -265,7 +265,7 @@ func (c *Core) SaveCategories(edits []CategoryEdit) (string, error) {
 			if removed, err = c.led.EditCategories(es); err != nil {
 				return err
 			}
-			_, err = c.pairAll()
+			_, _, err = c.pairAll()
 			return err
 		})
 		if err != nil {

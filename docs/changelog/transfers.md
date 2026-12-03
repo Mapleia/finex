@@ -93,7 +93,7 @@ With a mirror rule, which row is asked depends on order (the deposit against the
 
 An unpaired pair, and a candidate pair the user answered "none of these" to, stays refused and is never made again, by id or by amount, and its rows are not asked about together. An unmirrored or declined row is never sent to that wallet again; it stays offered other mirrored wallets in its currency. `Pending` lists live pairs with a side not in Spendee (a held side counts as not in Spendee), newest first, for the Transfers screen.
 
-`Core.Unpair` runs the rules (`categorize.ApplyRulesTo`) on the two sides after unpairing, then pairing, in one transaction, so a side pairing took from a rule gets that rule's category and id back. A pair doesn't record a side's earlier category, so the rules run on both sides; a side no rule matches stays uncategorized. `DropAutoPairs` and account removal don't run them: the rules run over the whole queue at the next commit.
+Every Transfers write ends with `Core.pairAll`, which re-checks the rules before and after pairing, in one transaction (see "The rules are re-checked after every change" in `categorization.md`). So when Unpair, a pair dropped for a rival row (`DropAutoPairs`) or an account removal blanks `Transfer`, a side the rules match gets its rule's category and id back at once; a side no rule matches stays uncategorized. A pair doesn't record a side's earlier category, so this holds for both sides.
 
 `Auto` writes each stage in one call. When the ledger refuses it, `Auto` writes the items one at a time, skips each one refused and reports them in its error, so one bad pair can't block the rest.
 

@@ -78,9 +78,13 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 	return res.LastInsertId()
 }
 
-// Rules returns every rule by ID, oldest first.
+// Rules returns every rule in priority order, the order categorize applies
+// them in: exact before contains, then the longer pattern, then the older
+// rule (lower ID). The most specific rule comes first, so no hand ordering
+// is needed.
 func (l *Ledger) Rules() ([]Rule, error) {
-	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules ORDER BY id`, scanRule)
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules
+		ORDER BY mode <> 'exact', length(pattern) DESC, id`, scanRule)
 }
 
 // scanRule reads id, mode, pattern, category and labels.

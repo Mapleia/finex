@@ -42,13 +42,13 @@ The same transaction removes the account's transfers: rows generated in mirrored
 
 ## Rules
 
-*Where:* `internal/ledger/rules.go` · *Updated:* 2026-11-29
+*Where:* `internal/ledger/rules.go` · *Updated:* 2026-12-03
 
-The `rules` table stores mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them by ID, oldest first, which is their priority. `MatchMode.Matches` compares a pattern with a description; applying rules belongs to `internal/categorize`. `AddRule` trims pattern and category and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. `RemoveRule` of an unknown id is an error.
+The `rules` table stores mode (`contains` or `exact`), pattern, category and labels; a rule has a category, labels, or both. `Rules()` returns them in priority order: `exact` before `contains`, then the longer pattern (`length()`, in characters), then the lower id. `MatchMode.Matches` compares a pattern with a description; applying rules belongs to `internal/categorize`. `AddRule` trims pattern and category and refuses a blank pattern, an unknown mode, a rule with no category and no labels, and a blank label or one containing `,`. `RemoveRule` of an unknown id is an error.
 
 `SetLabelsEach(txns, rules, drop)` writes the label lists of transactions and rules verbatim and deletes the rules in `drop`, in one SQL transaction. It writes only labels, so exported rows are allowed and keep their `batch_id` and category. It refuses an empty call, an unknown id, and a bad label, and then writes nothing.
 
-**Why:** an empty pattern would match every transaction, so it is refused in Go with a clear error and again by a schema `CHECK`. Spendee's CSV separates labels with commas, so a label holding one would split on export. Labels are finex's own record and don't affect batching, so `SetLabelsEach` is the one write allowed on an exported row. ID order gives a stable priority without a priority field.
+**Why:** an empty pattern would match every transaction, so it is refused in Go with a clear error and again by a schema `CHECK`. Spendee's CSV separates labels with commas, so a label holding one would split on export. Labels are finex's own record and don't affect batching, so `SetLabelsEach` is the one write allowed on an exported row. The order is specificity, so no priority field is stored (see "Rules: the most specific category, every label" in `categorization.md`).
 
 ## A row records the rule that set its category
 
@@ -58,7 +58,7 @@ The `rules` table stores mode (`contains` or `exact`), pattern, category and lab
 
 Migration 8 rebuilds `rules` with `INTEGER PRIMARY KEY AUTOINCREMENT`, keeping the ids, and adds `txns.rule_id`. It then backfills in Go, in the same transaction: an unexported categorized row gets a rule id only when exactly one rule that sets a category matches its description, and the row has that rule's category and, ignoring case, all its labels. No match, two category rules matching, or a different category or label leaves it NULL. Labels-only rules don't count. Exported rows stay NULL.
 
-**Why:** pairing may take a row a rule categorized, since a broad rule such as `contains PAYMENT` would otherwise hide a card payment from pairing. A row the user categorized stays theirs. Ids are never reused, so `rule_id` keeps meaning "a rule set this" after the rule is deleted, and deleting a rule doesn't make its rows manual; for that reason there is no foreign key with `SET NULL`. The backfill runs in Go so it matches with `MatchMode.Matches`, not SQL's ASCII-only `lower()`, and it is conservative: a row it can't attribute to one rule stays manual, and pairing leaves it alone. Exported rows can't change, so they need no id.
+**Why:** pairing may take a row a rule categorized, since a broad rule such as `contains PAYMENT` would otherwise hide a card payment from pairing. A row the user categorized stays theirs. Ids are never reused, so a stale `rule_id` can never name a newer rule. `RemoveRule` leaves `rule_id` on its rows, with no foreign key; `appcore` re-checks the rules in the same transaction, and the rows fall to the next matching rule or back to the queue. The backfill runs in Go so it matches with `MatchMode.Matches`, not SQL's ASCII-only `lower()`, and it is conservative: a row it can't attribute to one rule stays manual, and pairing leaves it alone. Exported rows can't change, so they need no id.
 
 ## `Atomic` runs several operations in one transaction
 

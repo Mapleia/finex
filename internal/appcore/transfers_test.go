@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	"finex/internal/categorize"
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
@@ -128,7 +127,7 @@ func xferAuto(t *testing.T, c *Core) int {
 	t.Helper()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	n, err := c.pairAll()
+	n, _, err := c.pairAll()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,9 +232,6 @@ func TestCoreUnpairRerunsRules(t *testing.T) {
 	xferAdd(t, c,
 		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
 		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
-	if _, err := categorize.ApplyRules(c.led); err != nil {
-		t.Fatal(err)
-	}
 	if n := xferAuto(t, c); n != 1 {
 		t.Fatalf("pairAll = %d, want 1", n)
 	}
@@ -782,4 +778,34 @@ func TestCoreHeldPairs(t *testing.T) {
 	if !p.Out.Held || !p.In.Held || p.Out.Exported || !strings.Contains(p.Refusal, "in a saved export") {
 		t.Errorf("pair = %+v, want both sides held, not exported, and the saved-export refusal", p)
 	}
+}
+
+// TestCorePairingDropsRerunRules: a pair dropped for a rival row, and one
+// whose other side's account is removed, give their rows the rules back.
+func TestCorePairingDropsRerunRules(t *testing.T) {
+	t.Run("rival", func(t *testing.T) {
+		c := xferCore(t)
+		income := xferRule(t, c, "SAMPLE IN", "Income")
+		xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"}, xrow{"b", "2024-04-02", 50000, "SAMPLE IN B"})
+		if n := xferAuto(t, c); n != 1 {
+			t.Fatalf("pairAll = %d, want 1", n)
+		}
+		xferAdd(t, c, xrow{"c", "2024-04-02", 50000, "SAMPLE IN C"})
+		xferAuto(t, c)
+		if x := xferRow(t, c, "b", "SAMPLE IN B"); x.Category != "Income" || x.RuleID != income {
+			t.Errorf("dropped side = %q rule %d, want Income rule %d", x.Category, x.RuleID, income)
+		}
+	})
+	t.Run("account removed", func(t *testing.T) {
+		c := xferCore(t)
+		bills := xferRule(t, c, "SAMPLE OUT", "Bills")
+		xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE OUT"}, xrow{"b", "2024-04-02", 50000, "SAMPLE IN"})
+		if n := xferAuto(t, c); n != 1 {
+			t.Fatalf("pairAll = %d, want 1", n)
+		}
+		xferWrote(t, c.RemoveAccount("b"))
+		if x := xferRow(t, c, "a", "SAMPLE OUT"); x.Category != "Bills" || x.RuleID != bills {
+			t.Errorf("left side = %q rule %d, want Bills rule %d", x.Category, x.RuleID, bills)
+		}
+	})
 }

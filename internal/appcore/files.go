@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"finex/internal/categorize"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
 	"finex/internal/money"
@@ -577,10 +576,7 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 		if err := c.led.DeletePendingFile(e.view.ID); err != nil {
 			return err
 		}
-		if n, err = categorize.ApplyRules(c.led); err != nil {
-			return notSaved("the rules couldn't run", err)
-		}
-		paired, err = c.pairAll()
+		paired, n, err = c.pairAll()
 		return err
 	})
 	if err != nil {
