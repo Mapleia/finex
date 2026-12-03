@@ -177,6 +177,6 @@ export function bulkNote(plan: BulkPlan): string {
 // failed with the first error's own text.
 export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: string[]): string {
   const done = ok > 0 || !errors.length ? `${verb} ${count(ok, "file", "files")}.` : "";
-  const failed = errors.length ? `${errors.length} not saved: ${errors[0]}` : "";
+  const failed = errors.length ? `${errors.length} failed: ${errors[0]}` : "";
   return [done, failed].filter(Boolean).join(" ");
 }

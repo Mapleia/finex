@@ -166,6 +166,6 @@ test("bulkNote says why red files are left out and why a button is off", () => {
 test("bulkResult sums a batch up in one sentence, with the first raw error", () => {
   assert.equal(bulkResult("Committed", 4, []), "Committed 4 files.");
   assert.equal(bulkResult("Discarded", 1, []), "Discarded 1 file.");
-  assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 not saved: first");
-  assert.equal(bulkResult("Committed", 0, ["only"]), "1 not saved: only");
+  assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
+  assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
 });
