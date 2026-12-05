@@ -37,6 +37,7 @@ export interface GoApp {
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;
   SaveAccount(f: AccountForm): Promise<AccountView>;
+  AccountDraft(fileID: string, index: number): Promise<AccountForm>;
   RemoveAccount(id: string): Promise<void>;
   Categories(): Promise<string[]>;
   SaveCategories(edits: CategoryEdit[]): Promise<string>;

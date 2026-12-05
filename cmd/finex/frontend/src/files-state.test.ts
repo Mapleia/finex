@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet } from "./files-state.ts";
 
 test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
   const a = { ID: "f1", SHA: "", Status: "reading" };
@@ -168,4 +168,14 @@ test("bulkResult sums a batch up in one sentence, with the first raw error", () 
   assert.equal(bulkResult("Discarded", 1, []), "Discarded 1 file.");
   assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
   assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
+});
+
+test("needsNewWallet: a needs-account statement with no account and no candidates", () => {
+  const st = (over = {}) => ({ Index: 0, AccountID: "", Candidates: [], ...over });
+  const view = (Status: string) => ({ Status });
+  assert.equal(needsNewWallet(view("needs-account"), st()), true);
+  assert.equal(needsNewWallet(view("needs-account"), st({ Candidates: [{ ID: "a", Wallet: "A" }] })), false, "an account to pick");
+  assert.equal(needsNewWallet(view("needs-account"), st({ AccountID: "a" })), false, "already matched");
+  assert.equal(needsNewWallet(view("committed"), st()), false, "a settled file");
+  assert.equal(needsNewWallet(view("needs-period"), st()), false, "another status");
 });
