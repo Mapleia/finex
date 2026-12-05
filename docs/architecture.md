@@ -30,7 +30,7 @@ internal/
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
   pairing/                 transfer pairing and mirror rules
   categorize/              rules and the match search behind the panel
-  backfill/                missing-statement checklist, next-to-fetch   (plan 5)
+  backfill/                the backfill guide: next statement to fetch, missing periods
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
@@ -71,7 +71,7 @@ flowchart TD
         spendee["export/spendee"]
         pairing
         categorize
-        backfill["backfill (planned)"]:::planned
+        backfill
     end
     subgraph L4["4. storage"]
         ledger
@@ -105,7 +105,7 @@ flowchart TD
     appcore -.-> backfill
     pairing --> ledger & statement
     categorize --> ledger
-    backfill -.-> ledger
+    backfill --> ledger
     ingest --> ledger & reconcile & statement
     export --> ledger & reconcile & spendee
     ledger --> statement

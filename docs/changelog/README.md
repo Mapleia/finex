@@ -13,6 +13,7 @@ This folder records what the code does and why, one file per area. Read only the
 | `transfers.md` | Transfer pairing and mirrored wallets |
 | `categorization.md` | Categories, labels, rules, the categorize screen's logic |
 | `export.md` | Export targets (Spendee) and export batches |
+| `backfill.md` | The backfill guide: next statement to fetch, missing periods (`internal/backfill`) |
 | `app.md` | Desktop window, the page, the Go-to-page boundary |
 | `build.md` | Dependencies, the bundled `pdftotext`, releases, the installer |
 

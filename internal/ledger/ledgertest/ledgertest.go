@@ -122,8 +122,26 @@ func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, 
 	return ids
 }
 
-// newestIDs returns the row ids of the account's latest statement, ascending.
-func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
+// Statement stores one statement with no rows for the account, in its own
+// file, and returns its id. from and to are YYYY-MM-DD; a nil opening is one
+// the statement doesn't print.
+func Statement(t *testing.T, l *ledger.Ledger, account, from, to string, opening *money.Minor) int64 {
+	t.Helper()
+	a, _, err := l.Account(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("file-%d", fileSeq.Add(1))
+	st := statement.Statement{Currency: a.Currency, Kind: a.Kind, From: mustDate(t, from), To: mustDate(t, to), Opening: opening}
+	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: st.To},
+		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
+		t.Fatal(err)
+	}
+	return newestStatement(t, l, account)
+}
+
+// newestStatement returns the id of the account's latest stored statement.
+func newestStatement(t *testing.T, l *ledger.Ledger, account string) int64 {
 	t.Helper()
 	sts, err := l.Statements(account)
 	if err != nil {
@@ -133,6 +151,13 @@ func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
 	for _, s := range sts {
 		last = max(last, s.ID)
 	}
+	return last
+}
+
+// newestIDs returns the row ids of the account's latest statement, ascending.
+func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
+	t.Helper()
+	last := newestStatement(t, l, account)
 	var ids []int64
 	for _, x := range Txns(t, l, account) {
 		if x.StatementID == last {
