@@ -2,9 +2,10 @@
 // the page sends account picks and dates only. Cards select like Explorer's
 // files, and with two or more selected a bar commits or discards them one by
 // one through the same calls as the cards' buttons.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
+import { waitingStatement, type NewWallet } from "./waiting.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { FileView, StatementView } from "./models.d.ts";
@@ -17,9 +18,11 @@ let batch: string[] = []; // readingLine's batch
 let bar: HTMLDivElement;
 let sel = none; // selected entry IDs; survives render
 let busy = false; // a bulk action is running
+let newWallet: NewWallet;
 
-export function mount(section: HTMLElement, app: GoApp, on: On) {
+export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: NewWallet) {
   App = app;
+  newWallet = onNewWallet;
   const pick = el("button", { type: "button", text: "or pick files" });
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
   const zone = el("div", { className: "dropzone" }, el("p", { text: "Drop statements here" }), pick);
@@ -195,7 +198,7 @@ function card(view: FileView) {
   const editable = needsInput(view);
   // AlreadyKnown is per file: on the Rows line of a one-statement file, else on a line of its own.
   const stored = view.Status === "committed" ? commitText(view).stored : "";
-  for (const s of view.Statements) form.append(statement(s, editable, view.Statements.length === 1 ? stored : "", !account));
+  for (const s of view.Statements) form.append(statement(view, s, editable, view.Statements.length === 1 ? stored : "", !account));
   if (stored && view.Statements.length > 1) form.append(el("p", { className: "hint", text: stored }));
   if (editable) {
     form.addEventListener("change", async (e) => {
@@ -255,7 +258,7 @@ function pill(status: string) {
   return p;
 }
 
-function statement(s: StatementView, editable: boolean, stored: string, showAccount: boolean) {
+function statement(view: FileView, s: StatementView, editable: boolean, stored: string, showAccount: boolean) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
   const cands = s.Candidates;
@@ -264,7 +267,7 @@ function statement(s: StatementView, editable: boolean, stored: string, showAcco
     const select = el("select", { name: `account-${i}` }, el("option", { value: "", text: "Pick an account" }));
     for (const c of cands) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
     box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
-    if (cands.length === 0) box.append(el("p", { className: "hint", text: "No account fits this statement. Add one on the Setup screen." }));
+    if (needsNewWallet(view, s)) box.append(waitingStatement(view, s, () => newWallet(view, i)));
   } else if (showAccount) {
     box.append(el("p", { text: `Account: ${accountLabel(s)}` }));
   }

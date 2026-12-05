@@ -177,6 +177,39 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	return v, nil
 }
 
+// AccountDraft fills Setup's account form from statement index of the pending
+// file fileID. It refuses an unknown file or index, and a statement that
+// doesn't need a new account (it has an account, or candidates to pick from).
+// The draft is only values: SaveAccount does the saving and its checks.
+func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
+	return call(c, "account draft", func() (AccountForm, error) {
+		_, e := c.entryByID(fileID)
+		if e == nil {
+			return AccountForm{}, errors.New("This file isn't in the list.")
+		}
+		if e.view.Status == "reading" {
+			return AccountForm{}, errReading
+		}
+		if index < 0 || index >= len(e.preview.Statements) {
+			return AccountForm{}, fmt.Errorf("This file has no statement %d.", index+1)
+		}
+		pl := e.preview.Statements[index]
+		if pl.AccountID != "" || len(e.view.Statements[index].Candidates) > 0 {
+			return AccountForm{}, errors.New("This statement already has an account, or accounts to pick from.")
+		}
+		parser, ok := c.reg.ByID(e.preview.ParserID)
+		if !ok {
+			return AccountForm{}, fmt.Errorf("unknown parser %q", e.preview.ParserID)
+		}
+		kind := pl.St.Kind
+		if !slices.Contains(parser.Kinds, kind) {
+			kind = parser.Kinds[0]
+		}
+		return AccountForm{Institution: parser.Institution, Kind: kind, Formats: []string{parser.ID},
+			Currency: pl.St.Currency, Wallet: fmt.Sprintf("%s %s", parser.Institution, kind), Match: pl.St.Account}, nil
+	})
+}
+
 // newAccountID is the slug of wallet, with "-2", "-3"... when taken.
 func (c *Core) newAccountID(wallet string) (string, error) {
 	slug := slugify(wallet)

@@ -65,3 +65,11 @@ A file whose SHA is already pending, or repeated in one drop, shows as a duplica
 `Revise` and `Commit` refuse a statement whose chosen account is a mirrored wallet, even one the page names by hand: `wallet "…" is mirrored: it has no statements`. The check runs before the candidate check, so the sentence says why instead of "doesn't fit".
 
 **Why:** a mirrored wallet's rows are only generated from tracked rows by `ledger.AddMirrorRows`; a real statement in it would double those rows.
+
+## Rematch gives a waiting statement the account that now fits
+
+*Where:* `internal/ingest` (`Rematch`), `internal/appcore/files.go` (`reviseFiles`) · *Updated:* 2026-12-05
+
+`Rematch` is `Revise` after giving each statement with no account the one account that identifies it by itself, as `Check` does at drop time. A statement that has an account keeps it. `PendingFiles` revises unsettled files with `Rematch`, so an account added or saved after the drop (Setup's new wallet from a statement, or a hand-made one) takes the waiting statement without a second drop. `EditFile` still uses `Revise`.
+
+**Why:** `Revise` keeps the account the preview had, so a file dropped before its account existed stayed at "Needs an account" and showed the new account only as a candidate to pick. `EditFile` keeps `Revise` so a pick of "no account" isn't undone at once.

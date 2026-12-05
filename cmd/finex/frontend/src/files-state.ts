@@ -74,6 +74,12 @@ export function needsInput(view: FileView): boolean {
   return view.Statements.some((s) => s.Candidates.length > 1 || !s.AccountID || s.NeedsPeriod);
 }
 
+// needsNewWallet: the statement waits for an account and none fits it, so only
+// a new wallet will do. A statement with candidates is picked from them instead.
+export function needsNewWallet(view: Pick<FileView, "Status">, s: Pick<StatementView, "AccountID" | "Candidates">): boolean {
+  return view.Status === "needs-account" && !s.AccountID && s.Candidates.length === 0;
+}
+
 // accountLabel names a statement's account: its wallet, then the printed account number.
 export function accountLabel(s: Pick<StatementView, "Account" | "AccountID" | "Candidates">): string {
   const wallet = s.Candidates.find((c) => c.ID === s.AccountID)?.Wallet ?? s.AccountID;

@@ -49,3 +49,9 @@
 #setup .label-confirm p { margin: 0 0 6px; }
 #setup .label-confirm .note { color: var(--muted); }
 #setup .label-confirm .buttons { margin-top: 8px; }
+
+#setup .waiting-list { max-width: 640px; margin-bottom: 20px; }
+#setup .waiting-list h2 { margin: 0 0 8px; }
+#setup .waiting-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+#setup .waiting-list li { padding-top: 8px; border-top: 1px solid var(--line); }
+#setup .waiting p { margin: 2px 0 6px; }
