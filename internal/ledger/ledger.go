@@ -1,7 +1,8 @@
 // Package ledger is the only package that talks to SQLite. It opens and
 // migrates the database and stores accounts, categories, rules, settings,
 // ingested files, statements, transactions, export batches, transfer pairs,
-// the rows generated for mirrored wallets and the files screen's list.
+// the rows generated for mirrored wallets, the files screen's list and
+// backfill marks.
 package ledger
 
 import (
@@ -290,6 +291,20 @@ var migrations = []func(*sql.Tx) error{
 		_, err := tx.Exec(`
 			ALTER TABLE rules ADD COLUMN min_amount INTEGER CHECK (min_amount >= 0);
 			ALTER TABLE rules ADD COLUMN max_amount INTEGER CHECK (max_amount >= 0);`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		// The user's backfill decisions; see BackfillMark. Dates are
+		// YYYY-MM-DD, or '' where the kind has none.
+		_, err := tx.Exec(`
+			CREATE TABLE backfill_marks (
+				account_id   TEXT NOT NULL,
+				kind         TEXT NOT NULL CHECK (kind IN ('first','no-older','unavailable')),
+				statement_id INTEGER NOT NULL DEFAULT 0,
+				from_date    TEXT NOT NULL DEFAULT '',
+				to_date      TEXT NOT NULL DEFAULT '',
+				UNIQUE (account_id, kind, statement_id, from_date, to_date)
+			);`)
 		return err
 	},
 }
