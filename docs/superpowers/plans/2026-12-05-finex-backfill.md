@@ -1,6 +1,6 @@
 # finex backfill guide Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use the repo skill `finex-waves` to execute this plan wave by wave. Steps use checkbox (`- [ ]`) syntax for tracking.
 
 **Goal:** For each wallet, the Wallets screen says which statement to fetch next and lists every statement that is missing, until the history is complete. A statement dropped for an account that isn't set up yet can create its wallet from a prefilled form.
 
