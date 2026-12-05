@@ -178,8 +178,9 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 }
 
 // AccountDraft fills Setup's account form from statement index of the pending
-// file fileID. It refuses an unknown file or index, and a statement that
-// doesn't need a new account (it has an account, or candidates to pick from).
+// file fileID. It refuses an unknown file or index, a file that isn't waiting
+// for an account, and a statement that doesn't need a new account (it has an
+// account, or candidates to pick from).
 // The draft is only values: SaveAccount does the saving and its checks.
 func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
 	return call(c, "account draft", func() (AccountForm, error) {
@@ -190,7 +191,10 @@ func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
 		if e.view.Status == "reading" {
 			return AccountForm{}, errReading
 		}
-		if index < 0 || index >= len(e.preview.Statements) {
+		if e.view.Status != "needs-account" {
+			return AccountForm{}, errors.New("Only a file waiting for an account can start a new wallet.")
+		}
+		if index < 0 || index >= len(e.view.Statements) {
 			return AccountForm{}, fmt.Errorf("This file has no statement %d.", index+1)
 		}
 		pl := e.preview.Statements[index]
@@ -198,7 +202,7 @@ func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
 			return AccountForm{}, errors.New("This statement already has an account, or accounts to pick from.")
 		}
 		parser, ok := c.reg.ByID(e.preview.ParserID)
-		if !ok {
+		if !ok || len(parser.Kinds) == 0 {
 			return AccountForm{}, fmt.Errorf("unknown parser %q", e.preview.ParserID)
 		}
 		kind := pl.St.Kind

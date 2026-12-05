@@ -230,9 +230,9 @@ func (l *Ledger) CurrencyLock(a Account) (string, error) {
 
 // RemoveAccount deletes an account that has never been exported, with its
 // ingested statements and transactions, its backfill marks and any file left
-// with no statement, in one SQL transaction. An exported account is refused. Its pairs, pair
-// rules and mirror refusals go too, with the rows generated from its rows in
-// mirrored wallets; see removePairs.
+// with no statement, in one SQL transaction. An exported account is refused.
+// Its pairs, pair rules and mirror refusals go too, with the rows generated
+// from its rows in mirrored wallets; see removePairs.
 func (l *Ledger) RemoveAccount(id string) error {
 	if id == "" {
 		return errors.New("account ID is empty")

@@ -41,12 +41,9 @@ func (q Query) check() error {
 	return ledger.CheckRange(q.Min, q.Max)
 }
 
-// fits reports whether m's description and amount match rule-shaped
-// conditions.
-func fits(mode ledger.MatchMode, pattern string, min, max *int64, m Match) (bool, error) {
-	if !mode.Matches(pattern, m.Txn.Description) {
-		return false, nil
-	}
+// inRange reports whether m's amount is within min and max (see
+// ledger.AmountIn); with neither bound it always is.
+func inRange(min, max *int64, m Match) (bool, error) {
 	if min == nil && max == nil {
 		return true, nil
 	}
@@ -90,7 +87,7 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	}
 	out := all[:0]
 	for _, m := range all {
-		ok, err := fits(q.Mode, q.Text, q.Min, q.Max, m)
+		ok, err := inRange(q.Min, q.Max, m)
 		if err != nil {
 			return nil, err
 		}
@@ -213,19 +210,27 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	return res, err
 }
 
+// Row returns the stored transaction with this id; id 0 matches nothing.
+func Row(led *ledger.Ledger, id int64) (ledger.Txn, error) {
+	found, err := rows(led, func(x ledger.Txn) bool { return id != 0 && x.ID == id })
+	if err != nil {
+		return ledger.Txn{}, err
+	}
+	if len(found) != 1 {
+		return ledger.Txn{}, fmt.Errorf("transaction %d does not exist", id)
+	}
+	return found[0].Txn, nil
+}
+
 // Edit sets row id's category and its exact label list, by hand: a label left
 // out is removed, and category "" leaves the row uncategorized. A row in an
 // export batch or held in a saved export is refused, since Spendee already has
 // it or a saved file must match it. The row becomes manual (no RuleID).
 func Edit(led *ledger.Ledger, id int64, category string, labels []string) error {
-	found, err := rows(led, func(x ledger.Txn) bool { return id != 0 && x.ID == id })
+	x, err := Row(led, id)
 	if err != nil {
 		return err
 	}
-	if len(found) != 1 {
-		return fmt.Errorf("transaction %d does not exist", id)
-	}
-	x := found[0].Txn
 	switch {
 	case x.BatchID != 0:
 		return errors.New("this row is already in Spendee; change it there")
@@ -282,7 +287,10 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 		x := m.Txn
 		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
 		for _, r := range rules {
-			ok, err := fits(r.Mode, r.Pattern, r.Min, r.Max, m)
+			if !r.Mode.Matches(r.Pattern, x.Description) {
+				continue
+			}
+			ok, err := inRange(r.Min, r.Max, m)
 			if err != nil {
 				return nil, err
 			}

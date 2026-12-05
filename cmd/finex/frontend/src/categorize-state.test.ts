@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
-  isNear, rankSuggestions, resolveLabel, groupByWallet,
+  isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
@@ -115,3 +115,9 @@ test("groupByWallet: one wallet is one group, empty is none", () => {
   assert.deepEqual(groupByWallet([]), []);
 });
 
+test("typingOp: no amount is no condition; between counts from the first amount until the second", () => {
+  assert.equal(typingOp("<", "  ", ""), "");
+  assert.equal(typingOp("<", "50", ""), "<");
+  assert.equal(typingOp("between", "10", ""), ">=");
+  assert.equal(typingOp("between", "10", "50"), "between");
+});

@@ -141,6 +141,12 @@ export interface StatementDetail {
   Rows: RowView[];
 }
 
+export interface EditRowRequest {
+  ID: number;
+  Category: string;
+  Labels: string[];
+}
+
 export interface WalletDetailView {
   AccountID: string;
   Wallet: string;

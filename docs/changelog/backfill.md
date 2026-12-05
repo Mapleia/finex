@@ -18,17 +18,17 @@
 
 An account is **monthly** when, in From order, each statement starts after the previous one ends and spans 35 days or fewer; otherwise it is a **range** account (QBO, Wise, Wealthsimple activities downloads).
 
-- **Monthly:** expected periods step one month from a stored statement. The period after one ending on day D runs from D+1 to day D of the next month, clamped to that month's length; the day stays anchored to the statement the step started from, so a 31st gives Jan 31, Feb 28/29, Mar 31. A statement ending on its month's last day anchors to the month end, so a Feb 28 close is followed by Mar 31. Stepping back mirrors this from the earliest From. Listed: periods between two stored statements (the last one trimmed to end the day before the later statement), periods after the newest once due, and periods back to Start.
+- **Monthly:** expected periods step one month from a stored statement. The period after one ending on day D runs from D+1 to day D of the next month, clamped to that month's length; the day stays anchored to the statement the step started from, so a 31st gives Jan 31, Feb 28/29, Mar 31. A statement ending on its month's last day anchors to the month end, so a Feb 28 close is followed by Mar 31. Stepping back mirrors this from the earliest From, anchored on that From's day, so from a From on the 29th to 31st the February boundary falls a day early (Jan 31 back to Feb 27, Mar 31 back to Feb 28 and Mar 30). Listed: periods between two stored statements (the last one trimmed to end the day before the later statement), periods after the newest once due, and periods back to Start.
 - **Range:** in From order, coverage runs to the latest To seen so far, so overlapping or nested downloads leave no gap. A longer gap is listed, as is the time from Start to the earliest From. The time from the newest To to today is listed once due; it ends today, so it moves daily and is not markable.
 
-**Why:** nothing in a statement says how the bank cuts them, so cadence is inferred. Calendar-month statements are the common case behind the month-end anchor; a card closing on the 30th sees its trailing period end a day late until that statement is stored.
+**Why:** nothing in a statement says how the bank cuts them, so cadence is inferred. Calendar-month statements are the common case behind the month-end anchor; a card closing on the 30th or 28th sees its trailing and between-gap periods end a day late (30th) or on the 31st (28th) whenever its newest stored statement ends on the last day of a month shorter than 31 days. Counts stay right; only those labels are off.
 
 ## Tolerance constants
 
 *Where:* `internal/backfill/backfill.go` · *Updated:* 2026-12-05
 
 - **35 days:** the longest statement that counts as monthly; a month plus a few days of close-date drift.
-- **3 days:** a gap this short or shorter between statements is not missing, since close dates shift by a day or two around weekends and holidays (Mar 6 – Apr 5 then Apr 8 – May 5 reports nothing).
+- **3 days:** a gap this short or shorter between statements is not missing, since close dates shift by a day or two around weekends and holidays (Mar 6 – Apr 5 then Apr 9 – May 5 reports nothing; a start on Apr 10 lists Apr 6 – Apr 9).
 - **7 days:** a monthly period is due once 7 days past its To, the time a bank takes to publish a statement.
 - **31 days:** a range account's tail is due once its newest To is more than 31 days old, so a monthly download habit doesn't nag.
 

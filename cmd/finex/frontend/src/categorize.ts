@@ -2,7 +2,7 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
-  emptyMatchesText, groupByWallet,
+  emptyMatchesText, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
 import { el } from "./dom.ts";
@@ -238,15 +238,6 @@ async function loadRules() {
   }));
 }
 
-// typingOp is the amount condition to search with while the amounts are
-// still being typed: none until there is an amount, and "between" counts
-// from the first amount until the second is typed. Apply sends the fields as
-// they are, so Go refuses an unfinished condition there.
-function typingOp(): string {
-  if (!ui.amount.value.trim()) return "";
-  return ui.op.value === "between" && !ui.to.value.trim() ? ">=" : ui.op.value;
-}
-
 function scheduleSearch() {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => run(search), SEARCH_DELAY_MS);
@@ -256,7 +247,7 @@ function scheduleSearch() {
 async function search() {
   const seq = ++searchSeq;
   const text = ui.similar.value;
-  const found = text.trim() ? await app.Search(text, ui.mode.value, typingOp(), ui.amount.value, ui.to.value) : [];
+  const found = text.trim() ? await app.Search(text, ui.mode.value, typingOp(ui.op.value, ui.amount.value, ui.to.value), ui.amount.value, ui.to.value) : [];
   if (seq !== searchSeq) return; // a newer search is on its way
   matches = found;
   selection = initialSelection(matches);

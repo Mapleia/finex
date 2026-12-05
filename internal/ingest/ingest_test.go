@@ -517,6 +517,46 @@ func TestReviseLeavesUnusablePreviews(t *testing.T) {
 	}
 }
 
+// TestRematch: a statement waiting for an account gets the one account that
+// matches it by itself once that account exists; a pick and an unusable
+// preview are left as they are (AddAccount refuses accounts that could both
+// match one statement, so an ambiguous match cannot arise here).
+func TestRematch(t *testing.T) {
+	reg := parsers.Registry()
+	for _, tc := range []struct {
+		name string
+		add  []ledger.Account
+		pick string // the account the user already chose
+		want string
+	}{
+		{"one suffix match is assigned", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111")}, "", "wise-cad"},
+		{"an existing pick is kept", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-any", "CAD", "")}, "wise-any", "wise-any"},
+		{"no account stays unassigned", nil, "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led := openLedger(t)
+			p := Prepare(reg, led, cadFixture(t, cadName))
+			for _, a := range tc.add {
+				if err := led.AddAccount(reg, a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.Statements[0].AccountID = tc.pick
+			got := Rematch(reg, led, p)
+			if s := got.Statements[0]; s.AccountID != tc.want || len(s.Candidates) != len(tc.add) {
+				t.Errorf("AccountID %q with %d candidates; want %q with %d", s.AccountID, len(s.Candidates), tc.want, len(tc.add))
+			}
+			if p.Statements[0].AccountID != tc.pick {
+				t.Error("Rematch changed its argument")
+			}
+		})
+	}
+	dup := Preview{Duplicate: &ledger.FileRecord{Name: "x"}, Statements: []Planned{{}}}
+	if got := Rematch(reg, openLedger(t, wiseAccount("wise-cad", "CAD", "11111111")), dup); !reflect.DeepEqual(got, dup) {
+		t.Errorf("a duplicate preview changed: %+v", got)
+	}
+}
+
 func TestRefusalSingular(t *testing.T) {
 	led := testLedger(t)
 	exportedFeb(t, led)

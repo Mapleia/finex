@@ -223,17 +223,45 @@ type EditRowRequest struct {
 
 // EditRow sets one unexported, unheld row's category and labels (see
 // categorize.Edit), then runs pairing in the same transaction, since the
-// change can undo or allow a pair. An error means nothing was saved.
+// change can undo or allow a pair. A blank category that a rule or a pairing
+// sets again is refused. An error means nothing was saved.
 func (c *Core) EditRow(r EditRowRequest) error {
 	return callErr(c, "edit row", func() error {
 		return c.atomic(func() error {
 			if err := categorize.Edit(c.led, r.ID, r.Category, r.Labels); err != nil {
 				return err
 			}
-			_, _, err := c.pairAll()
-			return err
+			if _, _, err := c.pairAll(); err != nil {
+				return err
+			}
+			if r.Category != "" {
+				return nil
+			}
+			return c.refuseReset(r.ID)
 		})
 	})
+}
+
+// refuseReset is the error for a row the user left uncategorized but that the
+// rules or pairing categorized again in the same transaction; nil if it stayed
+// blank. The refusal rolls the edit back.
+func (c *Core) refuseReset(id int64) error {
+	x, err := categorize.Row(c.led, id)
+	if err != nil || x.Category == "" {
+		return err
+	}
+	if x.RuleID != 0 {
+		rules, err := c.led.Rules()
+		if err != nil {
+			return err
+		}
+		for _, r := range rules {
+			if r.ID == x.RuleID {
+				return fmt.Errorf("A rule (%q) sets this row's category; change or remove the rule first.", r.Pattern)
+			}
+		}
+	}
+	return errors.New("A transfer pairing sets this row's category; undo the pairing first.")
 }
 
 // Rules lists the saved rules in the order they apply (see ledger.Rules).

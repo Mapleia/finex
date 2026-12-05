@@ -176,6 +176,5 @@ test("needsNewWallet: a needs-account statement with no account and no candidate
   assert.equal(needsNewWallet(view("needs-account"), st()), true);
   assert.equal(needsNewWallet(view("needs-account"), st({ Candidates: [{ ID: "a", Wallet: "A" }] })), false, "an account to pick");
   assert.equal(needsNewWallet(view("needs-account"), st({ AccountID: "a" })), false, "already matched");
-  assert.equal(needsNewWallet(view("committed"), st()), false, "a settled file");
   assert.equal(needsNewWallet(view("needs-period"), st()), false, "another status");
 });

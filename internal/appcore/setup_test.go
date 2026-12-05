@@ -338,6 +338,11 @@ func TestAccountDraftRefuses(t *testing.T) {
 	if s := matched.Statements[0]; s.AccountID != "rbc-visa" {
 		t.Fatalf("setup: statement %+v, want matched to rbc-visa", s)
 	}
+	// A file whose view stopped at an error has fewer statements than its preview.
+	c.mu.Lock()
+	_, e := c.entryByID(waiting.ID)
+	c.files = append(c.files, &fileEntry{view: FileView{ID: "errored", Status: "error"}, preview: e.preview})
+	c.mu.Unlock()
 	for _, tc := range []struct {
 		name  string
 		id    string
@@ -348,6 +353,7 @@ func TestAccountDraftRefuses(t *testing.T) {
 		{"index below range", waiting.ID, -1},
 		{"index above range", waiting.ID, 1},
 		{"already matched", matched.ID, 0},
+		{"error status, no statements in the view", "errored", 0},
 	} {
 		if _, err := c.AccountDraft(tc.id, tc.index); err == nil {
 			t.Errorf("%s: no error", tc.name)
