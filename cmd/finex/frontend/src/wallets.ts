@@ -3,11 +3,11 @@
 import { el } from "./dom.ts";
 import { errorText, toastError } from "./toast.ts";
 import { chipField } from "./chips.ts";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, missingState } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
-import type { StatementBlock, TxnRow, WalletDetailView, WalletView } from "./models.d.ts";
+import type { BackfillView, StatementBlock, TxnRow, WalletDetailView, WalletView } from "./models.d.ts";
 
 let App: GoApp, root: HTMLElement, title: HTMLHeadingElement, list: HTMLTableElement, panel: HTMLDivElement, view: HTMLDivElement, error: HTMLParagraphElement;
 
@@ -91,7 +91,7 @@ function walletRows(w: WalletView) {
   nameBtn.addEventListener("click", () => openWallet(w));
   const covers = w.From ? `${w.From} to ${w.To} (${w.Statements})` : "No statements";
   const rows = [el("tr", {},
-    el("td", {}, nameBtn),
+    el("td", {}, nameBtn, ...nextLine(w)),
     el("td", { text: covers }),
     el("td", {}, statePill(state)),
     el("td", { text: String(w.Unexported) }),
@@ -103,6 +103,13 @@ function walletRows(w: WalletView) {
     rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 6 }, link)));
   }
   return rows;
+}
+
+// nextLine is the muted backfill line under a wallet's name, with its missing-count pill.
+function nextLine(w: WalletView): HTMLElement[] {
+  const pill = missingLabel(w.Missing);
+  if (!w.Next && !pill) return [];
+  return [el("div", { className: "wallets-next" }, w.Next, ...(pill ? [" ", el("span", { className: "pill wallets-missing", text: pill })] : []))];
 }
 
 async function openDetail(w: WalletView, id: number) {
@@ -173,7 +180,14 @@ async function openWallet(w: WalletView) {
   view.dataset.account = d.AccountID;
   const filter: RowFilter = { notInSpendee: false, uncategorized: false };
   const blocks = el("div", { className: "wallet-blocks" });
-  const draw = () => blocks.replaceChildren(...(d.Statements.length === 0
+  const guide = el("section", { className: "wallet-backfill" });
+  let askedNo = false; // "No, keep going back" only hides the question
+  const draw = () => {
+    guide.replaceChildren(...backfillSection(w.AccountID, d.Backfill, askedNo, () => { askedNo = true; draw(); }, reload));
+    guide.hidden = !d.Backfill.Next;
+    drawBlocks();
+  };
+  const drawBlocks = () => blocks.replaceChildren(...(d.Statements.length === 0
     ? [el("p", { className: "wallets-hint", text: "No statements yet." })]
     : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell, reload)))));
   // reload fetches the wallet again after an edit, keeping the filters.
@@ -186,7 +200,7 @@ async function openWallet(w: WalletView) {
   };
   const tick = (key: keyof RowFilter, text: string) => {
     const box = el("input", { type: "checkbox" });
-    box.addEventListener("change", () => { filter[key] = box.checked; draw(); });
+    box.addEventListener("change", () => { filter[key] = box.checked; drawBlocks(); });
     return el("label", {}, box, text);
   };
   const back = el("button", { type: "button", className: "wallet-back", text: "← Wallets" });
@@ -202,10 +216,53 @@ async function openWallet(w: WalletView) {
     el("header", { className: "wallet-head" }, heading,
       pill,
       el("p", { className: "wallet-sub", text: span ? `${d.Currency} · ${span}` : d.Currency })),
-    filters, blocks);
+    guide, filters, blocks);
   draw();
   setView(true);
   heading.focus();
+}
+
+// backfillSection is the Backfill section: the guide's sentence, its offers
+// and the missing periods. Each write reloads the wallet; a refusal is a toast.
+function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, dismiss: () => void, reload: () => Promise<void>): HTMLElement[] {
+  const write = async (fn: () => Promise<void>) => {
+    try {
+      await fn();
+    } catch (err) {
+      toastError(err);
+    }
+    await reload();
+  };
+  const button = (text: string, fn: () => void, label = "") => {
+    const btn = el("button", { type: "button", text });
+    if (label) btn.setAttribute("aria-label", label);
+    btn.addEventListener("click", fn);
+    return btn;
+  };
+  const out: HTMLElement[] = [el("h2", { text: "Backfill" }), el("p", { className: "wallet-next", text: b.Next })];
+  if (b.OfferFirst && !askedNo) {
+    out.push(el("p", { text: "Opening balance is $0.00. Is this the first statement since the account opened?" }),
+      el("div", { className: "wallets-actions" },
+        button("Yes, this is the start", () => write(() => App.MarkFirstStatement(accountID, b.StatementID))),
+        button("No, keep going back", dismiss)));
+  }
+  const offers: HTMLElement[] = [];
+  if (b.OfferNoOlder) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
+  if (b.CanResume) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
+  if (offers.length > 0) out.push(el("div", { className: "wallets-actions" }, ...offers));
+  if (b.Missing.length > 0) {
+    out.push(el("table", { className: "wallet-missing" },
+      headRow(["From", "To", "State", ""]),
+      el("tbody", {}, ...b.Missing.map((m) => {
+        const action = !m.Markable ? [] : [m.Unavailable
+          ? button("Undo", () => write(() => App.UnmarkUnavailable(accountID, m.From, m.To)), `Undo unavailable for ${m.From} to ${m.To}`)
+          : button("Mark unavailable", () => write(() => App.MarkUnavailable(accountID, m.From, m.To)), `Mark ${m.From} to ${m.To} unavailable`)];
+        return el("tr", {},
+          el("td", { className: "wallet-date", text: m.From }), el("td", { className: "wallet-date", text: m.To }),
+          el("td", { text: missingState(m) }), el("td", {}, ...action));
+      }))));
+  }
+  return out;
 }
 
 // blockView draws one statement: its header and tag, the rows the filter

@@ -126,6 +126,8 @@ export interface WalletView {
   Uncategorized: number;
   Exported: boolean;
   MaybeTransfers: string;
+  Next: string;
+  Missing: number;
 }
 
 export interface StatementDetail {
@@ -153,6 +155,7 @@ export interface WalletDetailView {
   Currency: string;
   State: string;
   Statements: StatementBlock[];
+  Backfill: BackfillView;
 }
 
 export interface ExportView {
@@ -250,6 +253,15 @@ export interface StatementBlock {
   Rows: TxnRow[];
 }
 
+export interface BackfillView {
+  Next: string;
+  StatementID: number;
+  OfferFirst: boolean;
+  OfferNoOlder: boolean;
+  CanResume: boolean;
+  Missing: MissingView[];
+}
+
 export interface TransferQuestion {
   Row: TransferSide;
   Candidates: TransferCandidate[];
@@ -297,6 +309,13 @@ export interface TxnRow {
   Labels: string[];
   Exported: string;
   Held: boolean;
+}
+
+export interface MissingView {
+  From: string;
+  To: string;
+  Unavailable: boolean;
+  Markable: boolean;
 }
 
 export interface TransferSide {

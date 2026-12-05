@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, missingState } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -119,4 +119,15 @@ test("editLock says why a row can't be edited, else empty", () => {
   assert.equal(editLock({ Exported: "", Held: false }), "");
   assert.equal(editLock({ Exported: "2026-03-05", Held: false }), "In Spendee");
   assert.equal(editLock({ Exported: "", Held: true }), "In a saved export");
+});
+
+test("missingLabel is empty for none, else a count", () => {
+  assert.equal(missingLabel(0), "");
+  assert.equal(missingLabel(1), "1 missing");
+  assert.equal(missingLabel(3), "3 missing");
+});
+
+test("missingState says Missing or Unavailable", () => {
+  assert.equal(missingState({ Unavailable: false }), "Missing");
+  assert.equal(missingState({ Unavailable: true }), "Unavailable");
 });

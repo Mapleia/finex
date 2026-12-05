@@ -292,3 +292,21 @@ A statement that waits for an account with no candidates (`needsNewWallet`) show
 `AccountDraft` takes the file ID and statement index only and builds the form from the stored preview: the parser's institution and ID as the one format, the statement's kind when the parser lists it (else the parser's first), the statement's currency, its printed account as Match, `<Institution> <kind>` as the wallet name (the kind as stored, as the page shows kinds everywhere), and no Start. It refuses an unknown file or index, a file still being read or in any status but needs-account (a stale index past the statements the view shows can't reach a missing one), and a statement that has an account or candidates. Saving is the ordinary `SaveAccount`, with all its checks. Setup then calls `PendingFiles`, and Files does on show, so the waiting file is re-checked against the new account and moves on without a second drop.
 
 **Why:** the user had to copy a statement's currency and account number into Setup by hand. The values come from Go so the page can't send a draft the statement doesn't support.
+
+## The backfill guide on the Wallets screen
+
+*Where:* `internal/appcore/backfill.go`, `wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts`, `wallets-state.ts` · *Updated:* 2026-12-05
+
+`walletView` and `walletDetail` run `backfill.For` with the core's clock, so Go words the guide and the page only draws it. The wallets list shows `Next` as a muted line under the wallet name, with an "N missing" pill when `Missing > 0` (periods marked unavailable don't count). The wallet view has a **Backfill** section above the statements: the `Next` sentence, the offers and a table of missing periods with a "Missing" or "Unavailable" state column. A mirrored wallet has no guide, so `Next` is "" and the section is hidden. Each write reloads the wallet keeping the row filters, and a refusal is a toast with Go's first line.
+
+What each button stores:
+
+- **Yes, this is the start** (shown when the earliest statement prints a $0.00 opening): a "first" mark on that statement.
+- **No, keep going back:** nothing. It only hides the question until the wallet view is opened again.
+- **The bank has nothing older** (shown with every prompt): a "no-older" mark on the earliest statement.
+- **Keep going back** (shown when a first or no-older mark stops the guide): deletes that mark.
+- **Mark unavailable / Undo:** adds or deletes an "unavailable" mark on a period. A range wallet's open-ended period up to today has no button, since its end moves daily.
+
+Each method (`MarkFirstStatement`, `MarkNothingOlder`, `ResumeBackfill`, `MarkUnavailable`, `UnmarkUnavailable`) recomputes the guide in `c.atomic` and refuses what it doesn't offer now: a statement that isn't the earliest being asked for, a first mark without a printed $0.00 opening, a period that isn't missing, isn't markable or is already in the wanted state, and a resume when no mark stops the guide.
+
+**Why:** the page is untrusted and its guide can be stale, so Go re-derives the offer before every write. Marks are decisions only; what is missing is never stored (see the backfill changelog).
