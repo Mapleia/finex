@@ -47,6 +47,11 @@ export interface GoApp {
   EditRow(r: EditRowRequest): Promise<void>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
+  MarkFirstStatement(accountID: string, statementID: number): Promise<void>;
+  MarkNothingOlder(accountID: string, statementID: number): Promise<void>;
+  ResumeBackfill(accountID: string): Promise<void>;
+  MarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
+  UnmarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
   SaveExport(accountID: string, newCategoriesOK: boolean): Promise<SaveExportResult>;
   ConfirmExport(accountID: string): Promise<void>;

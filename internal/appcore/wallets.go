@@ -31,6 +31,8 @@ type WalletView struct {
 	Unexported, Uncategorized                int // every row not yet exported, whatever its date
 	Exported                                 bool
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
+	Next                                     string // the backfill guide's one line (BackfillView.Next); "" for a mirrored wallet
+	Missing                                  int    // missing periods not marked unavailable
 }
 
 // RowView is one stored row, with its amount as text.
@@ -51,6 +53,7 @@ type WalletDetailView struct {
 	AccountID, Wallet, Currency string
 	State                       string // red, uncategorized, nothing new or ready, as in the wallets list
 	Statements                  []StatementBlock
+	Backfill                    BackfillView
 }
 
 // StatementBlock is one statement of a wallet with its rows in statement order.
@@ -154,6 +157,16 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 	}
 	if w.Exported, err = c.led.HasBatch(a.ID); err != nil {
 		return w, err
+	}
+	b, err := c.backfillView(a)
+	if err != nil {
+		return w, err
+	}
+	w.Next = b.Next
+	for _, m := range b.Missing {
+		if !m.Unavailable {
+			w.Missing++
+		}
 	}
 	n, err := export.MaybeTransfers(c.led, a.ID)
 	w.MaybeTransfers = maybeTransfersText(n)
@@ -278,6 +291,9 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		return v, err
 	}
 	v.State = walletState(w)
+	if v.Backfill, err = c.backfillView(a); err != nil {
+		return v, err
+	}
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true

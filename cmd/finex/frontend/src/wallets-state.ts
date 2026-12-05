@@ -1,5 +1,6 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { ExportView, MissingView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
 
 /** A wallet's row state on the overview. */
 export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
@@ -86,3 +87,9 @@ export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
   if (r.Exported) return "In Spendee";
   return r.Held ? "In a saved export" : "";
 }
+
+// missingLabel is the pill text for n missing periods, or "" for none.
+export const missingLabel = (n: number): string => (n > 0 ? count(n, "missing", "missing") : "");
+
+// missingState is a missing period's state column.
+export const missingState = (m: Pick<MissingView, "Unavailable">): string => (m.Unavailable ? "Unavailable" : "Missing");
