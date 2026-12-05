@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -918,5 +919,39 @@ func TestEditRowSavesAndShowsHeld(t *testing.T) {
 	}
 	if !rows[1].Held || rows[1].Category != "" {
 		t.Errorf("held row = %+v, want Held and unchanged", rows[1])
+	}
+}
+
+// TestEditRowRefusesClearingWhatIsSetAgain: a blank category on a row that a
+// rule or a transfer pair sets again at once is refused, and nothing saves.
+func TestEditRowRefusesClearingWhatIsSetAgain(t *testing.T) {
+	for _, tc := range []struct{ name, desc, want string }{
+		{"rule", "SAMPLE CAFE", `A rule ("SAMPLE CAFE") sets this row's category`},
+		{"pair", "SAMPLE ONE", "A transfer pairing sets this row's category"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := xferCore(t)
+			if tc.name == "rule" {
+				xferRule(t, c, "SAMPLE CAFE", "Food")
+				xferAdd(t, c, xrow{"a", "2024-05-01", -1500, "SAMPLE CAFE"})
+				xferAuto(t, c)
+			} else {
+				// A hand-set category keeps the row out of pairing; blanking it lets pairing take it.
+				xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE ONE"}, xrow{"b", "2024-04-02", 50000, "SAMPLE DEPOSIT"})
+				xferWrote(t, c.led.AddCategories("Food"))
+				xferWrote(t, c.EditRow(EditRowRequest{ID: xferID(t, c, "SAMPLE ONE"), Category: "Food"}))
+			}
+			x := xferRow(t, c, "a", tc.desc)
+			if x.Category == "" {
+				t.Fatalf("row has no category before the edit: %+v", x)
+			}
+			err := c.EditRow(EditRowRequest{ID: x.ID, Category: "", Labels: []string{"cash"}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if got := xferRow(t, c, "a", tc.desc); !reflect.DeepEqual(got, x) {
+				t.Errorf("row after the refusal = %+v, want unchanged %+v", got, x)
+			}
+		})
 	}
 }

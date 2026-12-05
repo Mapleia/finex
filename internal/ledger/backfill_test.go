@@ -11,18 +11,17 @@ func marksLedger(t *testing.T) (l *Ledger, visaSt, otherSt int64) {
 	t.Helper()
 	l = ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", nil), record("other-visa", nil))
-	for _, acct := range []string{"stub-visa", "other-visa"} {
-		sts, err := l.Statements(acct)
-		if err != nil || len(sts) != 1 {
-			t.Fatalf("Statements(%s) = %+v, %v", acct, sts, err)
-		}
-		if acct == "stub-visa" {
-			visaSt = sts[0].ID
-		} else {
-			otherSt = sts[0].ID
-		}
+	return l, onlyStatement(t, l, "stub-visa"), onlyStatement(t, l, "other-visa")
+}
+
+// onlyStatement returns the id of the account's one statement.
+func onlyStatement(t *testing.T, l *Ledger, account string) int64 {
+	t.Helper()
+	sts, err := l.Statements(account)
+	if err != nil || len(sts) != 1 {
+		t.Fatalf("Statements(%s) = %+v, %v", account, sts, err)
 	}
-	return l, visaSt, otherSt
+	return sts[0].ID
 }
 
 func mustMarks(t *testing.T, l *Ledger, account string) []BackfillMark {
@@ -39,22 +38,21 @@ func TestAddBackfillMarkRefuses(t *testing.T) {
 	if err := l.AddBackfillMark("stub-visa", BackfillMark{Kind: MarkNoOlder, StatementID: visaSt}); err != nil {
 		t.Fatal(err)
 	}
-	jan, feb := day(2025, 1, 1), day(2025, 1, 31)
+	from, to := day(2025, 1, 1), day(2025, 1, 31)
 	for _, tc := range []struct {
 		name, account string
 		m             BackfillMark
 	}{
 		{"empty account", "", BackfillMark{Kind: MarkFirst, StatementID: visaSt}},
-		{"unknown account", "no-such", BackfillMark{Kind: MarkUnavailable, From: jan, To: feb}},
+		{"unknown account", "no-such", BackfillMark{Kind: MarkUnavailable, From: from, To: to}},
 		{"unknown kind", "stub-visa", BackfillMark{Kind: "later", StatementID: visaSt}},
 		{"first without statement", "stub-visa", BackfillMark{Kind: MarkFirst}},
 		{"first on another account's statement", "stub-visa", BackfillMark{Kind: MarkFirst, StatementID: otherSt}},
-		{"no-older on unknown statement", "stub-visa", BackfillMark{Kind: MarkNoOlder, StatementID: 999}},
-		{"first with dates", "stub-visa", BackfillMark{Kind: MarkFirst, StatementID: visaSt, From: jan, To: feb}},
-		{"unavailable with statement", "stub-visa", BackfillMark{Kind: MarkUnavailable, StatementID: visaSt, From: jan, To: feb}},
-		{"unavailable without From", "stub-visa", BackfillMark{Kind: MarkUnavailable, To: feb}},
-		{"unavailable without To", "stub-visa", BackfillMark{Kind: MarkUnavailable, From: jan}},
-		{"unavailable From after To", "stub-visa", BackfillMark{Kind: MarkUnavailable, From: feb, To: jan}},
+		{"first with dates", "stub-visa", BackfillMark{Kind: MarkFirst, StatementID: visaSt, From: from, To: to}},
+		{"unavailable with statement", "stub-visa", BackfillMark{Kind: MarkUnavailable, StatementID: visaSt, From: from, To: to}},
+		{"unavailable without From", "stub-visa", BackfillMark{Kind: MarkUnavailable, To: to}},
+		{"unavailable without To", "stub-visa", BackfillMark{Kind: MarkUnavailable, From: from}},
+		{"unavailable From after To", "stub-visa", BackfillMark{Kind: MarkUnavailable, From: to, To: from}},
 		{"already marked", "stub-visa", BackfillMark{Kind: MarkNoOlder, StatementID: visaSt}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -96,10 +96,17 @@ func For(led *ledger.Ledger, a ledger.Account, today time.Time) (Guide, error) {
 		g.Missing = ranged(sts, start, today)
 	}
 	for i, m := range g.Missing {
-		g.Missing[i].Unavailable = slices.Contains(marks,
-			ledger.BackfillMark{Kind: ledger.MarkUnavailable, From: m.From, To: m.To})
+		g.Missing[i].Unavailable = hasMark(marks, ledger.MarkUnavailable, 0, m.Period)
 	}
 	return g, nil
+}
+
+// hasMark reports whether marks holds a mark of this kind for statement id
+// (0 for none) and period p (zero for none). Dates compare as instants.
+func hasMark(marks []ledger.BackfillMark, kind ledger.MarkKind, id int64, p Period) bool {
+	return slices.ContainsFunc(marks, func(m ledger.BackfillMark) bool {
+		return m.Kind == kind && m.StatementID == id && m.From.Equal(p.From) && m.To.Equal(p.To)
+	})
 }
 
 // cadence is Monthly when, in From order, each statement starts after the
@@ -117,9 +124,9 @@ func cadence(sts []ledger.Statement) Cadence {
 // mark on any other statement counts for nothing.
 func stopped(a ledger.Account, first ledger.Statement, marks []ledger.BackfillMark) Stop {
 	switch {
-	case slices.Contains(marks, ledger.BackfillMark{Kind: ledger.MarkFirst, StatementID: first.ID}):
+	case hasMark(marks, ledger.MarkFirst, first.ID, Period{}):
 		return FirstStatement
-	case slices.Contains(marks, ledger.BackfillMark{Kind: ledger.MarkNoOlder, StatementID: first.ID}):
+	case hasMark(marks, ledger.MarkNoOlder, first.ID, Period{}):
 		return NothingOlder
 	case !a.Start.IsZero() && !first.From.After(a.Start):
 		return AtStart

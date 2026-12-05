@@ -125,11 +125,22 @@ func TestMonthlyGapListed(t *testing.T) {
 	wantMissing(t, guide(t, led, a, "2025-04-05"), gap("2025-02-01", "2025-02-28"))
 }
 
-// TestMonthlyShiftedCloseNotMissing: a close date that moves by a couple of
-// days leaves a gap of 3 days or fewer, which is not a missing statement.
+// TestMonthlyShiftedCloseNotMissing: a close date that moves leaves a gap of 3
+// days or fewer, which is not a missing statement; a gap of 4 days is.
 func TestMonthlyShiftedCloseNotMissing(t *testing.T) {
-	led, a := stored(t, "", "2025-03-06", "2025-04-05", "2025-04-08", "2025-05-05")
-	wantMissing(t, guide(t, led, a, "2025-05-10"))
+	for _, tc := range []struct {
+		name, nextFrom string // where the second statement starts; the first ends Apr 5
+		missing        []Missing
+	}{
+		{"2 days uncovered", "2025-04-08", nil},
+		{"3 days uncovered", "2025-04-09", nil},
+		{"4 days uncovered", "2025-04-10", []Missing{gap("2025-04-06", "2025-04-09")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led, a := stored(t, "", "2025-03-06", "2025-04-05", tc.nextFrom, "2025-05-05")
+			wantMissing(t, guide(t, led, a, "2025-05-10"), tc.missing...)
+		})
+	}
 }
 
 // TestMonthlyMonthEndClamps: a 31st anchor clamps through February and comes

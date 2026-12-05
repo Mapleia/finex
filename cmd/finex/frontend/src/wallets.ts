@@ -1,7 +1,7 @@
 // The wallets screen: one row per wallet, a wallet view with every statement,
 // a statement detail with Accept, and the export panel. Text from Go goes in via textContent only.
 import { el } from "./dom.ts";
-import { errorText, toast } from "./toast.ts";
+import { errorText, toastError } from "./toast.ts";
 import { chipField } from "./chips.ts";
 import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
@@ -246,7 +246,6 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note", text: b.AcceptNote })] : []));
 }
 
-
 // categoryText is a row's category and labels, or "Uncategorized".
 function categoryText(r: TxnRow): HTMLElement {
   return r.Category ? el("span", { text: [r.Category, ...(r.Labels ?? [])].join(" · ") }) : el("span", { className: "wallet-none", text: "Uncategorized" });
@@ -259,7 +258,7 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
   try {
     [categories, labels] = await Promise.all([App.Categories(), App.Labels()]);
   } catch (err) {
-    toast(errorText(err), { error: true });
+    toastError(err);
     return;
   }
   const pick = el("select", {}, el("option", { value: "", text: "Uncategorized" }),
@@ -275,9 +274,7 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
     try {
       await App.EditRow({ ID: r.ID, Category: pick.value, Labels: chips.withTyped() });
     } catch (err) {
-      toast(errorText(err), { error: true });
-      await reload();
-      return;
+      toastError(err);
     }
     await reload();
   });

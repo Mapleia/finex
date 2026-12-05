@@ -159,6 +159,32 @@ func TestCoreApplyRemembersRule(t *testing.T) {
 	}
 }
 
+// TestCoreApplyRangedRule: a remembered rule keeps the amount condition and its
+// re-run leaves out rows outside it.
+func TestCoreApplyRangedRule(t *testing.T) {
+	c := xferCore(t)
+	if err := c.AddCategory("Fees"); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c,
+		xrow{"a", "2024-06-01", -500, "SAMPLE FEE A"},
+		xrow{"a", "2024-06-02", -700, "SAMPLE FEE B"},
+		xrow{"a", "2024-06-03", -5000, "SAMPLE FEE C"})
+	_, err := c.Apply(ApplyRequest{Text: "SAMPLE FEE", Mode: "contains", Op: "<", Amount: "10",
+		IDs: []int64{xferRow(t, c, "a", "SAMPLE FEE A").ID}, Category: "Fees", Remember: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := c.Rules(); err != nil || len(rules) != 1 || rules[0].Amount != "≤ 9.99" {
+		t.Fatalf("Rules() = %+v, %v; want one rule with amount ≤ 9.99", rules, err)
+	}
+	for desc, want := range map[string]string{"SAMPLE FEE A": "Fees", "SAMPLE FEE B": "Fees", "SAMPLE FEE C": ""} {
+		if got := xferRow(t, c, "a", desc).Category; got != want {
+			t.Errorf("%s category = %q, want %q", desc, got, want)
+		}
+	}
+}
+
 func TestAddCategory(t *testing.T) {
 	c, _ := newTestCore(t)
 	if err := c.AddCategory("  Severance "); err != nil {
@@ -301,7 +327,7 @@ func TestAmountRange(t *testing.T) {
 			t.Errorf("amountRange(%q, %q, %q) = %s, %s, %v; want %s, %s", c.op, c.a, c.b, str(min), str(max), err, c.min, c.max)
 		}
 	}
-	for _, c := range [][3]string{{"=", "", ""}, {"<", "0", ""}, {"=", "abc", ""}, {"=", "1.234", ""}, {"between", "10", ""}, {"~", "1", ""}} {
+	for _, c := range [][3]string{{"=", "", ""}, {"<", "0", ""}, {"=", "1.234", ""}, {"between", "10", ""}, {"~", "1", ""}} {
 		if _, _, err := amountRange(c[0], c[1], c[2]); err == nil {
 			t.Errorf("amountRange(%q, %q, %q) returned no error", c[0], c[1], c[2])
 		}

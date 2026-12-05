@@ -108,3 +108,13 @@ export function groupByWallet<T extends { Wallet: string }>(queue: T[]): { walle
   return [...groups].map(([wallet, rows]) => ({ wallet, rows }));
 }
 
+/**
+ * The amount condition to search with while the amounts are still being typed:
+ * none until there is an amount, and "between" counts from the first amount
+ * until the second is typed. Apply sends the fields as they are, so Go refuses
+ * an unfinished condition there.
+ */
+export function typingOp(op: string, amount: string, to: string): string {
+  if (!amount.trim()) return "";
+  return op === "between" && !to.trim() ? ">=" : op;
+}

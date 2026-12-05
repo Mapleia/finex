@@ -179,16 +179,21 @@ function accountForm() {
       e.preventDefault();
       try {
         await app.SaveAccount(form);
-        [accounts, files] = await Promise.all([app.Accounts(), app.PendingFiles()]); // a waiting file may now have its account
-        form = blankForm();
-        formError = "";
-        if (onboardingStep(accounts, categories) === "categories") step = "categories";
-        render();
       } catch (err) {
         formError = "";
         render();
         toastError(err);
+        return;
       }
+      try {
+        [accounts, files] = await Promise.all([app.Accounts(), app.PendingFiles()]); // a waiting file may now have its account
+      } catch (err) {
+        toastError(err); // the account is saved; the lists stay as they were
+      }
+      form = blankForm();
+      formError = "";
+      if (onboardingStep(accounts, categories) === "categories") step = "categories";
+      render();
     },
   },
     el("h2", { text: form.ID ? "Edit account" : "Add account" }),
