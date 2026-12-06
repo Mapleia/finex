@@ -3,7 +3,7 @@
 import { el } from "./dom.ts";
 import { errorText, toastError } from "./toast.ts";
 import { chipField } from "./chips.ts";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, missingState } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
@@ -182,21 +182,26 @@ async function openWallet(w: WalletView) {
   const blocks = el("div", { className: "wallet-blocks" });
   const guide = el("section", { className: "wallet-backfill" });
   let askedNo = false; // "No, keep going back" only hides the question
-  const draw = () => {
-    guide.replaceChildren(...backfillSection(w.AccountID, d.Backfill, askedNo, () => { askedNo = true; draw(); }, reload));
+  const drawGuide = () => {
+    guide.replaceChildren(...backfillSection(w.AccountID, d.Backfill, askedNo, () => { askedNo = true; drawGuide(); },
+      () => reload(() => guide.querySelector("h2"))));
     guide.hidden = !d.Backfill.Next;
-    drawBlocks();
   };
+  // The Backfill section says "No statements yet." for every wallet but a mirrored one.
   const drawBlocks = () => blocks.replaceChildren(...(d.Statements.length === 0
-    ? [el("p", { className: "wallets-hint", text: "No statements yet." })]
-    : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell, reload)))));
-  // reload fetches the wallet again after an edit, keeping the filters.
-  const reload = async () => {
+    ? (d.Backfill.Next ? [] : [el("p", { className: "wallets-hint", text: "No statements yet." })])
+    : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
+      () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))))));
+  // reload fetches the wallet again after an edit, keeping the filters, then
+  // focuses what target finds, or the heading when it is gone.
+  const reload = async (target: () => HTMLElement | null) => {
     const next = await call(() => App.WalletDetail(w.AccountID));
     if (!next) return;
     d = next;
     pill.replaceWith(pill = statePill(d.State as WalletState));
-    draw();
+    drawGuide();
+    drawBlocks();
+    (target() ?? heading).focus();
   };
   const tick = (key: keyof RowFilter, text: string) => {
     const box = el("input", { type: "checkbox" });
@@ -217,7 +222,8 @@ async function openWallet(w: WalletView) {
       pill,
       el("p", { className: "wallet-sub", text: span ? `${d.Currency} · ${span}` : d.Currency })),
     guide, filters, blocks);
-  draw();
+  drawGuide();
+  drawBlocks();
   setView(true);
   heading.focus();
 }
@@ -233,13 +239,9 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
     }
     await reload();
   };
-  const button = (text: string, fn: () => void, label = "") => {
-    const btn = el("button", { type: "button", text });
-    if (label) btn.setAttribute("aria-label", label);
-    btn.addEventListener("click", fn);
-    return btn;
-  };
-  const out: HTMLElement[] = [el("h2", { text: "Backfill" }), el("p", { className: "wallet-next", text: b.Next })];
+  const button = (text: string, onclick: () => void, label?: string) =>
+    el("button", { type: "button", text, onclick, ...(label ? { "aria-label": label } : {}) });
+  const out: HTMLElement[] = [el("h2", { text: "Backfill", tabIndex: -1 }), el("p", { className: "wallet-next", text: b.Next })];
   if (b.OfferFirst && !askedNo) {
     out.push(el("p", { text: "Opening balance is $0.00. Is this the first statement since the account opened?" }),
       el("div", { className: "wallets-actions" },
@@ -251,15 +253,15 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
   if (b.CanResume) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
   if (offers.length > 0) out.push(el("div", { className: "wallets-actions" }, ...offers));
   if (b.Missing.length > 0) {
-    out.push(el("table", { className: "wallet-missing" },
+    out.push(el("table", { className: "wallet-gaps" },
       headRow(["From", "To", "State", ""]),
       el("tbody", {}, ...b.Missing.map((m) => {
-        const action = !m.Markable ? [] : [m.Unavailable
-          ? button("Undo", () => write(() => App.UnmarkUnavailable(accountID, m.From, m.To)), `Undo unavailable for ${m.From} to ${m.To}`)
-          : button("Mark unavailable", () => write(() => App.MarkUnavailable(accountID, m.From, m.To)), `Mark ${m.From} to ${m.To} unavailable`)];
+        const action = !m.Markable ? "Runs to today" : m.Unavailable
+          ? button("Undo", () => write(() => App.UnmarkUnavailable(accountID, m.From, m.To)), `Undo: ${m.From} to ${m.To}`)
+          : button("Mark unavailable", () => write(() => App.MarkUnavailable(accountID, m.From, m.To)), `Mark unavailable: ${m.From} to ${m.To}`);
         return el("tr", {},
           el("td", { className: "wallet-date", text: m.From }), el("td", { className: "wallet-date", text: m.To }),
-          el("td", { text: missingState(m) }), el("td", {}, ...action));
+          el("td", { text: m.Unavailable ? "Unavailable" : "Missing" }), el("td", {}, action));
       }))));
   }
   return out;
@@ -279,8 +281,8 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
         const lock = editLock(r);
         let action: HTMLElement = el("span", { className: "wallet-not-yet", text: lock });
         if (!lock) {
-          action = el("button", { type: "button", className: "wallet-edit", text: "Edit" });
-          action.setAttribute("aria-label", `Edit ${r.Date} ${r.Description}`);
+          action = el("button", { type: "button", className: "wallet-edit", text: "Edit", "aria-label": `Edit ${r.Date} ${r.Description}` });
+          action.dataset.row = String(r.ID);
           action.addEventListener("click", () => edit(r, cell));
         }
         return el("tr", {},
@@ -318,8 +320,10 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
     toastError(err);
     return;
   }
+  // A category no longer in the list stays pickable, so Save keeps it.
+  const listed = r.Category && !categories.includes(r.Category) ? [...categories, r.Category] : categories;
   const pick = el("select", {}, el("option", { value: "", text: "Uncategorized" }),
-    ...categories.map((c) => el("option", { value: c, text: c })));
+    ...listed.map((c) => el("option", { value: c, text: c })));
   pick.value = r.Category;
   pick.setAttribute("aria-label", "Category");
   const chips = chipField({ id: `wallet-edit-${r.ID}`, known: () => labels, onChange: () => {} });

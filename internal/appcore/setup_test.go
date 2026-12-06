@@ -373,3 +373,24 @@ func TestAccountDraftRefuses(t *testing.T) {
 		t.Error("statement with candidates: no error")
 	}
 }
+
+// TestClearedPickSurvivesRematch: an account the user cleared stays cleared
+// when the list is revised, also after a restart.
+func TestClearedPickSurvivesRematch(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if v.Statements[0].AccountID != rbcAccount.ID {
+		t.Fatalf("setup: statement %+v, want matched to %s", v.Statements[0], rbcAccount.ID)
+	}
+	if _, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	if s := pendingBySHA(c, v.SHA)[0].Statements[0]; s.AccountID != "" {
+		t.Errorf("after revise: AccountID %q, want the cleared pick kept", s.AccountID)
+	}
+	c = restart(t, c)
+	if s := pendingBySHA(c, v.SHA)[0].Statements[0]; s.AccountID != "" {
+		t.Errorf("after restart: AccountID %q, want the cleared pick kept", s.AccountID)
+	}
+}

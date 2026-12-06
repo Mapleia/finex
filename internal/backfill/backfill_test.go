@@ -3,7 +3,6 @@ package backfill
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
@@ -11,13 +10,7 @@ import (
 	"finex/internal/statement"
 )
 
-func d(s string) time.Time {
-	t, err := time.Parse(time.DateOnly, s)
-	if err != nil {
-		panic(err)
-	}
-	return t
-}
+var d = ledgertest.Date
 
 func minor(m money.Minor) *money.Minor { return &m }
 
@@ -111,10 +104,10 @@ func TestMonthlyNext(t *testing.T) {
 			led, a := setup(t, statement.Chequing, "")
 			feb := ledgertest.Statement(t, led, a.ID, "2025-02-06", "2025-03-05", tc.opening)
 			ledgertest.Statement(t, led, a.ID, "2025-03-06", "2025-04-05", minor(0))
-			want := Guide{Cadence: Monthly, Next: &Next{StatementID: feb, Earliest: Period{d("2025-02-06"), d("2025-03-05")},
-				Before: d("2025-02-05"), OfferFirst: tc.offer}}
-			if g := guide(t, led, a, "2025-04-10"); !reflect.DeepEqual(g, want) {
-				t.Errorf("Guide = %+v, Next %+v\nwant  %+v, Next %+v", g, g.Next, want, want.Next)
+			want := Next{Before: d("2025-02-05"), OfferFirst: tc.offer}
+			g := guide(t, led, a, "2025-04-10")
+			if g.Cadence != Monthly || g.First.ID != feb || g.Next == nil || *g.Next != want || len(g.Missing) > 0 {
+				t.Errorf("Guide = %+v, Next %+v; want Next %+v", g, g.Next, want)
 			}
 		})
 	}
@@ -210,7 +203,7 @@ func TestStoppedByMark(t *testing.T) {
 
 			jan := ledgertest.Statement(t, led, a.ID, "2025-01-01", "2025-01-31", nil)
 			g = guide(t, led, a, "2025-03-05")
-			if g.Stopped != NotStopped || g.Next == nil || g.Next.StatementID != jan {
+			if g.Stopped != NotStopped || g.Next == nil || g.First.ID != jan {
 				t.Errorf("older statement added: Stopped %q, Next %+v", g.Stopped, g.Next)
 			}
 			wantMissing(t, g, gap("2024-12-01", "2024-12-31"))
@@ -253,14 +246,65 @@ func TestRangeTrailingNotMarkable(t *testing.T) {
 	wantMissing(t, guide(t, led, a, "2025-08-01"), Missing{Period: Period{d("2025-07-01"), d("2025-08-01")}})
 }
 
-func TestCadenceLongStatementIsRange(t *testing.T) {
+// TestCadence: a statement over 35 days, or one overlapping the previous by
+// more than a shared boundary day, makes the account a range account.
+func TestCadence(t *testing.T) {
 	for _, tc := range []struct {
-		to   string
-		want Cadence
-	}{{"2025-02-04", Monthly}, {"2025-02-05", Range}} {
-		led, a := stored(t, "", "2025-01-01", tc.to)
-		if g := guide(t, led, a, "2025-02-10"); g.Cadence != tc.want {
-			t.Errorf("Jan 1 to %s: Cadence = %v, want %v", tc.to, g.Cadence, tc.want)
+		name   string
+		fromTo []string
+		want   Cadence
+	}{
+		{"35 days", []string{"2025-01-01", "2025-02-04"}, Monthly},
+		{"36 days", []string{"2025-01-01", "2025-02-05"}, Range},
+		{"one shared boundary day", []string{"2025-01-05", "2025-02-05", "2025-02-05", "2025-03-05"}, Monthly},
+		{"two days overlap", []string{"2025-01-05", "2025-02-05", "2025-02-04", "2025-03-05"}, Range},
+	} {
+		led, a := stored(t, "", tc.fromTo...)
+		if g := guide(t, led, a, "2025-03-10"); g.Cadence != tc.want {
+			t.Errorf("%s: Cadence = %v, want %v", tc.name, g.Cadence, tc.want)
 		}
 	}
+}
+
+// TestStartGrace: up to 3 uncovered days after Start are a shifted close
+// date, not a missing period, as between statements.
+func TestStartGrace(t *testing.T) {
+	for _, tc := range []struct {
+		name, start string
+		stop        Stop
+		missing     []Missing
+	}{
+		{"3 days before the earliest", "2025-01-02", AtStart, nil},
+		{"4 days before the earliest", "2025-01-01", NotStopped, []Missing{gap("2024-12-05", "2025-01-04")}},
+		{"3 days into the oldest period", "2024-12-02", NotStopped, []Missing{gap("2024-12-05", "2025-01-04")}},
+		{"4 days into the oldest period", "2024-12-01", NotStopped, []Missing{gap("2024-11-05", "2024-12-04"), gap("2024-12-05", "2025-01-04")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led, a := stored(t, tc.start, "2025-01-05", "2025-02-04")
+			g := guide(t, led, a, "2025-02-10")
+			if g.Stopped != tc.stop {
+				t.Errorf("Stopped = %q, want %q", g.Stopped, tc.stop)
+			}
+			wantMissing(t, g, tc.missing...)
+		})
+	}
+}
+
+// TestExportedStopsAtAnchor: once exported, ingest refuses new rows before
+// the first export's anchor, so the guide asks for nothing before it.
+func TestExportedStopsAtAnchor(t *testing.T) {
+	led, a := setup(t, statement.Chequing, "2024-10-01")
+	ids := ledgertest.Store(t, led, d("2025-01-01"), ledgertest.Row{Account: a.ID, Date: "2025-01-01", Amount: 100, Desc: "SAMPLE"})
+	ledgertest.Statement(t, led, a.ID, "2025-03-01", "2025-03-31", nil)
+	if g := guide(t, led, a, "2025-05-08"); g.Stopped != NotStopped || len(g.Missing) == 0 {
+		t.Fatalf("before export: Stopped %q, Missing %+v", g.Stopped, g.Missing)
+	}
+	if _, err := led.ConfirmBatch(a.ID, ids, nil, d("2025-03-01"), d("2025-05-01")); err != nil {
+		t.Fatal(err)
+	}
+	g := guide(t, led, a, "2025-05-08")
+	if g.Stopped != Exported || g.Next != nil || !g.Anchor.Equal(d("2025-03-01")) {
+		t.Errorf("Stopped %q, Next %+v, Anchor %v", g.Stopped, g.Next, g.Anchor)
+	}
+	wantMissing(t, g, gap("2025-04-01", "2025-04-30"))
 }

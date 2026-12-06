@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, missingState } from "./wallets-state.ts";
+import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -127,7 +127,3 @@ test("missingLabel is empty for none, else a count", () => {
   assert.equal(missingLabel(3), "3 missing");
 });
 
-test("missingState says Missing or Unavailable", () => {
-  assert.equal(missingState({ Unavailable: false }), "Missing");
-  assert.equal(missingState({ Unavailable: true }), "Unavailable");
-});

@@ -297,15 +297,15 @@ A statement that waits for an account with no candidates (`needsNewWallet`) show
 
 *Where:* `internal/appcore/backfill.go`, `wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts`, `wallets-state.ts` · *Updated:* 2026-12-05
 
-`walletView` and `walletDetail` run `backfill.For` with the core's clock, so Go words the guide and the page only draws it. The wallets list shows `Next` as a muted line under the wallet name, with an "N missing" pill when `Missing > 0` (periods marked unavailable don't count). The wallet view has a **Backfill** section above the statements: the `Next` sentence, the offers and a table of missing periods with a "Missing" or "Unavailable" state column. A mirrored wallet has no guide, so `Next` is "" and the section is hidden. Each write reloads the wallet keeping the row filters, and a refusal is a toast with Go's first line.
+`walletView` runs `backfill.For` with the core's clock, so Go words the guide and the page only draws it. The wallets list shows `Next` as a muted line under the wallet name, with an "N missing" pill when `Missing > 0` (periods marked unavailable don't count). The wallet view has a **Backfill** section above the statements: the `Next` sentence, the offers and a table of missing periods with a "Missing" or "Unavailable" state column. Its buttons' accessible names start with their visible text ("Mark unavailable: <From> to <To>"). With no statements the section says "No statements yet." and the statements area says nothing more. A mirrored wallet has no guide, so `Next` is "" and the section is hidden. `walletDetail` reuses the guide `walletView` built. Each write reloads the wallet keeping the row filters and puts focus on the section's heading; a row edit puts it back on that row's Edit button, or on the wallet heading when the filters now hide the row. A refusal is a toast with Go's first line.
 
 What each button stores:
 
 - **Yes, this is the start** (shown when the earliest statement prints a $0.00 opening): a "first" mark on that statement.
-- **No, keep going back:** nothing. It only hides the question until the wallet view is opened again.
+- **No, keep going back:** nothing. It only hides the question until the wallet view is opened again, and redraws only the section, so an open row edit stays.
 - **The bank has nothing older** (shown with every prompt): a "no-older" mark on the earliest statement.
 - **Keep going back** (shown when a first or no-older mark stops the guide): deletes that mark.
-- **Mark unavailable / Undo:** adds or deletes an "unavailable" mark on a period. A range wallet's open-ended period up to today has no button, since its end moves daily.
+- **Mark unavailable / Undo:** adds or deletes an "unavailable" mark on a period. A range wallet's open-ended period up to today shows "Runs to today" in place of a button, since its end moves daily.
 
 Each method (`MarkFirstStatement`, `MarkNothingOlder`, `ResumeBackfill`, `MarkUnavailable`, `UnmarkUnavailable`) recomputes the guide in `c.atomic` and refuses what it doesn't offer now: a statement that isn't the earliest being asked for, a first mark without a printed $0.00 opening, a period that isn't missing, isn't markable or is already in the wanted state, and a resume when no mark stops the guide.
 

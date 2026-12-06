@@ -316,7 +316,8 @@ var migrations = []func(*sql.Tx) error{
 // it) and a side of a live pair (pairing set its Transfer).
 // It runs in Go so matching is MatchMode.Matches, not SQL's ASCII-only lower().
 func backfillRuleIDs(tx *sql.Tx) error {
-	rules, err := queryAll(tx, `SELECT id, mode, pattern, category, labels FROM rules WHERE category <> '' ORDER BY id`, scanRule)
+	rules, err := queryAll(tx, `SELECT id, mode, pattern, category, labels FROM rules WHERE category <> '' ORDER BY id`,
+		func(s scanner) (Rule, error) { return scanRule(s, false) })
 	if err != nil {
 		return err
 	}

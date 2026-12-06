@@ -524,14 +524,16 @@ func TestReviseLeavesUnusablePreviews(t *testing.T) {
 func TestRematch(t *testing.T) {
 	reg := parsers.Registry()
 	for _, tc := range []struct {
-		name string
-		add  []ledger.Account
-		pick string // the account the user already chose
-		want string
+		name   string
+		add    []ledger.Account
+		pick   string // the account the user already chose
+		picked []int  // Rematch's picked
+		want   string
 	}{
-		{"one suffix match is assigned", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111")}, "", "wise-cad"},
-		{"an existing pick is kept", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-any", "CAD", "")}, "wise-any", "wise-any"},
-		{"no account stays unassigned", nil, "", ""},
+		{"one suffix match is assigned", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111")}, "", nil, "wise-cad"},
+		{"an existing pick is kept", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111"), wiseAccount("wise-any", "CAD", "")}, "wise-any", nil, "wise-any"},
+		{"a cleared pick is kept", []ledger.Account{wiseAccount("wise-cad", "CAD", "11111111")}, "", []int{0}, ""},
+		{"no account stays unassigned", nil, "", nil, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			led := openLedger(t)
@@ -542,7 +544,7 @@ func TestRematch(t *testing.T) {
 				}
 			}
 			p.Statements[0].AccountID = tc.pick
-			got := Rematch(reg, led, p)
+			got := Rematch(reg, led, p, tc.picked)
 			if s := got.Statements[0]; s.AccountID != tc.want || len(s.Candidates) != len(tc.add) {
 				t.Errorf("AccountID %q with %d candidates; want %q with %d", s.AccountID, len(s.Candidates), tc.want, len(tc.add))
 			}
@@ -552,7 +554,7 @@ func TestRematch(t *testing.T) {
 		})
 	}
 	dup := Preview{Duplicate: &ledger.FileRecord{Name: "x"}, Statements: []Planned{{}}}
-	if got := Rematch(reg, openLedger(t, wiseAccount("wise-cad", "CAD", "11111111")), dup); !reflect.DeepEqual(got, dup) {
+	if got := Rematch(reg, openLedger(t, wiseAccount("wise-cad", "CAD", "11111111")), dup, nil); !reflect.DeepEqual(got, dup) {
 		t.Errorf("a duplicate preview changed: %+v", got)
 	}
 }

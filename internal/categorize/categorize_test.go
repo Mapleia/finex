@@ -520,6 +520,22 @@ func TestEditSetsExactCategoryAndLabels(t *testing.T) {
 	}
 }
 
+// TestEditKeepsUnlistedCategory: a row whose category is no longer in the
+// list can still have its labels edited with that category unchanged.
+func TestEditKeepsUnlistedCategory(t *testing.T) {
+	led := setup(t, time.Time{})
+	x := find(t, led, "Refund from")
+	if err := led.SetCategory([]int64{x.ID}, "Gone", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(led, x.ID, "Gone", []string{"New"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, led, "Refund from"); got.Category != "Gone" || !slices.Equal(got.Labels, []string{"New"}) {
+		t.Errorf("row = %q %v, want Gone [New]", got.Category, got.Labels)
+	}
+}
+
 func TestEditRefuses(t *testing.T) {
 	led := setup(t, time.Time{})
 	addCategories(t, led, "Food")
