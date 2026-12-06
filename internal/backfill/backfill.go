@@ -39,12 +39,10 @@ type Missing struct {
 	Markable    bool // false only for a range wallet's open-ended entry up to today
 }
 
-// Next is the prompt to fetch the statement before the earliest one.
+// Next is the prompt to fetch the statement before the earliest one (Guide.First).
 type Next struct {
-	StatementID int64     // the earliest statement
-	Earliest    Period    // its period
-	Before      time.Time // fetch a statement (or range) ending about this day: Earliest.From - 1 day
-	OfferFirst  bool      // its Opening is printed and is 0
+	Before     time.Time // fetch a statement (or range) ending about this day: First.From - 1 day
+	OfferFirst bool      // First's Opening is printed and is 0
 }
 
 // Stop says why the guide asks for nothing older.
@@ -56,12 +54,15 @@ const (
 	AtStart        Stop = "start"    // the earliest statement starts on or before the account's Start
 	FirstStatement Stop = "first"    // the user marked the earliest statement the account's first
 	NothingOlder   Stop = "no-older" // the user marked that the bank has nothing older
+	Exported       Stop = "exported" // the account is exported and the earliest From is on or before the first export's anchor
 )
 
 // Guide is an account's backfill state.
 type Guide struct {
 	Cadence Cadence
-	Next    *Next // nil when there are no statements, or when stopped
+	First   ledger.Statement // the earliest statement; zero when there are none
+	Anchor  time.Time        // the first export's anchor; zero when not exported
+	Next    *Next            // nil when there are no statements, or when stopped
 	Stopped Stop
 	Missing []Missing // oldest first
 }
@@ -80,13 +81,16 @@ func For(led *ledger.Ledger, a ledger.Account, today time.Time) (Guide, error) {
 	if err != nil {
 		return Guide{}, err
 	}
+	anchor, _, err := led.ExportAnchor(a.ID)
+	if err != nil {
+		return Guide{}, err
+	}
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	first := sts[0]
-	g := Guide{Cadence: cadence(sts), Stopped: stopped(a, first, marks)}
+	g := Guide{Cadence: cadence(sts), First: first, Anchor: anchor, Stopped: stopped(a, first, anchor, marks)}
 	start := a.Start // periods before the earliest are listed only while going back
 	if g.Stopped == NotStopped {
-		g.Next = &Next{StatementID: first.ID, Earliest: Period{first.From, first.To}, Before: addDays(first.From, -1),
-			OfferFirst: first.Opening != nil && *first.Opening == 0}
+		g.Next = &Next{Before: addDays(first.From, -1), OfferFirst: first.Opening != nil && *first.Opening == 0}
 	} else {
 		start = time.Time{}
 	}
@@ -95,6 +99,9 @@ func For(led *ledger.Ledger, a ledger.Account, today time.Time) (Guide, error) {
 	} else {
 		g.Missing = ranged(sts, start, today)
 	}
+	// Ingest refuses new rows before the first export's anchor, so a period
+	// ending before it can't be filled.
+	g.Missing = slices.DeleteFunc(g.Missing, func(m Missing) bool { return m.To.Before(anchor) })
 	for i, m := range g.Missing {
 		g.Missing[i].Unavailable = hasMark(marks, ledger.MarkUnavailable, 0, m.Period)
 	}
@@ -109,26 +116,29 @@ func hasMark(marks []ledger.BackfillMark, kind ledger.MarkKind, id int64, p Peri
 	})
 }
 
-// cadence is Monthly when, in From order, each statement starts after the
-// previous one ends and spans monthlyMaxDays or fewer.
+// cadence is Monthly when, in From order, each statement starts on or after
+// the previous one's last day and spans monthlyMaxDays or fewer.
 func cadence(sts []ledger.Statement) Cadence {
 	for i, s := range sts {
-		if s.To.After(addDays(s.From, monthlyMaxDays-1)) || i > 0 && !s.From.After(sts[i-1].To) {
+		if s.To.After(addDays(s.From, monthlyMaxDays-1)) || i > 0 && s.From.Before(sts[i-1].To) {
 			return Range
 		}
 	}
 	return Monthly
 }
 
-// stopped says why the guide stops before first, the earliest statement. A
-// mark on any other statement counts for nothing.
-func stopped(a ledger.Account, first ledger.Statement, marks []ledger.BackfillMark) Stop {
+// stopped says why the guide stops before first, the earliest statement.
+// anchor is the first export's, zero when not exported. A mark on any other
+// statement counts for nothing. Start counts as reached up to graceDays early.
+func stopped(a ledger.Account, first ledger.Statement, anchor time.Time, marks []ledger.BackfillMark) Stop {
 	switch {
 	case hasMark(marks, ledger.MarkFirst, first.ID, Period{}):
 		return FirstStatement
 	case hasMark(marks, ledger.MarkNoOlder, first.ID, Period{}):
 		return NothingOlder
-	case !a.Start.IsZero() && !first.From.After(a.Start):
+	case !anchor.IsZero() && !first.From.After(anchor):
+		return Exported
+	case !a.Start.IsZero() && !first.From.After(addDays(a.Start, graceDays)):
 		return AtStart
 	}
 	return NotStopped
@@ -136,12 +146,13 @@ func stopped(a ledger.Account, first ledger.Statement, marks []ledger.BackfillMa
 
 // monthly lists the expected monthly periods not stored: those from start (if
 // set) to the earliest statement, those between stored statements, and those
-// after the newest that are dueDays past their To.
+// after the newest that are dueDays past their To. A period leaving graceDays
+// or fewer uncovered after start is not listed.
 func monthly(sts []ledger.Statement, start, today time.Time) []Missing {
 	var out []Missing
 	if !start.IsZero() {
 		for p := range back(sts[0].From) {
-			if p.To.Before(start) {
+			if p.To.Before(addDays(start, graceDays)) {
 				break
 			}
 			out = append(out, Missing{Period: p, Markable: true})

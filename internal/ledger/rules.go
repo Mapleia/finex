@@ -53,10 +53,17 @@ type Rule struct {
 	Min, Max *int64 // amount bounds; see AmountIn
 }
 
-// CheckRange refuses a negative bound or a Min above Max.
+// maxBound is the largest amount bound, in hundredths (10 trillion units).
+// It keeps AmountIn's bound*scale far inside int64.
+const maxBound = 1e15
+
+// CheckRange refuses a negative bound, one above maxBound, or a Min above Max.
 func CheckRange(min, max *int64) error {
 	if (min != nil && *min < 0) || (max != nil && *max < 0) {
 		return errors.New("an amount bound can't be negative; amounts are compared without their sign")
+	}
+	if (min != nil && *min > maxBound) || (max != nil && *max > maxBound) {
+		return errors.New("an amount bound can't be above 10000000000000")
 	}
 	if min != nil && max != nil && *min > *max {
 		return errors.New("the lower amount bound is above the upper one")
@@ -126,33 +133,26 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 func (l *Ledger) Rules() ([]Rule, error) {
 	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels, min_amount, max_amount FROM rules
 		ORDER BY mode <> 'exact', length(pattern) DESC, (min_amount IS NULL AND max_amount IS NULL), id`,
-		func(s scanner) (Rule, error) {
-			var r Rule
-			var labels string
-			if err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels, &r.Min, &r.Max); err != nil {
-				return r, err
-			}
-			return r, r.parseLabels(labels)
-		})
+		func(s scanner) (Rule, error) { return scanRule(s, true) })
 }
 
-// scanRule reads id, mode, pattern, category and labels: the columns every
-// schema version has, for migrations.
-func scanRule(s scanner) (Rule, error) {
+// scanRule reads id, mode, pattern, category and labels, the columns every
+// schema version has (for migrations), and, with bounds, min_amount and max_amount.
+func scanRule(s scanner, bounds bool) (Rule, error) {
 	var r Rule
 	var labels string
-	if err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels); err != nil {
+	dst := []any{&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels}
+	if bounds {
+		dst = append(dst, &r.Min, &r.Max)
+	}
+	err := s.Scan(dst...)
+	if err != nil {
 		return r, err
 	}
-	return r, r.parseLabels(labels)
-}
-
-// parseLabels reads the stored JSON label list into r.Labels.
-func (r *Rule) parseLabels(labels string) (err error) {
 	if r.Labels, err = parseList(labels); err != nil {
-		return fmt.Errorf("rule %d labels: %w", r.ID, err)
+		return r, fmt.Errorf("rule %d labels: %w", r.ID, err)
 	}
-	return nil
+	return r, nil
 }
 
 // RemoveRule deletes a rule. An unknown id is an error.

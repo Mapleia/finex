@@ -263,8 +263,9 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 // Rematch is Revise after giving each statement with no account the one
 // account that identifies it by itself, as Check does. It is for a pending
 // file whose accounts may have changed since it was dropped. A statement that
-// already has an account keeps it.
-func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
+// already has an account keeps it, and so does one whose index is in picked,
+// whose account the user set, even to none.
+func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview, picked []int) Preview {
 	if p.Duplicate != nil || p.Unsupported != "" || p.Err != "" {
 		return p
 	}
@@ -275,7 +276,7 @@ func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 	}
 	p.Statements = slices.Clone(p.Statements)
 	for i := range p.Statements {
-		if pl := &p.Statements[i]; pl.AccountID == "" {
+		if pl := &p.Statements[i]; pl.AccountID == "" && !slices.Contains(picked, i) {
 			_, pl.AccountID = match(accounts, p.ParserID, pl.St)
 		}
 	}

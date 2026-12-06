@@ -70,6 +70,6 @@ A file whose SHA is already pending, or repeated in one drop, shows as a duplica
 
 *Where:* `internal/ingest` (`Rematch`), `internal/appcore/files.go` (`reviseFiles`) · *Updated:* 2026-12-05
 
-`Rematch` is `Revise` after giving each statement with no account the one account that identifies it by itself, as `Check` does at drop time. A statement that has an account keeps it. `PendingFiles` revises unsettled files with `Rematch`, so an account added or saved after the drop (Setup's new wallet from a statement, or a hand-made one) takes the waiting statement without a second drop. `EditFile` still uses `Revise`.
+`Rematch` is `Revise` after giving each statement with no account the one account that identifies it by itself, as `Check` does at drop time. A statement that has an account keeps it, and so does one the caller lists in `picked`. `PendingFiles` revises unsettled files with `Rematch`, so an account added or saved after the drop (Setup's new wallet from a statement, or a hand-made one) takes the waiting statement without a second drop. `reviseFiles` passes as `picked` every statement the user edited, since an edit always sets the account. `EditFile` uses `Revise`.
 
-**Why:** `Revise` keeps the account the preview had, so a file dropped before its account existed stayed at "Needs an account" and showed the new account only as a candidate to pick. `EditFile` keeps `Revise` so a pick of "no account" isn't undone at once.
+**Why:** `Revise` keeps the account the preview had, so a file dropped before its account existed stayed at "Needs an account" and showed the new account only as a candidate to pick. A user's pick of "no account" is a decision, so neither an edit nor a later list revise or restart undoes it.

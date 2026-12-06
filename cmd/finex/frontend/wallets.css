@@ -96,4 +96,4 @@
 .wallet-backfill { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
 .wallet-backfill h2 { font-size: 15px; }
 .wallet-backfill .wallets-actions { margin: 8px 0; }
-#wallets .wallet-missing { max-width: 520px; margin: 8px 0 0; }
+#wallets .wallet-gaps { max-width: 520px; margin: 8px 0 0; }

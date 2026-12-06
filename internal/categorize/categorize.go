@@ -223,7 +223,8 @@ func Row(led *ledger.Ledger, id int64) (ledger.Txn, error) {
 }
 
 // Edit sets row id's category and its exact label list, by hand: a label left
-// out is removed, and category "" leaves the row uncategorized. A row in an
+// out is removed, and category "" leaves the row uncategorized. The category
+// must be in the list, unless it is the row's own, kept unchanged. A row in an
 // export batch or held in a saved export is refused, since Spendee already has
 // it or a saved file must match it. The row becomes manual (no RuleID).
 func Edit(led *ledger.Ledger, id int64, category string, labels []string) error {
@@ -240,6 +241,9 @@ func Edit(led *ledger.Ledger, id int64, category string, labels []string) error 
 	categories, err := led.Categories()
 	if err != nil {
 		return err
+	}
+	if x.Category != "" && strings.TrimSpace(category) == x.Category {
+		categories = append(categories, x.Category)
 	}
 	c, err := Change{Category: category, Labels: labels}.clean(categories)
 	if err != nil {

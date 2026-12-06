@@ -65,6 +65,8 @@ func TestAddRuleRejectsBlank(t *testing.T) {
 		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(-1)},
 		{Mode: Contains, Pattern: "shop", Category: "Food", Max: n(-1)},
 		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(500), Max: n(100)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(1e15 + 1)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Max: n(1e15 + 1)},
 	} {
 		if _, err := l.AddRule(r); err == nil {
 			t.Errorf("AddRule(%+v) succeeded", r)

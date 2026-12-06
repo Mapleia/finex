@@ -110,7 +110,7 @@ func (c *Core) Wallets() ([]WalletView, error) {
 		}
 		out := []WalletView{}
 		for _, a := range accts {
-			w, err := c.walletView(a)
+			w, _, err := c.walletView(a)
 			if err != nil {
 				return nil, err
 			}
@@ -120,11 +120,14 @@ func (c *Core) Wallets() ([]WalletView, error) {
 	})
 }
 
-func (c *Core) walletView(a ledger.Account) (WalletView, error) {
+// walletView returns the account's row of the wallets list and the backfill
+// guide it was built from.
+func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 	w := WalletView{AccountID: a.ID, Wallet: a.Wallet, Institution: a.Institution, Currency: a.Currency, Blockers: []BlockerView{}}
+	var b BackfillView
 	sts, err := c.led.Statements(a.ID)
 	if err != nil {
-		return w, err
+		return w, b, err
 	}
 	w.Statements = len(sts)
 	if len(sts) > 0 {
@@ -138,14 +141,14 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 	}
 	bs, err := export.Blockers(c.led, a.ID)
 	if err != nil {
-		return w, err
+		return w, b, err
 	}
-	for _, b := range bs {
-		w.Blockers = append(w.Blockers, BlockerView{b.StatementID, b.Reason})
+	for _, x := range bs {
+		w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Reason})
 	}
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
-		return w, err
+		return w, b, err
 	}
 	for _, x := range txns {
 		if x.BatchID == 0 {
@@ -156,11 +159,10 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 		}
 	}
 	if w.Exported, err = c.led.HasBatch(a.ID); err != nil {
-		return w, err
+		return w, b, err
 	}
-	b, err := c.backfillView(a)
-	if err != nil {
-		return w, err
+	if b, err = c.backfillView(a); err != nil {
+		return w, b, err
 	}
 	w.Next = b.Next
 	for _, m := range b.Missing {
@@ -170,7 +172,7 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 	}
 	n, err := export.MaybeTransfers(c.led, a.ID)
 	w.MaybeTransfers = maybeTransfersText(n)
-	return w, err
+	return w, b, err
 }
 
 // walletsAccount looks up a non-blank account ID. The caller holds c.mu.
@@ -286,14 +288,11 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
-	w, err := c.walletView(a)
+	w, guide, err := c.walletView(a)
 	if err != nil {
 		return v, err
 	}
-	v.State = walletState(w)
-	if v.Backfill, err = c.backfillView(a); err != nil {
-		return v, err
-	}
+	v.State, v.Backfill = walletState(w), guide
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true

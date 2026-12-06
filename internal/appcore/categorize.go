@@ -192,7 +192,6 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 			return ApplyView{}, err
 		}
 		err = c.atomic(func() error {
-			var err error
 			res, err = categorize.Apply(c.led, q,
 				r.IDs, categorize.Change{Category: r.Category, Labels: r.Labels}, r.Remember)
 			if err != nil {

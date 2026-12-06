@@ -115,9 +115,11 @@ test("groupByWallet: one wallet is one group, empty is none", () => {
   assert.deepEqual(groupByWallet([]), []);
 });
 
-test("typingOp: no amount is no condition; between counts from the first amount until the second", () => {
+test("typingOp: no amount is no condition; between counts from the first amount until the second is not below it", () => {
   assert.equal(typingOp("<", "  ", ""), "");
   assert.equal(typingOp("<", "50", ""), "<");
+  assert.equal(typingOp("<", "0", ""), "");
   assert.equal(typingOp("between", "10", ""), ">=");
+  assert.equal(typingOp("between", "100", "2"), ">=");
   assert.equal(typingOp("between", "10", "50"), "between");
 });
