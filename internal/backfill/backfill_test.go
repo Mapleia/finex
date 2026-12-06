@@ -3,7 +3,6 @@ package backfill
 import (
 	"reflect"
 	"testing"
-	"time"
 
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
@@ -11,13 +10,7 @@ import (
 	"finex/internal/statement"
 )
 
-func d(s string) time.Time {
-	t, err := time.Parse(time.DateOnly, s)
-	if err != nil {
-		panic(err)
-	}
-	return t
-}
+var d = ledgertest.Date
 
 func minor(m money.Minor) *money.Minor { return &m }
 

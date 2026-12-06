@@ -82,7 +82,7 @@ func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, 
 	var recs []ledger.StatementRecord
 	idx := map[string]int{}
 	for _, x := range rows {
-		date, posted := mustDate(t, x.Date), mustDate(t, x.Posted)
+		date, posted := Date(x.Date), Date(x.Posted)
 		i, ok := idx[x.Account]
 		if !ok {
 			a, _, err := l.Account(x.Account)
@@ -132,7 +132,7 @@ func Statement(t *testing.T, l *ledger.Ledger, account, from, to string, opening
 		t.Fatal(err)
 	}
 	sha := fmt.Sprintf("file-%d", fileSeq.Add(1))
-	st := statement.Statement{Currency: a.Currency, Kind: a.Kind, From: mustDate(t, from), To: mustDate(t, to), Opening: opening}
+	st := statement.Statement{Currency: a.Currency, Kind: a.Kind, From: Date(from), To: Date(to), Opening: opening}
 	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: st.To},
 		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
 		t.Fatal(err)
@@ -168,14 +168,15 @@ func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
 	return ids
 }
 
-func mustDate(t *testing.T, s string) time.Time {
-	t.Helper()
+// Date reads a YYYY-MM-DD date as UTC midnight; "" is the zero time. It
+// panics on anything else, so it works outside a test function too.
+func Date(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
 	d, err := time.Parse(time.DateOnly, s)
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	return d
 }

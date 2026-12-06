@@ -11,14 +11,6 @@ import (
 	"finex/internal/money"
 )
 
-func bd(s string) time.Time {
-	t, err := time.Parse(time.DateOnly, s)
-	if err != nil {
-		panic(err)
-	}
-	return t
-}
-
 // backfillCore returns a core with account "a" (starting on start, "" for
 // none) holding one statement per from/to pair, oldest first, and the IDs.
 func backfillCore(t *testing.T, start string, fromTo ...string) (*Core, []int64) {
@@ -26,7 +18,7 @@ func backfillCore(t *testing.T, start string, fromTo ...string) (*Core, []int64)
 	c, _ := newTestCore(t)
 	a := walletsAccount("a", "11111111")
 	if start != "" {
-		a.Start = bd(start)
+		a.Start = ledgertest.Date(start)
 	}
 	addTestAccount(t, c, a)
 	var ids []int64
@@ -76,22 +68,22 @@ func TestWalletsNextAndMissing(t *testing.T) {
 }
 
 func TestBackfillWording(t *testing.T) {
-	next := &backfill.Next{Earliest: backfill.Period{From: bd("2026-08-27"), To: bd("2026-09-26")}, Before: bd("2026-08-26")}
+	next := &backfill.Next{Earliest: backfill.Period{From: ledgertest.Date("2026-08-27"), To: ledgertest.Date("2026-09-26")}, Before: ledgertest.Date("2026-08-26")}
 	for _, tc := range []struct {
 		name         string
 		g            backfill.Guide
 		start, first time.Time
 		want         string
 	}{
-		{"monthly prompt", backfill.Guide{Cadence: backfill.Monthly, Next: next}, time.Time{}, bd("2026-08-27"),
+		{"monthly prompt", backfill.Guide{Cadence: backfill.Monthly, Next: next}, time.Time{}, ledgertest.Date("2026-08-27"),
 			"Earliest so far covers 2026-08-27 to 2026-09-26. Add the statement before it, ending about 2026-08-26."},
-		{"range prompt", backfill.Guide{Cadence: backfill.Range, Next: next}, time.Time{}, bd("2026-08-27"),
+		{"range prompt", backfill.Guide{Cadence: backfill.Range, Next: next}, time.Time{}, ledgertest.Date("2026-08-27"),
 			"Earliest so far starts 2026-08-27. Add a download ending about 2026-08-26."},
-		{"at start", backfill.Guide{Stopped: backfill.AtStart}, bd("2026-08-01"), bd("2026-08-01"),
+		{"at start", backfill.Guide{Stopped: backfill.AtStart}, ledgertest.Date("2026-08-01"), ledgertest.Date("2026-08-01"),
 			"Complete back to the start date, 2026-08-01."},
-		{"first statement", backfill.Guide{Stopped: backfill.FirstStatement}, time.Time{}, bd("2026-08-27"),
+		{"first statement", backfill.Guide{Stopped: backfill.FirstStatement}, time.Time{}, ledgertest.Date("2026-08-27"),
 			"Complete: 2026-08-27 is the first statement."},
-		{"nothing older", backfill.Guide{Stopped: backfill.NothingOlder}, time.Time{}, bd("2026-08-27"),
+		{"nothing older", backfill.Guide{Stopped: backfill.NothingOlder}, time.Time{}, ledgertest.Date("2026-08-27"),
 			"Complete: the bank has nothing older than 2026-08-27."},
 		{"no statements", backfill.Guide{}, time.Time{}, time.Time{}, "No statements yet."},
 	} {
