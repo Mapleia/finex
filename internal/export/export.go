@@ -32,11 +32,22 @@ type File struct {
 	MaybeTransfers int
 }
 
+// BlockerKind says which check produced a Blocker.
+type BlockerKind string
+
+// The blocker kinds.
+const (
+	KindProblems BlockerKind = "problems" // the statement has unaccepted problems
+	KindChain    BlockerKind = "chain"    // it opens away from the previous closing
+	KindFinal    BlockerKind = "final"    // the stored rows don't reach the latest closing
+)
+
 // Blocker is one statement that keeps the account from exporting.
 type Blocker struct {
 	StatementID int64
 	Period      string // the statement's "From to To"
 	Reason      string // short, without the period: the page groups reasons under it
+	Kind        BlockerKind
 }
 
 // String is the blocker with its period, as BlockedError reports it.
@@ -202,12 +213,12 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 	for i, s := range sts {
 		links[i] = reconcile.Link{From: s.From, To: s.To, Opening: s.Opening, Closing: s.Closing}
 		if len(s.Problems) > 0 && s.AcceptNote == "" {
-			out = append(out, Blocker{s.ID, period(s), "problems not accepted"})
+			out = append(out, Blocker{s.ID, period(s), "problems not accepted", KindProblems})
 		}
 	}
 	for _, b := range reconcile.Chain(links) {
 		if s := sts[b.Index]; s.AcceptNote == "" {
-			out = append(out, Blocker{s.ID, period(s), "opens away from the previous closing"})
+			out = append(out, Blocker{s.ID, period(s), "opens away from the previous closing", KindChain})
 		}
 	}
 	return append(out, finalBalance(sts, all, decimals)...), nil
@@ -251,7 +262,7 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 	for _, s := range latest {
 		if bal != *s.Closing && s.AcceptNote == "" {
 			out = append(out, Blocker{s.ID, period(s), fmt.Sprintf("rows add up to %s, statement closes at %s",
-				money.Format(bal, decimals), money.Format(*s.Closing, decimals))})
+				money.Format(bal, decimals), money.Format(*s.Closing, decimals)), KindFinal})
 		}
 	}
 	return out

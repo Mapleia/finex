@@ -122,6 +122,7 @@ export interface WalletView {
   From: string;
   To: string;
   Blockers: BlockerView[];
+  Incomplete: boolean;
   Unexported: number;
   Uncategorized: number;
   Exported: boolean;

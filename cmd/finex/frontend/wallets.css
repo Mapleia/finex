@@ -6,6 +6,7 @@
 .wallets-error { color: var(--error); min-height: 1.45em; margin: 0 0 8px; }
 
 #wallets .wallets-red { --tone: var(--error); background: var(--error); color: var(--on-ink); }
+#wallets .wallets-incomplete,
 #wallets .wallets-uncategorized { --tone: var(--warn); }
 #wallets .wallets-ready { --tone: var(--proof); }
 

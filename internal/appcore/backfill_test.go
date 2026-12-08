@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -226,4 +227,67 @@ func mustBackfill(t *testing.T, c *Core) BackfillView {
 		t.Fatal(err)
 	}
 	return d.Backfill
+}
+
+// gapCore stores January and March of 2026 (February is missing) for account
+// "a" and returns the core. mar opens at 80.00, January closes at 75.00.
+func gapCore(t *testing.T, edit func(jan, mar *ledger.StatementRecord)) *Core {
+	t.Helper()
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	jan := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7500, nil, -2500)
+	mar := detailStatement("a", detailDay(3, 1), detailDay(3, 31), 8000, 7000, nil, -1000)
+	if edit != nil {
+		edit(&jan, &mar)
+	}
+	for i, st := range []ledger.StatementRecord{jan, mar} {
+		f := ledger.FileRecord{SHA: fmt.Sprintf("gap%d", i), Name: fmt.Sprintf("gap-%d.csv", i), ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}
+		if _, err := c.led.Ingest(f, []ledger.StatementRecord{st}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return c
+}
+
+// wantState checks wallet "a"'s row and wallet view agree on the state.
+func wantState(t *testing.T, c *Core, state string, incomplete bool, blockers int) {
+	t.Helper()
+	w := walletByID(t, c, "a")
+	d, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if walletState(w) != state || d.State != state || w.Incomplete != incomplete || len(w.Blockers) != blockers {
+		t.Errorf("state %q (detail %q), Incomplete %v, Blockers %+v; want %q, %v, %d blockers", walletState(w), d.State, w.Incomplete, w.Blockers, state, incomplete, blockers)
+	}
+}
+
+// TestGapExplainsChainBreakAndFinal: a missing month between two statements
+// whose balances don't join says the data is incomplete, with no link rows.
+func TestGapExplainsChainBreakAndFinal(t *testing.T) {
+	wantState(t, gapCore(t, nil), "incomplete", true, 0)
+}
+
+// TestGapExplainsFinalMismatch: the stored rows miss the latest closing, and
+// no chain break exists because January prints no closing.
+func TestGapExplainsFinalMismatch(t *testing.T) {
+	c := gapCore(t, func(jan, _ *ledger.StatementRecord) { jan.St.Closing = nil })
+	wantState(t, c, "incomplete", true, 0)
+}
+
+// TestGapLeavesProblemsBlocker: unaccepted problems stay a red blocker, even
+// beside an explained one.
+func TestGapLeavesProblemsBlocker(t *testing.T) {
+	c := gapCore(t, func(_, mar *ledger.StatementRecord) { mar.Problems = []string{"synthetic problem"} })
+	wantState(t, c, "red", true, 1)
+}
+
+// TestUnavailableGapIsNotAnExplanation: once the user marks the gap
+// unavailable it is no longer missing, so the break needs its note again.
+func TestUnavailableGapIsNotAnExplanation(t *testing.T) {
+	c := gapCore(t, nil)
+	if err := c.MarkUnavailable("a", "2026-02-01", "2026-02-28"); err != nil {
+		t.Fatal(err)
+	}
+	wantState(t, c, "red", false, 1)
 }

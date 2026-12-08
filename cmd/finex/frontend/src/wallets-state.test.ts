@@ -6,6 +6,8 @@ const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...ov
 
 test("walletState", () => {
   assert.equal(walletState(wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
+  assert.equal(walletState(wallet({ Incomplete: true, Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
+  assert.equal(walletState(wallet({ Incomplete: true, Uncategorized: 2 })), "incomplete");
   assert.equal(walletState(wallet({ Uncategorized: 2 })), "uncategorized");
   assert.equal(walletState(wallet({ Unexported: 0 })), "nothing new");
   assert.equal(walletState(wallet({})), "ready");
@@ -16,6 +18,7 @@ test("canExport only when ready", () => {
   assert.equal(canExport(wallet({})), true);
   assert.equal(canExport(wallet({ Uncategorized: 1 })), false);
   assert.equal(canExport(wallet({ Unexported: 0 })), false);
+  assert.equal(canExport(wallet({ Incomplete: true })), false);
 });
 
 test("canAccept needs a non-blank note", () => {
@@ -57,11 +60,12 @@ test("exportSteps with new categories", () => {
 test("stateLabel gives plain words for every state walletState returns", () => {
   const got = [
     wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] }),
+    wallet({ Incomplete: true }),
     wallet({ Uncategorized: 2 }),
     wallet({ Unexported: 0 }),
     wallet({}),
   ].map((w) => stateLabel(walletState(w)));
-  assert.deepEqual(got, ["Doesn't add up", "Uncategorized", "Nothing new", "Ready"]);
+  assert.deepEqual(got, ["Doesn't add up", "Missing statements", "Uncategorized", "Nothing new", "Ready"]);
 });
 
 test("stateLabel has no label for an unknown state", () => {

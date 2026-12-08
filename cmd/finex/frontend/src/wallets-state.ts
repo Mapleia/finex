@@ -2,7 +2,7 @@
 import type { BackfillView, ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
 
 /** A wallet's row state on the overview. */
-export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
+export type WalletState = "red" | "incomplete" | "uncategorized" | "nothing new" | "ready";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
@@ -10,6 +10,7 @@ export const hasBackfill = (b: BackfillView): boolean => b.Next !== "" || b.Mark
 
 export function walletState(w: WalletView): WalletState {
   if ((w.Blockers ?? []).length > 0) return "red";
+  if (w.Incomplete) return "incomplete";
   if (w.Uncategorized > 0) return "uncategorized";
   if (w.Unexported === 0) return "nothing new";
   return "ready";
@@ -17,6 +18,7 @@ export function walletState(w: WalletView): WalletState {
 
 const STATE_LABELS: Record<WalletState, string> = {
   red: "Doesn't add up",
+  incomplete: "Missing statements",
   ready: "Ready",
   uncategorized: "Uncategorized",
   "nothing new": "Nothing new",
