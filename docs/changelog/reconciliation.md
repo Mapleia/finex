@@ -26,9 +26,9 @@ Amounts in the sentences use the statement currency's decimals, and 2 when the c
 
 ## Accepting a red statement from the wallets overview
 
-*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-11-27
+*Where:* `internal/appcore/wallets.go` · *Updated:* 2026-12-08
 
-The overview lists each wallet's blockers from `export.Blockers`, grouped by statement, so a statement that has problems and also breaks the chain shows once and one Accept clears both. Clicking a reason opens the statement: its stored rows, the printed opening and closing, the opening plus the rows, and the problems. `AcceptStatement` takes the account ID, the statement ID and a note. It refuses a blank note and a statement that isn't the account's, then calls `ledger.Accept`. The detail says that rows already stored under an earlier statement are shown with that one, so the sum can differ from the printed problems.
+The overview lists each blocked statement once, by its period, so a statement that has problems and also breaks the chain shows once and one Accept clears both. Clicking the period opens the statement: its blocker reasons (`StatementDetail.Blockers`, read from `export.Blockers` in Go for that statement only), its stored rows, the printed opening and closing, the opening plus the rows, and the problems. `AcceptStatement` takes the account ID, the statement ID and a note. It refuses a blank note and a statement that isn't the account's, then calls `ledger.Accept`. The detail says that rows already stored under an earlier statement are shown with that one, so the sum can differ from the printed problems.
 
 **Why:** the page is untrusted, so a statement ID is checked against the account it was opened under. The note is the record of why a statement that doesn't add up was exported anyway.
 
@@ -40,10 +40,10 @@ The overview lists each wallet's blockers from `export.Blockers`, grouped by sta
 
 **Why:** a statement can add up by itself and the chain skips overlapping periods, so a row stored twice across overlapping downloads passes both. That happens with range exports (Wise) and with RBC QBO files whose transaction ids change between downloads. QBO also prints only a closing balance, so this is its only real proof: the stored rows must reach the balance the institution shows today. An accepted statement resets the baseline because accepting means the user has looked at what is wrong up to it (a missing month before it, or rows inside it that don't add up); measured from the first opening, that accepted gap would block every later month for good. Its printed `Closing` is the anchor, not its `Opening`, because the closing is the bank's own balance on that day and starting there leaves out the accepted statement's rows too, so a problem accepted inside the statement can't carry forward. Rows after the anchor are still summed, so a row stored twice in a later month is still caught.
 
-## Blocker reasons are short and grouped under their statement
+## Blocker reasons are short and shown in the statement detail
 
-*Where:* `internal/export/export.go` (`Blocker`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-08
+*Where:* `internal/export/export.go` (`Blocker`), `internal/appcore/wallets.go`, `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-08
 
-A `Blocker` carries its statement's period and a short reason without it: `problems not accepted`, `opens away from the previous closing`, or `rows add up to X, statement closes at Y`. The Wallets list shows each blocked statement once, as `<From> to <To>: <reason>; <reason>`. `Blocker.String()` puts the period in front for `BlockedError`, which has no grouping.
+A `Blocker` carries its statement's period and a short reason without it: `problems not accepted`, `opens away from the previous closing`, or `rows add up to X, statement closes at Y`. The Wallets list shows each blocked statement once, as its period only: the state tag already says "Doesn't add up". The statement detail that the period opens lists that statement's reasons above its sums. `Blocker.String()` puts the period in front for `BlockedError`, which lists reasons with no grouping.
 
-**Why:** a statement with two reasons used to repeat its period and wording in one long sentence that was hard to scan. The user asked for shorter wording.
+**Why:** the reasons repeated what the state tag says and made the list hard to scan; they belong with the statement they explain.

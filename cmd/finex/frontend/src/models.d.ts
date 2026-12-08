@@ -139,6 +139,7 @@ export interface StatementDetail {
   RowsSum: string;
   OffBy: string;
   Problems: string[];
+  Blockers: string[];
   AcceptNote: string;
   Rows: RowView[];
 }
@@ -230,7 +231,6 @@ export interface InstitutionChoice {
 export interface BlockerView {
   StatementID: number;
   Period: string;
-  Reason: string;
 }
 
 export interface RowView {
@@ -256,6 +256,7 @@ export interface StatementBlock {
 
 export interface BackfillView {
   Next: string;
+  Marked: string;
   StatementID: number;
   OfferFirst: boolean;
   OfferNoOlder: boolean;

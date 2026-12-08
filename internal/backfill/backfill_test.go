@@ -101,14 +101,36 @@ func TestMonthlyNext(t *testing.T) {
 		{"opening above zero", minor(100), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			led, a := setup(t, statement.Chequing, "")
+			led, a := setup(t, statement.Chequing, "2025-01-06")
 			feb := ledgertest.Statement(t, led, a.ID, "2025-02-06", "2025-03-05", tc.opening)
 			ledgertest.Statement(t, led, a.ID, "2025-03-06", "2025-04-05", minor(0))
 			want := Next{Before: d("2025-02-05"), OfferFirst: tc.offer}
 			g := guide(t, led, a, "2025-04-10")
-			if g.Cadence != Monthly || g.First.ID != feb || g.Next == nil || *g.Next != want || len(g.Missing) > 0 {
+			if g.Cadence != Monthly || g.First.ID != feb || g.Next == nil || *g.Next != want {
 				t.Errorf("Guide = %+v, Next %+v; want Next %+v", g, g.Next, want)
 			}
+		})
+	}
+}
+
+// TestNoStartNoNext: without a Start date there is nothing to go back to, so
+// no prompt; gaps and the periods after the newest are still listed.
+func TestNoStartNoNext(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		fromTo  []string
+		missing []Missing
+	}{
+		{"monthly", []string{"2025-01-01", "2025-01-31", "2025-03-01", "2025-03-31"}, []Missing{gap("2025-02-01", "2025-02-28"), gap("2025-04-01", "2025-04-30")}},
+		{"range", []string{"2025-01-01", "2025-06-30", "2025-07-10", "2025-12-31"}, []Missing{gap("2025-07-01", "2025-07-09")}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led, a := stored(t, "", tc.fromTo...)
+			g := guide(t, led, a, "2025-05-08")
+			if g.Next != nil || g.Stopped != NotStopped {
+				t.Errorf("Next %+v, Stopped %q; want no prompt and not stopped", g.Next, g.Stopped)
+			}
+			wantMissing(t, g, tc.missing...)
 		})
 	}
 }

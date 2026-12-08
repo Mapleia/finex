@@ -2,7 +2,6 @@ package appcore
 
 import (
 	"errors"
-	"fmt"
 	"time"
 
 	"finex/internal/backfill"
@@ -12,7 +11,8 @@ import (
 
 // BackfillView is a wallet's backfill guide as the wallet view shows it.
 type BackfillView struct {
-	Next         string // the one-line prompt or stop sentence; "" for a mirrored wallet
+	Next         string // the prompt for the statement before the earliest; "" when the guide doesn't ask (no Start date, stopped, mirrored)
+	Marked       string // why the guide stopped when the user's mark did; else ""
 	StatementID  int64  // the earliest statement, 0 when none
 	OfferFirst   bool   // show "Yes, this is the start" / "No, keep going back"
 	OfferNoOlder bool   // show "The bank has nothing older"; true whenever Next is a prompt
@@ -33,7 +33,7 @@ func (c *Core) backfillView(a ledger.Account) (BackfillView, error) {
 	if err != nil || a.Kind == statement.Mirrored {
 		return v, err
 	}
-	v.Next = backfillText(g, a.Start)
+	v.Next, v.Marked = backfillText(g)
 	v.StatementID = g.First.ID
 	if g.Next != nil {
 		v.OfferFirst, v.OfferNoOlder = g.Next.OfferFirst, true
@@ -45,26 +45,21 @@ func (c *Core) backfillView(a ledger.Account) (BackfillView, error) {
 	return v, nil
 }
 
-// backfillText is the guide's one line: the prompt for the statement before
-// the earliest, or why the guide stops. start is the account's Start.
-func backfillText(g backfill.Guide, start time.Time) string {
-	first := g.First.From
+// backfillText is the guide's prompt for the statement before the earliest,
+// and the sentence for a stop the user's mark caused. Other stops say nothing:
+// the Covers column and the missing rows already show them.
+func backfillText(g backfill.Guide) (prompt, marked string) {
 	switch {
 	case g.Next != nil && g.Cadence == backfill.Range:
-		return fmt.Sprintf("Earliest so far starts %s. Add a download ending about %s.", day(first), day(g.Next.Before))
+		prompt = "Add a download ending about " + day(g.Next.Before) + "."
 	case g.Next != nil:
-		return fmt.Sprintf("Earliest so far covers %s to %s. Add the statement before it, ending about %s.",
-			day(first), day(g.First.To), day(g.Next.Before))
-	case g.Stopped == backfill.AtStart:
-		return "Complete back to the start date, " + day(start) + "."
-	case g.Stopped == backfill.Exported:
-		return "Complete back to the first export, " + day(g.Anchor) + "."
+		prompt = "Add the statement ending about " + day(g.Next.Before) + "."
 	case g.Stopped == backfill.FirstStatement:
-		return "Complete: " + day(first) + " is the first statement."
+		marked = "Marked as the first statement."
 	case g.Stopped == backfill.NothingOlder:
-		return "Complete: the bank has nothing older than " + day(first) + "."
+		marked = "Marked: the bank has nothing older."
 	}
-	return "No statements yet."
+	return prompt, marked
 }
 
 // stoppedByMark reports whether the user's first or no-older mark stops g.

@@ -16,23 +16,23 @@ import (
 	"finex/internal/money"
 )
 
-// BlockerView is one reason a statement stops its wallet's export.
+// BlockerView is a statement that stops its wallet's export. Its reasons are
+// in StatementDetail.Blockers.
 type BlockerView struct {
 	StatementID int64
-	Period      string // "From to To", shown once above the statement's reasons
-	Reason      string
+	Period      string // "From to To"
 }
 
 // WalletView is one row of the wallets overview.
 type WalletView struct {
 	AccountID, Wallet, Institution, Currency string
 	Statements                               int
-	From, To                                 string // earliest From, latest To; "" when none
-	Blockers                                 []BlockerView
-	Unexported, Uncategorized                int // every row not yet exported, whatever its date
+	From, To                                 string        // earliest From, latest To; "" when none
+	Blockers                                 []BlockerView // one per statement
+	Unexported, Uncategorized                int           // every row not yet exported, whatever its date
 	Exported                                 bool
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
-	Next                                     string // the backfill guide's one line (BackfillView.Next); "" for a mirrored wallet
+	Next                                     string // the backfill prompt (BackfillView.Next); "" when the guide doesn't ask
 	Missing                                  int    // missing periods not marked unavailable
 }
 
@@ -45,6 +45,7 @@ type StatementDetail struct {
 	From, To, Opening, Closing, RowsSum string // RowsSum: Opening + Σ rows, "" without Opening
 	OffBy                               string // |RowsSum - Closing|, "" when they agree or a balance is missing
 	Problems                            []string
+	Blockers                            []string // why this statement stops its wallet's export, from export.Blockers; empty when it doesn't
 	AcceptNote                          string
 	Rows                                []RowView
 }
@@ -145,7 +146,9 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 		return w, b, err
 	}
 	for _, x := range bs {
-		w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period, x.Reason})
+		if !slices.ContainsFunc(w.Blockers, func(v BlockerView) bool { return v.StatementID == x.StatementID }) {
+			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
+		}
 	}
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
@@ -230,7 +233,16 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
+		Problems: append([]string{}, s.Problems...), Blockers: []string{}, AcceptNote: s.AcceptNote, Rows: []RowView{}}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return d, err
+	}
+	for _, x := range bs {
+		if x.StatementID == s.ID {
+			d.Blockers = append(d.Blockers, x.Reason)
+		}
+	}
 	text, err := currencyText(a.Currency)
 	if err != nil {
 		return d, err
