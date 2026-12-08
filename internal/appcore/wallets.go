@@ -28,7 +28,8 @@ type WalletView struct {
 	AccountID, Wallet, Institution, Currency string
 	Statements                               int
 	From, To                                 string        // earliest From, latest To; "" when none
-	Blockers                                 []BlockerView // one per statement
+	Blockers                                 []BlockerView // one per statement; only those no missing statement explains
+	Incomplete                               bool          // a missing statement between stored ones explains at least one blocker
 	Unexported, Uncategorized                int           // every row not yet exported, whatever its date
 	Exported                                 bool
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
@@ -53,7 +54,7 @@ type StatementDetail struct {
 // WalletDetailView is one wallet with every statement it holds, newest first.
 type WalletDetailView struct {
 	AccountID, Wallet, Currency string
-	State                       string // red, uncategorized, nothing new or ready, as in the wallets list
+	State                       string // red, incomplete, uncategorized, nothing new or ready, as in the wallets list
 	Statements                  []StatementBlock
 	Backfill                    BackfillView
 }
@@ -141,15 +142,6 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 		}
 		w.From, w.To = sts[0].From.Format(time.DateOnly), to.Format(time.DateOnly) // sts sorted by From
 	}
-	bs, err := export.Blockers(c.led, a.ID)
-	if err != nil {
-		return w, b, err
-	}
-	for _, x := range bs {
-		if !slices.ContainsFunc(w.Blockers, func(v BlockerView) bool { return v.StatementID == x.StatementID }) {
-			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
-		}
-	}
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
 		return w, b, err
@@ -169,14 +161,44 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 		return w, b, err
 	}
 	w.Next = b.Next
+	var gaps []string // To of each unmarked missing period between stored statements
 	for _, m := range b.Missing {
-		if !m.Unavailable {
-			w.Missing++
+		if m.Unavailable {
+			continue
+		}
+		w.Missing++
+		if len(sts) > 0 && m.From > day(sts[0].To) && m.To < day(sts[len(sts)-1].From) {
+			gaps = append(gaps, m.To)
+		}
+	}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return w, b, err
+	}
+	for _, x := range bs {
+		if gapExplains(x, sts, gaps) {
+			w.Incomplete = true
+		} else if !slices.ContainsFunc(w.Blockers, func(v BlockerView) bool { return v.StatementID == x.StatementID }) {
+			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
 		}
 	}
 	n, err := export.MaybeTransfers(c.led, a.ID)
 	w.MaybeTransfers = maybeTransfersText(n)
 	return w, b, err
+}
+
+// gapExplains reports whether a missing statement accounts for blocker x: a
+// final mismatch when any gap exists, or a chain break on the statement that
+// starts the day after a gap. gaps holds the dates the gaps end on.
+func gapExplains(x export.Blocker, sts []ledger.Statement, gaps []string) bool {
+	switch x.Kind {
+	case export.KindFinal:
+		return len(gaps) > 0
+	case export.KindChain:
+		i := slices.IndexFunc(sts, func(s ledger.Statement) bool { return s.ID == x.StatementID })
+		return i >= 0 && slices.Contains(gaps, day(sts[i].From.AddDate(0, 0, -1)))
+	}
+	return false
 }
 
 // walletsAccount looks up a non-blank account ID. The caller holds c.mu.
@@ -376,6 +398,8 @@ func walletState(w WalletView) string {
 	switch {
 	case len(w.Blockers) > 0:
 		return "red"
+	case w.Incomplete:
+		return "incomplete"
 	case w.Uncategorized > 0:
 		return "uncategorized"
 	case w.Unexported == 0:

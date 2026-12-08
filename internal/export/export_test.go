@@ -188,7 +188,7 @@ func TestBlockersNameStatement(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	want := Blocker{sts[0].ID, "2024-01-01 to 2024-01-31", "problems not accepted"}
+	want := Blocker{sts[0].ID, "2024-01-01 to 2024-01-31", "problems not accepted", KindProblems}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
@@ -207,7 +207,7 @@ func TestBlockersChainBreak(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	want := Blocker{sts[1].ID, "2024-02-01 to 2024-02-29", "opens away from the previous closing"}
+	want := Blocker{sts[1].ID, "2024-02-01 to 2024-02-29", "opens away from the previous closing", KindChain}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
@@ -480,8 +480,8 @@ func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
 
 	bs, err := Blockers(led, acct.ID)
 	want := []Blocker{
-		{bID, "2024-01-01 to 2024-02-29", "problems not accepted"},
-		{bID, "2024-01-01 to 2024-02-29", "rows add up to 250.00, statement closes at 150.00"},
+		{bID, "2024-01-01 to 2024-02-29", "problems not accepted", KindProblems},
+		{bID, "2024-01-01 to 2024-02-29", "rows add up to 250.00, statement closes at 150.00", KindFinal},
 	}
 	if err != nil || bID == 0 || !slices.Equal(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v", bs, err, want)
