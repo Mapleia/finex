@@ -155,7 +155,7 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "2024-01-01 to 2024-01-31: problems not accepted") {
 		t.Fatalf("err = %v, want a BlockedError naming the period", err)
 	}
 
@@ -188,7 +188,7 @@ func TestBlockersNameStatement(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	want := Blocker{sts[0].ID, "the statement for 2024-01-01 to 2024-01-31 has problems that haven't been accepted"}
+	want := Blocker{sts[0].ID, "2024-01-01 to 2024-01-31", "problems not accepted"}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
@@ -207,7 +207,7 @@ func TestBlockersChainBreak(t *testing.T) {
 	sts, _ := led.Statements(acct.ID)
 
 	bs, err := Blockers(led, acct.ID)
-	want := Blocker{sts[1].ID, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed"}
+	want := Blocker{sts[1].ID, "2024-02-01 to 2024-02-29", "opens away from the previous closing"}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
 	}
@@ -221,7 +221,7 @@ func TestBuildBlockedByChainBreak(t *testing.T) {
 
 	_, err := Build(led, acct, today)
 	var blocked *BlockedError
-	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "the statement for 2024-02-01 to 2024-02-29 doesn't open where the one before it closed") {
+	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "2024-02-01 to 2024-02-29: opens away from the previous closing") {
 		t.Fatalf("err = %v, want a BlockedError naming February", err)
 	}
 }
@@ -438,8 +438,8 @@ func TestBlockersFinalBalanceMatches(t *testing.T) {
 func TestBlockersFinalBalanceDoubleCount(t *testing.T) {
 	led, acct, bID := finalBalanceSetup(t, "x1")
 	bs, err := Blockers(led, acct.ID)
-	want := "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"
-	if err != nil || len(bs) != 1 || bs[0].StatementID != bID || bs[0].Reason != want {
+	want := "2024-01-01 to 2024-02-29: rows add up to 250.00, statement closes at 150.00"
+	if err != nil || len(bs) != 1 || bs[0].StatementID != bID || bs[0].String() != want {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, bID, want)
 	}
 }
@@ -480,8 +480,8 @@ func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
 
 	bs, err := Blockers(led, acct.ID)
 	want := []Blocker{
-		{bID, "the statement for 2024-01-01 to 2024-02-29 has problems that haven't been accepted"},
-		{bID, "the rows stored for this account add up to 250.00 by 2024-02-29, but the statement for 2024-01-01 to 2024-02-29 closes at 150.00"},
+		{bID, "2024-01-01 to 2024-02-29", "problems not accepted"},
+		{bID, "2024-01-01 to 2024-02-29", "rows add up to 250.00, statement closes at 150.00"},
 	}
 	if err != nil || bID == 0 || !slices.Equal(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v", bs, err, want)
@@ -575,8 +575,8 @@ func TestBlockersAcceptedGapResetsBaseline(t *testing.T) {
 func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
 	led, acct, aprID := gapSetup(t, statement.Txn{Date: day(2024, 4, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "x1"})
 	bs, err := Blockers(led, acct.ID)
-	want := "the rows stored for this account add up to 800.00 by 2024-04-30, but the statement for 2024-04-01 to 2024-04-30 closes at 700.00"
-	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].Reason != want {
+	want := "2024-04-01 to 2024-04-30: rows add up to 800.00, statement closes at 700.00"
+	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].String() != want {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
 	}
 }

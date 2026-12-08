@@ -98,7 +98,7 @@ function walletRows(w: WalletView) {
     el("td", { text: String(w.Uncategorized) }),
     el("td", {}, exportBtn))];
   for (const b of blockersByStatement(w)) {
-    const link = el("button", { type: "button", className: "wallets-reason", text: b.Reasons.join("; ") });
+    const link = el("button", { type: "button", className: "wallets-reason", text: `${b.Period}: ${b.Reasons.join("; ")}` });
     link.addEventListener("click", () => openDetail(w, b.StatementID));
     rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 6 }, link)));
   }

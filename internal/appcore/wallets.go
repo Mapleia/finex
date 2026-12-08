@@ -19,6 +19,7 @@ import (
 // BlockerView is one reason a statement stops its wallet's export.
 type BlockerView struct {
 	StatementID int64
+	Period      string // "From to To", shown once above the statement's reasons
 	Reason      string
 }
 
@@ -144,7 +145,7 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 		return w, b, err
 	}
 	for _, x := range bs {
-		w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Reason})
+		w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period, x.Reason})
 	}
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {

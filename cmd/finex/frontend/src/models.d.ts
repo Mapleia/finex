@@ -229,6 +229,7 @@ export interface InstitutionChoice {
 
 export interface BlockerView {
   StatementID: number;
+  Period: string;
   Reason: string;
 }
 

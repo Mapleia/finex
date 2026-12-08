@@ -6,10 +6,10 @@ export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
 
 // blockersByStatement gives one entry per statement with its reasons in
 // order, so a statement that is both a problem and a chain break shows once.
-export function blockersByStatement(w: WalletView): { StatementID: number; Reasons: string[] }[] {
-  const byID = new Map<number, { StatementID: number; Reasons: string[] }>();
+export function blockersByStatement(w: WalletView): { StatementID: number; Period: string; Reasons: string[] }[] {
+  const byID = new Map<number, { StatementID: number; Period: string; Reasons: string[] }>();
   for (const b of w.Blockers ?? []) {
-    if (!byID.has(b.StatementID)) byID.set(b.StatementID, { StatementID: b.StatementID, Reasons: [] });
+    if (!byID.has(b.StatementID)) byID.set(b.StatementID, { StatementID: b.StatementID, Period: b.Period, Reasons: [] });
     byID.get(b.StatementID)!.Reasons.push(b.Reason);
   }
   return [...byID.values()];

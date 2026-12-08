@@ -28,14 +28,14 @@ test("canAccept needs a non-blank note", () => {
 test("blockersByStatement groups reasons by statement", () => {
   const got = blockersByStatement(wallet({
     Blockers: [
-      { StatementID: 7, Reason: "has problems" },
-      { StatementID: 9, Reason: "has problems too" },
-      { StatementID: 7, Reason: "doesn't open where the one before closed" },
+      { StatementID: 7, Period: "2024-01-01 to 2024-01-31", Reason: "has problems" },
+      { StatementID: 9, Period: "2024-02-01 to 2024-02-29", Reason: "has problems too" },
+      { StatementID: 7, Period: "2024-01-01 to 2024-01-31", Reason: "doesn't open where the one before closed" },
     ],
   }));
   assert.deepEqual(got, [
-    { StatementID: 7, Reasons: ["has problems", "doesn't open where the one before closed"] },
-    { StatementID: 9, Reasons: ["has problems too"] },
+    { StatementID: 7, Period: "2024-01-01 to 2024-01-31", Reasons: ["has problems", "doesn't open where the one before closed"] },
+    { StatementID: 9, Period: "2024-02-01 to 2024-02-29", Reasons: ["has problems too"] },
   ]);
   assert.deepEqual(blockersByStatement(wallet({ Blockers: null })), []);
 });

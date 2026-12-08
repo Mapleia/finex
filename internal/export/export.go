@@ -35,8 +35,12 @@ type File struct {
 // Blocker is one statement that keeps the account from exporting.
 type Blocker struct {
 	StatementID int64
-	Reason      string // the sentence BlockedError carries
+	Period      string // the statement's "From to To"
+	Reason      string // short, without the period: the page groups reasons under it
 }
+
+// String is the blocker with its period, as BlockedError reports it.
+func (b Blocker) String() string { return b.Period + ": " + b.Reason }
 
 // BlockedError means Blockers listed statements; Reasons are their reasons.
 type BlockedError struct{ Reasons []string }
@@ -65,7 +69,7 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 	if len(bs) > 0 {
 		blocked := &BlockedError{}
 		for _, b := range bs {
-			blocked.Reasons = append(blocked.Reasons, b.Reason)
+			blocked.Reasons = append(blocked.Reasons, b.String())
 		}
 		return File{}, blocked
 	}
@@ -198,12 +202,12 @@ func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
 	for i, s := range sts {
 		links[i] = reconcile.Link{From: s.From, To: s.To, Opening: s.Opening, Closing: s.Closing}
 		if len(s.Problems) > 0 && s.AcceptNote == "" {
-			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s has problems that haven't been accepted", period(s))})
+			out = append(out, Blocker{s.ID, period(s), "problems not accepted"})
 		}
 	}
 	for _, b := range reconcile.Chain(links) {
 		if s := sts[b.Index]; s.AcceptNote == "" {
-			out = append(out, Blocker{s.ID, fmt.Sprintf("the statement for %s doesn't open where the one before it closed", period(s))})
+			out = append(out, Blocker{s.ID, period(s), "opens away from the previous closing"})
 		}
 	}
 	return append(out, finalBalance(sts, all, decimals)...), nil
@@ -246,8 +250,8 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 	var out []Blocker
 	for _, s := range latest {
 		if bal != *s.Closing && s.AcceptNote == "" {
-			out = append(out, Blocker{s.ID, fmt.Sprintf("the rows stored for this account add up to %s by %s, but the statement for %s closes at %s",
-				money.Format(bal, decimals), to.Format(time.DateOnly), period(s), money.Format(*s.Closing, decimals))})
+			out = append(out, Blocker{s.ID, period(s), fmt.Sprintf("rows add up to %s, statement closes at %s",
+				money.Format(bal, decimals), money.Format(*s.Closing, decimals))})
 		}
 	}
 	return out
