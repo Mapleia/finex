@@ -99,8 +99,9 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	walletsIngestRed(t, c)
 
 	w := walletByID(t, c, "a")
-	if len(w.Blockers) == 0 {
-		t.Fatal("red statement gave no blocker")
+	// The statement has two reasons (problems and the closing balance) but is listed once.
+	if len(w.Blockers) != 1 || w.Blockers[0].Period != "2024-01-01 to 2024-01-31" {
+		t.Fatalf("Blockers = %+v, want one for 2024-01-01 to 2024-01-31", w.Blockers)
 	}
 	if w.Statements != 1 || w.From != "2024-01-01" || w.To != "2024-01-31" || w.Unexported == 0 || w.Exported {
 		t.Errorf("WalletView = %+v", w)
@@ -108,6 +109,9 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	d, err := c.StatementDetail("a", w.Blockers[0].StatementID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(d.Blockers) != 2 || d.Blockers[0] != "problems not accepted" || !strings.HasPrefix(d.Blockers[1], "rows add up to ") {
+		t.Errorf("StatementDetail.Blockers = %q", d.Blockers)
 	}
 	if d.ID != w.Blockers[0].StatementID || len(d.Rows) == 0 || len(d.Problems) == 0 {
 		t.Errorf("StatementDetail = %+v", d)
@@ -512,6 +516,9 @@ func TestEmptyListsAreNotNil(t *testing.T) {
 	if len(d.Problems) != 0 || d.Problems == nil {
 		t.Errorf("StatementDetail.Problems = %#v, want empty and non-nil", d.Problems)
 	}
+	if len(d.Blockers) != 0 || d.Blockers == nil {
+		t.Errorf("StatementDetail.Blockers = %#v, want empty and non-nil", d.Blockers)
+	}
 	v, err := c.BuildExport("a")
 	if err != nil {
 		t.Fatal(err)
@@ -623,6 +630,12 @@ func TestWalletDetailRedStatement(t *testing.T) {
 	}
 	if feb.AcceptNote != "" {
 		t.Errorf("February AcceptNote = %q before accepting, want empty", feb.AcceptNote)
+	}
+	// A statement's detail lists only its own reasons.
+	for i, wantN := range []int{2, 0} {
+		if d, err := c.StatementDetail("a", v.Statements[i].ID); err != nil || len(d.Blockers) != wantN {
+			t.Errorf("%s detail: Blockers %q, %v; want %d", v.Statements[i].From, d.Blockers, err, wantN)
+		}
 	}
 	// Accepted: no longer a blocker, but it still doesn't add up.
 	if err := c.AcceptStatement("a", feb.ID, "checked by hand"); err != nil {

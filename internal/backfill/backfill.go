@@ -39,7 +39,7 @@ type Missing struct {
 	Markable    bool // false only for a range wallet's open-ended entry up to today
 }
 
-// Next is the prompt to fetch the statement before the earliest one (Guide.First).
+// Next is the prompt to fetch the statement before the earliest one (Guide.First). It exists only for an account with a Start date.
 type Next struct {
 	Before     time.Time // fetch a statement (or range) ending about this day: First.From - 1 day
 	OfferFirst bool      // First's Opening is printed and is 0
@@ -62,7 +62,7 @@ type Guide struct {
 	Cadence Cadence
 	First   ledger.Statement // the earliest statement; zero when there are none
 	Anchor  time.Time        // the first export's anchor; zero when not exported
-	Next    *Next            // nil when there are no statements, or when stopped
+	Next    *Next            // nil when there are no statements, the account has no Start, or the guide is stopped
 	Stopped Stop
 	Missing []Missing // oldest first
 }
@@ -89,10 +89,11 @@ func For(led *ledger.Ledger, a ledger.Account, today time.Time) (Guide, error) {
 	first := sts[0]
 	g := Guide{Cadence: cadence(sts), First: first, Anchor: anchor, Stopped: stopped(a, first, anchor, marks)}
 	start := a.Start // periods before the earliest are listed only while going back
-	if g.Stopped == NotStopped {
-		g.Next = &Next{Before: addDays(first.From, -1), OfferFirst: first.Opening != nil && *first.Opening == 0}
-	} else {
+	switch {
+	case g.Stopped != NotStopped:
 		start = time.Time{}
+	case !start.IsZero(): // with no Start there is nothing to go back to
+		g.Next = &Next{Before: addDays(first.From, -1), OfferFirst: first.Opening != nil && *first.Opening == 0}
 	}
 	if g.Cadence == Monthly {
 		g.Missing = monthly(sts, start, today)

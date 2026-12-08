@@ -3,7 +3,7 @@
 import { el } from "./dom.ts";
 import { errorText, toastError } from "./toast.ts";
 import { chipField } from "./chips.ts";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
+import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
@@ -97,8 +97,8 @@ function walletRows(w: WalletView) {
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
     el("td", {}, exportBtn))];
-  for (const b of blockersByStatement(w)) {
-    const link = el("button", { type: "button", className: "wallets-reason", text: `${b.Period}: ${b.Reasons.join("; ")}` });
+  for (const b of w.Blockers) {
+    const link = el("button", { type: "button", className: "wallets-reason", text: b.Period });
     link.addEventListener("click", () => openDetail(w, b.StatementID));
     rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 6 }, link)));
   }
@@ -128,6 +128,7 @@ async function openDetail(w: WalletView, id: number) {
   });
   panel.replaceChildren(
     el("h2", { text: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
+    el("ul", { className: "wallets-problems" }, ...d.Blockers.map((r) => el("li", { text: r }))),
     sumsTable(sumLines(d)),
     d.RowsSum ? "" : el("p", { className: "wallets-hint", text: "No printed opening to add the rows to." }),
     el("ul", { className: "wallets-problems" }, ...d.Problems.map((p) => el("li", { text: p }))),
@@ -185,11 +186,10 @@ async function openWallet(w: WalletView) {
   const drawGuide = () => {
     guide.replaceChildren(...backfillSection(w.AccountID, d.Backfill, askedNo, () => { askedNo = true; drawGuide(); },
       () => reload(() => guide.querySelector("h2"))));
-    guide.hidden = !d.Backfill.Next;
+    guide.hidden = !hasBackfill(d.Backfill);
   };
-  // The Backfill section says "No statements yet." for every wallet but a mirrored one.
   const drawBlocks = () => blocks.replaceChildren(...(d.Statements.length === 0
-    ? (d.Backfill.Next ? [] : [el("p", { className: "wallets-hint", text: "No statements yet." })])
+    ? [el("p", { className: "wallets-hint", text: "No statements yet." })]
     : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
       () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))))));
   // reload fetches the wallet again after an edit, keeping the filters, then
@@ -228,7 +228,7 @@ async function openWallet(w: WalletView) {
   heading.focus();
 }
 
-// backfillSection is the Backfill section: the guide's sentence, its offers
+// backfillSection is the Backfill section: the prompt or mark, its offers
 // and the missing periods. Each write reloads the wallet; a refusal is a toast.
 function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, dismiss: () => void, reload: () => Promise<void>): HTMLElement[] {
   const write = async (fn: () => Promise<void>) => {
@@ -241,7 +241,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
   };
   const button = (text: string, onclick: () => void, label?: string) =>
     el("button", { type: "button", text, onclick, ...(label ? { "aria-label": label } : {}) });
-  const out: HTMLElement[] = [el("h2", { text: "Backfill", tabIndex: -1 }), el("p", { className: "wallet-next", text: b.Next })];
+  const out: HTMLElement[] = [el("h2", { text: "Backfill", tabIndex: -1 })];
+  for (const text of [b.Next, b.Marked]) if (text) out.push(el("p", { className: "wallet-next", text }));
   if (b.OfferFirst && !askedNo) {
     out.push(el("p", { text: "Opening balance is $0.00. Is this the first statement since the account opened?" }),
       el("div", { className: "wallets-actions" },
