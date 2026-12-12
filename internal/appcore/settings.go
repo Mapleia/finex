@@ -61,6 +61,7 @@ func (c *Core) StartOver() (StartOverResult, error) {
 	if err := c.open(); err != nil {
 		return StartOverResult{}, c.failClosed("start over reopen", err)
 	}
+	c.boot.HideCommitted = false // the empty ledger has no such setting
 	res := StartOverResult{Backup: backup}
 	if err := c.setSetting(c.led, debugLogKey, debug); err != nil {
 		res.Warning = "finex is empty, but the debug-log setting couldn't be restored: " + c.fail("start over setting", err).Error()

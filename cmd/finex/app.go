@@ -39,6 +39,9 @@ func (a *App) Boot() appcore.BootState { return a.core.Boot() }
 // SetDebugLog turns the debug log on or off and remembers it.
 func (a *App) SetDebugLog(on bool) error { return a.core.SetDebugLog(on) }
 
+// SetHideCommitted sets whether committed files leave the Files list.
+func (a *App) SetHideCommitted(on bool) error { return a.core.SetHideCommitted(on) }
+
 // OpenLogs opens the debug log folder in Explorer.
 func (a *App) OpenLogs() {
 	d := a.core.Log.Dir()

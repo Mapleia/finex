@@ -1,5 +1,5 @@
-// The settings screen: the debug log switch, the log folder button and Start
-// over behind an in-page confirm. Text from Go goes in via textContent only.
+// The settings screen: the debug log and hide-committed switches, the log
+// folder button and Start over behind an in-page confirm. Text from Go goes in via textContent only.
 import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
@@ -7,53 +7,62 @@ import { toast, toastError } from "./toast.ts";
 import { startOverQuestion, startedOver } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
-let App: GoApp, debug: HTMLInputElement, debugState: HTMLElement, confirmHost: HTMLElement, startBtn: HTMLButtonElement;
+type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
+let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement;
 let current: Confirm | undefined;
 let busy = false;
 
 /** mount builds the sheet. */
 export function mount(section: HTMLElement, app: GoApp) {
   App = app;
-  debug = el("input", { type: "checkbox", role: "switch" });
-  debugState = el("span", { className: "switch-state", "aria-hidden": "true" });
-  debug.addEventListener("change", async () => {
-    showState();
-    try {
-      await App.SetDebugLog(debug.checked);
-    } catch (err) {
-      debug.checked = !debug.checked;
-      showState();
-      toastError(err);
-    }
-  });
+  debug = toggle(" Write a debug log", (on) => App.SetDebugLog(on));
+  hide = toggle(" Remove files from the list once committed", (on) => App.SetHideCommitted(on));
   const logs = el("button", { type: "button", text: "Open log folder" });
   logs.addEventListener("click", () => App.OpenLogs().catch(toastError));
   startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
   startBtn.addEventListener("click", askStartOver);
   confirmHost = el("div");
-  showState();
   section.append(
     el("h1", { text: "Settings" }),
     el("section", {}, el("h2", { text: "Debug log" }),
-      el("label", {}, debug, " Write a debug log", debugState), el("p", { className: "hint" }, logs)),
+      debug.label, el("p", { className: "hint" }, logs)),
+    el("section", {}, el("h2", { text: "Files" }), hide.label),
     el("section", {}, el("h2", { text: "Start over" }),
       el("p", { className: "hint", text: "Empties finex after saving a backup copy." }), startBtn, confirmHost));
 }
 
-/** show closes any open confirm and reads the saved debug switch. */
+/** show closes any open confirm and reads the saved switches. */
 export async function show() {
   closeConfirm();
   try {
-    debug.checked = (await App.Boot()).DebugLog;
-    showState();
+    const boot = await App.Boot();
+    debug.input.checked = boot.DebugLog;
+    hide.input.checked = boot.HideCommitted;
+    debug.show();
+    hide.show();
   } catch (err) {
     toastError(err);
   }
 }
 
-// showState writes the switch's state as text, so colour never carries it alone.
-function showState() {
-  debugState.textContent = debug.checked ? "On" : "Off";
+// toggle is a labelled switch that saves through save and flips back if that
+// fails. Its state is written as text, so colour never carries it alone.
+function toggle(text: string, save: (on: boolean) => Promise<void>): Switch {
+  const input = el("input", { type: "checkbox", role: "switch" });
+  const state = el("span", { className: "switch-state", "aria-hidden": "true" });
+  const show = () => (state.textContent = input.checked ? "On" : "Off");
+  input.addEventListener("change", async () => {
+    show();
+    try {
+      await save(input.checked);
+    } catch (err) {
+      input.checked = !input.checked;
+      show();
+      toastError(err);
+    }
+  });
+  show();
+  return { input, label: el("label", {}, input, text, state), show };
 }
 
 // closeConfirm drops the open confirm and shows Start over again, leaving focus where it is.
