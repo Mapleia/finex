@@ -144,6 +144,12 @@ function walletRows(w: WalletView) {
   const state = walletState(w);
   const exportBtn = el("button", { type: "button", text: "Export", disabled: !canExport(w) });
   exportBtn.addEventListener("click", () => openExport(w));
+  const editBtn = el("button", { type: "button", text: "Edit" });
+  editBtn.setAttribute("aria-label", `Edit wallet ${w.Wallet}`);
+  editBtn.addEventListener("click", async () => {
+    const account = (await call(() => App.Accounts()))?.find((a) => a.ID === w.AccountID);
+    if (account) await openForm(formSlot, formFromAccount(account), account, editBtn, show);
+  });
   const nameBtn = el("button", { type: "button", className: "wallets-name", text: w.Wallet });
   nameBtn.dataset.account = w.AccountID;
   nameBtn.addEventListener("click", () => openWallet(w.AccountID));
@@ -154,7 +160,7 @@ function walletRows(w: WalletView) {
     el("td", {}, statePill(state)),
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
-    el("td", {}, exportBtn))];
+    el("td", { className: "wallets-row-actions" }, editBtn, exportBtn))];
   for (const b of w.Blockers) {
     const link = el("button", { type: "button", className: "wallets-reason", text: b.Period });
     link.addEventListener("click", () => openDetail(w, b.StatementID));
