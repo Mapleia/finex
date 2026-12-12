@@ -16,9 +16,9 @@ import (
 var (
 	fileNameRe = regexp.MustCompile(`^Visa Statement-(\d{4}) \d{4}-\d{2}-\d{2}\.pdf$`)
 	cardRe     = regexp.MustCompile(`\d{4} \d{2}\*\* \*\*\*\* (\d{4})`)
-	periodRe   = regexp.MustCompile(`STATEMENT FROM ([A-Z]{3}) (\d{2})(?:, (\d{4}))? TO ([A-Z]{3}) (\d{2}), (\d{4})`)
-	openingRe  = regexp.MustCompile(`(?m)^PREVIOUS ACCOUNT BALANCE (-?\$[\d,]+\.\d{2})$`)
-	closingRe  = regexp.MustCompile(`(?m)^NEW BALANCE (-?\$[\d,]+\.\d{2})$`)
+	periodRe   = regexp.MustCompile(`STATEMENT FROM ([A-Z]{3}) (\d{1,2})(?:, (\d{4}))? TO ([A-Z]{3}) (\d{1,2}), (\d{4})`)
+	openingRe  = regexp.MustCompile(`(?m)^PREVIOUS ACCOUNT BALANCE (-?\$[\d,]+\.\d{2})(?: .*)?$`)
+	closingRe  = regexp.MustCompile(`(?m)^NEW BALANCE (-?\$[\d,]+\.\d{2})(?: .*)?$`)
 	rowRe      = regexp.MustCompile(`^([A-Z]{3}) (\d{2}) ([A-Z]{3}) (\d{2}) (.+)$`)
 	refRe      = regexp.MustCompile(`^\d{23}$`)
 	fxRe       = regexp.MustCompile(`Foreign Currency-(\w{3}) ([\d,.]+) Exchange rate-([\d.]+)`)

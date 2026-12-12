@@ -97,3 +97,15 @@ The one real file seen declares `CHARSET:1252`, but its only non-ASCII bytes (in
 **Cause:** the real `-table` text has no `<date> to <date>` period line. The period is the `Opening Date` and `Closing Date` pair, printed side by side in every page header. The masked account reads `XXXX XXXXX1 99999` (one visible digit, and a wider gap after `XXXX` on some pages). The foreign line spells the currency name before the amount (`UNITED STATES DOLLAR 115.00 @ 1.3633`) instead of a code after it.
 **Fix:** `periodRe`, `accountRe` and `fxRe` match those shapes, and `currencyNames` maps the name to a code. Guarded by the fixtures in `testdata/`, `TestParseMay`, and the `period with to` and `unknown currency` cases in `TestParseErrors`.
 **If it comes back:** run pdftotext 4.06 `-table` on the file locally. Compare only the shapes of the page header and of the line under a foreign row.
+
+## RBC Visa 2025 statements fail with "no STATEMENT FROM ... TO ... line"
+
+*Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-12-12
+
+**Symptom:** some 2025 RBC Visa PDFs fail with `rbcvisa: no STATEMENT FROM ... TO ... line`; once that is fixed, one fails with `rbcvisa: no PREVIOUS ACCOUNT BALANCE line`.
+**Cause:**
+- From 2025 RBC prints a day below 10 without a leading zero (`TO MAR 4, 2025`), and the period pattern required two digits. Statements ending on a two-digit day were unaffected.
+- In one layout, `-raw` text puts a sidebar heading after the opening balance on the same line (`PREVIOUS ACCOUNT BALANCE $x IMPORTANT INFORMATION`), and the balance patterns required the amount to end the line.
+
+**Fix:** the period's days take one or two digits, and both balance patterns allow text after the amount. Guarded by `TestParseOneDigitDay` and `TestParseBalanceWithSidebar`. Row dates still print two-digit days.
+**If it comes back:** grep the `-raw` text for `STATEMENT FROM`, `PREVIOUS ACCOUNT BALANCE` and `NEW BALANCE`, masking digits, and compare them with the patterns in `rbcvisa.go`.

@@ -90,6 +90,32 @@ func TestParseFromYearInferred(t *testing.T) {
 	}
 }
 
+// TestParseOneDigitDay: since 2025 RBC prints a day below 10 without a
+// leading zero, as in "TO MAR 4, 2025".
+func TestParseOneDigitDay(t *testing.T) {
+	text := "RBC Visa\n1234 56** **** 4321\nSTATEMENT FROM FEB 5 TO MAR 4, 2025\nPREVIOUS ACCOUNT BALANCE $0.00\nNEW BALANCE $0.00\n"
+	sts, err := Parser().Parse(textFile("x.pdf", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sts[0].From.Equal(parsertest.Date(2025, 2, 5)) || !sts[0].To.Equal(parsertest.Date(2025, 3, 4)) {
+		t.Fatalf("period %v to %v, want 2025-02-05 to 2025-03-04", sts[0].From, sts[0].To)
+	}
+}
+
+// TestParseBalanceWithSidebar: a sidebar heading can follow the balance on
+// its line, as in "PREVIOUS ACCOUNT BALANCE $12.34 IMPORTANT INFORMATION".
+func TestParseBalanceWithSidebar(t *testing.T) {
+	text := "RBC Visa\n1234 56** **** 4321\nSTATEMENT FROM FEB 5 TO MAR 4, 2025\nPREVIOUS ACCOUNT BALANCE $12.34 IMPORTANT INFORMATION\nNEW BALANCE $12.34 SIDEBAR\n"
+	sts, err := Parser().Parse(textFile("x.pdf", text))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if *sts[0].Opening != -1234 || *sts[0].Closing != -1234 {
+		t.Fatalf("opening %d, closing %d; want -1234 and -1234 (owed)", *sts[0].Opening, *sts[0].Closing)
+	}
+}
+
 func TestParseAccountFromFilename(t *testing.T) {
 	text := "RBC Visa\nSTATEMENT FROM APR 07 TO MAY 06, 2021\nPREVIOUS ACCOUNT BALANCE $0.00\nNEW BALANCE $0.00\n"
 	sts, err := Parser().Parse(textFile("Visa Statement-4321 2021-05-06.pdf", text))
