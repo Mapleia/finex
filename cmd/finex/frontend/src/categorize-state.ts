@@ -89,9 +89,37 @@ export function rankSuggestions(text: string, known: string[], chosen: string[])
   return [...prefix, ...contains, ...near];
 }
 
-/** The Category field's suggestions: every category when blank, else ranked as labels are. */
-export function categoryOptions(text: string, categories: string[]): string[] {
-  return text.trim() ? rankSuggestions(text, categories, []) : [...categories];
+/** options with the recently used ones first, newest first (ignoring case); the rest keep their order. */
+export function byRecent(options: string[], recent: string[]): string[] {
+  const rank = (o: string) => {
+    const i = recent.findIndex((r) => lower(r) === lower(o));
+    return i < 0 ? recent.length : i;
+  };
+  return [...options].sort((a, b) => rank(a) - rank(b)); // stable, so ties keep their order
+}
+
+/**
+ * A field's suggestions: blank lists every option not already chosen, else
+ * rankSuggestions' groups. Recently used options lead, within each group.
+ */
+export function suggest(text: string, known: string[], chosen: string[], recent: string[]): string[] {
+  const ordered = byRecent(known, recent);
+  if (text.trim()) return rankSuggestions(text, ordered, chosen);
+  return ordered.filter((k) => !chosen.some((c) => lower(c) === lower(k)));
+}
+
+/** The Category field's suggestions; see suggest. */
+export function categoryOptions(text: string, categories: string[], recent: string[] = []): string[] {
+  return suggest(text, categories, [], recent);
+}
+
+/** recent after values were used: each moved to the front once (ignoring case), blanks skipped, at most max kept. */
+export function used(recent: string[], values: string[], max: number): string[] {
+  const front: string[] = [];
+  for (const v of values.map((x) => x.trim())) {
+    if (v && !front.some((f) => lower(f) === lower(v))) front.push(v);
+  }
+  return [...front, ...recent.filter((r) => !front.some((f) => lower(f) === lower(r)))].slice(0, max);
 }
 
 /**

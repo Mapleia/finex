@@ -4,6 +4,7 @@ import { el } from "./dom.ts";
 import { errorText, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { categoryOptions } from "./categorize-state.ts";
+import { recent, remember } from "./recent.ts";
 import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, editCategory } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
@@ -324,7 +325,7 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
   }
   // A category no longer in the list stays pickable, so Save keeps it.
   const listed = r.Category && !categories.includes(r.Category) ? [...categories, r.Category] : categories;
-  const pick = pickField({ id: `wallet-cat-${r.ID}`, rank: (text) => categoryOptions(text, listed), onChange: () => {} });
+  const pick = pickField({ id: `wallet-cat-${r.ID}`, rank: (text) => categoryOptions(text, listed, recent("category")), onChange: () => {} });
   pick.input.value = r.Category;
   pick.input.placeholder = "Uncategorized";
   pick.input.setAttribute("aria-label", "Category");
@@ -341,7 +342,10 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
         toastError(c.error);
         return;
       }
-      await App.EditRow({ ID: r.ID, Category: c.category, Labels: chips.withTyped() });
+      const picked = chips.withTyped();
+      await App.EditRow({ ID: r.ID, Category: c.category, Labels: picked });
+      remember("category", [c.category]);
+      remember("labels", picked);
     } catch (err) {
       toastError(err);
     }

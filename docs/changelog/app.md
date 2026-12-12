@@ -106,13 +106,13 @@ The page has one `el(tag, props, ...children)`. Props are assigned as DOM proper
 
 ## Label chips and the Category field share one suggestion list
 
-*Where:* `cmd/finex/frontend/src/chips.ts`, `categorize-state.ts`, `categorize.ts` · *Updated:* 2026-12-12
+*Where:* `cmd/finex/frontend/src/chips.ts`, `categorize-state.ts`, `categorize.ts`, `recent.ts`, `wallets.ts` · *Updated:* 2026-12-12
 
-Categorize's Category and Labels fields, and the Wallets row Edit's, look and work the same: the same box, and the same suggestion list (`suggestions` in `chips.ts`, an ARIA combobox with ↑/↓, Enter, Escape and click). Category is a `pickField`, which holds one value. Its list comes from `categoryOptions`: every category when the field is blank (shown on focus), else ranked as labels are. Picking fills the field, and "Add to list" still adds a new category. No field uses a native `<datalist>`, whose dropdown WebView2 draws in its own style.
+Categorize's Category and Labels fields, and the Wallets row Edit's, look and work the same: the same box, and the same suggestion list (`suggestions` in `chips.ts`, an ARIA combobox with ↑/↓, Enter, Escape and click). Category is a `pickField`, which holds one value. Both fields open their list on focus: a blank field lists every option (labels not yet chosen), and typed text is ranked by `rankSuggestions`. Recently used options come first, within each group (`suggest`, `byRecent`). `recent.ts` keeps the 50 categories and 50 labels most recently applied, newest first, in the WebView's localStorage (under `%LOCALAPPDATA%\finex\webview`). A successful Apply, or a Save in a wallet row Edit, moves what it set to the front. The order is display only: Go never reads it, and Start over leaves it. Picking fills the field, and "Add to list" still adds a new category. No field uses a native `<datalist>`, whose dropdown WebView2 draws in its own style.
 
 Labels is a `chipField` that ignores blanks and case-insensitive repeats. Its suggestions come from `App.Labels()` (every label used before, reloaded after each Apply). `rankSuggestions` orders prefix matches, then other matches ignoring case, then near-duplicates; `isNear` means differing by a plural "s", or by one edit for words of 4 or more letters. On commit, `resolveLabel` gives text equal to a known label (ignoring case) the known spelling, and asks "Use '<known>'?" for a near-duplicate. A page without `App.Labels` gets no suggestions.
 
-**Why:** labels typed freehand drift into near-copies ("Home", "Homes") that split the user's records in Spendee. Suggesting and asking catches that without deciding for the user. The user asked for Category to match Labels, which it didn't with the native dropdown.
+**Why:** labels typed freehand drift into near-copies ("Home", "Homes") that split the user's records in Spendee. Suggesting and asking catches that without deciding for the user. The user asked for Category to match Labels, which it didn't with the native dropdown. Recency first makes runs of the same category ("Food" after "Food") one click.
 
 ## Match highlighting in Categorize
 
