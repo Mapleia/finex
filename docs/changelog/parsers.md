@@ -75,11 +75,12 @@ Wise's second CSV, the transaction history (header starts `ID,Status,Direction,"
 
 ## RBC Visa PDF statements are read from pdftotext's raw text
 
-*Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/rbcvisa` · *Updated:* 2026-12-12
 
 `rbcvisa.Parser()` (ID `rbc-visa-pdf`, kind credit, currency always CAD) reads the `-raw` text. Detect says `Content` when the text has `RBC`, `Visa` and `STATEMENT FROM`, and `Name` for a file called like `Visa Statement-4321 2021-05-06.pdf`. The card's last four come from the masked number, or from the file name when the text lacks it (`IDMethod "filename"`).
 
-- **Balances:** `PREVIOUS ACCOUNT BALANCE $x` and `NEW BALANCE $x`. The payment slip's `NEW BALANCE MINIMUM PAYMENT ...` header has no amount on its line and is skipped.
+- **Period:** `STATEMENT FROM MMM D[, YYYY] TO MMM D, YYYY`, with a day of one or two digits (2025 statements print `MAR 4`).
+- **Balances:** `PREVIOUS ACCOUNT BALANCE $x` and `NEW BALANCE $x`, which may have other text after the amount on the same line (a sidebar heading such as `IMPORTANT INFORMATION`). The payment slip's `NEW BALANCE MINIMUM PAYMENT ...` header has no amount on its line and is skipped.
 - **Rows:** a row starts at `MMM DD MMM DD description` (transaction and posting date) and ends at its first `$x.xx` or `-$x.xx` line. Some statements print a payment's amount on its dated line (`NOV 06 NOV 07 SAMPLE PAYMENT - THANK YOU -$100.00`); that trailing amount is split off the description, and a reference or FX line after it still belongs to the row. An amount inside a description is left alone. A row start before the open row's amount is a parse error; other lines inside a row are ignored.
 - **SourceID:** only a 23-digit reference line.
 - **Foreign amount:** `Foreign Currency-USD 16.40 Exchange rate-1.250000` fills the FX fields. The amount is the printed magnitude in the currency's decimals; a leading-dot rate (`.275000`) is stored as `0.275000`; a currency `money` doesn't know is an error that says "foreign currency".
