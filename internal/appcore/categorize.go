@@ -18,6 +18,7 @@ type MatchView struct {
 	Date, Wallet, Description, Amount, Category string
 	Labels                                      []string
 	Exported                                    bool // already in a Spendee export
+	Paired                                      bool // a side of a transfer pair; the page won't tick it and Apply refuses it
 	// Before, Hit and After split Description around the part a search
 	// matched (Before+Hit+After == Description). Only Search sets them. Display only.
 	Before, Hit, After string
@@ -142,6 +143,7 @@ func views(ms []categorize.Match, q *categorize.Query) ([]MatchView, error) {
 			Category:    m.Txn.Category,
 			Labels:      append([]string{}, m.Txn.Labels...),
 			Exported:    m.Txn.BatchID != 0,
+			Paired:      m.Paired,
 		}
 		if q != nil {
 			v.Before, v.Hit, v.After, _ = categorize.Span(q.Mode, q.Text, m.Txn.Description)

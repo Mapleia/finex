@@ -74,6 +74,14 @@ Labels only add. They aren't tracked per rule, so a re-check can't remove a labe
 
 **Why:** a `Transfer` row with a rule id would sit outside both the re-check and pairing's own logic, so a deleted or narrowed rule could never release it. Pairing decides what is a transfer; a rule that says so would also skip the candidate check that keeps top-ups and refunds from being paired.
 
+## Paired rows can't be ticked
+
+*Where:* `internal/categorize/categorize.go` (`Match.Paired`, `Apply`), `internal/appcore/categorize.go` (`MatchView.Paired`), `cmd/finex/frontend/src/categorize.ts`, `categorize-state.ts` (`tickable`) · *Updated:* 2026-12-12
+
+Search and the queue mark each row that is a side of a live pair (a refused pair doesn't count). The page shows those rows, tagged `Paired`, with a disabled tick box. They never start ticked, Select all skips them, and they never count as selected. Apply refuses a paired ID before writing anything: `row N is paired as a transfer; unpair it on the Transfers screen to change it`. To change one, unpair it first.
+
+**Why:** a paired row's category is its pair's. Apply used to let a paired row be recategorized, which left a pair whose rows weren't `Transfer`. The user wants paired rows kept out of review.
+
 ## The side panel sends a query, IDs and a change
 
 *Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts` · *Updated:* 2026-11-27

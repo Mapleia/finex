@@ -28,6 +28,7 @@ type Query struct {
 type Match struct {
 	Txn              ledger.Txn
 	Wallet, Currency string
+	Paired           bool // a side of a pair that wasn't refused; Apply won't change it
 }
 
 // check refuses a blank text or an unknown mode.
@@ -57,6 +58,16 @@ func rows(led *ledger.Ledger, keep func(ledger.Txn) bool) ([]Match, error) {
 	if err != nil {
 		return nil, err
 	}
+	pairs, err := led.Pairs()
+	if err != nil {
+		return nil, err
+	}
+	paired := map[int64]bool{}
+	for _, p := range pairs {
+		if !p.Refused {
+			paired[p.OutID], paired[p.InID] = true, true
+		}
+	}
 	var out []Match
 	for _, a := range accounts {
 		txns, err := led.Txns(a.ID)
@@ -65,7 +76,7 @@ func rows(led *ledger.Ledger, keep func(ledger.Txn) bool) ([]Match, error) {
 		}
 		for _, x := range txns {
 			if keep(x) {
-				out = append(out, Match{Txn: x, Wallet: a.Wallet, Currency: a.Currency})
+				out = append(out, Match{Txn: x, Wallet: a.Wallet, Currency: a.Currency, Paired: paired[x.ID]})
 			}
 		}
 	}
@@ -190,6 +201,9 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 		}
 		if slices.Contains(ids[:i], id) {
 			return res, fmt.Errorf("row %d is selected twice", id)
+		}
+		if m.Paired {
+			return res, fmt.Errorf("row %d is paired as a transfer; unpair it on the Transfers screen to change it", id)
 		}
 		category := cmp.Or(c.Category, m.Txn.Category)
 		labels := addLabels(m.Txn.Labels, c.Labels)

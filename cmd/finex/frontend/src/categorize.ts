@@ -1,7 +1,7 @@
 // The categorize screen: review queue left, search and apply panel right.
 // Text from Go goes in via textContent only.
 import {
-  initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
+  initialSelection, tickable, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 import { chipField } from "./chips.ts";
@@ -314,15 +314,16 @@ function renderMatches() {
   const c = counts(matches);
   const shown = visible(matches, ui.only.checked);
   ui.summary.textContent = `${c.total} matches · ${c.uncategorized} uncategorized · ${c.categorized} already categorized`;
-  ui.all.checked = shown.length > 0 && shown.every((m) => selection.has(m.ID));
-  ui.all.disabled = shown.length === 0;
+  const open = shown.filter(tickable);
+  ui.all.checked = open.length > 0 && open.every((m) => selection.has(m.ID));
+  ui.all.disabled = open.length === 0;
   if (shown.length === 0) {
     ui.rows.replaceChildren(emptyRow(6, emptyMatchesText(ui.similar.value, matches.length)));
     renderControls();
     return;
   }
   ui.rows.replaceChildren(...shown.map((m) => {
-    const tick = el("input", { type: "checkbox", checked: selection.has(m.ID) });
+    const tick = el("input", { type: "checkbox", checked: tickable(m) && selection.has(m.ID), disabled: !tickable(m) });
     tick.setAttribute("aria-label", `Select ${m.Description}`);
     tick.addEventListener("change", () => {
       if (tick.checked) selection.add(m.ID);
@@ -335,6 +336,7 @@ function renderMatches() {
       el("td", {}, ...described(m)), el("td", { className: "num", text: m.Amount }),
       el("td", { text: current || "—" }));
     if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "In Spendee" }));
+    if (m.Paired) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "Paired" }));
     return row;
   }));
   renderControls();

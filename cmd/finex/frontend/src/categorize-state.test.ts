@@ -123,3 +123,12 @@ test("typingOp: no amount is no condition; between counts from the first amount 
   assert.equal(typingOp("between", "100", "2"), ">=");
   assert.equal(typingOp("between", "10", "50"), "between");
 });
+
+test("a paired row is never ticked, by default, by Select all or as selected", () => {
+  const rows = [{ ID: 1, Category: "", Paired: false }, { ID: 2, Category: "Transfer", Paired: true }, { ID: 3, Category: "", Paired: true }];
+  assert.deepEqual([...initialSelection(rows)], [1]);
+  const sel = new Set<number>();
+  toggleAll(sel, rows, true);
+  assert.deepEqual([...sel].sort(), [1]);
+  assert.deepEqual(selectedVisible(new Set([1, 2, 3]), rows).map((m) => m.ID), [1]);
+});

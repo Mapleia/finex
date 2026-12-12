@@ -7,9 +7,12 @@ export type LabelPick =
   | { kind: "add"; label: string }
   | { kind: "ask"; label: string; suggest: string };
 
-/** The IDs of the uncategorized matches: those start ticked. */
+/** A paired row's category belongs to its pair, so it can't be ticked; Go refuses it too. */
+export const tickable = (m: Pick<MatchView, "Paired">): boolean => !m.Paired;
+
+/** The IDs of the uncategorized, unpaired matches: those start ticked. */
 export function initialSelection(matches: MatchView[]): Set<number> {
-  return new Set(matches.filter((m) => m.Category === "").map((m) => m.ID));
+  return new Set(matches.filter((m) => m.Category === "" && tickable(m)).map((m) => m.ID));
 }
 
 /** The matches to show; categorized ones are hidden when onlyUncategorized is on. */
@@ -23,17 +26,17 @@ export function counts(matches: MatchView[]): { total: number; uncategorized: nu
   return { total, uncategorized, categorized: total - uncategorized };
 }
 
-/** Ticks or unticks every visible match in selection. */
+/** Ticks every visible tickable match in selection, or unticks every visible one. */
 export function toggleAll(selection: Set<number>, visibleMatches: MatchView[], on: boolean): void {
   for (const m of visibleMatches) {
-    if (on) selection.add(m.ID);
-    else selection.delete(m.ID);
+    if (on && tickable(m)) selection.add(m.ID);
+    else if (!on) selection.delete(m.ID);
   }
 }
 
-/** The visible matches that are ticked. Hidden ticked rows don't count. */
+/** The visible tickable matches that are ticked. Hidden ticked rows don't count. */
 export function selectedVisible(selection: Set<number>, visibleMatches: MatchView[]): MatchView[] {
-  return visibleMatches.filter((m) => selection.has(m.ID));
+  return visibleMatches.filter((m) => selection.has(m.ID) && tickable(m));
 }
 
 /** The Apply button's text, e.g. Apply "Groceries" to 16 selected. */
