@@ -89,7 +89,6 @@
 .wallet-rows th:nth-child(5) { width: 7.5em; }
 .wallet-rows th:nth-child(6) { width: 9em; }
 .wallet-edit-form { display: grid; gap: 6px; }
-.wallet-edit-form select { width: 100%; }
 
 /* The backfill guide: a muted line under a wallet's name, and its section in the wallet view. */
 .wallets-next { margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }

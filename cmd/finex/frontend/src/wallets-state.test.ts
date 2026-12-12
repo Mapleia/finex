@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
+import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, editCategory } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -124,3 +124,10 @@ test("missingLabel is empty for none, else a count", () => {
   assert.equal(missingLabel(3), "3 missing");
 });
 
+
+test("editCategory: blank is uncategorized, a listed name is kept, anything else is refused", () => {
+  const listed = ["Gifts", "Rent"];
+  assert.deepEqual(editCategory("  ", listed), { category: "" });
+  assert.deepEqual(editCategory(" Rent ", listed), { category: "Rent" });
+  assert.deepEqual(editCategory("Rnet", listed), { error: "'Rnet' isn't one of your categories. Pick one from the list, or add it on Categorize first." });
+});

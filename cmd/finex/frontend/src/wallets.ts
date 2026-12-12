@@ -2,8 +2,9 @@
 // a statement detail with Accept, and the export panel. Text from Go goes in via textContent only.
 import { el } from "./dom.ts";
 import { errorText, toastError } from "./toast.ts";
-import { chipField } from "./chips.ts";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
+import { chipField, pickField } from "./chips.ts";
+import { categoryOptions } from "./categorize-state.ts";
+import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, editCategory } from "./wallets-state.ts";
 import type { RowFilter, WalletState } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp } from "./api.d.ts";
@@ -323,10 +324,10 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
   }
   // A category no longer in the list stays pickable, so Save keeps it.
   const listed = r.Category && !categories.includes(r.Category) ? [...categories, r.Category] : categories;
-  const pick = el("select", {}, el("option", { value: "", text: "Uncategorized" }),
-    ...listed.map((c) => el("option", { value: c, text: c })));
-  pick.value = r.Category;
-  pick.setAttribute("aria-label", "Category");
+  const pick = pickField({ id: `wallet-cat-${r.ID}`, rank: (text) => categoryOptions(text, listed), onChange: () => {} });
+  pick.input.value = r.Category;
+  pick.input.placeholder = "Uncategorized";
+  pick.input.setAttribute("aria-label", "Category");
   const chips = chipField({ id: `wallet-edit-${r.ID}`, known: () => labels, onChange: () => {} });
   chips.set(r.Labels ?? []);
   const save = el("button", { type: "button", text: "Save" });
@@ -334,12 +335,18 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
   cancel.addEventListener("click", () => cell.replaceChildren(categoryText(r)));
   save.addEventListener("click", async () => {
     try {
-      await App.EditRow({ ID: r.ID, Category: pick.value, Labels: chips.withTyped() });
+      const c = editCategory(pick.input.value, listed);
+      if ("error" in c) {
+        pick.input.focus();
+        toastError(c.error);
+        return;
+      }
+      await App.EditRow({ ID: r.ID, Category: c.category, Labels: chips.withTyped() });
     } catch (err) {
       toastError(err);
     }
     await reload();
   });
-  cell.replaceChildren(el("div", { className: "wallet-edit-form" }, pick, chips.root, el("div", {}, save, cancel)));
-  pick.focus();
+  cell.replaceChildren(el("div", { className: "wallet-edit-form" }, pick.root, chips.root, el("div", {}, save, cancel)));
+  pick.input.focus();
 }
