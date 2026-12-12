@@ -89,6 +89,11 @@ export function rankSuggestions(text: string, known: string[], chosen: string[])
   return [...prefix, ...contains, ...near];
 }
 
+/** The Category field's suggestions: every category when blank, else ranked as labels are. */
+export function categoryOptions(text: string, categories: string[]): string[] {
+  return text.trim() ? rankSuggestions(text, categories, []) : [...categories];
+}
+
 /**
  * What committing typed text as a label does: skip (blank or already a chip),
  * add (with an existing label's spelling when equal ignoring case), or ask

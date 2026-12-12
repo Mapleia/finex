@@ -1,10 +1,10 @@
 // The categorize screen: review queue left, search and apply panel right.
 // Text from Go goes in via textContent only.
 import {
-  initialSelection, tickable, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
+  initialSelection, tickable, categoryOptions, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText, groupByWallet, typingOp,
 } from "./categorize-state.ts";
-import { chipField } from "./chips.ts";
+import { chipField, pickField } from "./chips.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
@@ -40,7 +40,7 @@ interface UI {
   queueCount: HTMLHeadingElement;
   queueList: HTMLUListElement;
   category: HTMLInputElement;
-  datalist: HTMLDataListElement;
+  categoryField: ReturnType<typeof pickField>;
   addCategory: HTMLButtonElement;
   labels: ReturnType<typeof chipField>;
   similar: HTMLInputElement;
@@ -71,9 +71,8 @@ export function mount(sec: HTMLElement, App: GoApp) {
   section = sec;
   ui.queueCount = el("h2");
   ui.queueList = el("ul", { className: "cz-queue" });
-  ui.category = el("input", { type: "text", id: "cz-category", autocomplete: "off" });
-  ui.category.setAttribute("list", "cz-categories");
-  ui.datalist = el("datalist", { id: "cz-categories" });
+  ui.categoryField = pickField({ id: "cz-category", rank: (text) => categoryOptions(text, categories), onChange: () => renderControls() });
+  ui.category = ui.categoryField.input;
   ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
   ui.similar = el("input", { type: "text", id: "cz-similar" });
@@ -109,7 +108,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
       el("div", { className: "cz-left" }, ui.queueCount, ui.queueList),
       el("div", { className: "cz-right" },
         el("div", { className: "cz-form" },
-          ...formRow("Category", ui.category, el("span", {}, ui.datalist, ui.addCategory)),
+          ...formRow("Category", ui.category, el("span", {}, ui.addCategory), ui.categoryField.root),
           ...formRow("Labels", ui.labels.input, el("span"), ui.labels.root),
           ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
           ...formRow("Amount", ui.op, el("span"), el("div", { className: "cz-match" }, ui.op, ui.amount, ui.and, ui.to,
@@ -141,7 +140,6 @@ export function mount(sec: HTMLElement, App: GoApp) {
     toggleAll(selection, visible(matches, ui.only.checked), ui.all.checked);
     renderMatches();
   });
-  ui.category.addEventListener("input", renderControls);
   ui.addCategory.addEventListener("click", () => run(addCategory));
   ui.apply.addEventListener("click", () => run(apply));
   renderAll();
@@ -171,7 +169,6 @@ function say(text: string, isError = false) {
 
 async function loadCategories() {
   categories = (await app.Categories()) ?? [];
-  ui.datalist.replaceChildren(...categories.map((c) => el("option", { value: c })));
   renderControls();
 }
 

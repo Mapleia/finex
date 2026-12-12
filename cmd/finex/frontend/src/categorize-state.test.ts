@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  initialSelection, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
+  initialSelection, categoryOptions, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
   isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 
@@ -131,4 +131,11 @@ test("a paired row is never ticked, by default, by Select all or as selected", (
   toggleAll(sel, rows, true);
   assert.deepEqual([...sel].sort(), [1]);
   assert.deepEqual(selectedVisible(new Set([1, 2, 3]), rows).map((m) => m.ID), [1]);
+});
+
+test("categoryOptions lists every category when blank, else ranks like labels", () => {
+  const cats = ["Groceries", "Gifts", "Rent", "Transfer"];
+  assert.deepEqual(categoryOptions("", cats), cats);
+  assert.deepEqual(categoryOptions(" g", cats), ["Groceries", "Gifts"]);
+  assert.deepEqual(categoryOptions("fer", cats), ["Transfer"]);
 });
