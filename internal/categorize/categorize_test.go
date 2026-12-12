@@ -3,6 +3,7 @@ package categorize
 import (
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -494,5 +495,131 @@ func TestApplyRulesSkipsClosedRows(t *testing.T) {
 	}
 	if after := ledgertest.Txns(t, led, "wise-jan"); !reflect.DeepEqual(after, before) {
 		t.Errorf("rows changed:\n got  %+v\n want %+v", after, before)
+	}
+}
+
+func TestEditSetsExactCategoryAndLabels(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food")
+	x := find(t, led, "Refund from")
+	if err := led.SetCategory([]int64{x.ID}, "", []string{"Old", "Keep"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(led, x.ID, " Food ", []string{" Keep ", "", "New", "keep"}); err != nil {
+		t.Fatal(err)
+	}
+	got := find(t, led, "Refund from")
+	if got.Category != "Food" || !slices.Equal(got.Labels, []string{"Keep", "New"}) || got.RuleID != 0 {
+		t.Errorf("row = %q %v rule %d, want Food [Keep New] rule 0", got.Category, got.Labels, got.RuleID)
+	}
+	if err := Edit(led, x.ID, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, led, "Refund from"); got.Category != "" || len(got.Labels) != 0 {
+		t.Errorf("cleared row = %q %v, want uncategorized with no labels", got.Category, got.Labels)
+	}
+}
+
+// TestEditKeepsUnlistedCategory: a row whose category is no longer in the
+// list can still have its labels edited with that category unchanged.
+func TestEditKeepsUnlistedCategory(t *testing.T) {
+	led := setup(t, time.Time{})
+	x := find(t, led, "Refund from")
+	if err := led.SetCategory([]int64{x.ID}, "Gone", nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := Edit(led, x.ID, "Gone", []string{"New"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := find(t, led, "Refund from"); got.Category != "Gone" || !slices.Equal(got.Labels, []string{"New"}) {
+		t.Errorf("row = %q %v, want Gone [New]", got.Category, got.Labels)
+	}
+}
+
+func TestEditRefuses(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Food")
+	exported, held := find(t, led, "12.34 CAD"), find(t, led, "Refund from")
+	if _, err := led.ConfirmBatch("wise-jan", []int64{exported.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
+		t.Fatal(err)
+	}
+	if err := led.Hold([]int64{held.ID}); err != nil {
+		t.Fatal(err)
+	}
+	other := find(t, led, "Sent money")
+	for name, run := range map[string]func() error{
+		"exported":         func() error { return Edit(led, exported.ID, "Food", nil) },
+		"held":             func() error { return Edit(led, held.ID, "Food", nil) },
+		"unknown row":      func() error { return Edit(led, 999999, "Food", nil) },
+		"zero id":          func() error { return Edit(led, 0, "Food", nil) },
+		"unknown category": func() error { return Edit(led, other.ID, "Fod", nil) },
+		"comma label":      func() error { return Edit(led, other.ID, "", []string{"a,b"}) },
+	} {
+		if run() == nil {
+			t.Errorf("%s: Edit returned no error", name)
+		}
+	}
+	if x := find(t, led, "Sent money"); x.Category != "" || len(x.Labels) != 0 {
+		t.Errorf("a refused Edit changed a row to %q %v", x.Category, x.Labels)
+	}
+}
+
+func hundredths(n int64) *int64 { return &n }
+
+func TestSearchAmountRange(t *testing.T) {
+	led := setup(t, time.Time{})
+	jan := func(ms []Match) []string {
+		var out []string
+		for _, d := range descriptions(ms) {
+			if strings.Contains(d, "Sample") {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+	small, err := Search(led, Query{Text: "sample", Mode: ledger.Contains, Min: hundredths(1000), Max: hundredths(1234)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := jan(small); len(got) != 1 || !strings.Contains(got[0], "12.34 CAD") {
+		t.Errorf("10.00 to 12.34 = %q, want only the 12.34 cafe row", got)
+	}
+	big, _ := Search(led, Query{Text: "sample", Mode: ledger.Contains, Min: hundredths(5000), Max: hundredths(5000)})
+	if got := jan(big); len(got) != 1 || !strings.Contains(got[0], "Sent money") {
+		t.Errorf("exactly 50.00 = %q, want the 50.00 debit (sign ignored, bounds inclusive)", got)
+	}
+	for name, q := range map[string]Query{
+		"min over max": {Text: "sample", Mode: ledger.Contains, Min: hundredths(10), Max: hundredths(5)},
+		"negative":     {Text: "sample", Mode: ledger.Contains, Min: hundredths(-1)},
+	} {
+		if _, err := Search(led, q); err == nil {
+			t.Errorf("%s: Search returned no error", name)
+		}
+	}
+}
+
+func TestRangedRulesSplitOneDescription(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Small", "Big", "Any")
+	for _, r := range []ledger.Rule{
+		{Mode: ledger.Contains, Pattern: "sample", Category: "Any"},
+		{Mode: ledger.Contains, Pattern: "sample", Category: "Small", Max: hundredths(2000)},
+		{Mode: ledger.Contains, Pattern: "sample", Category: "Big", Min: hundredths(5000)},
+	} {
+		if _, err := led.AddRule(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := ApplyRules(led); err != nil {
+		t.Fatal(err)
+	}
+	for text, want := range map[string]string{"12.34 CAD": "Small", "Sent money to Sample Person": "Big"} {
+		if got := find(t, led, text).Category; got != want {
+			t.Errorf("%q = %q, want %q", text, got, want)
+		}
+	}
+	rules, _ := led.Rules()
+	if rules[2].Category != "Any" || rules[0].Max == nil || *rules[0].Max != 2000 {
+		t.Errorf("rules = %+v, want the unranged rule last and bounds kept", rules)
 	}
 }

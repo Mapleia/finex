@@ -260,6 +260,29 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 		"The balance exported then already includes them, so adding them now would count them twice.", n, day), nil
 }
 
+// Rematch is Revise after giving each statement with no account the one
+// account that identifies it by itself, as Check does. It is for a pending
+// file whose accounts may have changed since it was dropped. A statement that
+// already has an account keeps it, and so does one whose index is in picked,
+// whose account the user set, even to none.
+func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview, picked []int) Preview {
+	if p.Duplicate != nil || p.Unsupported != "" || p.Err != "" {
+		return p
+	}
+	accounts, err := led.Accounts()
+	if err != nil {
+		p.Err = err.Error()
+		return p
+	}
+	p.Statements = slices.Clone(p.Statements)
+	for i := range p.Statements {
+		if pl := &p.Statements[i]; pl.AccountID == "" && !slices.Contains(picked, i) {
+			_, pl.AccountID = match(accounts, p.ParserID, pl.St)
+		}
+	}
+	return Revise(reg, led, p)
+}
+
 // Revise returns a copy of p with each statement's Candidates, Problems and
 // Refused worked out again from its St and AccountID, so the page can show the
 // outcome of an edit before Commit. Refused is "" while AccountID is empty.

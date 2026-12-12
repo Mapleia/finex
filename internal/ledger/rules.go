@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"finex/internal/money"
 )
 
 // MatchMode is how a rule's pattern is compared with a description.
@@ -48,6 +50,45 @@ type Rule struct {
 	Pattern  string // trimmed, never empty
 	Category string // "" = no category
 	Labels   []string
+	Min, Max *int64 // amount bounds; see AmountIn
+}
+
+// maxBound is the largest amount bound, in hundredths (10 trillion units).
+// It keeps AmountIn's bound*scale far inside int64.
+const maxBound = 1e15
+
+// CheckRange refuses a negative bound, one above maxBound, or a Min above Max.
+func CheckRange(min, max *int64) error {
+	if (min != nil && *min < 0) || (max != nil && *max < 0) {
+		return errors.New("an amount bound can't be negative; amounts are compared without their sign")
+	}
+	if (min != nil && *min > maxBound) || (max != nil && *max > maxBound) {
+		return errors.New("an amount bound can't be above 10000000000000")
+	}
+	if min != nil && max != nil && *min > *max {
+		return errors.New("the lower amount bound is above the upper one")
+	}
+	return nil
+}
+
+// AmountIn reports whether amount's size is within min and max, inclusive.
+// The bounds are hundredths of the currency unit (5000 is 50.00, or 50 yen),
+// so one rule fits every currency; decimals is the amount's currency's. A nil
+// bound is open.
+func AmountIn(min, max *int64, amount money.Minor, decimals int) bool {
+	size := int64(amount)
+	if size < 0 {
+		size = -size
+	}
+	scale := int64(1)
+	for range decimals {
+		scale *= 10
+	}
+	// Compare size/scale with bound/100 without dividing.
+	if min != nil && size*100 < *min*scale {
+		return false
+	}
+	return max == nil || size*100 <= *max*scale
 }
 
 // AddRule stores r and returns its id. It refuses a blank pattern, an unknown
@@ -74,8 +115,11 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 			return 0, fmt.Errorf("rule Labels: %q is blank or contains ','", lb)
 		}
 	}
-	res, err := l.q().Exec(`INSERT INTO rules (mode, pattern, category, labels) VALUES (?, ?, ?, ?)`,
-		r.Mode, r.Pattern, r.Category, jsonList(r.Labels))
+	if err := CheckRange(r.Min, r.Max); err != nil {
+		return 0, err
+	}
+	res, err := l.q().Exec(`INSERT INTO rules (mode, pattern, category, labels, min_amount, max_amount) VALUES (?, ?, ?, ?, ?, ?)`,
+		r.Mode, r.Pattern, r.Category, jsonList(r.Labels), r.Min, r.Max)
 	if err != nil {
 		return 0, err
 	}
@@ -83,19 +127,25 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 }
 
 // Rules returns every rule in priority order, the order categorize applies
-// them in: exact before contains, then the longer pattern, then the older
-// rule (lower ID). The most specific rule comes first, so no hand ordering
-// is needed.
+// them in: exact before contains, then the longer pattern, then a rule with an
+// amount bound before one without, then the older rule (lower ID). The most
+// specific rule comes first, so no hand ordering is needed.
 func (l *Ledger) Rules() ([]Rule, error) {
-	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels FROM rules
-		ORDER BY mode <> 'exact', length(pattern) DESC, id`, scanRule)
+	return queryAll(l.q(), `SELECT id, mode, pattern, category, labels, min_amount, max_amount FROM rules
+		ORDER BY mode <> 'exact', length(pattern) DESC, (min_amount IS NULL AND max_amount IS NULL), id`,
+		func(s scanner) (Rule, error) { return scanRule(s, true) })
 }
 
-// scanRule reads id, mode, pattern, category and labels.
-func scanRule(s scanner) (Rule, error) {
+// scanRule reads id, mode, pattern, category and labels, the columns every
+// schema version has (for migrations), and, with bounds, min_amount and max_amount.
+func scanRule(s scanner, bounds bool) (Rule, error) {
 	var r Rule
 	var labels string
-	err := s.Scan(&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels)
+	dst := []any{&r.ID, &r.Mode, &r.Pattern, &r.Category, &labels}
+	if bounds {
+		dst = append(dst, &r.Min, &r.Max)
+	}
+	err := s.Scan(dst...)
 	if err != nil {
 		return r, err
 	}

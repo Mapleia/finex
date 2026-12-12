@@ -9,6 +9,7 @@ import (
 
 	"finex/internal/categorize"
 	"finex/internal/ledger"
+	"finex/internal/money"
 )
 
 // MatchView is one transaction in the review queue or a search.
@@ -26,6 +27,8 @@ type MatchView struct {
 // from it, and the change. Go re-runs the search and re-checks every ID.
 type ApplyRequest struct {
 	Text, Mode string
+	Op         string // amount condition; see Search
+	Amount, To string
 	IDs        []int64
 	Category   string // "" keeps each row's category
 	Labels     []string
@@ -44,6 +47,81 @@ type RuleView struct {
 	ID                      int64
 	Mode, Pattern, Category string
 	Labels                  []string
+	Amount                  string // its amount bounds in words, e.g. "≤ 49.99" or "any"
+}
+
+// amountRange turns the page's amount condition into inclusive bounds in
+// hundredths, the unit ledger.AmountIn takes ("50" is 5000). op is "" (any
+// amount; a and b are ignored), "=", "<", "<=", ">", ">=" or "between" (a to
+// b). Every supported currency has 0 or 2 decimals, so "< 50" is exactly
+// "<= 49.99".
+func amountRange(op, a, b string) (min, max *int64, err error) {
+	if op == "" {
+		return nil, nil, nil
+	}
+	parse := func(s string) (int64, error) {
+		if strings.TrimSpace(s) == "" {
+			return 0, errors.New("type an amount")
+		}
+		v, err := money.Parse(s, 2)
+		if err != nil {
+			return 0, fmt.Errorf("amount %q: %w", strings.TrimSpace(s), err)
+		}
+		return int64(v), nil
+	}
+	x, err := parse(a)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch op {
+	case "=":
+		return &x, &x, nil
+	case "<=":
+		return nil, &x, nil
+	case ">=":
+		return &x, nil, nil
+	case "<":
+		if x <= 0 {
+			return nil, nil, errors.New("no amount is less than 0")
+		}
+		x--
+		return nil, &x, nil
+	case ">":
+		x++
+		return &x, nil, nil
+	case "between":
+		y, err := parse(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		return &x, &y, nil
+	}
+	return nil, nil, fmt.Errorf("amount condition %q is not supported", op)
+}
+
+// ruleAmount words a rule's inclusive bounds for the rules list.
+func ruleAmount(min, max *int64) string {
+	text := func(b *int64) string { return money.Format(money.Minor(*b), 2) }
+	switch {
+	case min == nil && max == nil:
+		return "any"
+	case min == nil:
+		return "≤ " + text(max)
+	case max == nil:
+		return "≥ " + text(min)
+	case *min == *max:
+		return "= " + text(min)
+	}
+	return text(min) + " to " + text(max)
+}
+
+// query builds the search from the page's text, mode and amount condition
+// (see amountRange).
+func query(text, mode, op, a, b string) (categorize.Query, error) {
+	q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+	var err error
+	q.Min, q.Max, err = amountRange(op, a, b)
+	return q, err
 }
 
 // views converts rows for the page (never nil). With q it also sets each
@@ -85,10 +163,15 @@ func (c *Core) Queue() ([]MatchView, error) {
 }
 
 // Search lists every row whose description matches text, newest first,
-// whatever its category. Mode is "contains" or "exact".
-func (c *Core) Search(text, mode string) ([]MatchView, error) {
+// whatever its category. Mode is "contains" or "exact". op, amount and to
+// compare the amount's size, ignoring its sign: op "" is any amount, else
+// "=", "<", "<=", ">", ">=" with amount, or "between" amount and to.
+func (c *Core) Search(text, mode, op, amount, to string) ([]MatchView, error) {
 	return call(c, "search", func() ([]MatchView, error) {
-		q := categorize.Query{Text: text, Mode: ledger.MatchMode(mode)}
+		q, err := query(text, mode, op, amount, to)
+		if err != nil {
+			return nil, err
+		}
 		ms, err := categorize.Search(c.led, q)
 		if err != nil {
 			return nil, err
@@ -104,9 +187,12 @@ func (c *Core) Search(text, mode string) ([]MatchView, error) {
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	return call(c, "apply", func() (ApplyView, error) {
 		var res categorize.Result
-		err := c.atomic(func() error {
-			var err error
-			res, err = categorize.Apply(c.led, categorize.Query{Text: r.Text, Mode: ledger.MatchMode(r.Mode)},
+		q, err := query(r.Text, r.Mode, r.Op, r.Amount, r.To)
+		if err != nil {
+			return ApplyView{}, err
+		}
+		err = c.atomic(func() error {
+			res, err = categorize.Apply(c.led, q,
 				r.IDs, categorize.Change{Category: r.Category, Labels: r.Labels}, r.Remember)
 			if err != nil {
 				return err
@@ -126,6 +212,57 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	})
 }
 
+// EditRowRequest is one row's edit from the wallet screen: its category ("" =
+// uncategorized) and its full label list.
+type EditRowRequest struct {
+	ID       int64
+	Category string
+	Labels   []string
+}
+
+// EditRow sets one unexported, unheld row's category and labels (see
+// categorize.Edit), then runs pairing in the same transaction, since the
+// change can undo or allow a pair. A blank category that a rule or a pairing
+// sets again is refused. An error means nothing was saved.
+func (c *Core) EditRow(r EditRowRequest) error {
+	return callErr(c, "edit row", func() error {
+		return c.atomic(func() error {
+			if err := categorize.Edit(c.led, r.ID, r.Category, r.Labels); err != nil {
+				return err
+			}
+			if _, _, err := c.pairAll(); err != nil {
+				return err
+			}
+			if r.Category != "" {
+				return nil
+			}
+			return c.refuseReset(r.ID)
+		})
+	})
+}
+
+// refuseReset is the error for a row the user left uncategorized but that the
+// rules or pairing categorized again in the same transaction; nil if it stayed
+// blank. The refusal rolls the edit back.
+func (c *Core) refuseReset(id int64) error {
+	x, err := categorize.Row(c.led, id)
+	if err != nil || x.Category == "" {
+		return err
+	}
+	if x.RuleID != 0 {
+		rules, err := c.led.Rules()
+		if err != nil {
+			return err
+		}
+		for _, r := range rules {
+			if r.ID == x.RuleID {
+				return fmt.Errorf("A rule (%q) sets this row's category; change or remove the rule first.", r.Pattern)
+			}
+		}
+	}
+	return errors.New("A transfer pairing sets this row's category; undo the pairing first.")
+}
+
 // Rules lists the saved rules in the order they apply (see ledger.Rules).
 func (c *Core) Rules() ([]RuleView, error) {
 	return call(c, "rules", func() ([]RuleView, error) {
@@ -136,7 +273,7 @@ func (c *Core) Rules() ([]RuleView, error) {
 		out := make([]RuleView, 0, len(rules))
 		for _, r := range rules {
 			out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
-				Labels: append([]string{}, r.Labels...)})
+				Labels: append([]string{}, r.Labels...), Amount: ruleAmount(r.Min, r.Max)})
 		}
 		return out, nil
 	})

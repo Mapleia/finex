@@ -9,7 +9,7 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 - Delegate implementation to right-sized agents. Code large tasks never in the main session.
 - Have agents write the progress ledger, the changelog entries and plan edits, so the main context stays small.
 - Review each agent's output before accepting it. Reject work that adds unapproved modules.
-- Specs and plans live in `docs/superpowers/specs/` and `docs/superpowers/plans/`. Execute a plan wave by wave.
+- Specs and plans live in `docs/superpowers/specs/` and `docs/superpowers/plans/`. Execute a plan wave by wave with the `finex-waves` skill (`.claude/skills/finex-waves/`), not superpowers:subagent-driven-development.
 
 ## Parallel waves
 

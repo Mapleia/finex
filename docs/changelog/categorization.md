@@ -50,7 +50,7 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 *Where:* `internal/categorize/categorize.go`, `internal/ledger/rules.go` · *Updated:* 2026-12-03
 
-When several rules match a row, the category comes from the most specific one: `exact` before `contains`, then the longer pattern, then the older rule (lower id). `ledger.Rules()` returns the rules in that order, and it is the only place the order is written: `ApplyRules` takes the first matching rule that has a category, and the Categorize page lists the rules as Go returns them, so the list shows what applies. The row records the winning rule's id (`RuleID`). The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only.
+When several rules match a row, the category comes from the most specific one: `exact` before `contains`, then the longer pattern, then a rule with an amount bound before one without, then the older rule (lower id). `ledger.Rules()` returns the rules in that order, and it is the only place the order is written: `ApplyRules` takes the first matching rule that has a category, and the Categorize page lists the rules as Go returns them, so the list shows what applies. The row records the winning rule's id (`RuleID`). The labels are the union of every matching rule's labels. A rule whose category has left the category list adds its labels only.
 
 **Why:** with `UBER` and `UBER EATS` both saved, the food delivery should be Food whichever rule came first. Specificity gives that without the user ordering rules by hand, which the user chose not to have. A labels-only rule (say, label `Acme`) never hides a category rule, or a payroll row would get the label and stay uncategorized. A category removed from the list can't be exported as a known category, so its rule contributes only labels.
 
@@ -99,3 +99,19 @@ Apply sends the search text and mode, the IDs of the ticked rows that are visibl
 The Category field suggests the user's own list. A name that is not in the list disables Apply and shows an "Add to list" button. That button is the only way a new name gets in from this screen; `AddCategory` trims the name, refuses a blank or repeated one, and runs the rules and pairing in the same transaction. Go refuses a category outside the list in `Apply` too.
 
 **Why:** free typing on each apply would fill the list with typos ("Grocries"), and each one becomes a new category in Spendee.
+
+## Editing one row from the wallet screen
+
+*Where:* `internal/categorize/categorize.go` (`Edit`), `internal/appcore/categorize.go` (`EditRow`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-05
+
+On the wallet screen, an unexported row's category and labels can be edited. The form sets the row's exact state: a blank category leaves the row uncategorized, and a label left out is removed. That is unlike Apply, which only adds labels. The row becomes manual (no rule_id), and pairing runs in the same transaction. A blank category that a rule or pairing sets again in that transaction is refused and nothing is saved: the rules re-check every uncategorized row, and pairing takes a now-movable row that has a unique counterpart. The error names the rule's pattern, or says a transfer pairing sets it. Amount, date and description can't be edited, because they prove the statement balances and dedupe reads them. Go refuses a row that is exported or held in a saved export, and the page shows "In Spendee" or "In a saved export" in place of the Edit button. The category must be in the list, except the row's own kept unchanged: the form adds it as an option when the list no longer has it, so editing only the labels keeps it.
+
+**Why:** Apply works from a search, which is slow for fixing one row while reading a statement. Removing a label here is safe because it is an explicit edit of one row. Exported rows are locked because Spendee can't update an imported row.
+
+## Amount bounds on a search and its rule
+
+*Where:* `internal/ledger/rules.go` (`AmountIn`, `CheckRange`, migration 10), `internal/categorize/categorize.go`, `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize-state.ts` (`typingOp`) · *Updated:* 2026-12-05
+
+A search can have an amount condition, picked from a dropdown: any amount, =, <, ≤, >, ≥ or between. Go turns it into inclusive bounds, a smallest amount, a largest or both, and a rule saved from that search keeps them. Every supported currency has 0 or 2 decimals, so "< 50" is stored exactly as "≤ 49.99", and the rules list shows it that way. The amount boxes are number inputs, so only numbers can be typed; Go still parses and checks what arrives. Bounds are inclusive and compare the amount's size, ignoring its sign, so "up to 50" fits a $40 debit and a $40 refund alike. They are stored as hundredths of the currency unit (50.00 is 5000; for yen, 5000 is 50 yen), so one rule works in every wallet's currency and the comparison is exact, with no rounding. A negative bound, a bound above 10 trillion units (which would overflow the comparison), or a smallest above the largest, is refused. A blank bound means no limit. While the amounts are being typed, the search uses no condition until there is an amount (or, for "<", one above 0), and "between" searches as "≥" until the second amount is typed and not below the first, so half-typed input doesn't raise errors.
+
+**Why:** one payee can mean two categories by amount. For example, one rental company's debits are rent when over $1000 and utilities when under $50. The description alone can't tell them apart. Amounts are compared without their sign so that a bound means "how big", the way people say it.

@@ -11,7 +11,7 @@ import (
 
 func TestCoreSearchSpan(t *testing.T) {
 	c := categorizeCore(t)
-	ms, err := c.Search("SAMPLE cafe", "contains")
+	ms, err := c.Search("SAMPLE cafe", "contains", "", "", "")
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("Search = %d rows, err %v; want one", len(ms), err)
 	}

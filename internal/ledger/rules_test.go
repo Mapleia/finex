@@ -3,6 +3,8 @@ package ledger
 import (
 	"reflect"
 	"testing"
+
+	"finex/internal/money"
 )
 
 // TestRulesRoundTrip: Rules lists by priority: exact first, then the longer
@@ -53,12 +55,18 @@ func TestAddRuleRefusesTransfer(t *testing.T) {
 
 func TestAddRuleRejectsBlank(t *testing.T) {
 	l := openTemp(t)
+	n := func(v int64) *int64 { return &v }
 	for _, r := range []Rule{
 		{Mode: Contains, Pattern: "", Category: "Food"},
 		{Mode: Contains, Pattern: "   ", Category: "Food"},
 		{Mode: "regex", Pattern: "shop", Category: "Food"},
 		{Mode: Contains, Pattern: "shop", Category: ""},
 		{Mode: Contains, Pattern: "shop", Labels: []string{"a,b"}},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(-1)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Max: n(-1)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(500), Max: n(100)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Min: n(1e15 + 1)},
+		{Mode: Contains, Pattern: "shop", Category: "Food", Max: n(1e15 + 1)},
 	} {
 		if _, err := l.AddRule(r); err == nil {
 			t.Errorf("AddRule(%+v) succeeded", r)
@@ -151,5 +159,34 @@ func TestMirrorTakesRuleCategorized(t *testing.T) {
 	}
 	if got := row(t, l, x); got.Category != TransferCategory || got.RuleID != 0 {
 		t.Errorf("mirrored row = %q rule %d, want %s and no rule", got.Category, got.RuleID, TransferCategory)
+	}
+}
+
+// TestAmountIn: bounds are hundredths of the unit in every currency, inclusive,
+// compared without the amount's sign; a nil bound is open.
+func TestAmountIn(t *testing.T) {
+	n := func(v int64) *int64 { return &v }
+	for _, tc := range []struct {
+		name     string
+		min, max *int64
+		amount   money.Minor
+		decimals int
+		want     bool
+	}{
+		{"CAD at the lower bound", n(1000), n(5000), 1000, 2, true},
+		{"CAD below the lower bound", n(1000), n(5000), 999, 2, false},
+		{"CAD at the upper bound, negative", n(1000), n(5000), -5000, 2, true},
+		{"CAD above the upper bound", n(1000), n(5000), 5001, 2, false},
+		{"JPY at the lower bound", n(1000), n(5000), 10, 0, true},
+		{"JPY below the lower bound", n(1000), n(5000), 9, 0, false},
+		{"JPY at the upper bound", n(1000), n(5000), -50, 0, true},
+		{"JPY above the upper bound", n(1000), n(5000), 51, 0, false},
+		{"open upper bound", n(1000), nil, 1 << 40, 2, true},
+		{"open lower bound", nil, n(5000), 0, 2, true},
+		{"no bounds", nil, nil, 1, 2, true},
+	} {
+		if got := AmountIn(tc.min, tc.max, tc.amount, tc.decimals); got != tc.want {
+			t.Errorf("%s: AmountIn = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

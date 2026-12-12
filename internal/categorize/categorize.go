@@ -13,12 +13,15 @@ import (
 	"unicode/utf8"
 
 	"finex/internal/ledger"
+	"finex/internal/money"
 )
 
-// Query is a description search. Blank Text matches nothing: it is an error.
+// Query is a description search, optionally bounded by amount (see
+// ledger.AmountIn). Blank Text matches nothing: it is an error.
 type Query struct {
-	Text string
-	Mode ledger.MatchMode
+	Text     string
+	Mode     ledger.MatchMode
+	Min, Max *int64
 }
 
 // Match is a stored transaction with its account's wallet and currency.
@@ -35,7 +38,17 @@ func (q Query) check() error {
 	if !q.Mode.Valid() {
 		return fmt.Errorf("search mode %q is not supported", q.Mode)
 	}
-	return nil
+	return ledger.CheckRange(q.Min, q.Max)
+}
+
+// inRange reports whether m's amount is within min and max (see
+// ledger.AmountIn); with neither bound it always is.
+func inRange(min, max *int64, m Match) (bool, error) {
+	if min == nil && max == nil {
+		return true, nil
+	}
+	decimals, err := money.DecimalsOf(m.Currency)
+	return err == nil && ledger.AmountIn(min, max, m.Txn.Amount, decimals), err
 }
 
 // rows returns the transactions of every account that keep accepts, newest first.
@@ -68,7 +81,21 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	if err := q.check(); err != nil {
 		return nil, err
 	}
-	return rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
+	all, err := rows(led, func(x ledger.Txn) bool { return q.Mode.Matches(q.Text, x.Description) })
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, m := range all {
+		ok, err := inRange(q.Min, q.Max, m)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, m)
+		}
+	}
+	return out, nil
 }
 
 // Queue returns the transactions with no category and no export batch, newest first.
@@ -113,9 +140,6 @@ func (c Change) clean(categories []string) (Change, error) {
 		}
 	}
 	c.Labels = labels
-	if c.Category == "" && len(c.Labels) == 0 {
-		return c, errors.New("change sets no category and no labels")
-	}
 	if c.Category != "" && !slices.Contains(categories, c.Category) {
 		return c, fmt.Errorf("category %q is not in the category list", c.Category)
 	}
@@ -141,6 +165,9 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	}
 	if c, err = c.clean(categories); err != nil {
 		return res, err
+	}
+	if c.Category == "" && len(c.Labels) == 0 {
+		return res, errors.New("change sets no category and no labels")
 	}
 	spell, err := Spellings(led)
 	if err != nil {
@@ -178,9 +205,55 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 		return Result{}, err
 	}
 	if remember {
-		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels})
+		res.RuleID, err = led.AddRule(ledger.Rule{Mode: q.Mode, Pattern: q.Text, Category: c.Category, Labels: c.Labels, Min: q.Min, Max: q.Max})
 	}
 	return res, err
+}
+
+// Row returns the stored transaction with this id; id 0 matches nothing.
+func Row(led *ledger.Ledger, id int64) (ledger.Txn, error) {
+	found, err := rows(led, func(x ledger.Txn) bool { return id != 0 && x.ID == id })
+	if err != nil {
+		return ledger.Txn{}, err
+	}
+	if len(found) != 1 {
+		return ledger.Txn{}, fmt.Errorf("transaction %d does not exist", id)
+	}
+	return found[0].Txn, nil
+}
+
+// Edit sets row id's category and its exact label list, by hand: a label left
+// out is removed, and category "" leaves the row uncategorized. The category
+// must be in the list, unless it is the row's own, kept unchanged. A row in an
+// export batch or held in a saved export is refused, since Spendee already has
+// it or a saved file must match it. The row becomes manual (no RuleID).
+func Edit(led *ledger.Ledger, id int64, category string, labels []string) error {
+	x, err := Row(led, id)
+	if err != nil {
+		return err
+	}
+	switch {
+	case x.BatchID != 0:
+		return errors.New("this row is already in Spendee; change it there")
+	case x.Held:
+		return errors.New("this row is in a saved export; confirm or rebuild that export first")
+	}
+	categories, err := led.Categories()
+	if err != nil {
+		return err
+	}
+	if x.Category != "" && strings.TrimSpace(category) == x.Category {
+		categories = append(categories, x.Category)
+	}
+	c, err := Change{Category: category, Labels: labels}.clean(categories)
+	if err != nil {
+		return err
+	}
+	spell, err := Spellings(led)
+	if err != nil {
+		return err
+	}
+	return led.SetCategoryEach([]ledger.CategoryChange{{ID: id, Category: c.Category, Labels: canonical(c.Labels, spell)}})
 }
 
 // ApplyRules re-checks every row the rules may set and returns the ids of the
@@ -219,6 +292,13 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
 		for _, r := range rules {
 			if !r.Mode.Matches(r.Pattern, x.Description) {
+				continue
+			}
+			ok, err := inRange(r.Min, r.Max, m)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
 				continue
 			}
 			if c.RuleID == 0 && slices.Contains(categories, r.Category) {

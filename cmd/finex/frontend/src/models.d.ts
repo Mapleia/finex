@@ -26,6 +26,9 @@ export interface MatchView {
 export interface ApplyRequest {
   Text: string;
   Mode: string;
+  Op: string;
+  Amount: string;
+  To: string;
   IDs: number[];
   Category: string;
   Labels: string[];
@@ -45,6 +48,7 @@ export interface RuleView {
   Pattern: string;
   Category: string;
   Labels: string[];
+  Amount: string;
 }
 
 export interface LabelView {
@@ -118,10 +122,13 @@ export interface WalletView {
   From: string;
   To: string;
   Blockers: BlockerView[];
+  Incomplete: boolean;
   Unexported: number;
   Uncategorized: number;
   Exported: boolean;
   MaybeTransfers: string;
+  Next: string;
+  Missing: number;
 }
 
 export interface StatementDetail {
@@ -133,8 +140,15 @@ export interface StatementDetail {
   RowsSum: string;
   OffBy: string;
   Problems: string[];
+  Blockers: string[];
   AcceptNote: string;
   Rows: RowView[];
+}
+
+export interface EditRowRequest {
+  ID: number;
+  Category: string;
+  Labels: string[];
 }
 
 export interface WalletDetailView {
@@ -143,6 +157,7 @@ export interface WalletDetailView {
   Currency: string;
   State: string;
   Statements: StatementBlock[];
+  Backfill: BackfillView;
 }
 
 export interface ExportView {
@@ -216,7 +231,7 @@ export interface InstitutionChoice {
 
 export interface BlockerView {
   StatementID: number;
-  Reason: string;
+  Period: string;
 }
 
 export interface RowView {
@@ -238,6 +253,16 @@ export interface StatementBlock {
   OffBy: string;
   AcceptNote: string;
   Rows: TxnRow[];
+}
+
+export interface BackfillView {
+  Next: string;
+  Marked: string;
+  StatementID: number;
+  OfferFirst: boolean;
+  OfferNoOlder: boolean;
+  CanResume: boolean;
+  Missing: MissingView[];
 }
 
 export interface TransferQuestion {
@@ -286,6 +311,14 @@ export interface TxnRow {
   Category: string;
   Labels: string[];
   Exported: string;
+  Held: boolean;
+}
+
+export interface MissingView {
+  From: string;
+  To: string;
+  Unavailable: boolean;
+  Markable: boolean;
 }
 
 export interface TransferSide {

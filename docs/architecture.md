@@ -24,13 +24,13 @@ internal/
   pdftext/                 runs the bundled pdftotext
   proc/                    hides child console windows (copied from vid-to-gif)
   debuglog/                the opt-in debug log; writes only values marked Safe
-  ledger/                  SQLite: accounts, categories, files, statements, txns, rules, settings, batches; migrations; backups
+  ledger/                  SQLite: accounts, categories, files, statements, txns, rules, settings, batches, backfill marks; migrations; backups
     ledgertest/            test-only helpers for packages above ledger (temp ledger, row storing, Wise fixture ingest)
   reconcile/               balance proofs and chains (pure functions)
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
   pairing/                 transfer pairing and mirror rules
   categorize/              rules and the match search behind the panel
-  backfill/                missing-statement checklist, next-to-fetch   (plan 5)
+  backfill/                the backfill guide: next statement to fetch, missing periods
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
@@ -71,7 +71,7 @@ flowchart TD
         spendee["export/spendee"]
         pairing
         categorize
-        backfill["backfill (planned)"]:::planned
+        backfill
     end
     subgraph L4["4. storage"]
         ledger
@@ -101,11 +101,10 @@ flowchart TD
     cmd --> appcore & pdftext & debuglog
     cmd -->|"builds the Registry"| parsers
     appcore --> ingest & export & spendee & categorize & ledger & debuglog
-    appcore --> pairing
-    appcore -.-> backfill
+    appcore --> pairing & backfill
     pairing --> ledger & statement
     categorize --> ledger
-    backfill -.-> ledger
+    backfill --> ledger
     ingest --> ledger & reconcile & statement
     export --> ledger & reconcile & spendee
     ledger --> statement
@@ -146,13 +145,13 @@ flowchart TD
     confirm -->|"2. export.Confirm marks the rows"| ledger
 ```
 
-Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, or categorized by a rule (`txns.rule_id` set); a category set by hand stays. The rules and pairing run together (`appcore`'s `pairAll`: the rules, pairing, then the rules again) over every open row in the ledger after each change that can move a category or create a candidate: a file commit, a categorize, a saved or removed rule, an added category, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair, a removed pair rule, an account edit that changes its currency or kind, a removed account, a category edit, and saving or confirming an export. The rules apply the most specific matching rule (`ledger.Rules()` order) to uncategorized and rule-set rows that aren't exported, held or `Transfer`, so a rule-set row follows the rules as they change; rows set by hand stay. It all runs in the same SQL transaction as the change, so if it fails the change is rolled back too. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it is read as if it had been dropped.
+Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, or categorized by a rule (`txns.rule_id` set); a category set by hand stays. The rules and pairing run together (`appcore`'s `pairAll`: the rules, pairing, then the rules again) over every open row in the ledger after each change that can move a category or create a candidate: a file commit, a categorize, a saved or removed rule, an added category, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair, a removed pair rule, an account edit that changes its currency or kind, a removed account, a category edit, a row edit on the wallet screen, and saving or confirming an export. The rules apply the most specific matching rule (`ledger.Rules()` order) to uncategorized and rule-set rows that aren't exported, held or `Transfer`, so a rule-set row follows the rules as they change; rows set by hand stay. It all runs in the same SQL transaction as the change, so if it fails the change is rolled back too. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it is read as if it had been dropped.
 
 `Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't go into Spendee twice.
 
 ## State
 
-Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (such as the debug-log switch), export batches, and the files screen's list. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (such as the debug-log switch), export batches, the backfill guide's marks, and the files screen's list. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram
@@ -195,13 +194,20 @@ erDiagram
         text entry "zip entry name, or empty"
         text edits "JSON: index, account, from, to"
     }
+    backfill_marks {
+        text account_id
+        text kind "first, no-older or unavailable"
+        int statement_id "first and no-older; 0 otherwise"
+        text from_date "unavailable; empty otherwise"
+        text to_date
+    }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. Saving Setup › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings` and `pending_files` stand alone too. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Setup › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files` and `backfill_marks` stand alone too. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks in its transaction, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `appcore.ConfirmExport` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` (`ledger.Backup`, before the transaction, since `VACUUM INTO` can't run inside one) and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
-- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs, pair rules, mirror refusals and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
+- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs, pair rules, mirror refusals, backfill marks and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
 - **Files list:** the files screen's list is written through to `pending_files` on every change: each entry's ID, source path (and zip entry name) and the user's edits, never the file's contents. A commit deletes its row in the commit's transaction. On the first `Boot`, `appcore` lists each stored entry as `reading`, then re-reads and re-prepares each source in the background and re-applies the edits; a source that is gone comes back as an error entry, and an edit naming a removed account is dropped. Start over empties it with the rest of the database. In memory, an entry is `reading` until its file is read; Go refuses every change to it until then.
 - **All-or-nothing writes:** each page write is one SQL transaction (`ledger.Atomic`) holding the user's change and everything it triggers: a file's statements with the rules and pairing run over them, an answer with the pairing after it, an export's batch with its categories, held rows and pairing. A conflict or error writes nothing. Saving an export writes the CSV to a temp file and renames it into place last inside the transaction. Start over is the exception: it deletes the database file, which can't be rolled back.
 

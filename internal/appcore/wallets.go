@@ -16,21 +16,25 @@ import (
 	"finex/internal/money"
 )
 
-// BlockerView is one reason a statement stops its wallet's export.
+// BlockerView is a statement that stops its wallet's export. Its reasons are
+// in StatementDetail.Blockers.
 type BlockerView struct {
 	StatementID int64
-	Reason      string
+	Period      string // "From to To"
 }
 
 // WalletView is one row of the wallets overview.
 type WalletView struct {
 	AccountID, Wallet, Institution, Currency string
 	Statements                               int
-	From, To                                 string // earliest From, latest To; "" when none
-	Blockers                                 []BlockerView
-	Unexported, Uncategorized                int // every row not yet exported, whatever its date
+	From, To                                 string        // earliest From, latest To; "" when none
+	Blockers                                 []BlockerView // one per statement; only those no missing statement explains
+	Incomplete                               bool          // a missing statement between stored ones explains at least one blocker
+	Unexported, Uncategorized                int           // every row not yet exported, whatever its date
 	Exported                                 bool
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
+	Next                                     string // the backfill prompt (BackfillView.Next); "" when the guide doesn't ask
+	Missing                                  int    // missing periods not marked unavailable
 }
 
 // RowView is one stored row, with its amount as text.
@@ -42,6 +46,7 @@ type StatementDetail struct {
 	From, To, Opening, Closing, RowsSum string // RowsSum: Opening + Σ rows, "" without Opening
 	OffBy                               string // |RowsSum - Closing|, "" when they agree or a balance is missing
 	Problems                            []string
+	Blockers                            []string // why this statement stops its wallet's export, from export.Blockers; empty when it doesn't
 	AcceptNote                          string
 	Rows                                []RowView
 }
@@ -49,8 +54,9 @@ type StatementDetail struct {
 // WalletDetailView is one wallet with every statement it holds, newest first.
 type WalletDetailView struct {
 	AccountID, Wallet, Currency string
-	State                       string // red, uncategorized, nothing new or ready, as in the wallets list
+	State                       string // red, incomplete, uncategorized, nothing new or ready, as in the wallets list
 	Statements                  []StatementBlock
+	Backfill                    BackfillView
 }
 
 // StatementBlock is one statement of a wallet with its rows in statement order.
@@ -70,6 +76,7 @@ type TxnRow struct {
 	Date, Description, Amount, Category string
 	Labels                              []string
 	Exported                            string
+	Held                                bool // in a saved export not yet confirmed; can't be edited
 }
 
 // ExportView is a built export as the page shows it.
@@ -106,7 +113,7 @@ func (c *Core) Wallets() ([]WalletView, error) {
 		}
 		out := []WalletView{}
 		for _, a := range accts {
-			w, err := c.walletView(a)
+			w, _, err := c.walletView(a)
 			if err != nil {
 				return nil, err
 			}
@@ -116,11 +123,14 @@ func (c *Core) Wallets() ([]WalletView, error) {
 	})
 }
 
-func (c *Core) walletView(a ledger.Account) (WalletView, error) {
+// walletView returns the account's row of the wallets list and the backfill
+// guide it was built from.
+func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 	w := WalletView{AccountID: a.ID, Wallet: a.Wallet, Institution: a.Institution, Currency: a.Currency, Blockers: []BlockerView{}}
+	var b BackfillView
 	sts, err := c.led.Statements(a.ID)
 	if err != nil {
-		return w, err
+		return w, b, err
 	}
 	w.Statements = len(sts)
 	if len(sts) > 0 {
@@ -132,16 +142,9 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 		}
 		w.From, w.To = sts[0].From.Format(time.DateOnly), to.Format(time.DateOnly) // sts sorted by From
 	}
-	bs, err := export.Blockers(c.led, a.ID)
-	if err != nil {
-		return w, err
-	}
-	for _, b := range bs {
-		w.Blockers = append(w.Blockers, BlockerView{b.StatementID, b.Reason})
-	}
 	txns, err := c.led.Txns(a.ID)
 	if err != nil {
-		return w, err
+		return w, b, err
 	}
 	for _, x := range txns {
 		if x.BatchID == 0 {
@@ -152,11 +155,50 @@ func (c *Core) walletView(a ledger.Account) (WalletView, error) {
 		}
 	}
 	if w.Exported, err = c.led.HasBatch(a.ID); err != nil {
-		return w, err
+		return w, b, err
+	}
+	if b, err = c.backfillView(a); err != nil {
+		return w, b, err
+	}
+	w.Next = b.Next
+	var gaps []string // To of each unmarked missing period between stored statements
+	for _, m := range b.Missing {
+		if m.Unavailable {
+			continue
+		}
+		w.Missing++
+		if len(sts) > 0 && m.From > day(sts[0].To) && m.To < day(sts[len(sts)-1].From) {
+			gaps = append(gaps, m.To)
+		}
+	}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return w, b, err
+	}
+	for _, x := range bs {
+		if gapExplains(x, sts, gaps) {
+			w.Incomplete = true
+		} else if !slices.ContainsFunc(w.Blockers, func(v BlockerView) bool { return v.StatementID == x.StatementID }) {
+			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
+		}
 	}
 	n, err := export.MaybeTransfers(c.led, a.ID)
 	w.MaybeTransfers = maybeTransfersText(n)
-	return w, err
+	return w, b, err
+}
+
+// gapExplains reports whether a missing statement accounts for blocker x: a
+// final mismatch when any gap exists, or a chain break on the statement that
+// starts the day after a gap. gaps holds the dates the gaps end on.
+func gapExplains(x export.Blocker, sts []ledger.Statement, gaps []string) bool {
+	switch x.Kind {
+	case export.KindFinal:
+		return len(gaps) > 0
+	case export.KindChain:
+		i := slices.IndexFunc(sts, func(s ledger.Statement) bool { return s.ID == x.StatementID })
+		return i >= 0 && slices.Contains(gaps, day(sts[i].From.AddDate(0, 0, -1)))
+	}
+	return false
 }
 
 // walletsAccount looks up a non-blank account ID. The caller holds c.mu.
@@ -213,7 +255,16 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-		Problems: append([]string{}, s.Problems...), AcceptNote: s.AcceptNote, Rows: []RowView{}}
+		Problems: append([]string{}, s.Problems...), Blockers: []string{}, AcceptNote: s.AcceptNote, Rows: []RowView{}}
+	bs, err := export.Blockers(c.led, a.ID)
+	if err != nil {
+		return d, err
+	}
+	for _, x := range bs {
+		if x.StatementID == s.ID {
+			d.Blockers = append(d.Blockers, x.Reason)
+		}
+	}
 	text, err := currencyText(a.Currency)
 	if err != nil {
 		return d, err
@@ -272,11 +323,11 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
-	w, err := c.walletView(a)
+	w, guide, err := c.walletView(a)
 	if err != nil {
 		return v, err
 	}
-	v.State = walletState(w)
+	v.State, v.Backfill = walletState(w), guide
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true
@@ -312,7 +363,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		for _, x := range xs {
 			sum += x.Amount
 			r := TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
-				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...)}
+				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...), Held: x.Held}
 			if x.BatchID != 0 {
 				at, ok := dates[x.BatchID]
 				if !ok {
@@ -347,6 +398,8 @@ func walletState(w WalletView) string {
 	switch {
 	case len(w.Blockers) > 0:
 		return "red"
+	case w.Incomplete:
+		return "incomplete"
 	case w.Uncategorized > 0:
 		return "uncategorized"
 	case w.Unexported == 0:

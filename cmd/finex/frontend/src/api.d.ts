@@ -4,7 +4,7 @@
 // Wails drops any value returned with it. A write that fails stores nothing,
 // so after its error the page reloads what it shows.
 import type {
-  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, ExportView, FileView, LabelChange,
+  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportView, FileView, LabelChange,
   LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SaveExportResult, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
@@ -18,7 +18,7 @@ export interface GoApp {
   StartOver(): Promise<StartOverResult>;
 
   Queue(): Promise<MatchView[]>;
-  Search(text: string, mode: string): Promise<MatchView[]>;
+  Search(text: string, mode: string, op: string, amount: string, to: string): Promise<MatchView[]>;
   Apply(r: ApplyRequest): Promise<ApplyView>;
   Rules(): Promise<RuleView[]>;
   RemoveRule(id: number): Promise<void>;
@@ -37,14 +37,21 @@ export interface GoApp {
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;
   SaveAccount(f: AccountForm): Promise<AccountView>;
+  AccountDraft(fileID: string, index: number): Promise<AccountForm>;
   RemoveAccount(id: string): Promise<void>;
   Categories(): Promise<string[]>;
   SaveCategories(edits: CategoryEdit[]): Promise<string>;
 
   Wallets(): Promise<WalletView[]>;
   WalletDetail(accountID: string): Promise<WalletDetailView>;
+  EditRow(r: EditRowRequest): Promise<void>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;
   AcceptStatement(accountID: string, id: number, note: string): Promise<void>;
+  MarkFirstStatement(accountID: string, statementID: number): Promise<void>;
+  MarkNothingOlder(accountID: string, statementID: number): Promise<void>;
+  ResumeBackfill(accountID: string): Promise<void>;
+  MarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
+  UnmarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
   SaveExport(accountID: string, newCategoriesOK: boolean): Promise<SaveExportResult>;
   ConfirmExport(accountID: string): Promise<void>;

@@ -1,22 +1,16 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
+import type { BackfillView, ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
 
 /** A wallet's row state on the overview. */
-export type WalletState = "red" | "uncategorized" | "nothing new" | "ready";
+export type WalletState = "red" | "incomplete" | "uncategorized" | "nothing new" | "ready";
 
-// blockersByStatement gives one entry per statement with its reasons in
-// order, so a statement that is both a problem and a chain break shows once.
-export function blockersByStatement(w: WalletView): { StatementID: number; Reasons: string[] }[] {
-  const byID = new Map<number, { StatementID: number; Reasons: string[] }>();
-  for (const b of w.Blockers ?? []) {
-    if (!byID.has(b.StatementID)) byID.set(b.StatementID, { StatementID: b.StatementID, Reasons: [] });
-    byID.get(b.StatementID)!.Reasons.push(b.Reason);
-  }
-  return [...byID.values()];
-}
+// hasBackfill is whether the wallet view's Backfill section has anything to
+// show: a prompt, a mark, or missing periods.
+export const hasBackfill = (b: BackfillView): boolean => b.Next !== "" || b.Marked !== "" || b.Missing.length > 0;
 
 export function walletState(w: WalletView): WalletState {
   if ((w.Blockers ?? []).length > 0) return "red";
+  if (w.Incomplete) return "incomplete";
   if (w.Uncategorized > 0) return "uncategorized";
   if (w.Unexported === 0) return "nothing new";
   return "ready";
@@ -24,6 +18,7 @@ export function walletState(w: WalletView): WalletState {
 
 const STATE_LABELS: Record<WalletState, string> = {
   red: "Doesn't add up",
+  incomplete: "Missing statements",
   ready: "Ready",
   uncategorized: "Uncategorized",
   "nothing new": "Nothing new",
@@ -79,3 +74,13 @@ export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
   const to = sts.map((s) => s.To).reduce((a, b) => (b > a ? b : a));
   return `${from} to ${to}`;
 }
+
+// editLock is why a row's category and labels can't be edited here, or "" when
+// they can. Go refuses the same rows.
+export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
+  if (r.Exported) return "In Spendee";
+  return r.Held ? "In a saved export" : "";
+}
+
+// missingLabel is the pill text for n missing periods, or "" for none.
+export const missingLabel = (n: number): string => (n > 0 ? `${n} missing` : "");

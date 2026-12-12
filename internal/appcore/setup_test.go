@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -294,5 +295,102 @@ func TestAccountViewCurrencyLock(t *testing.T) {
 	_, err = c.SaveAccount(f)
 	if err == nil || got[0].CurrencyLock != err.Error() {
 		t.Errorf("CurrencyLock = %q, want SaveAccount's refusal %v", got[0].CurrencyLock, err)
+	}
+}
+
+// TestAccountDraftThenSaveMatches drafts a wallet from a waiting statement,
+// saves it, and checks the file now has that account without a second drop.
+func TestAccountDraftThenSaveMatches(t *testing.T) {
+	c, _ := newTestCore(t)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if v.Status != "needs-account" {
+		t.Fatalf("status %q, want needs-account", v.Status)
+	}
+	got, err := c.AccountDraft(v.ID, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := AccountForm{Institution: "RBC", Kind: statement.Credit, Formats: []string{"rbc-visa-pdf"},
+		Currency: "CAD", Wallet: "RBC credit", Match: v.Statements[0].Account}
+	if !reflect.DeepEqual(got, want) || want.Match == "" {
+		t.Fatalf("draft = %+v, want %+v", got, want)
+	}
+	saved, err := c.SaveAccount(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := pendingBySHA(c, v.SHA)
+	if len(files) != 1 {
+		t.Fatalf("PendingFiles has %d entries for the file, want 1", len(files))
+	}
+	s := files[0].Statements[0]
+	if s.AccountID != saved.ID || files[0].Status == "needs-account" || len(s.Candidates) != 1 {
+		t.Errorf("after save: status %s, statement %+v; want %q matched", files[0].Status, s, saved.ID)
+	}
+}
+
+func TestAccountDraftRefuses(t *testing.T) {
+	c, _ := newTestCore(t)
+	paths := writePDFs(t, 2)
+	waiting := c.AddFiles(paths[:1])[0]
+	addTestAccount(t, c, rbcAccount)
+	matched := c.AddFiles(paths[1:])[0]
+	if s := matched.Statements[0]; s.AccountID != "rbc-visa" {
+		t.Fatalf("setup: statement %+v, want matched to rbc-visa", s)
+	}
+	// A file whose view stopped at an error has fewer statements than its preview.
+	c.mu.Lock()
+	_, e := c.entryByID(waiting.ID)
+	c.files = append(c.files, &fileEntry{view: FileView{ID: "errored", Status: "error"}, preview: e.preview})
+	c.mu.Unlock()
+	for _, tc := range []struct {
+		name  string
+		id    string
+		index int
+	}{
+		{"unknown file", "f99", 0},
+		{"blank ID", "", 0},
+		{"index below range", waiting.ID, -1},
+		{"index above range", waiting.ID, 1},
+		{"already matched", matched.ID, 0},
+		{"error status, no statements in the view", "errored", 0},
+	} {
+		if _, err := c.AccountDraft(tc.id, tc.index); err == nil {
+			t.Errorf("%s: no error", tc.name)
+		}
+	}
+	// A statement with candidates to pick from needs no new wallet.
+	other := rbcAccount
+	other.ID, other.Wallet, other.Match = "rbc-visa-2", "RBC Visa 2", ""
+	if err := c.led.RemoveAccount("rbc-visa"); err != nil {
+		t.Fatal(err)
+	}
+	addTestAccount(t, c, other)
+	if s := c.PendingFiles()[0].Statements[0]; len(s.Candidates) != 1 || s.AccountID != "" {
+		t.Fatalf("setup: statement %+v, want one candidate and no account", s)
+	}
+	if _, err := c.AccountDraft(waiting.ID, 0); err == nil {
+		t.Error("statement with candidates: no error")
+	}
+}
+
+// TestClearedPickSurvivesRematch: an account the user cleared stays cleared
+// when the list is revised, also after a restart.
+func TestClearedPickSurvivesRematch(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	v := c.AddFiles(writePDFs(t, 1))[0]
+	if v.Statements[0].AccountID != rbcAccount.ID {
+		t.Fatalf("setup: statement %+v, want matched to %s", v.Statements[0], rbcAccount.ID)
+	}
+	if _, err := c.EditFile(v.SHA, []StatementEdit{{Index: 0}}); err != nil {
+		t.Fatal(err)
+	}
+	if s := pendingBySHA(c, v.SHA)[0].Statements[0]; s.AccountID != "" {
+		t.Errorf("after revise: AccountID %q, want the cleared pick kept", s.AccountID)
+	}
+	c = restart(t, c)
+	if s := pendingBySHA(c, v.SHA)[0].Statements[0]; s.AccountID != "" {
+		t.Errorf("after restart: AccountID %q, want the cleared pick kept", s.AccountID)
 	}
 }

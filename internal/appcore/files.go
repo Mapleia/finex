@@ -686,8 +686,10 @@ func (c *Core) PendingFiles() []FileView {
 	return out
 }
 
-// reviseFiles re-checks every unsettled entry against the ledger. An entry
-// whose revise fails keeps its view. The caller holds c.mu.
+// reviseFiles re-checks every unsettled entry against the ledger, matching
+// statements that have no account to the one that now fits, unless the user
+// set that statement's account. An entry whose revise fails keeps its view.
+// The caller holds c.mu.
 func (c *Core) reviseFiles() {
 	accounts, err := c.led.Accounts()
 	if err != nil {
@@ -698,7 +700,11 @@ func (c *Core) reviseFiles() {
 		if settled(e.view.Status) {
 			continue
 		}
-		p := ingest.Revise(c.reg, c.led, e.preview)
+		var picked []int // every edit sets its statement's account
+		for _, ed := range e.edits {
+			picked = append(picked, ed.Index)
+		}
+		p := ingest.Rematch(c.reg, c.led, e.preview, picked)
 		if p.Err != "" {
 			c.fail("revise file", errors.New(p.Err))
 			continue

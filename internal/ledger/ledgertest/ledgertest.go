@@ -82,7 +82,7 @@ func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, 
 	var recs []ledger.StatementRecord
 	idx := map[string]int{}
 	for _, x := range rows {
-		date, posted := mustDate(t, x.Date), mustDate(t, x.Posted)
+		date, posted := Date(x.Date), Date(x.Posted)
 		i, ok := idx[x.Account]
 		if !ok {
 			a, _, err := l.Account(x.Account)
@@ -122,8 +122,26 @@ func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, 
 	return ids
 }
 
-// newestIDs returns the row ids of the account's latest statement, ascending.
-func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
+// Statement stores one statement with no rows for the account, in its own
+// file, and returns its id. from and to are YYYY-MM-DD; a nil opening is one
+// the statement doesn't print.
+func Statement(t *testing.T, l *ledger.Ledger, account, from, to string, opening *money.Minor) int64 {
+	t.Helper()
+	a, _, err := l.Account(account)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := fmt.Sprintf("file-%d", fileSeq.Add(1))
+	st := statement.Statement{Currency: a.Currency, Kind: a.Kind, From: Date(from), To: Date(to), Opening: opening}
+	if _, err := l.Ingest(ledger.FileRecord{SHA: sha, Name: sha, ParserID: "sample-csv", IngestedAt: st.To},
+		[]ledger.StatementRecord{{AccountID: account, IDMethod: "content", St: st}}); err != nil {
+		t.Fatal(err)
+	}
+	return newestStatement(t, l, account)
+}
+
+// newestStatement returns the id of the account's latest stored statement.
+func newestStatement(t *testing.T, l *ledger.Ledger, account string) int64 {
 	t.Helper()
 	sts, err := l.Statements(account)
 	if err != nil {
@@ -133,6 +151,13 @@ func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
 	for _, s := range sts {
 		last = max(last, s.ID)
 	}
+	return last
+}
+
+// newestIDs returns the row ids of the account's latest statement, ascending.
+func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
+	t.Helper()
+	last := newestStatement(t, l, account)
 	var ids []int64
 	for _, x := range Txns(t, l, account) {
 		if x.StatementID == last {
@@ -143,14 +168,15 @@ func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
 	return ids
 }
 
-func mustDate(t *testing.T, s string) time.Time {
-	t.Helper()
+// Date reads a YYYY-MM-DD date as UTC midnight; "" is the zero time. It
+// panics on anything else, so it works outside a test function too.
+func Date(s string) time.Time {
 	if s == "" {
 		return time.Time{}
 	}
 	d, err := time.Parse(time.DateOnly, s)
 	if err != nil {
-		t.Fatal(err)
+		panic(err)
 	}
 	return d
 }

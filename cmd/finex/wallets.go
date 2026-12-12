@@ -16,6 +16,9 @@ func (a *App) WalletDetail(accountID string) (appcore.WalletDetailView, error) {
 	return a.core.WalletDetail(accountID)
 }
 
+// EditRow sets one row's category and labels from the wallet screen.
+func (a *App) EditRow(r appcore.EditRowRequest) error { return a.core.EditRow(r) }
+
 // StatementDetail returns one of the account's statements with its rows.
 func (a *App) StatementDetail(accountID string, id int64) (appcore.StatementDetail, error) {
 	return a.core.StatementDetail(accountID, id)
@@ -48,3 +51,26 @@ func (a *App) SaveExport(accountID string, newCategoriesOK bool) (appcore.SaveEx
 
 // ConfirmExport records the saved file as imported into Spendee.
 func (a *App) ConfirmExport(accountID string) error { return a.core.ConfirmExport(accountID) }
+
+// MarkFirstStatement records that the wallet's earliest statement is its first.
+func (a *App) MarkFirstStatement(accountID string, statementID int64) error {
+	return a.core.MarkFirstStatement(accountID, statementID)
+}
+
+// MarkNothingOlder records that the bank has nothing older than the earliest statement.
+func (a *App) MarkNothingOlder(accountID string, statementID int64) error {
+	return a.core.MarkNothingOlder(accountID, statementID)
+}
+
+// ResumeBackfill removes the mark that stopped the backfill guide.
+func (a *App) ResumeBackfill(accountID string) error { return a.core.ResumeBackfill(accountID) }
+
+// MarkUnavailable records that a missing period can't be had from the bank.
+func (a *App) MarkUnavailable(accountID, from, to string) error {
+	return a.core.MarkUnavailable(accountID, from, to)
+}
+
+// UnmarkUnavailable removes that mark from a missing period.
+func (a *App) UnmarkUnavailable(accountID, from, to string) error {
+	return a.core.UnmarkUnavailable(accountID, from, to)
+}

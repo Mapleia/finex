@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -98,8 +99,9 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	walletsIngestRed(t, c)
 
 	w := walletByID(t, c, "a")
-	if len(w.Blockers) == 0 {
-		t.Fatal("red statement gave no blocker")
+	// The statement has two reasons (problems and the closing balance) but is listed once.
+	if len(w.Blockers) != 1 || w.Blockers[0].Period != "2024-01-01 to 2024-01-31" {
+		t.Fatalf("Blockers = %+v, want one for 2024-01-01 to 2024-01-31", w.Blockers)
 	}
 	if w.Statements != 1 || w.From != "2024-01-01" || w.To != "2024-01-31" || w.Unexported == 0 || w.Exported {
 		t.Errorf("WalletView = %+v", w)
@@ -107,6 +109,9 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	d, err := c.StatementDetail("a", w.Blockers[0].StatementID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(d.Blockers) != 2 || d.Blockers[0] != "problems not accepted" || !strings.HasPrefix(d.Blockers[1], "rows add up to ") {
+		t.Errorf("StatementDetail.Blockers = %q", d.Blockers)
 	}
 	if d.ID != w.Blockers[0].StatementID || len(d.Rows) == 0 || len(d.Problems) == 0 {
 		t.Errorf("StatementDetail = %+v", d)
@@ -511,6 +516,9 @@ func TestEmptyListsAreNotNil(t *testing.T) {
 	if len(d.Problems) != 0 || d.Problems == nil {
 		t.Errorf("StatementDetail.Problems = %#v, want empty and non-nil", d.Problems)
 	}
+	if len(d.Blockers) != 0 || d.Blockers == nil {
+		t.Errorf("StatementDetail.Blockers = %#v, want empty and non-nil", d.Blockers)
+	}
 	v, err := c.BuildExport("a")
 	if err != nil {
 		t.Fatal(err)
@@ -622,6 +630,12 @@ func TestWalletDetailRedStatement(t *testing.T) {
 	}
 	if feb.AcceptNote != "" {
 		t.Errorf("February AcceptNote = %q before accepting, want empty", feb.AcceptNote)
+	}
+	// A statement's detail lists only its own reasons.
+	for i, wantN := range []int{2, 0} {
+		if d, err := c.StatementDetail("a", v.Statements[i].ID); err != nil || len(d.Blockers) != wantN {
+			t.Errorf("%s detail: Blockers %q, %v; want %d", v.Statements[i].From, d.Blockers, err, wantN)
+		}
 	}
 	// Accepted: no longer a blocker, but it still doesn't add up.
 	if err := c.AcceptStatement("a", feb.ID, "checked by hand"); err != nil {
@@ -887,6 +901,69 @@ func TestSaveExportOverExistingFile(t *testing.T) {
 			}
 			if files, _ := os.ReadDir(dir); len(files) != 1 {
 				t.Errorf("%d entries in the folder, want only the file", len(files))
+			}
+		})
+	}
+}
+
+func TestEditRowSavesAndShowsHeld(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	if err := c.led.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	txns, _ := c.led.Txns("a")
+	if err := c.EditRow(EditRowRequest{ID: txns[0].ID, Category: "Food", Labels: []string{"cash"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.led.Hold([]int64{txns[1].ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.EditRow(EditRowRequest{ID: txns[1].ID, Category: "Food"}); err == nil || !strings.Contains(err.Error(), "saved export") {
+		t.Errorf("editing a held row: err = %v, want the saved-export refusal", err)
+	}
+	v, err := c.WalletDetail("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := v.Statements[1].Rows
+	if r := rows[0]; r.Category != "Food" || !slices.Equal(r.Labels, []string{"cash"}) || r.Held {
+		t.Errorf("edited row = %+v", r)
+	}
+	if !rows[1].Held || rows[1].Category != "" {
+		t.Errorf("held row = %+v, want Held and unchanged", rows[1])
+	}
+}
+
+// TestEditRowRefusesClearingWhatIsSetAgain: a blank category on a row that a
+// rule or a transfer pair sets again at once is refused, and nothing saves.
+func TestEditRowRefusesClearingWhatIsSetAgain(t *testing.T) {
+	for _, tc := range []struct{ name, desc, want string }{
+		{"rule", "SAMPLE CAFE", `A rule ("SAMPLE CAFE") sets this row's category`},
+		{"pair", "SAMPLE ONE", "A transfer pairing sets this row's category"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := xferCore(t)
+			if tc.name == "rule" {
+				xferRule(t, c, "SAMPLE CAFE", "Food")
+				xferAdd(t, c, xrow{"a", "2024-05-01", -1500, "SAMPLE CAFE"})
+				xferAuto(t, c)
+			} else {
+				// A hand-set category keeps the row out of pairing; blanking it lets pairing take it.
+				xferAdd(t, c, xrow{"a", "2024-04-01", -50000, "SAMPLE ONE"}, xrow{"b", "2024-04-02", 50000, "SAMPLE DEPOSIT"})
+				xferWrote(t, c.led.AddCategories("Food"))
+				xferWrote(t, c.EditRow(EditRowRequest{ID: xferID(t, c, "SAMPLE ONE"), Category: "Food"}))
+			}
+			x := xferRow(t, c, "a", tc.desc)
+			if x.Category == "" {
+				t.Fatalf("row has no category before the edit: %+v", x)
+			}
+			err := c.EditRow(EditRowRequest{ID: x.ID, Category: "", Labels: []string{"cash"}})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want it to contain %q", err, tc.want)
+			}
+			if got := xferRow(t, c, "a", tc.desc); !reflect.DeepEqual(got, x) {
+				t.Errorf("row after the refusal = %+v, want unchanged %+v", got, x)
 			}
 		})
 	}

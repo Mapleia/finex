@@ -2,6 +2,8 @@
 // Each screen module exports mount(section, app, on) and show().
 // Text from Go only ever goes in via textContent, never innerHTML.
 import type { GoApp, On, Runtime } from "./api.d.ts";
+import type { FileView } from "./models.d.ts";
+import { toastError } from "./toast.ts";
 import * as setup from "./setup.ts";
 import * as files from "./files.ts";
 import * as wallets from "./wallets.ts";
@@ -11,7 +13,7 @@ import * as settings from "./settings.ts";
 
 /** What every screen module exports. */
 interface Screen {
-  mount(section: HTMLElement, app: GoApp, on: On): void;
+  mount(section: HTMLElement, app: GoApp, on: On, newWallet: (view: FileView, index: number) => void): void;
   show(): void | Promise<void>;
 }
 
@@ -53,6 +55,17 @@ function pick(name: string) {
   }
 }
 
+// newWallet opens Setup's account form, filled in from statement index of the
+// pending file view. Go builds the draft; the page sends only the ID and index.
+async function newWallet(view: FileView, index: number) {
+  try {
+    setup.editDraft(await App.AccountDraft(view.ID, index));
+    pick("setup");
+  } catch (err) {
+    toastError(err);
+  }
+}
+
 const { App, runtime } = await ready();
 const state = await App.Boot();
 
@@ -63,7 +76,7 @@ const tabs = document.querySelectorAll<HTMLButtonElement>("[data-screen]");
 if (state.Error) {
   for (const b of tabs) b.disabled = true;
 } else {
-  for (const [n, mod] of Object.entries(screens)) mod.mount($(n), App, runtime.EventsOn);
+  for (const [n, mod] of Object.entries(screens)) mod.mount($(n), App, runtime.EventsOn, newWallet);
   // Installs Wails' window drop listeners; without this no drop reaches Go's OnFileDrop.
   // The paths go to Go's handler, so the page callback is empty.
   runtime.OnFileDrop(() => {}, true);

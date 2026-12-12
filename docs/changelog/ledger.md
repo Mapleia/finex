@@ -166,9 +166,9 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 
 ## `ledgertest` holds the shared test helpers for packages above ledger
 
-*Where:* `internal/ledger/ledgertest` · *Updated:* 2026-11-30
+*Where:* `internal/ledger/ledgertest` · *Updated:* 2026-12-05
 
-`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize` and `appcore`. It has `Open` (temp ledger), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), and `WiseFixture`/`IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
+`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize`, `backfill` and `appcore`. It has `Open` (temp ledger), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), `Statement` (one empty statement with chosen dates and opening; returns its id), and `WiseFixture`/`IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
 
 **Why:** the same temp-ledger setup and row-storing code was written out in eight test files.
 
@@ -179,3 +179,11 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 `pending_files` holds the files screen's list: `position` (list order), a unique non-empty `id`, the source `path` and zip `entry` (`''` for a plain file), and `edits`, a JSON array of `PendingEdit` (statement index, account ID, from, to). It references no other table, so an edit can name an account that has since been removed; `appcore` drops such an edit on restore. `SavePendingFiles` replaces the whole list in one transaction and refuses a blank ID or path, storing nothing. `DeletePendingFile` refuses a blank ID; an ID not stored is not an error, since the entry's save may have failed. `PendingFiles` returns a row whose `edits` can't be read without its edits, so one bad cell can't empty the list at the next save.
 
 **Why:** remembering paths and edits lets the list survive a restart without copying statements. No foreign key to `accounts`, so removing an account never fails on a pending edit.
+
+## Backfill marks
+
+*Where:* `internal/ledger/backfill.go`, migration 11 · *Updated:* 2026-12-05
+
+`backfill_marks` holds the user's backfill decisions: `account_id`, `kind` (`first`, `no-older` or `unavailable`), `statement_id` (0 for unavailable) and `from_date`/`to_date` (`''` except for unavailable), unique over all five. They are only decisions: the guide in `internal/backfill` reads them but derives everything else from the statements. `AddBackfillMark` refuses an empty or unknown account, an unknown kind, a first or no-older mark without a statement of that account or with dates, an unavailable mark with a statement, without both dates or with From after To, and a mark already stored. `RemoveBackfillMark` errors when the mark isn't stored. `RemoveAccount` deletes the account's marks in its transaction.
+
+**Why:** the table has no foreign keys, so a mark never blocks removing anything; a first or no-older mark on a statement that is no longer the earliest is simply ignored by the guide.

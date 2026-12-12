@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# brief PLAN_FILE TASK_NUMBER: writes the plan's workspace files and prints the
+# brief's path. Run from the repo root. Writes, under
+# .superpowers/sdd/<plan-name>/:
+#   constraints.md  the plan's Global Constraints section (once)
+#   task-N-brief.md a pointer to CLAUDE.md and constraints.md, then the task text
+set -euo pipefail
+plan=$1 n=$2
+[ -f "$plan" ] || { echo "no such plan: $plan" >&2; exit 2; }
+dir=".superpowers/sdd/$(basename "$plan" .md)"
+mkdir -p "$dir"
+[ -f "$dir/constraints.md" ] ||
+  awk '/^## Global Constraints/{on=1} /^## Review Focus/{on=0} on' "$plan" > "$dir/constraints.md"
+out="$dir/task-$n-brief.md"
+{
+  echo "Follow the repo's CLAUDE.md and the plan rules in $dir/constraints.md (only the rules your task touches apply)."
+  echo
+  awk -v n="$n" '
+    $0 ~ "^### Task " n ":" {on=1; print; next}
+    on && (/^### Task / || /^## / || /^---$/) {exit}
+    on' "$plan"
+} > "$out"
+[ "$(wc -l < "$out")" -gt 3 ] || { echo "task $n not found in $plan" >&2; exit 1; }
+echo "$out"

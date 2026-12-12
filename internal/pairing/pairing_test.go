@@ -19,18 +19,6 @@ import (
 
 var now = time.Date(2024, 12, 1, 0, 0, 0, 0, time.UTC)
 
-// d reads a YYYY-MM-DD date; "" is the zero time.
-func d(s string) time.Time {
-	if s == "" {
-		return time.Time{}
-	}
-	t, err := time.Parse(time.DateOnly, s)
-	if err != nil {
-		panic(err)
-	}
-	return t
-}
-
 // newLedger holds chq, visa, wise-cad, tfsa (CAD), wise-usd (USD) and, when
 // mirrored is set, gic (CAD mirrored, wallet "Sample GIC").
 func newLedger(t *testing.T, mirrored bool) *ledger.Ledger {
@@ -149,7 +137,7 @@ func pending(t *testing.T, l *ledger.Ledger) []Pairing {
 func export(t *testing.T, l *ledger.Ledger, id int64) {
 	t.Helper()
 	x := txn(t, l, id)
-	if _, err := l.ConfirmBatch(x.AccountID, []int64{id}, nil, d("2024-01-01"), now); err != nil {
+	if _, err := l.ConfirmBatch(x.AccountID, []int64{id}, nil, ledgertest.Date("2024-01-01"), now); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1065,7 +1053,7 @@ func TestAutoWithExportedRow(t *testing.T) {
 	if _, err := l.ConfirmBatch("chq", ids[:1], nil, time.Time{}, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := l.ConfirmBatch("visa", ids[1:], nil, d("2024-01-01"), now); err != nil {
+	if _, err := l.ConfirmBatch("visa", ids[1:], nil, ledgertest.Date("2024-01-01"), now); err != nil {
 		t.Fatal(err)
 	}
 	if got := auto(t, l); got != (Result{}) {
@@ -1215,7 +1203,7 @@ func TestPendingSkipsBothExported(t *testing.T) {
 		t.Fatalf("Auto = %+v", got)
 	}
 	export(t, l, ids[0])
-	if _, err := l.ConfirmBatch("visa", []int64{ids[1]}, nil, d("2024-01-01"), now); err != nil {
+	if _, err := l.ConfirmBatch("visa", []int64{ids[1]}, nil, ledgertest.Date("2024-01-01"), now); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.ConfirmBatch("chq", []int64{ids[2]}, nil, time.Time{}, now); err != nil {

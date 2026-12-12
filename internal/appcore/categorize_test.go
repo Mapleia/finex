@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"fmt"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,7 +25,7 @@ func categorizeCore(t *testing.T) *Core {
 // onlyMatch returns the one row whose description contains text.
 func onlyMatch(t *testing.T, c *Core, text string) MatchView {
 	t.Helper()
-	ms, err := c.Search(text, "contains")
+	ms, err := c.Search(text, "contains", "", "", "")
 	if err != nil || len(ms) != 1 {
 		t.Fatalf("Search(%q) = %d rows, err %v; want one", text, len(ms), err)
 	}
@@ -49,7 +50,7 @@ func TestCoreListsAreNeverNil(t *testing.T) {
 	if got, err := c.Rules(); err != nil || got == nil {
 		t.Errorf("Rules() on an empty ledger = %v, %v; want an empty slice", got, err)
 	}
-	if got, err := c.Search("nothing like this", "contains"); err != nil || got == nil {
+	if got, err := c.Search("nothing like this", "contains", "", "", ""); err != nil || got == nil {
 		t.Errorf("Search with no match = %v, %v; want an empty slice", got, err)
 	}
 }
@@ -116,7 +117,7 @@ func TestCoreApplyUnknownMode(t *testing.T) {
 	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "regex", IDs: []int64{m.ID}, Category: "Food"}); err == nil {
 		t.Error("Apply with an unknown mode: no error")
 	}
-	if _, err := c.Search("Sample Cafe", "regex"); err == nil {
+	if _, err := c.Search("Sample Cafe", "regex", "", "", ""); err == nil {
 		t.Error("Search with an unknown mode: no error")
 	}
 	if got := onlyMatch(t, c, "Sample Cafe"); got.Category != "" {
@@ -155,6 +156,32 @@ func TestCoreApplyRemembersRule(t *testing.T) {
 	}
 	if err := c.RemoveRule(999); err == nil {
 		t.Error("RemoveRule of a missing rule: no error")
+	}
+}
+
+// TestCoreApplyRangedRule: a remembered rule keeps the amount condition and its
+// re-run leaves out rows outside it.
+func TestCoreApplyRangedRule(t *testing.T) {
+	c := xferCore(t)
+	if err := c.AddCategory("Fees"); err != nil {
+		t.Fatal(err)
+	}
+	xferAdd(t, c,
+		xrow{"a", "2024-06-01", -500, "SAMPLE FEE A"},
+		xrow{"a", "2024-06-02", -700, "SAMPLE FEE B"},
+		xrow{"a", "2024-06-03", -5000, "SAMPLE FEE C"})
+	_, err := c.Apply(ApplyRequest{Text: "SAMPLE FEE", Mode: "contains", Op: "<", Amount: "10",
+		IDs: []int64{xferRow(t, c, "a", "SAMPLE FEE A").ID}, Category: "Fees", Remember: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := c.Rules(); err != nil || len(rules) != 1 || rules[0].Amount != "≤ 9.99" {
+		t.Fatalf("Rules() = %+v, %v; want one rule with amount ≤ 9.99", rules, err)
+	}
+	for desc, want := range map[string]string{"SAMPLE FEE A": "Fees", "SAMPLE FEE B": "Fees", "SAMPLE FEE C": ""} {
+		if got := xferRow(t, c, "a", desc).Category; got != want {
+			t.Errorf("%s category = %q, want %q", desc, got, want)
+		}
 	}
 }
 
@@ -276,4 +303,40 @@ func TestCoreRemoveRuleRollsBackWhenPairingFails(t *testing.T) {
 		t.Fatalf("row rule = %d, want %d before the removal", x.RuleID, id)
 	}
 	wantRolledBack(t, c, state, func() error { return c.RemoveRule(id) })
+}
+
+func TestAmountRange(t *testing.T) {
+	str := func(b *int64) string {
+		if b == nil {
+			return "-"
+		}
+		return fmt.Sprint(*b)
+	}
+	for _, c := range []struct{ op, a, b, min, max string }{
+		{"", "", "", "-", "-"},
+		{"", "50", "", "-", "-"},
+		{"=", "50", "", "5000", "5000"},
+		{"<", "50", "", "-", "4999"},
+		{"<=", "$1,000.5", "", "-", "100050"},
+		{">", "1000", "", "100001", "-"},
+		{">=", "1000", "", "100000", "-"},
+		{"between", "10", "50", "1000", "5000"},
+	} {
+		min, max, err := amountRange(c.op, c.a, c.b)
+		if err != nil || str(min) != c.min || str(max) != c.max {
+			t.Errorf("amountRange(%q, %q, %q) = %s, %s, %v; want %s, %s", c.op, c.a, c.b, str(min), str(max), err, c.min, c.max)
+		}
+	}
+	for _, c := range [][3]string{{"=", "", ""}, {"<", "0", ""}, {"=", "1.234", ""}, {"between", "10", ""}, {"~", "1", ""}} {
+		if _, _, err := amountRange(c[0], c[1], c[2]); err == nil {
+			t.Errorf("amountRange(%q, %q, %q) returned no error", c[0], c[1], c[2])
+		}
+	}
+	n := func(v int64) *int64 { return &v }
+	for want, b := range map[string][2]*int64{"any": {nil, nil}, "= 50.00": {n(5000), n(5000)}, "≤ 49.99": {nil, n(4999)},
+		"≥ 1000.00": {n(100000), nil}, "10.00 to 50.00": {n(1000), n(5000)}} {
+		if got := ruleAmount(b[0], b[1]); got != want {
+			t.Errorf("ruleAmount = %q, want %q", got, want)
+		}
+	}
 }

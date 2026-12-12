@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# wave-diff PLAN_FILE WAVE BASE [HEAD]: writes the wave's review package (commit
+# list, stat, diff with 5 lines of context) and prints its path.
+set -euo pipefail
+plan=$1 wave=$2 base=$3 head=${4:-HEAD}
+dir=".superpowers/sdd/$(basename "$plan" .md)"
+mkdir -p "$dir"
+out="$dir/wave-$wave-review.diff"
+{
+  git log --oneline "$base..$head"
+  echo
+  git diff --stat "$base..$head"
+  echo
+  git diff -U5 "$base..$head"
+} > "$out"
+echo "$out"

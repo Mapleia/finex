@@ -5,11 +5,13 @@ import {
   categoryEdits, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
 } from "./setup-state.ts";
 import { confirmBox } from "./confirm.ts";
+import { needsNewWallet, upsertFile } from "./files-state.ts";
+import { waitingStatement, type NewWallet } from "./waiting.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
-import type { GoApp } from "./api.d.ts";
-import type { AccountForm, AccountView, LabelView, SetupOptions } from "./models.d.ts";
+import type { GoApp, On } from "./api.d.ts";
+import type { AccountForm, AccountView, FileView, LabelView, SetupOptions } from "./models.d.ts";
 
 type Step = "accounts" | "categories" | "labels" | "done";
 
@@ -17,7 +19,10 @@ const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
 let app: GoApp, root: HTMLElement, pending: Promise<SetupOptions>, options: SetupOptions;
-let accounts: AccountView[] = [], categories: string[] = [], labelUsage: LabelView[] = [];
+let accounts: AccountView[] = [], categories: string[] = [], labelUsage: LabelView[] = [], files: FileView[] = [];
+let newWallet: NewWallet;
+let waitingBox: HTMLElement | undefined; // the accounts step's waiting list, repainted alone when a file arrives
+let drafted = false; // editDraft ran: the next show opens the accounts step
 let step: Step = "accounts";
 let form = blankForm();
 let formError = "";
@@ -35,26 +40,41 @@ function select(name: string, values: string[], current: string, onchange: (valu
   return s;
 }
 
-export function mount(section: HTMLElement, a: GoApp) {
+export function mount(section: HTMLElement, a: GoApp, on: On, onNewWallet: NewWallet) {
   app = a;
   root = section;
+  newWallet = onNewWallet;
   pending = app.SetupOptions();
+  on("file:prepared", (view) => {
+    files = upsertFile(files, view);
+    paintWaiting();
+  });
+}
+
+// editDraft loads f as a new account in the form. Setup opens on the accounts
+// step the next time it is shown, so the draft is never hidden behind another step.
+export function editDraft(f: AccountForm) {
+  form = { ...f, Formats: [...f.Formats] };
+  formError = "";
+  drafted = true;
 }
 
 export async function show() {
   options = await pending;
   try {
-    [accounts, categories, labelUsage] = await Promise.all([app.Accounts(), app.Categories(), app.LabelUsage()]);
+    [accounts, categories, labelUsage, files] = await Promise.all([app.Accounts(), app.Categories(), app.LabelUsage(), app.PendingFiles()]);
     accounts ??= [];
     categories ??= [];
     labelUsage ??= [];
+    files ??= [];
     form = keepForm(form, accounts);
-    step = onboardingStep(accounts, categories);
+    step = drafted ? "accounts" : onboardingStep(accounts, categories);
     if (step === "done") step = "accounts";
     formError = "";
   } catch (err) {
     formError = errorText(err);
   }
+  drafted = false;
   render();
 }
 
@@ -86,7 +106,23 @@ function accountsStep() {
     ? el("table", {}, el("thead", {}, el("tr", {}, ...["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start", ""].map((h) => el("th", { text: h })))),
       el("tbody", {}, ...rows))
     : el("p", { className: "empty", text: "No accounts yet. Add the first one." });
-  return el("div", { className: "accounts" }, table, accountForm());
+  waitingBox = el("section", { className: "waiting-list", "aria-labelledby": "waiting-title" });
+  paintWaiting();
+  return el("div", { className: "accounts" }, table, waitingBox, accountForm());
+}
+
+// paintWaiting fills the waiting list: every statement no account fits, each
+// with the New wallet button. It is empty of cards, with a hint, when none waits.
+function paintWaiting() {
+  if (!waitingBox) return;
+  const items = files.flatMap((v) => v.Statements.filter((s) => needsNewWallet(v, s)).map((s) => {
+    const what = [s.Account && `Account ${s.Account}`, s.From && `${s.From} to ${s.To}`].filter(Boolean).join(" · ");
+    return el("li", {}, el("strong", { className: "name", text: v.Name }), el("span", { className: "hint", text: ` ${what}` }),
+      waitingStatement(v, s, () => newWallet(v, s.Index)));
+  }));
+  waitingBox.replaceChildren(
+    el("h2", { id: "waiting-title", text: "Statements waiting for an account" }),
+    items.length ? el("ul", {}, ...items) : el("p", { className: "hint", text: "Drop a statement anywhere to add it here." }));
 }
 
 // removeButton is the Remove button and its hidden confirm; the confirm takes
@@ -143,16 +179,21 @@ function accountForm() {
       e.preventDefault();
       try {
         await app.SaveAccount(form);
-        accounts = await app.Accounts();
-        form = blankForm();
-        formError = "";
-        if (onboardingStep(accounts, categories) === "categories") step = "categories";
-        render();
       } catch (err) {
         formError = "";
         render();
         toastError(err);
+        return;
       }
+      try {
+        [accounts, files] = await Promise.all([app.Accounts(), app.PendingFiles()]); // a waiting file may now have its account
+      } catch (err) {
+        toastError(err); // the account is saved; the lists stay as they were
+      }
+      form = blankForm();
+      formError = "";
+      if (onboardingStep(accounts, categories) === "categories") step = "categories";
+      render();
     },
   },
     el("h2", { text: form.ID ? "Edit account" : "Add account" }),

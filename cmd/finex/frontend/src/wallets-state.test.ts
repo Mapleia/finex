@@ -1,11 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blockersByStatement, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel } from "./wallets-state.ts";
+import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
 test("walletState", () => {
-  assert.equal(walletState(wallet({ Blockers: [{ StatementID: 1, Reason: "x" }] })), "red");
+  assert.equal(walletState(wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
+  assert.equal(walletState(wallet({ Incomplete: true, Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
+  assert.equal(walletState(wallet({ Incomplete: true, Uncategorized: 2 })), "incomplete");
   assert.equal(walletState(wallet({ Uncategorized: 2 })), "uncategorized");
   assert.equal(walletState(wallet({ Unexported: 0 })), "nothing new");
   assert.equal(walletState(wallet({})), "ready");
@@ -16,6 +18,7 @@ test("canExport only when ready", () => {
   assert.equal(canExport(wallet({})), true);
   assert.equal(canExport(wallet({ Uncategorized: 1 })), false);
   assert.equal(canExport(wallet({ Unexported: 0 })), false);
+  assert.equal(canExport(wallet({ Incomplete: true })), false);
 });
 
 test("canAccept needs a non-blank note", () => {
@@ -25,19 +28,12 @@ test("canAccept needs a non-blank note", () => {
   assert.equal(canAccept(" checked "), true);
 });
 
-test("blockersByStatement groups reasons by statement", () => {
-  const got = blockersByStatement(wallet({
-    Blockers: [
-      { StatementID: 7, Reason: "has problems" },
-      { StatementID: 9, Reason: "has problems too" },
-      { StatementID: 7, Reason: "doesn't open where the one before closed" },
-    ],
-  }));
-  assert.deepEqual(got, [
-    { StatementID: 7, Reasons: ["has problems", "doesn't open where the one before closed"] },
-    { StatementID: 9, Reasons: ["has problems too"] },
-  ]);
-  assert.deepEqual(blockersByStatement(wallet({ Blockers: null })), []);
+test("hasBackfill shows the section only when it has something to say", () => {
+  const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
+  assert.equal(hasBackfill(b({})), false);
+  assert.equal(hasBackfill(b({ Next: "Add the statement ending about 2024-01-31." })), true);
+  assert.equal(hasBackfill(b({ Marked: "Marked as the first statement." })), true);
+  assert.equal(hasBackfill(b({ Missing: [{ From: "2024-02-01", To: "2024-02-29" }] })), true);
 });
 
 const view = (over) => ({ Wallet: "Wise CAD", Name: "Wise CAD 2026-11-27.csv", Mapping: ["Date → Date", "Type → Type"], NewCategories: [], ...over });
@@ -63,12 +59,13 @@ test("exportSteps with new categories", () => {
 
 test("stateLabel gives plain words for every state walletState returns", () => {
   const got = [
-    wallet({ Blockers: [{ StatementID: 1, Reason: "x" }] }),
+    wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] }),
+    wallet({ Incomplete: true }),
     wallet({ Uncategorized: 2 }),
     wallet({ Unexported: 0 }),
     wallet({}),
   ].map((w) => stateLabel(walletState(w)));
-  assert.deepEqual(got, ["Doesn't add up", "Uncategorized", "Nothing new", "Ready"]);
+  assert.deepEqual(got, ["Doesn't add up", "Missing statements", "Uncategorized", "Nothing new", "Ready"]);
 });
 
 test("stateLabel has no label for an unknown state", () => {
@@ -114,3 +111,16 @@ test("statusLabel names each statement status", () => {
   assert.equal(statusLabel("red"), "Doesn't add up");
   assert.equal(statusLabel("accepted"), "Accepted");
 });
+
+test("editLock says why a row can't be edited, else empty", () => {
+  assert.equal(editLock({ Exported: "", Held: false }), "");
+  assert.equal(editLock({ Exported: "2026-03-05", Held: false }), "In Spendee");
+  assert.equal(editLock({ Exported: "", Held: true }), "In a saved export");
+});
+
+test("missingLabel is empty for none, else a count", () => {
+  assert.equal(missingLabel(0), "");
+  assert.equal(missingLabel(1), "1 missing");
+  assert.equal(missingLabel(3), "3 missing");
+});
+

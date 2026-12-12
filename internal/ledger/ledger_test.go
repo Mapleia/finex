@@ -353,6 +353,26 @@ func TestMigrateDropsTransferRules(t *testing.T) {
 	}
 }
 
+// TestMigrateV10KeepsRules: migration 11 only adds backfill_marks, so a
+// version 10 ledger's rules, amount bounds included, come through unchanged.
+func TestMigrateV10KeepsRules(t *testing.T) {
+	l, err := Open(fileAt(t, 10, `
+		INSERT INTO rules (id, mode, pattern, category, labels, min_amount, max_amount) VALUES
+			(3, 'contains', 'sample cafe', 'Food', '["Trip"]', 100, 5000);`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	lo, hi := int64(100), int64(5000)
+	rules, err := l.Rules()
+	if want := []Rule{{ID: 3, Mode: Contains, Pattern: "sample cafe", Category: "Food", Labels: []string{"Trip"}, Min: &lo, Max: &hi}}; err != nil || !reflect.DeepEqual(rules, want) {
+		t.Errorf("rules = %+v, %v; want %+v", rules, err, want)
+	}
+	if ms, err := l.BackfillMarks("chq"); err != nil || ms != nil {
+		t.Errorf("BackfillMarks = %+v, %v", ms, err)
+	}
+}
+
 // TestMigrateV7KeepsPairs: from version 7, a live pair's sides keep Transfer
 // though a Transfer rule matches them, an unpaired row that rule set is
 // cleared, and a row whose category left the list stays manual.
