@@ -19,6 +19,7 @@ export interface MatchView {
   Category: string;
   Labels: string[];
   Exported: boolean;
+  Paired: boolean;
   Before: string;
   Hit: string;
   After: string;

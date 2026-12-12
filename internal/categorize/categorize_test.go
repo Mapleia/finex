@@ -623,3 +623,38 @@ func TestRangedRulesSplitOneDescription(t *testing.T) {
 		t.Errorf("rules = %+v, want the unranged rule last and bounds kept", rules)
 	}
 }
+
+// TestPairedRowsCannotBeApplied: Search marks both sides of a pair, a refused
+// pair marks nothing, and Apply refuses a paired row before writing anything.
+func TestPairedRowsCannotBeApplied(t *testing.T) {
+	led := setup(t, time.Time{})
+	addCategories(t, led, "Gifts")
+	ids := ledgertest.Store(t, led, now,
+		ledgertest.Row{Account: "wise-jan", Date: "2024-06-01", Amount: -2500, Desc: "SAMPLE MOVE"},
+		ledgertest.Row{Account: "wise-feb", Date: "2024-06-01", Amount: 2500, Desc: "SAMPLE MOVE"},
+		ledgertest.Row{Account: "wise-jan", Date: "2024-06-02", Amount: -700, Desc: "SAMPLE MOVE"})
+	if err := led.AddPairs([]ledger.NewPair{{OutID: ids[0], InID: ids[1], How: ledger.ByAmount}}, nil, now); err != nil {
+		t.Fatal(err)
+	}
+	q := Query{Text: "SAMPLE MOVE", Mode: ledger.Contains}
+	ms, err := Search(led, q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	paired := map[int64]bool{}
+	for _, m := range ms {
+		paired[m.Txn.ID] = m.Paired
+	}
+	if want := map[int64]bool{ids[0]: true, ids[1]: true, ids[2]: false}; !reflect.DeepEqual(paired, want) {
+		t.Errorf("Paired = %v, want %v", paired, want)
+	}
+	before := ledgertest.Txns(t, led, "wise-jan")
+	_, err = Apply(led, q, []int64{ids[2], ids[0]}, Change{Category: "Gifts"}, false)
+	if err == nil || !strings.Contains(err.Error(), "paired") {
+		t.Errorf("Apply with a paired row = %v, want a refusal naming the pair", err)
+	}
+	if after := ledgertest.Txns(t, led, "wise-jan"); !reflect.DeepEqual(after, before) {
+		t.Error("a refused Apply wrote rows")
+	}
+	mustApply(t, led, q, []int64{ids[2]}, Change{Category: "Gifts"}, false)
+}
