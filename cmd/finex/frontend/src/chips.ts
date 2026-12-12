@@ -1,8 +1,94 @@
-// A chip field for labels: typed text becomes chips, with a suggestion list
-// (an ARIA combobox) and a prompt when a label nearly repeats a known one.
+// Text fields with the app's own suggestion list (an ARIA combobox): a chip
+// field for labels, where typed text becomes chips and a near repeat of a
+// known label asks first, and a single-value pick field for the category.
 // Text goes in via textContent only.
 import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
 import { el } from "./dom.ts";
+
+// suggestions makes input a combobox over the options rank() returns, shown
+// in listbox. pick runs on a click; the caller handles Enter with active().
+function suggestions(input: HTMLInputElement, listID: string, rank: () => string[], pick: (o: string) => void) {
+  let options: string[] = [], active = -1;
+  input.setAttribute("role", "combobox");
+  input.setAttribute("aria-autocomplete", "list");
+  input.setAttribute("aria-controls", listID);
+  input.setAttribute("aria-expanded", "false");
+  const listbox = el("ul", { id: listID, className: "chip-options", hidden: true });
+  listbox.setAttribute("role", "listbox");
+
+  function close() {
+    options = [];
+    active = -1;
+    listbox.hidden = true;
+    listbox.replaceChildren();
+    input.setAttribute("aria-expanded", "false");
+    input.removeAttribute("aria-activedescendant");
+  }
+
+  function render() {
+    options = rank();
+    if (options.length === 0) return close();
+    if (active >= options.length) active = options.length - 1;
+    listbox.replaceChildren(...options.map((o, i) => {
+      const li = el("li", { id: `${listID}-${i}`, text: o });
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(i === active));
+      li.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the input
+      li.addEventListener("click", () => pick(o));
+      return li;
+    }));
+    listbox.hidden = false;
+    input.setAttribute("aria-expanded", "true");
+    if (active >= 0) input.setAttribute("aria-activedescendant", `${listID}-${active}`);
+    else input.removeAttribute("aria-activedescendant");
+  }
+
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if (listbox.hidden) render();
+      if (!options.length) return;
+      e.preventDefault();
+      active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
+      render();
+    } else if (e.key === "Escape") {
+      close();
+    }
+  });
+  input.addEventListener("blur", close);
+
+  return {
+    listbox, close,
+    // refresh re-ranks after typing, with nothing highlighted.
+    refresh: () => { active = -1; render(); },
+    // active is the highlighted option, if any.
+    active: (): string | undefined => (active >= 0 ? options[active] : undefined),
+  };
+}
+
+/** What pickField needs: the input id, the choices and a change hook. */
+export interface PickOptions {
+  id: string;
+  rank: (text: string) => string[];
+  onChange: () => void;
+}
+
+// pickField is one text value with the same box and suggestion list as the
+// chip field. Focus or a click opens the list; picking fills the input.
+export function pickField({ id, rank, onChange }: PickOptions) {
+  const input = el("input", { type: "text", id, autocomplete: "off" });
+  const box = el("div", { className: "chip-box" }, input);
+  const pick = (o: string) => { input.value = o; s.close(); onChange(); };
+  const s = suggestions(input, `${id}-list`, () => rank(input.value), pick);
+  const root = el("div", { className: "chip-field" }, box, s.listbox);
+  box.addEventListener("click", () => input.focus());
+  input.addEventListener("focus", s.refresh);
+  input.addEventListener("input", () => { s.refresh(); onChange(); });
+  input.addEventListener("keydown", (e) => {
+    const o = e.key === "Enter" ? s.active() : undefined;
+    if (o !== undefined) { e.preventDefault(); pick(o); }
+  });
+  return { root, input };
+}
 
 /** What chipField needs: the input id, the known labels and a change hook. */
 export interface ChipOptions {
@@ -14,19 +100,14 @@ export interface ChipOptions {
 // chipField builds the field. known() returns the labels used before;
 // onChange runs whenever the chips change.
 export function chipField({ id, known, onChange }: ChipOptions) {
-  let chips: string[] = [], options: string[] = [], active = -1;
-  const listID = `${id}-list`;
+  let chips: string[] = [];
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: "Type a label, then Enter or a comma" });
-  input.setAttribute("role", "combobox");
-  input.setAttribute("aria-autocomplete", "list");
-  input.setAttribute("aria-controls", listID);
-  input.setAttribute("aria-expanded", "false");
   const list = el("ul", { className: "chip-chips" });
   const box = el("div", { className: "chip-box" }, list, input);
-  const listbox = el("ul", { id: listID, className: "chip-options", hidden: true });
-  listbox.setAttribute("role", "listbox");
+  const s = suggestions(input, `${id}-list`, () => rankSuggestions(input.value, known(), chips), (o) => commit(o));
+  const close = s.close;
   const ask = el("div", { className: "chip-ask", hidden: true });
-  const root = el("div", { className: "chip-field" }, box, listbox, ask);
+  const root = el("div", { className: "chip-field" }, box, s.listbox, ask);
 
   box.addEventListener("click", (e) => { if (e.target === box || e.target === list) input.focus(); });
 
@@ -37,33 +118,6 @@ export function chipField({ id, known, onChange }: ChipOptions) {
       x.addEventListener("click", () => { chips = chips.filter((v) => v !== c); renderChips(); onChange(); input.focus(); });
       return el("li", { className: "chip" }, el("span", { text: c }), x);
     }));
-  }
-
-  function close() {
-    options = [];
-    active = -1;
-    listbox.hidden = true;
-    listbox.replaceChildren();
-    input.setAttribute("aria-expanded", "false");
-    input.removeAttribute("aria-activedescendant");
-  }
-
-  function renderOptions() {
-    options = rankSuggestions(input.value, known(), chips);
-    if (options.length === 0) return close();
-    if (active >= options.length) active = options.length - 1;
-    listbox.replaceChildren(...options.map((o, i) => {
-      const li = el("li", { id: `${listID}-${i}`, text: o });
-      li.setAttribute("role", "option");
-      li.setAttribute("aria-selected", String(i === active));
-      li.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the input
-      li.addEventListener("click", () => commit(o));
-      return li;
-    }));
-    listbox.hidden = false;
-    input.setAttribute("aria-expanded", "true");
-    if (active >= 0) input.setAttribute("aria-activedescendant", `${listID}-${active}`);
-    else input.removeAttribute("aria-activedescendant");
   }
 
   function add(label: string) {
@@ -97,29 +151,19 @@ export function chipField({ id, known, onChange }: ChipOptions) {
       if (!ask.hidden) return;
     }
     ask.hidden = true;
-    active = -1;
-    renderOptions();
+    s.refresh();
     onChange();
   });
   input.addEventListener("keydown", (e) => {
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      if (listbox.hidden) renderOptions();
-      if (!options.length) return;
+    if (e.key === "Enter") {
       e.preventDefault();
-      active = (active + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length;
-      renderOptions();
-    } else if (e.key === "Enter") {
-      e.preventDefault();
-      commit(active >= 0 ? options[active] : input.value);
-    } else if (e.key === "Escape") {
-      close();
+      commit(s.active() ?? input.value);
     } else if (e.key === "Backspace" && input.value === "" && chips.length) {
       chips = chips.slice(0, -1);
       renderChips();
       onChange();
     }
   });
-  input.addEventListener("blur", () => close());
 
   return {
     root,
