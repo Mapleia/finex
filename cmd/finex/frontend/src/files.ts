@@ -18,6 +18,7 @@ let batch: string[] = []; // readingLine's batch
 let bar: HTMLDivElement;
 let sel = none; // selected entry IDs; survives render
 let busy = false; // a bulk action is running
+let hideCommitted = false; // Go's setting: a committed file leaves the list
 let newWallet: NewWallet;
 
 export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: NewWallet) {
@@ -51,6 +52,7 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
 }
 
 export async function show() {
+  hideCommitted = (await App.Boot()).HideCommitted;
   const kept = (await App.PendingFiles()) ?? [];
   list = [...kept, ...list.filter((v) => !v.ID)]; // Go keeps every view that has an ID
   render();
@@ -218,8 +220,14 @@ function card(view: FileView) {
     commit.disabled = true;
     try {
       const done = await App.CommitFile(view.SHA);
-      replace(view, done);
-      const { ledger } = commitText(done);
+      const { stored, ledger } = commitText(done);
+      if (hideCommitted) { // Go has dropped it; the card's counts go in a toast
+        list = list.filter((v) => v !== view);
+        render();
+        toast([`Committed ${done.Name}.`, stored].filter(Boolean).join(" "));
+      } else {
+        replace(view, done);
+      }
       if (ledger) toast(ledger);
     } catch (err) {
       commit.disabled = false;

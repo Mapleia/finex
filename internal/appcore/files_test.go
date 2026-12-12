@@ -775,3 +775,36 @@ func TestCheckPanicBecomesError(t *testing.T) {
 		t.Errorf("view = %+v, want an error entry", v)
 	}
 }
+
+// TestHideCommittedSetting: with the setting on, a committed file leaves the
+// list, and turning it on drops files already committed. It survives a restart.
+func TestHideCommittedSetting(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, rbcAccount)
+	pdfs := writePDFs(t, 2)
+	if c.Boot().HideCommitted {
+		t.Fatal("HideCommitted is on before it was set")
+	}
+	kept := commitOne(t, c, pdfs[0])
+	if len(c.PendingFiles()) != 1 {
+		t.Fatalf("setting off: list = %d files, want the committed one kept", len(c.PendingFiles()))
+	}
+	if err := c.SetHideCommitted(true); err != nil {
+		t.Fatal(err)
+	}
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("after turning it on, list = %+v; want %s dropped", got, kept.Name)
+	}
+	if v := commitOne(t, c, pdfs[1]); v.Status != "committed" {
+		t.Errorf("commit with the setting on = %s, want committed", v.Status)
+	}
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("setting on: list = %+v, want the committed file gone", got)
+	}
+	if !c.Boot().HideCommitted {
+		t.Error("Boot().HideCommitted is off after SetHideCommitted(true)")
+	}
+	if v, _ := c.led.Setting(hideCommittedKey); v != "on" {
+		t.Errorf("stored %q, want on", v)
+	}
+}

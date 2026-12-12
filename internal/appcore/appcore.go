@@ -61,9 +61,14 @@ type BootState struct {
 	PDFReader bool   // false: PDFs will fail; the page says how to fix it
 	DebugLog  bool
 	LogDir    string
+	// HideCommitted drops a file from the Files list once it is committed.
+	HideCommitted bool
 }
 
-const debugLogKey = "debug_log"
+const (
+	debugLogKey      = "debug_log"
+	hideCommittedKey = "hide_committed"
+)
 
 // New returns a Core; call Boot before anything else.
 func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Core {
@@ -130,6 +135,11 @@ func (c *Core) firstBoot() BootState {
 		return s
 	}
 	s.DebugLog = v == "on"
+	if v, err = c.led.Setting(hideCommittedKey); err != nil {
+		s.Error = c.fail("boot setting", err).Error()
+		return s
+	}
+	s.HideCommitted = v == "on"
 	c.Log.SetEnabled(s.DebugLog)
 	if s.DebugLog {
 		c.header()

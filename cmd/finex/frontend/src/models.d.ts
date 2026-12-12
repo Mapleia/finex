@@ -7,6 +7,7 @@ export interface BootState {
   PDFReader: boolean;
   DebugLog: boolean;
   LogDir: string;
+  HideCommitted: boolean;
 }
 
 export interface MatchView {

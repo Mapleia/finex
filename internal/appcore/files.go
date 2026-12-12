@@ -645,7 +645,34 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 	v := &e.view
 	v.Status, v.Message = "committed", ""
 	v.New, v.AlreadyKnown, v.Categorized, v.Paired = res.New, res.AlreadyKnown, n, paired
-	return *v, nil
+	out := *v
+	c.dropCommitted()
+	return out, nil
+}
+
+// SetHideCommitted stores the setting; turning it on drops the files already
+// committed from the list.
+func (c *Core) SetHideCommitted(on bool) error {
+	return callErr(c, "set hide committed", func() error {
+		v := ""
+		if on {
+			v = "on"
+		}
+		if err := c.led.SetSetting(hideCommittedKey, v); err != nil {
+			return err
+		}
+		c.boot.HideCommitted = on
+		c.dropCommitted()
+		return nil
+	})
+}
+
+// dropCommitted removes committed entries from the list when HideCommitted is
+// on. They are already gone from the stored list. The caller holds c.mu.
+func (c *Core) dropCommitted() {
+	if c.boot.HideCommitted {
+		c.files = slices.DeleteFunc(c.files, func(e *fileEntry) bool { return e.view.Status == "committed" })
+	}
 }
 
 // DiscardFile removes the entry with that ID from the list, and from the
