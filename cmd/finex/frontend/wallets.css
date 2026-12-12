@@ -1,16 +1,20 @@
 /* The wallets screen: the wallet table, the wallet view, a statement detail and the export panel. */
-#wallets h1 { margin-bottom: 4px; }
-#wallets table { width: 100%; margin-bottom: 16px; }
+#wallets h1 { margin-bottom: var(--space-3); }
+#wallets table { width: 100%; max-width: var(--measure); margin-bottom: var(--space-4); }
 #wallets .wallets-list th:nth-child(3), #wallets .wallets-list td:nth-child(3) { width: 9.5em; }
 
-.wallets-error { color: var(--error); min-height: 1.45em; margin: 0 0 8px; }
+.wallets-list td.wallets-hint { border-bottom: 0; }
+.wallets-error { color: var(--error); min-height: 1.45em; margin: 0 0 var(--space-2); }
+.wallets-error:empty { min-height: 0; margin: 0; }
 
 #wallets .wallets-red { --tone: var(--error); background: var(--error); color: var(--on-ink); }
 #wallets .wallets-incomplete,
 #wallets .wallets-uncategorized { --tone: var(--warn); }
 #wallets .wallets-ready { --tone: var(--proof); }
 
-.wallets-blocker td { border-bottom: 0; padding-top: 0; }
+/* A blocker link groups with its wallet: the hairline sits under the link, not between. */
+.wallets-blocker td { padding-top: 0; }
+#wallets tr:has(+ .wallets-blocker) td { border-bottom: 0; }
 .wallets-reason {
   border: 0;
   padding: 0;
@@ -25,7 +29,7 @@
 #wallets .wallets-reason:not(:disabled):hover { color: var(--ink); background: none; }
 
 .wallets-panel { max-width: 900px; }
-.wallets-panel > h2 { padding-top: 14px; border-top: var(--rule); }
+.wallets-panel > h2 { padding-top: var(--space-3); border-top: var(--rule); }
 .wallets-panel .sums { max-width: 420px; margin-bottom: 8px; }
 .wallets-problems { color: var(--error); padding-left: 18px; }
 .wallets-hint { color: var(--muted); }
@@ -47,8 +51,9 @@
 #wallets .wallets-name:not(:disabled):hover { background: none; text-decoration-thickness: 2px; }
 
 /* The wallet view: one sheet of statement blocks, replacing the list. */
-.wallet-view { max-width: 1000px; }
-.wallet-back { margin-bottom: 14px; }
+/* --edit-col is the Edit column's fixed width (px, so th and stack agree); the stack and note end where Amount ends, one Edit column in. */
+.wallet-view { --edit-col: 120px; max-width: var(--measure); }
+.wallet-back { margin-bottom: var(--space-3); }
 .wallet-head {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -62,7 +67,7 @@
 .wallet-filters { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 14px 0 4px; }
 .wallet-filters label { display: inline-flex; gap: 6px; align-items: center; }
 
-.wallet-block { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.wallet-block { margin-top: var(--space-section); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .wallet-block > header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -74,26 +79,28 @@
 .wallet-block .pill[data-status="balanced"] { --tone: var(--proof); }
 .wallet-block .pill[data-status="red"] { --tone: var(--error); background: var(--error); color: var(--on-ink); }
 .wallet-block .pill[data-status="accepted"] { --tone: var(--warn); }
-.wallet-note { margin: 6px 0 0 auto; width: min(100%, 360px); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+.wallet-note { margin: var(--space-2) var(--edit-col) 0 auto; width: min(100%, 360px); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
 #wallets .wallet-rows { margin-bottom: 4px; }
 .wallet-date, .wallet-not-yet { white-space: nowrap; }
 .wallet-not-yet { color: var(--muted); }
 .wallet-none { color: var(--warn); }
-#wallets .wallet-block .sums { width: min(100%, 360px); margin: 10px 0 0 auto; }
+#wallets .wallet-block .sums { width: min(100%, 360px); margin: var(--space-3) var(--edit-col) 0 auto; }
 .wallet-head h1 { justify-self: start; }
 /* One column grid for every block, so the figures line up down the sheet. */
 #wallets .wallet-rows { table-layout: fixed; }
 .wallet-rows th:nth-child(1) { width: 7.5em; }
-.wallet-rows th:nth-child(3) { width: 6.5em; }
-.wallet-rows th:nth-child(4) { width: 13em; }
-.wallet-rows th:nth-child(5) { width: 7.5em; }
-.wallet-rows th:nth-child(6) { width: 9em; }
+.wallet-rows th:nth-child(3) { width: 13em; }
+.wallet-rows th:nth-child(4) { width: 7.5em; }
+.wallet-rows th:nth-child(5) { width: 6.5em; }
+.wallet-rows th:nth-child(6) { width: var(--edit-col); }
+/* Amount has no right padding, so its column edge is its figures' edge and the stack lines up. */
+.wallet-rows .num { padding-right: 0; }
 .wallet-edit-form { display: grid; gap: 6px; }
 
 /* The backfill guide: a muted line under a wallet's name, and its section in the wallet view. */
 .wallets-next { margin-top: 2px; color: var(--muted); font-size: var(--text-sm); }
 #wallets .wallets-missing { --tone: var(--warn); }
-.wallet-backfill { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); }
+.wallet-backfill { margin-top: var(--space-section); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 .wallet-backfill h2 { font-size: 15px; }
 .wallet-backfill .wallets-actions { margin: 8px 0; }
 #wallets .wallet-gaps { max-width: 520px; margin: 8px 0 0; }

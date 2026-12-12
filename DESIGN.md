@@ -66,6 +66,12 @@ spacing:
   sheet: "16px 18px 20px"
   card: "14px 16px 16px"
   gap: "16px"
+  space-1: "4px"
+  space-2: "8px"
+  space-3: "12px"
+  space-4: "16px"
+  space-section: "24px"
+  measure: "1000px"
 ---
 
 # finex design
@@ -98,6 +104,19 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - Both ship with Windows, so nothing is bundled and nothing loads from the network.
 - The body sets `tabular-nums lining-nums`, so every amount lines up in its column.
 - The scale is fixed: 22, 17 and 15px headings, 14px body, 12px small text and tags.
+
+## Spacing
+
+One scale, set as `:root` variables in `styles.css`. Layout uses these values and no others; 2px and 6px appear only as optical tweaks inside a component (tag padding, chip gaps).
+
+- `--space-1` 4px: inside a control group, label to hint, meta to description.
+- `--space-2` 8px: between controls, row padding, a heading to its content.
+- `--space-3` 12px: between fields, under a group's rule.
+- `--space-4` 16px: the page margin, card padding and card gap.
+- `--space-section` 24px: between groups on a sheet. Every screen uses it for "a new group starts", with the rule doing the separating.
+- `--measure` 1000px: the one content cap. A sheet always spans the window; content that reads as a column (tables, Transfers lines, the wallet view) is capped at the measure. Only Categorize's two panes use the full width.
+
+Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep a 6px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
 
 ## Rules
 
@@ -155,7 +174,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
-- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Amount, Category · Labels, Spendee: the export date, or "Not yet" in muted text), then the arithmetic stack right-aligned under the Amount column. Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters."
+- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Category · Labels, Spendee: the export date, or "Not yet" in muted text, then Amount and a fixed-width Edit column), then the arithmetic stack, whose right edge sits on the Amount column's right edge (inset by the Edit column's width, `--edit-col`). Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters." An empty Wallets list is one muted line too, with no header.
 - **Transfers screen (Out | How | In):** one grid is shared by every line: Out, How in the gutter, In, then a 6.5em action cell. Money leaving a wallet is always in the Out column and money arriving in the In column, whichever one the row being asked about is on; Go says which side is Out. Under 640px the columns stack in the order Out, How, In and each side carries a small "Out" or "In" label.
   - **Group heading:** an `h2` at 15px with a 1px ink rule under it and a muted 12px hint at the right. Groups run Questions, Waiting for the other side, Paired. Each group shows one muted line when empty, and "Waiting for the other side" is hidden when no mirrored wallet is in play.
   - **Side:** date, wallet and "In Spendee" (when exported) in 12px muted text over the description; the amount sits at the right, right-aligned and tabular.
@@ -164,7 +183,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - **Send slot:** a 1px dashed control-grey box in the empty column, holding a labelled select, a labelled "Contains" field and a Send button, with a muted 12px line saying the choice is remembered as a rule.
   - **Unpair:** a plain button that opens the in-page confirm under the line, with a hover-fill background: a bold question, a muted 12px line saying what happens to each row, then Unpair (primary) and Cancel. Where Go refuses, its sentence stands in the action cell in warn 12px text and the button is absent.
   - **Pair rules:** a `<details>` under the groups. Its summary reads "Pair rules (N)" in 15px Bahnschrift, and its table lists Wallet, Description contains, Goes to and Remove.
-- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide.
+- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide, and the heading sits `--space-3` above the first rule.
 
 ## Layout
 

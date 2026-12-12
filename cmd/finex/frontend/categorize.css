@@ -3,8 +3,8 @@
 .cz-left { flex: 1; min-width: 0; container-type: inline-size; }
 .cz-right { flex: 2.4; min-width: 0; border-left: 1px solid var(--line); padding-left: 20px; }
 
-.cz-left h2 { margin: 0 0 4px; padding-bottom: 6px; border-bottom: 1.5px solid var(--ink); font-size: 15px; }
-.cz-queue { list-style: none; margin: 0; padding: 0; max-height: 520px; overflow-y: auto; }
+.cz-left h2 { margin: 0 0 4px; padding: 0 6px var(--space-2); border-bottom: 1.5px solid var(--ink); font-size: 15px; }
+.cz-queue { list-style: none; margin: 0; padding: 0; max-height: max(240px, calc(100vh - 260px)); overflow-y: auto; }
 .cz-queue li:not(.cz-group) { border-bottom: 1px solid var(--line); }
 /* A wallet group: its name and row count, over the wallet's rows. */
 .cz-queue ul { list-style: none; margin: 0; padding: 0; }
@@ -55,24 +55,24 @@
   gap: 6px 16px;
   justify-content: space-between;
   align-items: center;
-  margin-top: 18px;
+  margin-top: var(--space-section);
   color: var(--muted);
 }
 
-.cz-scroll { max-height: 340px; overflow-y: auto; margin-top: 6px; }
+.cz-scroll { max-height: max(160px, calc(100vh - 500px)); overflow-y: auto; margin-top: 6px; }
 .cz-matches, .cz-rules table { width: 100%; }
-.cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding: 4px 6px; }
+.cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding-block: var(--space-1); }
 .cz-matches thead th { position: sticky; top: 0; z-index: 1; background: var(--sheet); }
 .cz-matches :is(td, th):is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
 .cz-matches :is(td, th):first-child { width: 2em; }
 .cz-done { color: var(--muted); }
 .cz-exported { display: block; color: var(--warn); font: 600 var(--text-sm) var(--head); white-space: nowrap; }
-.cz-empty { color: var(--muted); padding: 10px 6px; }
+.cz-empty { color: var(--muted); padding: var(--space-2) 0; }
 
 .cz-apply { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 12px; }
-.cz-status { min-height: 1.45em; color: var(--muted); margin: 10px 0 0; }
+.cz-status { min-height: 1.45em; color: var(--muted); margin: var(--space-2) 0 0; }
 .cz-status.error { color: var(--error); border: 1.5px solid var(--error); padding: 8px 10px; }
 
-.cz-rules { margin-top: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.cz-rules { margin-top: var(--space-section); padding-top: 12px; border-top: 1px solid var(--line); }
 .cz-rules summary { font: 600 15px var(--head); cursor: pointer; }
 .cz-rules table { margin-top: 8px; }

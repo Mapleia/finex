@@ -64,6 +64,20 @@ The page looks like an audited financial statement: each screen is a white sheet
 
 **Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license.
 
+## One spacing scale and content width
+
+*Where:* `cmd/finex/frontend/styles.css` (`:root`), every screen stylesheet, `wallets.ts` · *Updated:* 2026-12-12
+
+Spacing was about 15 distinct values, and each screen picked its own section gap, heading gap and right edge. Now `:root` holds `--space-1` to `--space-4` (4, 8, 12, 16px), `--space-section` (24px, between groups on every screen) and `--measure` (1000px). A sheet always spans the window; Transfers, the wallet view and the wide tables (Setup accounts, Wallets list) cap their content at `--measure`, so the right edge is the same on every screen. Only Categorize's panes use the full width.
+
+- **Edges:** a table's first and last cell have no side padding, so static text sits on the heading's edge; rows with a hover or selection fill (queue rows, Transfers candidates) keep a 6px inset.
+- **No reserved space:** an empty error line (`.wallets-error`) takes no height, and the Files reading line has no browser margin, so neither moves the content below it.
+- **Categorize scroll boxes** are viewport-relative, so a tall window uses its height and a short one doesn't scroll the page and the list at once.
+- **Wallets:** a red wallet's blocker link keeps its wallet's hairline below it, and an empty list is one muted line with no header (DESIGN.md's empty-list rule). The wallet view's table runs Date, Description, Category · Labels, Spendee, Amount, Edit. The Edit column has a fixed width (`--edit-col`), and the arithmetic stack and acceptance note are inset by it, so their right edge is the Amount column's.
+- **Setup's Add account form** keeps its stacked layout; moving it to the form grid is undecided.
+
+**Why:** one cadence means a section starts the same distance from what's above it on every screen, and one measure keeps lines readable and the edge from jumping between screens. The fixed Edit width makes the stack's inset one variable instead of a guess.
+
 ## Arithmetic stack on statements
 
 *Where:* `cmd/finex/frontend/src/sums.ts`, `files.ts`, `wallets.ts` · *Updated:* 2026-11-27

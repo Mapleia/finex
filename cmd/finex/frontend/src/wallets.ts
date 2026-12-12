@@ -74,12 +74,14 @@ export async function show() {
   setView(false);
   const ws = await call(() => App.Wallets());
   if (!ws) return;
+  if (ws.length === 0) {
+    // One muted line, never a bare header.
+    list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 6, className: "wallets-hint", text: "No wallets yet. Add an account on the Setup screen." }))));
+    return;
+  }
   list.replaceChildren(el("thead", {}, el("tr", {},
     ...["Wallet", "Covers", "State", "Not exported", "Uncategorized", ""].map((t) => el("th", { text: t })))));
   const body = el("tbody");
-  if (ws.length === 0) {
-    body.append(el("tr", {}, el("td", { colSpan: 6, text: "No wallets yet. Add an account on the Setup screen." })));
-  }
   for (const w of ws) body.append(...walletRows(w));
   list.append(body);
 }
@@ -278,7 +280,7 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   let table: HTMLElement;
   if (rows.length > 0) {
     table = el("table", { className: "wallet-rows" },
-      headRow(["Date", "Description", "Amount", "Category · Labels", "Spendee", ""]),
+      headRow(["Date", "Description", "Category · Labels", "Spendee", "Amount", ""]),
       el("tbody", {}, ...rows.map((r) => {
         const cell = el("td", {}, categoryText(r));
         const lock = editLock(r);
@@ -291,9 +293,9 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
         return el("tr", {},
           el("td", { className: "wallet-date", text: r.Date }),
           el("td", { text: r.Description }),
-          el("td", { className: "num", text: r.Amount }),
           cell,
           el("td", { className: r.Exported ? "wallet-date" : "wallet-not-yet", text: r.Exported || "Not yet" }),
+          el("td", { className: "num", text: r.Amount }),
           el("td", {}, action));
       })));
     table.setAttribute("aria-label", `Rows from ${b.From} to ${b.To}`);

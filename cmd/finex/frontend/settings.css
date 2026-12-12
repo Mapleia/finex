@@ -1,6 +1,6 @@
 /* The settings screen: two small groups, each a heading, a control and a hint. */
-#settings section { max-width: 560px; padding: 14px 0; border-top: var(--rule); }
-#settings h1 { margin-bottom: 4px; }
+#settings section { max-width: 560px; padding: var(--space-3) 0; border-top: var(--rule); }
+#settings h1 { margin-bottom: var(--space-3); }
 #settings h2 { margin: 0 0 8px; }
 #settings .hint { color: var(--muted); margin: 8px 0; }
 #settings label { display: inline-flex; gap: 6px; align-items: center; }
