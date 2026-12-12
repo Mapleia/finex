@@ -1,80 +1,35 @@
-// The setup screen: accounts, the user's category list, then label cleanup.
+// The setup screen: the user's category list, then label cleanup.
 // Text from Go only ever goes in via textContent, never innerHTML.
-import {
-  kindsFor, formatsFor, blankForm, formFromAccount, lockedFields, canRemove,
-  categoryEdits, onboardingStep, deleteLabelText, exportedNote, deletedText, formFor, keepForm, MIRRORED,
-} from "./setup-state.ts";
+import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./setup-state.ts";
 import { confirmBox } from "./confirm.ts";
-import { needsNewWallet, upsertFile } from "./files-state.ts";
-import { waitingStatement, type NewWallet } from "./waiting.ts";
-import { count } from "./count.ts";
 import { el } from "./dom.ts";
-import { toast, toastError, errorText } from "./toast.ts";
-import type { GoApp, On } from "./api.d.ts";
-import type { AccountForm, AccountView, FileView, LabelView, SetupOptions } from "./models.d.ts";
+import { toast, toastError } from "./toast.ts";
+import type { GoApp } from "./api.d.ts";
+import type { LabelView } from "./models.d.ts";
 
-type Step = "accounts" | "categories" | "labels" | "done";
+type Step = "categories" | "labels";
 
 const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
-let app: GoApp, root: HTMLElement, pending: Promise<SetupOptions>, options: SetupOptions;
-let accounts: AccountView[] = [], categories: string[] = [], labelUsage: LabelView[] = [], files: FileView[] = [];
-let newWallet: NewWallet;
-let waitingBox: HTMLElement | undefined; // the accounts step's waiting list, repainted alone when a file arrives
-let drafted = false; // editDraft ran: the next show opens the accounts step
-let step: Step = "accounts";
-let form = blankForm();
-let formError = "";
+let app: GoApp, root: HTMLElement;
+let categories: string[] = [], labelUsage: LabelView[] = [];
+let step: Step = "categories";
 let deleting = false;
 
-function field(label: string, control: Node, note?: string) {
-  return el("label", { className: "field" }, el("span", { text: label }), control, note ? el("small", { text: note }) : "");
-}
-
-function select(name: string, values: string[], current: string, onchange: (value: string) => void, disabled = false) {
-  const s = el("select", { name, disabled, onchange: (e) => onchange((e.target as HTMLSelectElement).value) },
-    el("option", { value: "", text: "Choose…" }),
-    ...values.map((v) => el("option", { value: v, text: v })));
-  s.value = current;
-  return s;
-}
-
-export function mount(section: HTMLElement, a: GoApp, on: On, onNewWallet: NewWallet) {
+export function mount(section: HTMLElement, a: GoApp) {
   app = a;
   root = section;
-  newWallet = onNewWallet;
-  pending = app.SetupOptions();
-  on("file:prepared", (view) => {
-    files = upsertFile(files, view);
-    paintWaiting();
-  });
-}
-
-// editDraft loads f as a new account in the form. Setup opens on the accounts
-// step the next time it is shown, so the draft is never hidden behind another step.
-export function editDraft(f: AccountForm) {
-  form = { ...f, Formats: [...f.Formats] };
-  formError = "";
-  drafted = true;
 }
 
 export async function show() {
-  options = await pending;
   try {
-    [accounts, categories, labelUsage, files] = await Promise.all([app.Accounts(), app.Categories(), app.LabelUsage(), app.PendingFiles()]);
-    accounts ??= [];
+    [categories, labelUsage] = await Promise.all([app.Categories(), app.LabelUsage()]);
     categories ??= [];
     labelUsage ??= [];
-    files ??= [];
-    form = keepForm(form, accounts);
-    step = drafted ? "accounts" : onboardingStep(accounts, categories);
-    if (step === "done") step = "accounts";
-    formError = "";
   } catch (err) {
-    formError = errorText(err);
+    toastError(err);
   }
-  drafted = false;
   render();
 }
 
@@ -88,145 +43,8 @@ function render() {
     },
   });
   root.replaceChildren(
-    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("accounts", "1. Accounts"), tab("categories", "2. Categories"), tab("labels", "3. Labels")),
-    step === "accounts" ? accountsStep() : step === "categories" ? categoriesStep() : labelsStep(),
-  );
-}
-
-function accountsStep() {
-  const rows = accounts.map((a) => el("tr", {},
-    el("td", { text: a.Wallet }), el("td", { text: a.Institution }), el("td", { text: a.Kind }),
-    el("td", { text: a.Formats.join(", ") }), el("td", { text: a.Currency }), el("td", { text: a.Match }),
-    el("td", { text: a.Start }),
-    el("td", { className: "actions" },
-      el("button", { type: "button", text: "Edit", onclick: () => { form = formFromAccount(a); formError = ""; render(); } }),
-      ...removeButton(a)),
-  ));
-  const table = accounts.length
-    ? el("table", {}, el("thead", {}, el("tr", {}, ...["Wallet", "Institution", "Kind", "Formats", "Currency", "Match", "Start", ""].map((h) => el("th", { text: h })))),
-      el("tbody", {}, ...rows))
-    : el("p", { className: "empty", text: "No accounts yet. Add the first one." });
-  waitingBox = el("section", { className: "waiting-list", "aria-labelledby": "waiting-title" });
-  paintWaiting();
-  return el("div", { className: "accounts" }, table, waitingBox, accountForm());
-}
-
-// paintWaiting fills the waiting list: every statement no account fits, each
-// with the New wallet button. It is empty of cards, with a hint, when none waits.
-function paintWaiting() {
-  if (!waitingBox) return;
-  const items = files.flatMap((v) => v.Statements.filter((s) => needsNewWallet(v, s)).map((s) => {
-    const what = [s.Account && `Account ${s.Account}`, s.From && `${s.From} to ${s.To}`].filter(Boolean).join(" · ");
-    return el("li", {}, el("strong", { className: "name", text: v.Name }), el("span", { className: "hint", text: ` ${what}` }),
-      waitingStatement(v, s, () => newWallet(v, s.Index)));
-  }));
-  waitingBox.replaceChildren(
-    el("h2", { id: "waiting-title", text: "Statements waiting for an account" }),
-    items.length ? el("ul", {}, ...items) : el("p", { className: "hint", text: "Drop a statement anywhere to add it here." }));
-}
-
-// removeButton is the Remove button and its hidden confirm; the confirm takes
-// the button's place while open.
-function removeButton(a: AccountView): HTMLElement[] {
-  const open = el("button", {
-    type: "button", text: "Remove", disabled: !canRemove(a),
-    title: canRemove(a) ? "" : "This account has been exported and can't be removed.",
-  });
-  const msg = a.Statements
-    ? `Remove ${a.Wallet}? Its ${count(a.Statements, "ingested statement", "ingested statements")} and their rows will be deleted.`
-    : `Remove ${a.Wallet}?`;
-  const confirm = confirmBox({
-    label: `Remove ${a.Wallet}`, opener: open, hideOpener: true, action: "Remove",
-    body: [el("p", { text: msg })], onConfirm: () => doRemove(a.ID),
-  });
-  open.addEventListener("click", confirm.open);
-  return [open, confirm.box];
-}
-
-async function doRemove(id: string) {
-  try {
-    await app.RemoveAccount(id);
-    accounts = await app.Accounts();
-    if (form.ID === id) form = blankForm();
-    formError = "";
-  } catch (err) {
-    formError = errorText(err);
-  }
-  render();
-}
-
-function accountForm() {
-  const current = accounts.find((a) => a.ID === form.ID);
-  const locked = lockedFields(current ?? {});
-  const kinds = kindsFor(options, form.Institution);
-  const formats = formatsFor(options, form.Institution, form.Kind);
-  const mirrored = form.Kind === MIRRORED;
-  const set = <F extends keyof AccountForm>(key: F, value: AccountForm[F]) => { form[key] = value; };
-  const redraw = () => render();
-
-  const checks = formats.map((f) => el("label", { className: "check" },
-    el("input", {
-      type: "checkbox", checked: form.Formats.includes(f.ParserID),
-      onchange: (e) => {
-        form.Formats = (e.target as HTMLInputElement).checked ? [...form.Formats, f.ParserID] : form.Formats.filter((x) => x !== f.ParserID);
-      },
-    }),
-    ` ${f.Format}`));
-
-  return el("form", {
-    className: "account-form",
-    onsubmit: async (e: SubmitEvent) => {
-      e.preventDefault();
-      try {
-        await app.SaveAccount(form);
-      } catch (err) {
-        formError = "";
-        render();
-        toastError(err);
-        return;
-      }
-      try {
-        [accounts, files] = await Promise.all([app.Accounts(), app.PendingFiles()]); // a waiting file may now have its account
-      } catch (err) {
-        toastError(err); // the account is saved; the lists stay as they were
-      }
-      form = blankForm();
-      formError = "";
-      if (onboardingStep(accounts, categories) === "categories") step = "categories";
-      render();
-    },
-  },
-    el("h2", { text: form.ID ? "Edit account" : "Add account" }),
-    field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
-    el("label", { className: "check" },
-      el("input", {
-        type: "checkbox", name: "Mirrored", checked: mirrored,
-        onchange: (e) => { form = formFor(options, form, (e.target as HTMLInputElement).checked ? MIRRORED : ""); redraw(); },
-      }),
-      " No statements (mirrored)"),
-    ...(mirrored ? [
-      el("small", { className: "hint", text: "Its rows come from transfers you send to it on the Transfers screen." }),
-      field("Institution", el("input", { name: "Institution", value: form.Institution, oninput: (e) => set("Institution", (e.target as HTMLInputElement).value) })),
-    ] : [
-      field("Institution", select("Institution", options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); redraw(); })),
-      field("Kind", select("Kind", kinds, form.Kind, (v) => { form = formFor(options, form, v); redraw(); }, !form.Institution)),
-      el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
-        ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
-    ]),
-    field("Currency", select("Currency", options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
-      current?.CurrencyLock ?? ""),
-    ...(mirrored ? [] : [
-      field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
-        form.Institution === "Wise"
-          ? "Balance IDs: the number in each statement's file name, statement_<ID>_CAD_….csv. Separate several with commas. Blank: you pick the account for each file."
-          : "The last digits of the card or account number. Separate several with commas, e.g. a replaced card. Blank: you pick the account for each file.")
-    ]),
-    field("Start", el("input", { type: "date", name: "Start", value: form.Start, oninput: (e) => set("Start", (e.target as HTMLInputElement).value) }),
-      "Only sets how far back the backfill guide looks. Rows dated earlier are still exported."),
-    formError ? el("p", { className: "error", role: "alert", text: formError }) : "",
-    el("div", { className: "buttons" },
-      el("button", { type: "submit", className: "primary", text: form.ID ? "Save changes" : "Add account" }),
-      form.ID ? el("button", { type: "button", text: "Cancel", onclick: () => { form = blankForm(); formError = ""; render(); } }) : ""),
+    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("categories", "Categories"), tab("labels", "Labels")),
+    step === "categories" ? categoriesStep() : labelsStep(),
   );
 }
 

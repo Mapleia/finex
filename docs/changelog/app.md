@@ -28,7 +28,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore` · *Updated:* 2026-11-27
 
-`Boot` seeds no categories. The user builds the list on the second Setup step, one text field per category. Exporting can add names, such as "Opening balance".
+`Boot` seeds no categories. The user builds the list on Setup's Categories step, one text field per category. Exporting can add names, such as "Opening balance".
 
 **Why:** categories differ per person and must match the user's Spendee categories. A seeded list would hold names the user has to delete first.
 
@@ -40,15 +40,15 @@ Each category row remembers the name it was loaded with. Save sends one `Categor
 
 **Why:** the page is untrusted, so Go re-derives removals from the stored list and re-checks every name. A blanked row is refused rather than removed, so clearing a field to retype it can't uncategorize rows; × is the only way to remove.
 
-## Setup screen: accounts and onboarding
+## Wallets screen: account form, Edit and Remove
 
-*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-30
+*Where:* `internal/appcore/setup.go`, `cmd/finex/frontend/src/accounts.ts`, `accounts-state.ts`, `wallets.ts` · *Updated:* 2026-12-12
 
-An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported, has a live pair, or is mirrored and has rows. Go owns that rule: `AccountView.CurrencyLock` is the sentence from `ledger.CurrencyLock`, the check `UpdateAccount` runs, and the page disables Currency and shows the sentence under it when it is non-empty. Removing an unexported account deletes its statements and rows after a confirmation that says so, and forgets its built export; an exported account can't be removed. Onboarding has two steps, Accounts and Categories; a third step, Labels, is cleanup and not part of onboarding. The screen opens on the first unfinished onboarding step and any step is reachable at any time. The edit form survives leaving and returning, unless the account it edits no longer exists (Start over deletes every account); then `show` blanks it (`keepForm`).
+An account's ID is a slug of its wallet name (`RBC Visa` gives `rbc-visa`, then `rbc-visa-2` when taken) and never changes, even when the wallet is renamed. The institution must match the chosen formats: the form's selects offer only matching choices and Go checks again. `Start` is a backfill hint and can change after an export; `Currency` is locked once the account has been exported, has a live pair, or is mirrored and has rows. Go owns that rule: `AccountView.CurrencyLock` is the sentence from `ledger.CurrencyLock`, the check `UpdateAccount` runs, and the page disables Currency and shows the sentence under it when it is non-empty. Every wallet feature lives on the Wallets screen. **Add wallet** above the list opens the account form above the list; Cancel or Save closes it and Save reloads the list. A wallet's view has **Edit wallet** and **Remove wallet** beside its heading: Edit opens the same form, filled in, under the header, and Save reopens the view. Removing an unexported wallet deletes its statements and rows after an in-page confirm that says so, and forgets its built export, then returns to the list; an exported wallet can't be removed. An open Add form survives leaving the screen and returning; an Edit form lives in the wallet view and closes with it, so Start over deleting the account being edited can leave nothing stale. Setup keeps only Categories and Labels, two step tabs; it opens on Categories.
 
 The "Match (optional)" field takes several comma-separated identifiers (Wise balance ids from the file name, or the last digits of a card or account number). The page only sends the text; Go normalises and validates it and its error is toasted.
 
-**Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what stored amounts depend on (`Currency`) leaves the backfill hint editable.
+**Why:** a stable ID keeps exports and ledger rows pointing at one account. Locking only what stored amounts depend on (`Currency`) leaves the backfill hint editable. Setup held the account list and form beside the wallet list, which doubled the vertical space and put wallet tasks on two screens; one screen now owns them.
 
 ## Page visual system
 
@@ -74,7 +74,7 @@ Spacing was about 15 distinct values, and each screen picked its own section gap
 - **No reserved space:** an empty error line (`.wallets-error`) takes no height, and the Files reading line has no browser margin, so neither moves the content below it.
 - **Categorize scroll boxes** are viewport-relative, so a tall window uses its height and a short one doesn't scroll the page and the list at once.
 - **Wallets:** a red wallet's blocker link keeps its wallet's hairline below it, and an empty list is one muted line with no header (DESIGN.md's empty-list rule). The wallet view's table runs Date, Description, Category · Labels, Spendee, Amount, Edit. The Edit column has a fixed width (`--edit-col`), and the arithmetic stack and acceptance note are inset by it, so their right edge is the Amount column's.
-- **Setup's Add account form** keeps its stacked layout; moving it to the form grid is undecided.
+- **The Wallets account form** keeps its stacked layout; moving it to the form grid is undecided.
 
 **Why:** one cadence means a section starts the same distance from what's above it on every screen, and one measure keeps lines readable and the edge from jumping between screens. The fixed Edit width makes the stack's inset one variable instead of a guess.
 
@@ -102,7 +102,7 @@ A committed file has no Message. Its card shows only what belongs to that file, 
 
 A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors. `toastError(err)` is the one way screens show an error toast. Start over shows its `Warning`, when set, as an error toast.
 
-- Setup and Categorize errors are toasted as-is; focus stays put and the page doesn't guess a field from the message. A period or date error on a Files card focuses the field just changed.
+- Setup, Wallets account-form and Categorize errors are toasted as-is; focus stays put and the page doesn't guess a field from the message. A period or date error on a Files card focuses the field just changed.
 - Categorize enables Apply whenever `canApply` allows; a Category not in the user's list is cleared, focused and toasted. Text left in Labels becomes a label on Apply as typed (an existing spelling wins on a case-only match).
 - Boot errors, the missing-pdftotext banner and load failures stay inline.
 
@@ -114,7 +114,7 @@ A problem the user can fix shows as a toast in the bottom-right corner with Go's
 
 The page has one `el(tag, props, ...children)`. Props are assigned as DOM properties (so `onclick` works), except `aria-*`, which use `setAttribute`; the `text` prop sets text content (the type refuses `textContent`, so every screen spells it the same way) and string children become text nodes. `count(n, "row", "rows")` returns "1 row" or "3 rows".
 
-`confirmBox` is the one in-page confirm, used by Start over, Unpair, Setup's account removal and Setup's label deletion. It builds a hidden `role="group"` box (class `confirm-box`; a caller adds its own class to `box`) holding the question and a confirming button and Cancel. The caller wires its opener's click to `open`, which shows the box (or its `host`, such as a table row), can hide the opener while open, sets the opener's `aria-expanded` and focuses Cancel. Cancel and Escape close it and focus the opener; the confirming button runs `onConfirm`, which closes the box or re-renders. `close(false)` closes without moving focus, for a screen being left.
+`confirmBox` is the one in-page confirm, used by Start over, Unpair, a wallet's removal and Setup's label deletion. It builds a hidden `role="group"` box (class `confirm-box`; a caller adds its own class to `box`) holding the question and a confirming button and Cancel. The caller wires its opener's click to `open`, which shows the box (or its `host`, such as a table row), can hide the opener while open, sets the opener's `aria-expanded` and focuses Cancel. Cancel and Escape close it and focus the opener; the confirming button runs `onConfirm`, which closes the box or re-renders. `close(false)` closes without moving focus, for a screen being left.
 
 **Why:** `setup.ts` had its own `el` and each screen its own plural code and confirm. One copy each keeps wording, focus and keyboard behaviour the same everywhere.
 
@@ -140,7 +140,7 @@ Search results carry `Before`, `Hit` and `After` from `categorize.Span`, which f
 
 *Where:* `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-27
 
-The third Setup step lists every label with its row count, rule count and rows already exported (In Spendee), from `App.LabelUsage()`. Delete opens an in-page confirm row (Cancel focused first, Esc cancels) that says how many rows and rules it touches and, when any rows are in Spendee, that the label must be changed there too. Confirming calls `App.RemoveLabel(name)` and toasts the result, naming rules deleted for having nothing left and rows in Spendee. Delete still removes the label from exported rows in finex so it never returns as a suggestion. An empty name does nothing and Go re-checks the label. There is no merge. Categorize reloads `App.Labels()` each time it opens so a deleted label can't linger in suggestions.
+The Labels step on Setup lists every label with its row count, rule count and rows already exported (In Spendee), from `App.LabelUsage()`. Delete opens an in-page confirm row (Cancel focused first, Esc cancels) that says how many rows and rules it touches and, when any rows are in Spendee, that the label must be changed there too. Confirming calls `App.RemoveLabel(name)` and toasts the result, naming rules deleted for having nothing left and rows in Spendee. Delete still removes the label from exported rows in finex so it never returns as a suggestion. An empty name does nothing and Go re-checks the label. There is no merge. Categorize reloads `App.Labels()` each time it opens so a deleted label can't linger in suggestions.
 
 **Why:** a mistyped label ("Homs") otherwise stays in the ledger and suggestions forever. The counts and confirm show what a delete touches first, and exported rows can't be changed from here, so the note says so.
 
@@ -203,9 +203,9 @@ Start over sits behind the shared in-page confirm (`confirmBox`; never `window.c
 
 **Why:** the reset is irreversible, so the confirm says where the copy goes before the user commits. Setup is where an empty ledger starts, so the page lands there.
 
-## Setup: mark an account as mirrored
+## Wallets: mark an account as mirrored
 
-*Where:* `cmd/finex/frontend/src/setup.ts`, `setup-state.ts` · *Updated:* 2026-11-30
+*Where:* `cmd/finex/frontend/src/accounts.ts`, `accounts-state.ts` · *Updated:* 2026-11-30
 
 The account form has a "No statements (mirrored)" checkbox. Checked, the form sets Kind to `mirrored`, turns Institution into free text, and hides Formats and Match; `formFor` clears both. Unchecking resets Kind and keeps Institution only if it names a supported institution. The page does not re-check what `SaveAccount` enforces (no Formats on a mirrored account); Go's error shows as a toast.
 
@@ -301,13 +301,13 @@ The queue is one open-by-default `<details>` per wallet, ordered by the wallet's
 
 ## A new wallet from a waiting statement
 
-*Where:* `internal/appcore/setup.go` (`AccountDraft`), `cmd/finex/frontend/src/waiting.ts`, `files.ts`, `setup.ts`, `app.ts`, `files-state.ts` (`needsNewWallet`) · *Updated:* 2026-12-05
+*Where:* `internal/appcore/setup.go` (`AccountDraft`), `cmd/finex/frontend/src/waiting.ts`, `files.ts`, `wallets.ts`, `app.ts`, `files-state.ts` (`needsNewWallet`, `waitingStatements`) · *Updated:* 2026-12-12
 
-A statement that waits for an account with no candidates (`needsNewWallet`) shows a **New wallet from this statement** button, drawn by `waitingStatement`, on its Files card and in Setup's **Statements waiting for an account** list. That list sits above the account form on the Accounts step and shows "Drop a statement anywhere to add it here." when empty. Both buttons call one function in `app.ts`: `App.AccountDraft(fileID, index)`, then `setup.editDraft(form)`, then Setup. Setup opens on the Accounts step when a draft was loaded, since it would otherwise open on an unfinished step and hide the form. An error is a toast with Go's text.
+A statement that waits for an account with no candidates (`needsNewWallet`) shows a **New wallet from this statement** button, drawn by `waitingStatement`, on its Files card and in the Wallets screen's **Statements waiting for an account** list. That list sits under the form and above the wallet table, and is absent when no statement waits (`paintWaiting` in `waiting.ts`). Both buttons call one function in `app.ts`: `App.AccountDraft(fileID, index)`, then `wallets.editDraft(form)`, then the Wallets screen, whose `show` opens the Add form filled with the draft. An error is a toast with Go's text.
 
-`AccountDraft` takes the file ID and statement index only and builds the form from the stored preview: the parser's institution and ID as the one format, the statement's kind when the parser lists it (else the parser's first), the statement's currency, its printed account as Match, `<Institution> <kind>` as the wallet name (the kind as stored, as the page shows kinds everywhere), and no Start. It refuses an unknown file or index, a file still being read or in any status but needs-account (a stale index past the statements the view shows can't reach a missing one), and a statement that has an account or candidates. Saving is the ordinary `SaveAccount`, with all its checks. Setup then calls `PendingFiles`, and Files does on show, so the waiting file is re-checked against the new account and moves on without a second drop.
+`AccountDraft` takes the file ID and statement index only and builds the form from the stored preview: the parser's institution and ID as the one format, the statement's kind when the parser lists it (else the parser's first), the statement's currency, its printed account as Match, `<Institution> <kind>` as the wallet name (the kind as stored, as the page shows kinds everywhere), and no Start. It refuses an unknown file or index, a file still being read or in any status but needs-account (a stale index past the statements the view shows can't reach a missing one), and a statement that has an account or candidates. Saving is the ordinary `SaveAccount`, with all its checks. Wallets then calls `PendingFiles`, and Files does on show, so the waiting file is re-checked against the new account and moves on without a second drop.
 
-**Why:** the user had to copy a statement's currency and account number into Setup by hand. The values come from Go so the page can't send a draft the statement doesn't support.
+**Why:** the user had to copy a statement's currency and account number into the form by hand. The values come from Go so the page can't send a draft the statement doesn't support.
 
 ## The backfill guide on the Wallets screen
 

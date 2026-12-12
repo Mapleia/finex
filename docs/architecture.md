@@ -151,7 +151,7 @@ Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, 
 
 ## State
 
-Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the accounts set up on the setup screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (such as the debug-log switch), export batches, the backfill guide's marks, and the files screen's list. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `%LOCALAPPDATA%\finex\finex.db`. That covers the wallets added on the Wallets screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (such as the debug-log switch), export batches, the backfill guide's marks, and the files screen's list. No JSON config file exists. Next to the database, the same folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram

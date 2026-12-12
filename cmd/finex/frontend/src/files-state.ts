@@ -186,3 +186,8 @@ export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: 
   const failed = errors.length ? `${errors.length} failed: ${errors[0]}` : "";
   return [done, failed].filter(Boolean).join(" ");
 }
+
+/** waitingStatements lists every statement in views that needs a new wallet, each with its file. */
+export function waitingStatements(views: FileView[]): { view: FileView; s: StatementView }[] {
+  return views.flatMap((view) => view.Statements.filter((s) => needsNewWallet(view, s)).map((s) => ({ view, s })));
+}

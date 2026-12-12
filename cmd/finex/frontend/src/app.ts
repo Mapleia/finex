@@ -55,12 +55,12 @@ function pick(name: string) {
   }
 }
 
-// newWallet opens Setup's account form, filled in from statement index of the
-// pending file view. Go builds the draft; the page sends only the ID and index.
+// newWallet opens the Wallets screen's account form, filled in from statement
+// index of the pending file view. Go builds the draft; the page sends only the ID and index.
 async function newWallet(view: FileView, index: number) {
   try {
-    setup.editDraft(await App.AccountDraft(view.ID, index));
-    pick("setup");
+    wallets.editDraft(await App.AccountDraft(view.ID, index));
+    pick("wallets");
   } catch (err) {
     toastError(err);
   }

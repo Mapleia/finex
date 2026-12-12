@@ -1,4 +1,4 @@
-/* Setup screen: onboarding steps, accounts table, account form, category list. */
+/* Setup screen: the step tabs, category list and label table. */
 #setup .steps { display: flex; gap: 22px; margin-bottom: 18px; border-bottom: 1px solid var(--line); }
 #setup .steps button {
   border: 0;
@@ -16,21 +16,8 @@
 #setup table { width: 100%; max-width: var(--measure); margin-bottom: var(--space-section); }
 #setup td.actions { white-space: nowrap; }
 #setup td.actions > * + * { margin-left: 6px; }
-#setup .actions .confirm-box { display: inline-flex; gap: 6px; flex-wrap: wrap; align-items: center; }
-#setup .actions .confirm-box p { margin: 0; }
 
 #setup .empty { color: var(--muted); }
-#setup .error { border: 1.5px solid var(--error); padding: 8px 10px; }
-#setup .error:empty { border: 0; padding: 0; }
-
-#setup .account-form { display: grid; gap: 12px; max-width: 480px; padding-top: var(--space-3); border-top: var(--rule); }
-#setup .account-form h2 { margin: 0; }
-#setup .field { display: grid; gap: 4px; }
-#setup .field > span { font-weight: 600; }
-#setup .field small, #setup .formats small, #setup .hint { color: var(--muted); }
-#setup .formats { border: 1px solid var(--control); border-radius: var(--radius); }
-#setup .formats legend { font-weight: 600; padding: 0 4px; }
-#setup .check { margin-right: 12px; }
 #setup .buttons { display: flex; gap: 8px; }
 
 #setup .categories { max-width: 480px; display: grid; gap: 10px; }
@@ -49,9 +36,3 @@
 #setup .label-confirm p { margin: 0 0 6px; }
 #setup .label-confirm .note { color: var(--muted); }
 #setup .label-confirm .buttons { margin-top: 8px; }
-
-#setup .waiting-list { max-width: 640px; margin-bottom: var(--space-section); }
-#setup .waiting-list h2 { margin: 0 0 8px; }
-#setup .waiting-list ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
-#setup .waiting-list li { padding-top: 8px; border-top: 1px solid var(--line); }
-#setup .waiting p { margin: 2px 0 6px; }
