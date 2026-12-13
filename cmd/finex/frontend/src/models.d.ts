@@ -181,6 +181,7 @@ export interface SaveExportResult {
 export interface TransfersView {
   Questions: TransferQuestion[];
   Offers: MirrorOffer[];
+  Unpaired: UnpairedTransfer[];
   Pairs: PairView[];
   Rules: PairRuleView[];
 }
@@ -277,6 +278,12 @@ export interface TransferQuestion {
 export interface MirrorOffer {
   Row: TransferSide;
   Wallets: WalletChoice[];
+}
+
+export interface UnpairedTransfer {
+  Row: TransferSide;
+  Labels: string[];
+  Candidates: TransferCandidate[];
 }
 
 export interface PairView {

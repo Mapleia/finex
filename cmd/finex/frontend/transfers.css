@@ -11,6 +11,7 @@
 #transfers .tag-question { --tone: var(--warn); }
 #transfers .tag-how { --tone: var(--ink); }
 #transfers .tag-send { --tone: var(--muted); }
+#transfers .tag-unpaired { --tone: var(--muted); }
 
 /* Every line shares one grid: Out, the How gutter, In, then the line's action. */
 #transfers :is(.tf-line, .tf-cols) {

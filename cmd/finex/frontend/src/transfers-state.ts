@@ -1,6 +1,6 @@
 // The Transfers screen's logic, without the DOM.
 import { toastError } from "./toast.ts";
-import type { MirrorRequest, PairRequest, TransferCandidate, TransferQuestion, TransferSide } from "./models.d.ts";
+import type { EditRowRequest, MirrorRequest, PairRequest, TransferCandidate, TransferSide, UnpairedTransfer, WalletChoice } from "./models.d.ts";
 
 const HOW: Record<string, string> = {
   id: "By id",
@@ -24,17 +24,21 @@ export type Pick = number | "send" | null;
 
 const NO_PICK = "Pick the row it pairs with.";
 
+/** Asked is what answer needs: a question, or an unpaired row, which has no SendTo. */
+type Asked = { Row: TransferSide; Candidates: TransferCandidate[]; SendTo?: WalletChoice };
+
 /**
- * answer turns a question and the user's pick into the request to send. A pick
+ * answer turns a question (or an unpaired row) and the user's pick into the request to send. A pick
  * that isn't one of the question's rows is the same error as no pick. The side
  * of each row is Go's Out, never read from the amount text. Without remember
  * the pattern is not sent.
  */
-export function answer(q: TransferQuestion, pick: Pick, remember: boolean, pattern: string):
+export function answer(q: Asked, pick: Pick, remember: boolean, pattern: string):
   { pair: PairRequest } | { mirror: MirrorRequest } | { error: string } {
   if (pick === "send") {
-    if (!q.SendTo.AccountID) return { error: NO_PICK };
-    return { mirror: sendRequest(q.Row, q.SendTo.AccountID, remember, pattern) };
+    const to = q.SendTo?.AccountID;
+    if (!to) return { error: NO_PICK };
+    return { mirror: sendRequest(q.Row, to, remember, pattern) };
   }
   const other = q.Candidates.find((c) => c.TxnID === pick);
   if (!other) return { error: NO_PICK };
@@ -45,6 +49,16 @@ export function answer(q: TransferQuestion, pick: Pick, remember: boolean, patte
 /** sendRequest sends row to a mirrored wallet; without remember the pattern is not sent. */
 export function sendRequest(row: TransferSide, accountID: string, remember: boolean, pattern: string): MirrorRequest {
   return { TxnID: row.TxnID, AccountID: accountID, Remember: remember, Pattern: remember ? pattern : "" };
+}
+
+/** unpairedTitle is the section's heading with its count; null with none, when the section is absent. */
+export function unpairedTitle(n: number): string | null {
+  return n > 0 ? `Unpaired transfers (${n})` : null;
+}
+
+/** notTransferRequest leaves an unpaired row uncategorized and keeps its labels. */
+export function notTransferRequest(u: UnpairedTransfer): EditRowRequest {
+  return { ID: u.Row.TxnID, Category: "", Labels: [...u.Labels] };
 }
 
 /**

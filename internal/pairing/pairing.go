@@ -45,6 +45,13 @@ type Offer struct {
 	Wallets []ledger.Account // mirrored wallets in the row's currency, by wallet name
 }
 
+// Unpaired is a Transfer row in no live pair that no question or offer lists.
+// Candidates are the rows it could pair with, newest first, as a question's.
+type Unpaired struct {
+	Row        Side
+	Candidates []Candidate
+}
+
 // Pairing is a stored pair with both sides.
 type Pairing struct {
 	ID      int64
@@ -287,11 +294,35 @@ func (s *state) questions() []Question {
 		if !ask {
 			continue
 		}
-		q := Question{Row: n.Side, SendTo: n.sendTo}
-		for _, c := range cs {
-			q.Candidates = append(q.Candidates, Candidate{c.Side, c.mirrorPair, c.mirrorWallet})
+		out = append(out, Question{Row: n.Side, Candidates: candidates(cs), SendTo: n.sendTo})
+	}
+	return out
+}
+
+// candidates converts graph nodes to candidates, keeping their order.
+func candidates(cs []*node) []Candidate {
+	var out []Candidate
+	for _, c := range cs {
+		out = append(out, Candidate{c.Side, c.mirrorPair, c.mirrorWallet})
+	}
+	return out
+}
+
+// unpaired returns the unexported rows categorized TransferCategory that are in
+// no live pair and in neither qs nor os, newest first.
+func (s *state) unpaired(qs []Question, os []Offer) []Unpaired {
+	listed := map[int64]bool{}
+	for _, q := range qs {
+		listed[q.Row.Txn.ID] = true
+	}
+	for _, o := range os {
+		listed[o.Row.Txn.ID] = true
+	}
+	var out []Unpaired
+	for _, n := range s.order {
+		if n.open && !exported(n.Txn) && n.Txn.Category == ledger.TransferCategory && !listed[n.Txn.ID] {
+			out = append(out, Unpaired{n.Side, candidates(s.cands[n.Txn.ID])})
 		}
-		out = append(out, q)
 	}
 	return out
 }
@@ -529,6 +560,18 @@ func Offers(led *ledger.Ledger) ([]Offer, error) {
 		return nil, err
 	}
 	return s.offers(s.questions()), nil
+}
+
+// UnpairedTransfers returns the rows the user marked as transfers that still
+// have no other side, newest Row first. A row a question or an offer lists is
+// left out. Candidates follow the same rules as Questions.
+func UnpairedTransfers(led *ledger.Ledger) ([]Unpaired, error) {
+	s, err := load(led)
+	if err != nil {
+		return nil, err
+	}
+	qs := s.questions()
+	return s.unpaired(qs, s.offers(qs)), nil
 }
 
 // errStale is the refusal for a choice the ledger no longer offers.

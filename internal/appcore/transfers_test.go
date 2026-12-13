@@ -248,7 +248,7 @@ func TestCoreUnpairRerunsRules(t *testing.T) {
 func TestCoreTransfersView(t *testing.T) {
 	c := xferCore(t)
 	v := xferTransfers(t, c)
-	if v.Questions == nil || v.Offers == nil || v.Pairs == nil || v.Rules == nil {
+	if v.Questions == nil || v.Offers == nil || v.Unpaired == nil || v.Pairs == nil || v.Rules == nil {
 		t.Errorf("empty view has a nil slice: %+v", v)
 	}
 	_, _, in := xferAmbiguous(t, c)
@@ -267,6 +267,69 @@ func TestCoreTransfersView(t *testing.T) {
 		if cand.Amount != "-500.00" || cand.Wallet != "Wise a" || cand.MirrorWallet != "" || cand.Date == "" {
 			t.Errorf("Candidate = %+v", cand)
 		}
+	}
+}
+
+// xferUnpairedDescs lists the descriptions of the view's unpaired rows, in order.
+func xferUnpairedDescs(v TransfersView) []string {
+	var out []string
+	for _, u := range v.Unpaired {
+		out = append(out, u.Row.Description)
+	}
+	return out
+}
+
+// TestCoreUnpairedTransfers: a hand-made Transfer row in no live pair is
+// listed newest first with the candidates pairing would offer; paired,
+// exported and question rows are not, and a refused pair leaves its row listed.
+func TestCoreUnpairedTransfers(t *testing.T) {
+	c := xferCore(t)
+	xferAdd(t, c,
+		xrow{"a", "2024-02-01", -7000, "SAMPLE PAIRED OUT"},
+		xrow{"b", "2024-02-02", 7000, "SAMPLE PAIRED IN"})
+	if n := xferAuto(t, c); n != 1 {
+		t.Fatalf("pairAll = %d, want 1", n)
+	}
+	out1, _, in := xferAmbiguous(t, c) // in asks about out1 and out2
+	xferAdd(t, c,
+		xrow{"a", "2024-03-01", -3300, "SAMPLE EXPORTED"},
+		xrow{"c", "2024-05-01", -1234, "SAMPLE LONE"})
+	exported := xferID(t, c, "SAMPLE EXPORTED")
+	if _, err := c.led.ConfirmBatch("a", []int64{exported}, nil, ledgertest.Date("2024-03-02"), c.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.led.AddCategories("Transfer"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{out1, in, exported, xferID(t, c, "SAMPLE LONE")} {
+		ledgertest.SetCategory(t, c.led, id, ledger.TransferCategory)
+	}
+
+	v := xferTransfers(t, c)
+	if got, want := xferUnpairedDescs(v), []string{"SAMPLE LONE", "SAMPLE ONE"}; !slices.Equal(got, want) {
+		t.Fatalf("Unpaired = %v, want %v (paired, exported and question rows left out)", got, want)
+	}
+	if len(v.Questions) != 1 || v.Questions[0].Row.TxnID != in {
+		t.Fatalf("Questions = %+v, want the one about the deposit", v.Questions)
+	}
+	if u := v.Unpaired[0]; len(u.Candidates) != 0 || u.Labels == nil || u.Row.Amount != "-12.34" {
+		t.Errorf("lone row = %+v, want no candidates and non-nil labels", u)
+	}
+	u := v.Unpaired[1]
+	if u.Row.TxnID != out1 || len(u.Candidates) != 1 {
+		t.Fatalf("row with a candidate = %+v", u)
+	}
+	if cand := u.Candidates[0]; cand.TxnID != in || cand.Amount != "500.00" || cand.Wallet != "Wise b" || cand.MirrorWallet != "" {
+		t.Errorf("candidate = %+v, want the deposit", cand)
+	}
+
+	xferWrote(t, c.NoneOfThese(in)) // refuses both pairs; the rows stay unpaired
+	v = xferTransfers(t, c)
+	if got, want := xferUnpairedDescs(v), []string{"SAMPLE LONE", "SAMPLE DEPOSIT", "SAMPLE ONE"}; !slices.Equal(got, want) {
+		t.Fatalf("after NoneOfThese: Unpaired = %v, want %v", got, want)
+	}
+	if n := len(v.Unpaired[2].Candidates) + len(v.Unpaired[1].Candidates); n != 0 {
+		t.Errorf("refused pairs still offer %d candidates", n)
 	}
 }
 
