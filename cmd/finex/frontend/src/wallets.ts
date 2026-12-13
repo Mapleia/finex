@@ -227,6 +227,7 @@ async function openExport(w: WalletView) {
     if (res?.Saved) confirm.hidden = false;
   });
   confirm.addEventListener("click", () => done(() => App.ConfirmExport(v.AccountID)));
+  if (v.MaybeTransfers) kids.push(el("p", { className: "wallets-hint", text: v.MaybeTransfers }));
   kids.push(el("div", { className: "wallets-actions" }, save, confirm));
   panel.replaceChildren(...kids);
 }

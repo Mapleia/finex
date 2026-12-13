@@ -98,3 +98,13 @@ Every Transfers write ends with `Core.pairAll`, which re-checks the rules before
 `Auto` writes each stage in one call. When the ledger refuses it, `Auto` writes the items one at a time, skips each one refused and reports them in its error, so one bad pair can't block the rest.
 
 **Why:** the user's correction must survive the next `Auto` run, and a single bad write must not stop pairing for good.
+
+## Unpaired transfers are listed with their candidates
+
+*Where:* `internal/pairing` (`UnpairedTransfers`), `internal/appcore/transfers.go`, `cmd/finex/frontend/src/transfers.ts` · *Updated:* 2026-12-12
+
+A row the user categorized `Transfer` by hand, with no other side yet, used to show on the Transfers screen only when pairing happened to ask about it. `pairing.UnpairedTransfers` now lists every unexported, unheld row categorized `Transfer` that is in no live pair and that no question or offer lists, newest first. A pair the user refused leaves its rows listed, now with no candidate. Each row carries its candidates, taken from the same candidate graph as `Questions`, so the match rules (amount, sign, other account, window, unpaired, movable) exist once.
+
+The page shows the rows in an "Unpaired transfers (N)" section after the questions and offers and before Paired; with none, the section is absent. "Not a transfer" calls `EditRow` with category "" and the row's own labels (`UnpairedTransfer.Labels`), so Go's refusals apply: a rule or a pairing that sets the category again rolls the edit back, and Go's sentence is shown. "Pair with…" appears only when the row has candidates and confirms through `ConfirmPair`, which re-checks the pair in Go; it never saves a pair rule. With no candidates the row says "No matching row in another wallet. Import the other side, or mark it not a transfer."
+
+**Why:** a row marked as a transfer by hand is otherwise invisible until its other side is imported and happens to be ambiguous; listing it lets the user pair it or take the mark back.
