@@ -1,12 +1,29 @@
-/* The settings screen: two small groups, each a heading, a control and a hint. */
-#settings section { max-width: 560px; padding: 14px 0; border-top: var(--rule); }
-#settings h1 { margin-bottom: 4px; }
+/* The settings screen: groups, each a heading with its content, ruled apart. */
+#settings section { max-width: 640px; padding: var(--space-3) 0; border-top: var(--rule); }
+#settings h1 { margin-bottom: var(--space-3); }
 #settings h2 { margin: 0 0 8px; }
 #settings .hint { color: var(--muted); margin: 8px 0; }
 #settings label { display: inline-flex; gap: 6px; align-items: center; }
 #settings .confirm-box { margin-top: 12px; padding: 10px 12px; border: 1.5px solid var(--ink); }
 #settings .confirm-box p { margin: 0 0 8px; }
-#settings .confirm-box .buttons { display: flex; gap: 8px; }
+#settings .buttons { display: flex; gap: var(--space-2); }
+#settings .empty { color: var(--muted); margin: 0; }
+
+/* Categories: one text field per category, then add and Save. */
+#settings .categories { display: grid; gap: var(--space-2); }
+#settings .categories > h2, #settings .categories > p { margin: 0; }
+#settings .category-rows { display: grid; gap: var(--space-2); }
+#settings .category-row { display: flex; gap: var(--space-2); }
+#settings .category-row input { flex: 1; }
+#settings .category-row button, #settings .add-category { min-width: 32px; padding: 4px 8px; }
+#settings .add-category { justify-self: start; }
+
+/* Labels: the usage table, with a confirm row under the label being deleted. */
+#settings table { width: 100%; }
+#settings td.actions { white-space: nowrap; }
+#settings .labels th.num, #settings .labels td.num { padding-right: var(--space-4); }
+#settings .label-confirm td { padding: var(--space-2) 0 var(--space-3); }
+#settings .label-confirm .note { color: var(--muted); }
 /* The debug log switch: a native checkbox drawn as a track and a square thumb;
    the On/Off text beside it carries the state, and the global focus ring stays. */
 #settings input[role="switch"] { appearance: none; position: relative; flex: none; width: 36px; height: 20px; margin: 0; background: var(--sheet); border: 1.5px solid var(--control); border-radius: var(--radius); cursor: pointer; }

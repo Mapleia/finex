@@ -417,7 +417,7 @@ func addCategories(tx *txn, names ...string) error {
 	return nil
 }
 
-// CategoryEdit is one entry of the category list as Setup saves it: Was is
+// CategoryEdit is one entry of the category list as Settings saves it: Was is
 // the category's current name, or "" for a new one; Name is its name after.
 type CategoryEdit struct{ Was, Name string }
 
@@ -454,7 +454,7 @@ func (l *Ledger) EditCategories(edits []CategoryEdit) ([]RemovedCategory, error)
 		case slices.Contains(names, n):
 			return nil, fmt.Errorf("two categories are named %q", n)
 		case w != "" && !slices.Contains(current, w):
-			return nil, fmt.Errorf("%q is not a category; reload Setup and try again", w)
+			return nil, fmt.Errorf("%q is not a category; reload Settings and try again", w)
 		case w != "" && seen:
 			return nil, fmt.Errorf("%q is listed twice", w)
 		case w != "" && w != n && (w == TransferCategory || n == TransferCategory):

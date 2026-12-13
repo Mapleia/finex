@@ -5,6 +5,7 @@ import {
   emptyMatchesText, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 import { chipField, pickField } from "./chips.ts";
+import { recent, remember } from "./recent.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
@@ -71,7 +72,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   section = sec;
   ui.queueCount = el("h2");
   ui.queueList = el("ul", { className: "cz-queue" });
-  ui.categoryField = pickField({ id: "cz-category", rank: (text) => categoryOptions(text, categories), onChange: () => renderControls() });
+  ui.categoryField = pickField({ id: "cz-category", rank: (text) => categoryOptions(text, categories, recent("category")), onChange: () => renderControls() });
   ui.category = ui.categoryField.input;
   ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
@@ -294,6 +295,8 @@ async function apply() {
   ui.apply.disabled = true;
   try {
     const res = await app.Apply(req);
+    remember("category", [req.Category]);
+    remember("labels", req.Labels);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
   } catch (err) {
     toastError(err);

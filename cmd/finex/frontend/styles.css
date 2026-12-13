@@ -18,6 +18,14 @@
   --warn: #7a4a00;
   --radius: 2px;
   --text-sm: 12px;
+  /* Spacing scale: inside a control group, between controls, between fields, the page
+     unit, and between groups on a sheet. --measure caps every column of content. */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-section: 24px;
+  --measure: 1000px;
   --rule: 2px solid var(--ink);
   --head: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
   --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -44,7 +52,7 @@ body {
 /* One type scale: Bahnschrift for headings and labels that name things. */
 h1, h2, h3 { margin: 0 0 10px; line-height: 1.2; font-family: var(--head); font-weight: 600; }
 h1 { font-size: 22px; }
-h2 { font-size: 17px; margin-top: 20px; }
+h2 { font-size: 17px; margin-top: var(--space-section); }
 h3 { font-size: 15px; }
 small { font-size: var(--text-sm); }
 
@@ -94,6 +102,9 @@ main > section:not(#files) {
 /* Tables: an ink rule under the header, hairlines between rows. */
 table { border-collapse: collapse; }
 :where(th, td) { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: baseline; }
+/* Table text sits on the sheet's content edge, in line with the heading above it. */
+:where(th, td):first-child { padding-left: 0; }
+:where(th, td):last-child { padding-right: 0; }
 :where(th) { font: 600 13px var(--head); border-bottom: 1.5px solid var(--ink); }
 .num { text-align: right; white-space: nowrap; }
 

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, waitingStatements } from "./files-state.ts";
 
 test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
   const a = { ID: "f1", SHA: "", Status: "reading" };
@@ -177,4 +177,13 @@ test("needsNewWallet: a needs-account statement with no account and no candidate
   assert.equal(needsNewWallet(view("needs-account"), st({ Candidates: [{ ID: "a", Wallet: "A" }] })), false, "an account to pick");
   assert.equal(needsNewWallet(view("needs-account"), st({ AccountID: "a" })), false, "already matched");
   assert.equal(needsNewWallet(view("needs-period"), st()), false, "another status");
+});
+
+test("waitingStatements lists each statement that needs a new wallet, with its file, and is empty when none does", () => {
+  const st = (Index: number, over = {}) => ({ Index, AccountID: "", Candidates: [], ...over });
+  const waiting = { ID: "f1", Status: "needs-account", Statements: [st(0), st(1, { AccountID: "a" }), st(2)] };
+  const picking = { ID: "f2", Status: "needs-account", Statements: [st(0, { Candidates: [{ ID: "a", Wallet: "A" }] })] };
+  assert.deepEqual(waitingStatements([waiting, picking]).map((w) => [w.view.ID, w.s.Index]), [["f1", 0], ["f1", 2]]);
+  assert.deepEqual(waitingStatements([picking]), []);
+  assert.deepEqual(waitingStatements([]), []);
 });

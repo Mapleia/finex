@@ -66,6 +66,12 @@ spacing:
   sheet: "16px 18px 20px"
   card: "14px 16px 16px"
   gap: "16px"
+  space-1: "4px"
+  space-2: "8px"
+  space-3: "12px"
+  space-4: "16px"
+  space-section: "24px"
+  measure: "1000px"
 ---
 
 # finex design
@@ -98,6 +104,19 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - Both ship with Windows, so nothing is bundled and nothing loads from the network.
 - The body sets `tabular-nums lining-nums`, so every amount lines up in its column.
 - The scale is fixed: 22, 17 and 15px headings, 14px body, 12px small text and tags.
+
+## Spacing
+
+One scale, set as `:root` variables in `styles.css`. Layout uses these values and no others; 2px and 6px appear only as optical tweaks inside a component (tag padding, chip gaps).
+
+- `--space-1` 4px: inside a control group, label to hint, meta to description.
+- `--space-2` 8px: between controls, row padding, a heading to its content.
+- `--space-3` 12px: between fields, under a group's rule.
+- `--space-4` 16px: the page margin, card padding and card gap.
+- `--space-section` 24px: between groups on a sheet. Every screen uses it for "a new group starts", with the rule doing the separating.
+- `--measure` 1000px: the one content cap. A sheet always spans the window; content that reads as a column (tables, Transfers lines, the wallet view) is capped at the measure. Only Categorize's two panes use the full width.
+
+Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep a 6px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
 
 ## Rules
 
@@ -135,10 +154,10 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 
 ## Components
 
-- **Title bar:** the white bar holds the `finex` mark and the screen tabs, in workflow order: Setup, Files, Transfers, Categorize, Wallets, Settings. The current tab has a 3px ink underline, and a 2px ink rule closes the bar. Setup's step tabs use the same underline. The page has no footer.
+- **Title bar:** the white bar holds the `finex` mark and the screen tabs, in workflow order: Files, Transfers, Categorize, Wallets, Settings. The app opens on Wallets. The current tab has a 3px ink underline, and a 2px ink rule closes the bar. The page has no footer.
 - **Buttons:**
   - Default buttons are outlined: 1.5px ink border on white, 2px radius, 30px minimum height.
-  - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add account or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
+  - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add wallet or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
   - On hover, a default button takes the hover fill and the primary turns `#333333`. Disabled buttons drop to 45% opacity.
 - **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
 - **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Description; a one-line muted hint may sit under a field in the field column. A checkbox puts its box before its words.
@@ -148,14 +167,15 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - **Adding:** Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last chip. A blank or a repeat of an existing chip (ignoring case) adds nothing.
   - **Suggestions:** the list drops below the field as an ARIA combobox: arrow keys move, Enter picks and Esc closes. Suggestions come in order: prefix matches, then other matches, then near-duplicates.
   - **Near-duplicates:** text that nearly repeats a known value prompts "Use '<known>'?", with Use and Keep mine, in a warn-bordered box. Text equal to a known value ignoring case takes the known spelling.
-- **In-page confirm:** a destructive action asks in the page, never in `window.confirm` (`confirm.ts`, `.confirm-box`). A box opens at the item with the question, an optional muted note, then the primary action button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. Start over, Unpair, an account's Remove and the Labels step's Delete all use it. Start over's box replaces its button and has a 1.5px ink border. Setup's account Remove shows its box inline in the actions row.
+- **In-page confirm:** a destructive action asks in the page, never in `window.confirm` (`confirm.ts`, `.confirm-box`). A box opens at the item with the question, an optional muted note, then the primary action button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. Start over, Unpair, a wallet's Remove wallet and the Labels step's Delete all use it. Start over's box replaces its button and has a 1.5px ink border. A wallet view's Remove wallet shows its box on its own row under the header.
 - **Review queue:** Categorize's queue is one `<details>` per wallet, in order of first appearance, each summary reading "Wallet · N" in 15px Bahnschrift. Groups start open, and a collapsed one stays collapsed while the queue reloads.
 - **Match highlight:** the part of a description a search matched is a `<mark>` on the mark token (`#F3E2A9`), keeping the row's text colour.
 - **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
-- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Amount, Category · Labels, Spendee: the export date, or "Not yet" in muted text), then the arithmetic stack right-aligned under the Amount column. Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters."
+- **Wallets list:** Wallets holds every wallet feature. An Add wallet primary button sits under the heading and opens the account form (the stacked form, 480px wide) in place above the list; Cancel or Save closes it. Each row ends with Edit then Export; Edit opens the same form, filled with that wallet, in the same place. Under the form, "Statements waiting for an account" lists each statement no wallet fits, with its New wallet from this statement button, and is absent when none waits.
+- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Edit wallet and Remove wallet sit beside the heading; Edit opens the same account form, filled in, under the header, and Remove asks in-page, then returns to the list. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Category · Labels, Spendee: the export date, or "Not yet" in muted text, then Amount and a fixed-width Edit column), then the arithmetic stack, whose right edge sits on the Amount column's right edge (inset by the Edit column's width, `--edit-col`). Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters." An empty Wallets list is one muted line, "No wallets yet.", with no header, under the Add wallet button.
 - **Transfers screen (Out | How | In):** one grid is shared by every line: Out, How in the gutter, In, then a 6.5em action cell. Money leaving a wallet is always in the Out column and money arriving in the In column, whichever one the row being asked about is on; Go says which side is Out. Under 640px the columns stack in the order Out, How, In and each side carries a small "Out" or "In" label.
   - **Group heading:** an `h2` at 15px with a 1px ink rule under it and a muted 12px hint at the right. Groups run Questions, Waiting for the other side, Paired. Each group shows one muted line when empty, and "Waiting for the other side" is hidden when no mirrored wallet is in play.
   - **Side:** date, wallet and "In Spendee" (when exported) in 12px muted text over the description; the amount sits at the right, right-aligned and tabular.
@@ -164,7 +184,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
   - **Send slot:** a 1px dashed control-grey box in the empty column, holding a labelled select, a labelled "Contains" field and a Send button, with a muted 12px line saying the choice is remembered as a rule.
   - **Unpair:** a plain button that opens the in-page confirm under the line, with a hover-fill background: a bold question, a muted 12px line saying what happens to each row, then Unpair (primary) and Cancel. Where Go refuses, its sentence stands in the action cell in warn 12px text and the button is absent.
   - **Pair rules:** a `<details>` under the groups. Its summary reads "Pair rules (N)" in 15px Bahnschrift, and its table lists Wallet, Description contains, Goes to and Remove.
-- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide.
+- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide, and the heading sits `--space-3` above the first rule.
 
 ## Layout
 
@@ -172,5 +192,5 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - The Files screen lays its cards on the ground in a grid of columns at least 360px wide, two across at 800px. A committed card shows only its own count, as plain text: `N already stored` on the `Rows` line, or on a line under the statements when the file has several. Ledger-wide counts (rows categorized, pairs made) go in one toast.
 - **Files selection:** cards select as files do in Explorer. A click selects only that card; Ctrl+click toggles one; Shift+click selects the range from the anchor in list order; Ctrl+Shift+click adds the range; Ctrl+A selects all (outside a text field); Esc clears. Space toggles the focused card. A click on a button, select, input, label or link does its own job and leaves the selection alone. The cards are a `role="listbox"` with `aria-multiselectable`, each an option with `aria-selected`. A selected card takes the selection fill and a 4px ink bar on its left edge, so the state is not colour alone. An entry with no ID can't be selected.
 - **Bulk bar:** while two or more cards are selected, a white bar with a 2px ink rule sits under the reading line. It reads "N selected", then a muted note, then `Commit N` (primary) and `Discard N`. Each N counts only what the action applies to. Commit takes balanced cards; red cards are left out, because "Commit anyway" is a one-file decision, and the note says so ("2 red files are left out; commit them one at a time."). Discard takes every selected card that isn't reading or committed. A button at 0 is disabled and the note says why. Each runs the cards' own Go call file by file, in list order; a failure doesn't stop the rest. One toast sums up ("Committed 4 files. 2 failed: <first error>"), a second gives the ledger counts for the batch, then the list reloads and the selection clears.
-- Every other screen is one sheet.
+- Every other screen is one sheet. Settings stacks its groups as plain sections, each an h2 over its content, ruled apart: Categories, Labels, Files, Debug log, Start over.
 - Screen styles are scoped to their section id. Tokens and shared parts live in `styles.css`.

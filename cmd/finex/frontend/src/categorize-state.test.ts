@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  initialSelection, categoryOptions, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
+  initialSelection, categoryOptions, byRecent, suggest, used, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
   isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 
@@ -138,4 +138,20 @@ test("categoryOptions lists every category when blank, else ranks like labels", 
   assert.deepEqual(categoryOptions("", cats), cats);
   assert.deepEqual(categoryOptions(" g", cats), ["Groceries", "Gifts"]);
   assert.deepEqual(categoryOptions("fer", cats), ["Transfer"]);
+});
+
+test("byRecent puts recently used options first, newest first, the rest in their order", () => {
+  assert.deepEqual(byRecent(["Gifts", "Groceries", "Rent", "Food"], ["food", "Rent", "Gone"]), ["Food", "Rent", "Gifts", "Groceries"]);
+});
+
+test("suggest: blank lists every unchosen option by recency; typing ranks with recency inside each group", () => {
+  const known = ["Gifts", "Groceries", "Rent", "Golf"];
+  assert.deepEqual(suggest("", known, ["Rent"], ["Golf"]), ["Golf", "Gifts", "Groceries"]);
+  assert.deepEqual(suggest("g", known, [], ["Groceries"]), ["Groceries", "Gifts", "Golf"]);
+  assert.deepEqual(categoryOptions("", known, ["Rent"]), ["Rent", "Gifts", "Groceries", "Golf"]);
+});
+
+test("used moves the values to the front once each, ignoring case, and keeps at most max", () => {
+  assert.deepEqual(used(["Rent", "Food", "Gifts"], ["food", "Golf", "Golf"], 4), ["food", "Golf", "Rent", "Gifts"]);
+  assert.deepEqual(used(["Rent"], ["", " "], 4), ["Rent"]);
 });

@@ -177,7 +177,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	return v, nil
 }
 
-// AccountDraft fills Setup's account form from statement index of the pending
+// AccountDraft fills the Wallets screen's account form from statement index of the pending
 // file fileID. It refuses an unknown file or index, a file that isn't waiting
 // for an account, and a statement that doesn't need a new account (it has an
 // account, or candidates to pick from).
@@ -281,7 +281,7 @@ func (c *Core) Categories() ([]string, error) {
 	})
 }
 
-// CategoryEdit is one row of Setup's category list: Was is the name it was
+// CategoryEdit is one row of Settings' category list: Was is the name it was
 // loaded with, or "" for a new row; Name is what it says now. A loaded row
 // left out is removed.
 type CategoryEdit struct{ Was, Name string }

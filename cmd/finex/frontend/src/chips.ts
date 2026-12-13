@@ -2,7 +2,8 @@
 // field for labels, where typed text becomes chips and a near repeat of a
 // known label asks first, and a single-value pick field for the category.
 // Text goes in via textContent only.
-import { rankSuggestions, resolveLabel } from "./categorize-state.ts";
+import { resolveLabel, suggest } from "./categorize-state.ts";
+import { recent } from "./recent.ts";
 import { el } from "./dom.ts";
 
 // suggestions makes input a combobox over the options rank() returns, shown
@@ -104,12 +105,13 @@ export function chipField({ id, known, onChange }: ChipOptions) {
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: "Type a label, then Enter or a comma" });
   const list = el("ul", { className: "chip-chips" });
   const box = el("div", { className: "chip-box" }, list, input);
-  const s = suggestions(input, `${id}-list`, () => rankSuggestions(input.value, known(), chips), (o) => commit(o));
+  const s = suggestions(input, `${id}-list`, () => suggest(input.value, known(), chips, recent("labels")), (o) => commit(o));
   const close = s.close;
   const ask = el("div", { className: "chip-ask", hidden: true });
   const root = el("div", { className: "chip-field" }, box, s.listbox, ask);
 
   box.addEventListener("click", (e) => { if (e.target === box || e.target === list) input.focus(); });
+  input.addEventListener("focus", s.refresh); // a click in shows the labels, most recently used first
 
   function renderChips() {
     list.replaceChildren(...chips.map((c) => {

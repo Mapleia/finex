@@ -84,3 +84,10 @@ export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
 
 // missingLabel is the pill text for n missing periods, or "" for none.
 export const missingLabel = (n: number): string => (n > 0 ? `${n} missing` : "");
+
+/** The row Edit's category: blank means uncategorized; anything else must be listed. Go checks again. */
+export function editCategory(typed: string, listed: string[]): { category: string } | { error: string } {
+  const v = typed.trim();
+  if (v && !listed.includes(v)) return { error: `'${v}' isn't one of your categories. Pick one from the list, or add it on Categorize first.` };
+  return { category: v };
+}
