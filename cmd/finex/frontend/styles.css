@@ -209,6 +209,10 @@ mark { background: var(--mark); color: inherit; padding: 0 1px; }
 .chip-box:focus-within { outline: 2px solid var(--ink); outline-offset: 2px; }
 .chip-box input { flex: 1; min-width: 8em; min-height: 0; padding: 2px 4px; border: 0; }
 .chip-box input:focus-visible { outline: none; }
+/* The × that clears a field: shown only while it holds text or chips. */
+.chip-clear { display: none; align-self: center; min-height: 0; padding: 0 var(--space-1); border: 0; background: none; color: var(--muted); font-size: 16px; line-height: 1; }
+.chip-clear:hover { color: var(--ink); background: none; }
+.chip-box:has(input:not(:placeholder-shown)) .chip-clear, .chip-box:has(.chip) .chip-clear { display: block; margin-left: auto; }
 .chip-chips { display: contents; }
 .chip {
   display: inline-flex;

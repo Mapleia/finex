@@ -396,7 +396,7 @@ async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>
   }
   // A category no longer in the list stays pickable, so Save keeps it.
   const listed = r.Category && !categories.includes(r.Category) ? [...categories, r.Category] : categories;
-  const pick = pickField({ id: `wallet-cat-${r.ID}`, rank: (text) => categoryOptions(text, listed, recent("category")), onChange: () => {} });
+  const pick = pickField({ id: `wallet-cat-${r.ID}`, label: "category", rank: (text) => categoryOptions(text, listed, recent("category")), onChange: () => {} });
   pick.input.value = r.Category;
   pick.input.placeholder = "Uncategorized";
   pick.input.setAttribute("aria-label", "Category");
