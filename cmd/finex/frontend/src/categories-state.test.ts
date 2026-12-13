@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./setup-state.ts";
+import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./categories-state.ts";
 
 test("categoryEdits trims, keeps every loaded row and drops blank or repeated new rows", () => {
   assert.deepEqual(categoryEdits([

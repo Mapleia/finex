@@ -281,7 +281,7 @@ func (c *Core) Categories() ([]string, error) {
 	})
 }
 
-// CategoryEdit is one row of Setup's category list: Was is the name it was
+// CategoryEdit is one row of Settings' category list: Was is the name it was
 // loaded with, or "" for a new row; Name is what it says now. A loaded row
 // left out is removed.
 type CategoryEdit struct{ Was, Name string }

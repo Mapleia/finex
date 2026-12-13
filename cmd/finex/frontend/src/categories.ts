@@ -1,27 +1,27 @@
-// The setup screen: the user's category list, then label cleanup.
+// The category list and the label table, the two sections at the top of Settings.
 // Text from Go only ever goes in via textContent, never innerHTML.
-import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./setup-state.ts";
+import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./categories-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { LabelView } from "./models.d.ts";
 
-type Step = "categories" | "labels";
-
 const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
-let app: GoApp, root: HTMLElement;
+let app: GoApp, categoriesHost: HTMLElement, labelsHost: HTMLElement;
 let categories: string[] = [], labelUsage: LabelView[] = [];
-let step: Step = "categories";
 let deleting = false;
 
-export function mount(section: HTMLElement, a: GoApp) {
+/** mount remembers the two section elements the lists render into. */
+export function mount(categoriesSection: HTMLElement, labelsSection: HTMLElement, a: GoApp) {
   app = a;
-  root = section;
+  categoriesHost = categoriesSection;
+  labelsHost = labelsSection;
 }
 
+/** show reloads both lists and renders them. */
 export async function show() {
   try {
     [categories, labelUsage] = await Promise.all([app.Categories(), app.LabelUsage()]);
@@ -30,22 +30,12 @@ export async function show() {
   } catch (err) {
     toastError(err);
   }
-  render();
+  categoriesHost.replaceChildren(...categoriesSection());
+  renderLabels();
 }
 
-function render() {
-  const tab = (name: Step, text: string) => el("button", {
-    type: "button", text, "aria-current": step === name ? "step" : "false",
-    onclick: async () => {
-      step = name;
-      if (name === "labels") await loadLabels();
-      render();
-    },
-  });
-  root.replaceChildren(
-    el("nav", { className: "steps", "aria-label": "Setup steps" }, tab("categories", "Categories"), tab("labels", "Labels")),
-    step === "categories" ? categoriesStep() : labelsStep(),
-  );
+function renderLabels() {
+  labelsHost.replaceChildren(...labelsSection());
 }
 
 // One text field per category; the rows live in the DOM until Save. A loaded
@@ -70,7 +60,7 @@ function categoryRow(name = ""): HTMLDivElement {
   return row;
 }
 
-function categoriesStep() {
+function categoriesSection(): HTMLElement[] {
   const rows = el("div", { className: "category-rows" });
   const fill = (list: string[]) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
   fill(categories);
@@ -81,7 +71,7 @@ function categoriesStep() {
     hint.textContent = categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES;
   };
   setHint();
-  return el("div", { className: "categories" },
+  return [
     el("h2", { text: "Categories" }),
     hint,
     rows,
@@ -112,7 +102,7 @@ function categoriesStep() {
       },
     })),
     status,
-  );
+  ];
 }
 
 // loadLabels refreshes the usage table; a failure is toasted and the old table stays.
@@ -124,9 +114,9 @@ async function loadLabels() {
   }
 }
 
-function labelsStep() {
+function labelsSection(): HTMLElement[] {
   if (!labelUsage.length) {
-    return el("div", { className: "labels" }, el("h2", { text: "Labels" }), el("p", { className: "empty", text: EMPTY_LABELS }));
+    return [el("h2", { text: "Labels" }), el("p", { className: "empty", text: EMPTY_LABELS })];
   }
   const rows = labelUsage.flatMap((u) => {
     const del = el("button", { type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}` });
@@ -138,13 +128,14 @@ function labelsStep() {
       el("td", { className: "actions" }, del));
     return [row, deleteConfirm(u, del)];
   });
-  return el("div", { className: "labels" },
+  return [
     el("h2", { text: "Labels" }),
     el("table", {},
       el("thead", {}, el("tr", {},
         el("th", { text: "Label" }), el("th", { className: "num", text: "Rows" }), el("th", { className: "num", text: "Rules" }),
         el("th", { className: "num", text: "In Spendee" }), el("th"))),
-      el("tbody", {}, ...rows)));
+      el("tbody", {}, ...rows)),
+  ];
 }
 
 // deleteConfirm is the confirm row under a label, shown by the Delete button.
@@ -170,5 +161,5 @@ async function doDelete(name: string) {
   }
   deleting = false;
   await loadLabels();
-  render();
+  renderLabels();
 }

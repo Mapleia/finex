@@ -1,5 +1,7 @@
-// The settings screen: the debug log and hide-committed switches, the log
-// folder button and Start over behind an in-page confirm. Text from Go goes in via textContent only.
+// The settings screen: the category list and label table (categories.ts), the
+// hide-committed and debug log switches, the log folder button and Start over
+// behind an in-page confirm. Text from Go goes in via textContent only.
+import * as lists from "./categories.ts";
 import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
@@ -22,18 +24,24 @@ export function mount(section: HTMLElement, app: GoApp) {
   startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
   startBtn.addEventListener("click", askStartOver);
   confirmHost = el("div");
+  const categoriesSection = el("section", { className: "categories" });
+  const labelsSection = el("section", { className: "labels" });
+  lists.mount(categoriesSection, labelsSection, app);
   section.append(
     el("h1", { text: "Settings" }),
+    categoriesSection,
+    labelsSection,
+    el("section", {}, el("h2", { text: "Files" }), hide.label),
     el("section", {}, el("h2", { text: "Debug log" }),
       debug.label, el("p", { className: "hint" }, logs)),
-    el("section", {}, el("h2", { text: "Files" }), hide.label),
     el("section", {}, el("h2", { text: "Start over" }),
       el("p", { className: "hint", text: "Empties finex after saving a backup copy." }), startBtn, confirmHost));
 }
 
-/** show closes any open confirm and reads the saved switches. */
+/** show closes any open confirm, reloads the lists and reads the saved switches. */
 export async function show() {
   closeConfirm();
+  void lists.show();
   try {
     const boot = await App.Boot();
     debug.input.checked = boot.DebugLog;
@@ -99,7 +107,7 @@ async function startOver() {
     toast(startedOver(res.Backup));
     if (res.Warning) toast(res.Warning, { error: true }); // the reset stands; a step after it failed
     closeConfirm();
-    document.querySelector<HTMLButtonElement>('[data-screen="setup"]')?.click();
+    document.querySelector<HTMLButtonElement>('[data-screen="wallets"]')?.click();
   } catch (err) {
     toastError(err);
   } finally {

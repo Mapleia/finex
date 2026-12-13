@@ -28,9 +28,9 @@ The one command is `cmd/finex/`, with its page in `cmd/finex/frontend/`. All oth
 
 *Where:* `internal/ledger` · *Updated:* 2026-11-26
 
-The setup screen's accounts (institution, kind, formats, currency, Spendee wallet, matching hint, start date) and the category list are tables in `finex.db`, next to the files, statements and transactions. No JSON config file exists.
+The Wallets screen's accounts (institution, kind, formats, currency, Spendee wallet, matching hint, start date) and the category list are tables in `finex.db`, next to the files, statements and transactions. No JSON config file exists.
 
-**Why:** the user chose this. With one file, a backup or restore can never hold transactions whose account is missing. Foreign keys enforce the rule that an account with exported transactions can't be removed. Hand-editing the config isn't a goal, because the setup screen replaces it.
+**Why:** the user chose this. With one file, a backup or restore can never hold transactions whose account is missing. Foreign keys enforce the rule that an account with exported transactions can't be removed. Hand-editing the config isn't a goal, because the Wallets screen replaces it.
 
 ## One writer, all-or-nothing commits, backup before export confirm
 

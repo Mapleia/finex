@@ -1,4 +1,4 @@
-// Setup screen logic with no DOM and no Go calls.
+// Categories and Labels logic with no DOM and no Go calls.
 import { count } from "./count.ts";
 import type { CategoryEdit, LabelChange, LabelView } from "./models.d.ts";
 
