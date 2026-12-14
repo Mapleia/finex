@@ -29,7 +29,7 @@ internal/
   reconcile/               balance proofs and chains (pure functions)
   ingest/                  file → preview (detect, parse, match account, reconcile) → commit
   pairing/                 transfer pairing and mirror rules
-  categorize/              rules and the match search behind the panel
+  categorize/              rules, rule suggestions and redundancy, and the match search behind the panel
   backfill/                the backfill guide: next statement to fetch, missing periods
   export/                  picks rows, guards, opening balance, batches
     spendee/               the Spendee CSV layout
@@ -202,13 +202,17 @@ erDiagram
         text from_date "unavailable; empty otherwise"
         text to_date
     }
+    dismissed_suggestions {
+        text pattern PK "uppercase"
+        text category PK
+    }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files` and `backfill_marks` stand alone too. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks in its transaction, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files`, `backfill_marks` and `dismissed_suggestions` stand alone too. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks in its transaction, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `appcore.ConfirmExport` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` (`ledger.Backup`, before the transaction, since `VACUUM INTO` can't run inside one) and keeps the newest 20 of those. The export record is what keeps a transaction from going into Spendee twice, so it gets a copy before every change.
-- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, pairs, pair rules, mirror refusals, backfill marks and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
+- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs, pair rules, mirror refusals, backfill marks and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
 - **Files list:** the files screen's list is written through to `pending_files` on every change: each entry's ID, source path (and zip entry name) and the user's edits, never the file's contents. A commit deletes its row in the commit's transaction. On the first `Boot`, `appcore` lists each stored entry as `reading`, then re-reads and re-prepares each source in the background and re-applies the edits; a source that is gone comes back as an error entry, and an edit naming a removed account is dropped. Start over empties it with the rest of the database. In memory, an entry is `reading` until its file is read; Go refuses every change to it until then.
 - **All-or-nothing writes:** each page write is one SQL transaction (`ledger.Atomic`) holding the user's change and everything it triggers: a file's statements with the rules and pairing run over them, an answer with the pairing after it, an export's batch with its categories, held rows and pairing. A conflict or error writes nothing. Saving an export writes the CSV to a temp file and renames it into place last inside the transaction. Start over is the exception: it deletes the database file, which can't be rolled back.
 

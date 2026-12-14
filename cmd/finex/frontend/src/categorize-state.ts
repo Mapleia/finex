@@ -1,5 +1,6 @@
 // Pure logic for the categorize screen.
-import type { MatchView } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { MatchView, RuleView, SuggestionView } from "./models.d.ts";
 
 /** What committing typed text as a label does; see resolveLabel. */
 export type LabelPick =
@@ -148,4 +149,20 @@ export function groupByWallet<T extends { Wallet: string }>(queue: T[]): { walle
 export function typingOp(op: string, amount: string, to: string): string {
   if (!amount.trim() || (op === "<" && Number(amount) <= 0)) return "";
   return op === "between" && (!to.trim() || Number(to) < Number(amount)) ? ">=" : op;
+}
+
+/** A suggestion's line: the rule, the evidence, and the exceptions that rules keep. */
+export function suggestionLine(s: SuggestionView): string {
+  const parts = [`"${s.Pattern}" → ${s.Category}`, `${count(s.Agree, "row", "rows")} ${s.Agree === 1 ? "agrees" : "agree"}`,
+    `would also catch ${s.Catch} uncategorized`];
+  if (s.Kept.length) {
+    const rows = s.Kept.reduce((n, k) => n + k.Rows, 0);
+    parts.push(`${count(rows, "exception", "exceptions")} kept by ${s.Kept.length === 1 ? "rule" : "rules"} ${s.Kept.map((k) => `"${k.Rule}"`).join(", ")}`);
+  }
+  return parts.join(" · ");
+}
+
+/** What the new rule makes redundant, for the offer to remove the older rules. */
+export function redundantText(pattern: string, rules: Pick<RuleView, "Pattern">[]): string {
+  return `${pattern} now covers ${count(rules.length, "rule", "rules")} with the same category: ${rules.map((r) => r.Pattern).join(", ")}`;
 }

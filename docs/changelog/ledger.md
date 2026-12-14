@@ -187,3 +187,11 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 `backfill_marks` holds the user's backfill decisions: `account_id`, `kind` (`first`, `no-older` or `unavailable`), `statement_id` (0 for unavailable) and `from_date`/`to_date` (`''` except for unavailable), unique over all five. They are only decisions: the guide in `internal/backfill` reads them but derives everything else from the statements. `AddBackfillMark` refuses an empty or unknown account, an unknown kind, a first or no-older mark without a statement of that account or with dates, an unavailable mark with a statement, without both dates or with From after To, and a mark already stored. `RemoveBackfillMark` errors when the mark isn't stored. `RemoveAccount` deletes the account's marks in its transaction.
 
 **Why:** the table has no foreign keys, so a mark never blocks removing anything; a first or no-older mark on a statement that is no longer the earliest is simply ignored by the guide.
+
+## Dismissed rule suggestions
+
+*Where:* `internal/ledger/dismissals.go`, migration 12 · *Updated:* 2026-12-14
+
+`dismissed_suggestions` holds the (pattern, category) pairs the user hid from the rule suggestions; the pair is the primary key. `Dismiss` and `Undismiss` trim both fields, uppercase the pattern and refuse a blank one; a repeat dismissal and removing an absent pair are no-ops. `Dismissals` lists them by pattern, then category.
+
+**Why:** in the ledger, a dismissal survives restarts and is in every backup, and Start over clears it with the file. The page may be stale, so a dismissal needn't match a current suggestion.

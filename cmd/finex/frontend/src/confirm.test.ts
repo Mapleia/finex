@@ -71,3 +71,8 @@ test("a host is shown and hidden in place of the box", () => {
   c.close();
   assert.equal(host.hidden, true);
 });
+
+test("cancel renames the dismissing button", () => {
+  const { box } = setup({ cancel: "Keep" });
+  assert.ok(box.find("Keep"));
+});

@@ -3,12 +3,14 @@ package appcore
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/statement"
 )
 
@@ -52,6 +54,12 @@ func TestCoreListsAreNeverNil(t *testing.T) {
 	}
 	if got, err := c.Search("nothing like this", "contains", "", "", ""); err != nil || got == nil {
 		t.Errorf("Search with no match = %v, %v; want an empty slice", got, err)
+	}
+	if got, err := c.Suggestions(); err != nil || got == nil {
+		t.Errorf("Suggestions() on an empty ledger = %v, %v; want an empty slice", got, err)
+	}
+	if got, err := c.Dismissed(); err != nil || got == nil {
+		t.Errorf("Dismissed() on an empty ledger = %v, %v; want an empty slice", got, err)
 	}
 }
 
@@ -338,5 +346,100 @@ func TestAmountRange(t *testing.T) {
 		if got := ruleAmount(b[0], b[1]); got != want {
 			t.Errorf("ruleAmount = %q, want %q", got, want)
 		}
+	}
+}
+
+// coffeeCore returns a core where three Food rows share COFFEE, a fourth
+// COFFEE row is uncategorized, and an older rule "SAMPLE COFFEE" gives Food.
+func coffeeCore(t *testing.T) (*Core, int64) {
+	t.Helper()
+	c := xferCore(t)
+	old := xferRule(t, c, "SAMPLE COFFEE", "Food")
+	xferAdd(t, c,
+		xrow{"a", "2024-06-01", -300, "SAMPLE COFFEE 1"},
+		xrow{"a", "2024-06-02", -400, "MAPLE COFFEE BAR"},
+		xrow{"a", "2024-06-03", -500, "JOE COFFEE"},
+		xrow{"a", "2024-06-04", -600, "SAMPLE COFFEE 7"})
+	for _, d := range []string{"SAMPLE COFFEE 1", "MAPLE COFFEE BAR", "JOE COFFEE"} {
+		ledgertest.SetCategory(t, c.led, xferID(t, c, d), "Food")
+	}
+	return c, old
+}
+
+func TestSuggestionsAndDismiss(t *testing.T) {
+	c, _ := coffeeCore(t)
+	want := []SuggestionView{{Pattern: "COFFEE", Category: "Food", Agree: 3, Catch: 1, Kept: []KeptView{}}}
+	check := func(step string, sugg []SuggestionView, dis []DismissalView) {
+		t.Helper()
+		gs, err := c.Suggestions()
+		if err != nil || !reflect.DeepEqual(gs, sugg) {
+			t.Errorf("%s: Suggestions = %+v, %v; want %+v", step, gs, err, sugg)
+		}
+		gd, err := c.Dismissed()
+		if err != nil || !reflect.DeepEqual(gd, dis) {
+			t.Errorf("%s: Dismissed = %+v, %v; want %+v", step, gd, err, dis)
+		}
+	}
+	check("start", want, []DismissalView{})
+	if err := c.DismissSuggestion("coffee", "Food"); err != nil {
+		t.Fatal(err)
+	}
+	check("dismissed", []SuggestionView{}, []DismissalView{{Pattern: "COFFEE", Category: "Food"}})
+	if err := c.RestoreSuggestion("COFFEE", "Food"); err != nil {
+		t.Fatal(err)
+	}
+	check("restored", want, []DismissalView{})
+}
+
+func TestApplyOffersRedundant(t *testing.T) {
+	c, old := coffeeCore(t)
+	req := ApplyRequest{Text: "COFFEE", Mode: "contains", IDs: []int64{xferID(t, c, "JOE COFFEE")}, Category: "Food"}
+	got, err := c.Apply(req)
+	if err != nil || got.RuleID != 0 || got.Redundant == nil || len(got.Redundant) != 0 {
+		t.Fatalf("Apply without Remember = %+v, %v; want no rule and an empty non-nil Redundant", got, err)
+	}
+	req.Remember = true
+	got, err = c.Apply(req)
+	if err != nil || !got.RuleSaved || got.RuleID == 0 {
+		t.Fatalf("Apply with Remember = %+v, %v; want a saved rule with its ID", got, err)
+	}
+	if len(got.Redundant) != 1 || got.Redundant[0].ID != old || got.Redundant[0].Pattern != "SAMPLE COFFEE" {
+		t.Errorf("Redundant = %+v, want the older SAMPLE COFFEE rule %d", got.Redundant, old)
+	}
+}
+
+// TestRemoveRedundantKeepsCategories: removing the covered rule changes no
+// row's category; its rows now belong to the new rule.
+func TestRemoveRedundantKeepsCategories(t *testing.T) {
+	c, old := coffeeCore(t)
+	res, err := c.Apply(ApplyRequest{Text: "COFFEE", Mode: "contains", IDs: []int64{xferID(t, c, "JOE COFFEE")},
+		Category: "Food", Remember: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cats := func() (out []string) {
+		for _, d := range []string{"SAMPLE COFFEE 1", "MAPLE COFFEE BAR", "JOE COFFEE", "SAMPLE COFFEE 7"} {
+			out = append(out, xferRow(t, c, "a", d).Category)
+		}
+		return out
+	}
+	before := cats()
+	if x := xferRow(t, c, "a", "SAMPLE COFFEE 7"); x.Category != "Food" || x.RuleID != old {
+		t.Fatalf("SAMPLE COFFEE 7 = %q rule %d, want Food from the older rule %d", x.Category, x.RuleID, old)
+	}
+	if err := c.RemoveRedundant(res.RuleID, []int64{old + 100}); err == nil {
+		t.Error("RemoveRedundant of a rule that is not covered: no error")
+	}
+	if err := c.RemoveRedundant(res.RuleID, []int64{old}); err != nil {
+		t.Fatal(err)
+	}
+	if rules, err := c.Rules(); err != nil || len(rules) != 1 || rules[0].ID != res.RuleID {
+		t.Errorf("Rules() = %+v, %v; want only the new rule", rules, err)
+	}
+	if x := xferRow(t, c, "a", "SAMPLE COFFEE 7"); x.Category != "Food" || x.RuleID != res.RuleID {
+		t.Errorf("SAMPLE COFFEE 7 = %q rule %d, want Food credited to rule %d", x.Category, x.RuleID, res.RuleID)
+	}
+	if after := cats(); !slices.Equal(before, after) {
+		t.Errorf("categories changed: %q -> %q", before, after)
 	}
 }

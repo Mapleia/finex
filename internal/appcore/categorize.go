@@ -35,10 +35,14 @@ type ApplyRequest struct {
 	Remember   bool
 }
 
-// ApplyView is the outcome of Apply.
+// ApplyView is the outcome of Apply. RuleID is the rule Remember saved (0 if
+// none) and Redundant the older rules it now covers (see
+// categorize.Redundant); the page may offer RemoveRedundant for them. Never nil.
 type ApplyView struct {
 	RuleSaved bool
 	Message   string
+	RuleID    int64
+	Redundant []RuleView
 }
 
 // RuleView is a saved rule.
@@ -182,11 +186,14 @@ func (c *Core) Search(text, mode, op, amount, to string) ([]MatchView, error) {
 
 // Apply adds the category and labels to the ticked rows, then runs pairing
 // in the same transaction, since a new Transfer category can make a row a
-// candidate. A category must already be in the list; labels are only added.
-// An error means nothing was saved.
+// candidate. With Remember it also lists, in the same transaction, the older
+// rules the new rule makes redundant (see categorize.Redundant). A category
+// must already be in the list; labels are only added. An error means nothing
+// was saved.
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	return call(c, "apply", func() (ApplyView, error) {
 		var res categorize.Result
+		var red []ledger.Rule
 		q, err := query(r.Text, r.Mode, r.Op, r.Amount, r.To)
 		if err != nil {
 			return ApplyView{}, err
@@ -197,13 +204,16 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 			if err != nil {
 				return err
 			}
-			_, _, err = c.pairAll()
+			if _, _, err = c.pairAll(); err != nil || res.RuleID == 0 {
+				return err
+			}
+			red, err = categorize.Redundant(c.led, res.RuleID)
 			return err
 		})
 		if err != nil {
 			return ApplyView{}, err
 		}
-		v := ApplyView{RuleSaved: res.RuleID != 0,
+		v := ApplyView{RuleSaved: res.RuleID != 0, RuleID: res.RuleID, Redundant: ruleViews(red),
 			Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
 		if res.Exported > 0 {
 			v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
@@ -270,12 +280,96 @@ func (c *Core) Rules() ([]RuleView, error) {
 		if err != nil {
 			return nil, err
 		}
-		out := make([]RuleView, 0, len(rules))
-		for _, r := range rules {
-			out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
-				Labels: append([]string{}, r.Labels...), Amount: ruleAmount(r.Min, r.Max)})
+		return ruleViews(rules), nil
+	})
+}
+
+// ruleViews converts rules for the page (never nil).
+func ruleViews(rules []ledger.Rule) []RuleView {
+	out := make([]RuleView, 0, len(rules))
+	for _, r := range rules {
+		out = append(out, RuleView{ID: r.ID, Mode: string(r.Mode), Pattern: r.Pattern, Category: r.Category,
+			Labels: append([]string{}, r.Labels...), Amount: ruleAmount(r.Min, r.Max)})
+	}
+	return out
+}
+
+// RemoveRedundant deletes the older rules ids, which must all still be
+// covered by rule ruleID (see categorize.Redundant), then re-runs the rules and
+// pairing in the same transaction: no row changes category, and the rows those
+// rules decided now belong to rule ruleID. An error means nothing was removed.
+func (c *Core) RemoveRedundant(ruleID int64, ids []int64) error {
+	return c.pairedWrite("remove redundant rules", func() error {
+		return categorize.RemoveRedundant(c.led, ruleID, ids)
+	})
+}
+
+// KeptView is a rule that keeps Rows rows out of a suggestion's category.
+type KeptView struct {
+	Rule string
+	Rows int
+}
+
+// SuggestionView is a suggested contains rule and the evidence for it.
+type SuggestionView struct {
+	Pattern, Category string
+	Agree, Catch      int
+	Kept              []KeptView
+}
+
+// DismissalView is a hidden suggestion: its uppercase pattern and category.
+type DismissalView struct {
+	Pattern, Category string
+}
+
+// Suggestions lists the rules the user's categorizing backs (see
+// categorize.Suggest), best first.
+func (c *Core) Suggestions() ([]SuggestionView, error) {
+	return call(c, "suggestions", func() ([]SuggestionView, error) {
+		ss, err := categorize.Suggest(c.led)
+		if err != nil {
+			return nil, err
+		}
+		out := make([]SuggestionView, 0, len(ss))
+		for _, s := range ss {
+			kept := make([]KeptView, 0, len(s.Kept))
+			for _, k := range s.Kept {
+				kept = append(kept, KeptView(k))
+			}
+			out = append(out, SuggestionView{Pattern: s.Pattern, Category: s.Category, Agree: s.Agree, Catch: s.Catch, Kept: kept})
 		}
 		return out, nil
+	})
+}
+
+// Dismissed lists the hidden suggestions.
+func (c *Core) Dismissed() ([]DismissalView, error) {
+	return call(c, "dismissed suggestions", func() ([]DismissalView, error) {
+		ds, err := c.led.Dismissals()
+		if err != nil {
+			return nil, err
+		}
+		out := make([]DismissalView, 0, len(ds))
+		for _, d := range ds {
+			out = append(out, DismissalView(d))
+		}
+		return out, nil
+	})
+}
+
+// DismissSuggestion hides the suggestion (pattern, category); a repeat is a
+// no-op and a blank field is refused. It is one SQL statement, so it needs no
+// c.atomic; nor does RestoreSuggestion.
+func (c *Core) DismissSuggestion(pattern, category string) error {
+	return callErr(c, "dismiss suggestion", func() error {
+		return c.led.Dismiss(ledger.Dismissal{Pattern: pattern, Category: category})
+	})
+}
+
+// RestoreSuggestion shows a dismissed suggestion again.
+func (c *Core) RestoreSuggestion(pattern, category string) error {
+	return callErr(c, "restore suggestion", func() error {
+		return c.led.Undismiss(ledger.Dismissal{Pattern: pattern, Category: category})
 	})
 }
 

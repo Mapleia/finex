@@ -2,14 +2,16 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, tickable, suggest, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
-  emptyMatchesText, groupByWallet, typingOp,
+  emptyMatchesText, groupByWallet, typingOp, suggestionLine, redundantText,
 } from "./categorize-state.ts";
 import { chipField, pickField } from "./chips.ts";
+import { confirmBox } from "./confirm.ts";
+import { count } from "./count.ts";
 import { recent, remember } from "./recent.ts";
 import { el } from "./dom.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
-import type { ApplyRequest, MatchView } from "./models.d.ts";
+import type { ApplyRequest, ApplyView, MatchView, SuggestionView } from "./models.d.ts";
 
 const SEARCH_DELAY_MS = 200;
 
@@ -57,8 +59,13 @@ interface UI {
   remember: HTMLInputElement;
   apply: HTMLButtonElement;
   status: HTMLParagraphElement;
+  offer: HTMLDivElement;
   rules: HTMLTableSectionElement;
   rulesCount: HTMLElement;
+  suggested: HTMLUListElement;
+  suggestedCount: HTMLElement;
+  dismissed: HTMLUListElement;
+  dismissedCount: HTMLElement;
 }
 
 let app: GoApp, section: HTMLElement;
@@ -95,8 +102,13 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.remember = el("input", { type: "checkbox" });
   ui.apply = el("button", { type: "button", className: "primary", disabled: true });
   ui.status = el("p", { className: "cz-status", role: "status" });
+  ui.offer = el("div");
   ui.rules = el("tbody");
   ui.rulesCount = el("summary", { text: "Rules" });
+  ui.suggested = el("ul", { className: "cz-sugg" });
+  ui.suggestedCount = el("summary", { text: "Suggested rules" });
+  ui.dismissed = el("ul", { className: "cz-sugg" });
+  ui.dismissedCount = el("summary", { text: "Dismissed" });
 
   const table = el("table", { className: "cz-matches" },
     el("thead", {}, el("tr", {},
@@ -121,7 +133,9 @@ export function mount(sec: HTMLElement, App: GoApp) {
         el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),
         el("div", { className: "cz-apply" }, check("Remember as rule for future imports", ui.remember), ui.apply),
-        ui.status)),
+        ui.status, ui.offer)),
+    el("details", { className: "cz-rules" }, ui.suggestedCount, ui.suggested,
+      el("details", { className: "cz-dismissed" }, ui.dismissedCount, ui.dismissed)),
     el("details", { className: "cz-rules" }, ui.rulesCount,
       el("table", {}, el("thead", {}, el("tr", {},
         el("th", { text: "Match" }), el("th", { text: "Text" }), el("th", { text: "Amount" }), el("th", { text: "Category" }),
@@ -130,8 +144,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.similar.addEventListener("input", scheduleSearch);
   ui.mode.addEventListener("change", scheduleSearch);
   ui.op.addEventListener("change", () => {
-    ui.amount.hidden = ui.op.value === "";
-    ui.and.hidden = ui.to.hidden = ui.op.value !== "between";
+    showAmounts();
     scheduleSearch();
   });
   ui.amount.addEventListener("input", scheduleSearch);
@@ -146,9 +159,15 @@ export function mount(sec: HTMLElement, App: GoApp) {
   renderMatches();
 }
 
+// showAmounts shows the amount fields the chosen condition needs.
+function showAmounts() {
+  ui.amount.hidden = ui.op.value === "";
+  ui.and.hidden = ui.to.hidden = ui.op.value !== "between";
+}
+
 export function show() {
   run(async () => {
-    await Promise.all([loadCategories(), loadLabels(), loadQueue(), loadRules()]);
+    await Promise.all([loadCategories(), loadLabels(), loadQueue(), loadRules(), loadSuggestions()]);
     if (ui.similar.value.trim()) await search();
   });
 }
@@ -159,6 +178,15 @@ async function run(fn: () => Promise<void>) {
     await fn();
   } catch (err) {
     say(errorText(err), true);
+  }
+}
+
+// runToasting calls fn and toasts any failure: a problem the user can fix.
+async function runToasting(fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (err) {
+    toastError(err);
   }
 }
 
@@ -235,6 +263,79 @@ async function loadRules() {
   }));
 }
 
+// loadSuggestions lists the suggested rules and the dismissed ones.
+async function loadSuggestions() {
+  const [suggestions, hidden] = await Promise.all([app.Suggestions(), app.Dismissed()]);
+  ui.suggestedCount.textContent = `Suggested rules · ${suggestions.length}`;
+  ui.suggested.replaceChildren(...(suggestions.length === 0
+    ? [el("li", { className: "cz-empty", text: "No suggestions yet. They appear once 3 or more categorized rows share a word." })]
+    : suggestions.map(suggestionRow)));
+  ui.dismissedCount.textContent = `Dismissed · ${hidden.length}`;
+  ui.dismissed.replaceChildren(...(hidden.length === 0
+    ? [el("li", { className: "cz-empty", text: "Nothing dismissed." })]
+    : hidden.map((d) => {
+      const restore = el("button", { type: "button", text: "Restore", "aria-label": `Restore suggestion ${d.Pattern}` });
+      restore.addEventListener("click", () => runToasting(async () => {
+        await app.RestoreSuggestion(d.Pattern, d.Category);
+        await loadSuggestions();
+      }));
+      return el("li", { className: "cz-sline" }, el("span", { text: `"${d.Pattern}" → ${d.Category}` }), restore);
+    })));
+}
+
+// suggestionRow is one suggestion: click to fill the form, × to dismiss.
+function suggestionRow(s: SuggestionView) {
+  const use = el("button", { type: "button", className: "cz-use", text: suggestionLine(s) });
+  use.addEventListener("click", () => {
+    picked = null;
+    for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", "false");
+    ui.mode.value = "contains";
+    ui.similar.value = s.Pattern;
+    ui.category.value = s.Category;
+    ui.labels.clear();
+    ui.op.value = ui.amount.value = ui.to.value = "";
+    showAmounts();
+    renderControls();
+    run(search);
+  });
+  const dismiss = el("button", { type: "button", className: "cz-x", text: "×", "aria-label": `Dismiss suggestion ${s.Pattern}` });
+  const row = el("li", { className: "cz-sline" }, use, dismiss);
+  dismiss.addEventListener("click", () => {
+    const at = [...ui.suggested.children].indexOf(row);
+    row.remove();
+    runToasting(async () => {
+      try {
+        await app.DismissSuggestion(s.Pattern, s.Category);
+      } finally {
+        await loadSuggestions();
+        // Focus the next line's ×, or the summary when none is left.
+        (ui.suggested.querySelectorAll<HTMLElement>(".cz-x")[at] ?? ui.suggestedCount).focus();
+      }
+    });
+  });
+  return row;
+}
+
+// offerRemoval asks whether to remove the older rules the saved rule covers.
+function offerRemoval(pattern: string, res: ApplyView) {
+  const confirm = confirmBox({
+    // Apply may be disabled after an Apply; Remember stays focusable.
+    label: "Remove covered rules", opener: ui.remember, action: "Remove them", cancel: "Keep",
+    body: [el("p", { text: redundantText(pattern, res.Redundant) })],
+    onConfirm: () => runToasting(async () => {
+      try {
+        await app.RemoveRedundant(res.RuleID, res.Redundant.map((r) => r.ID));
+        say(`Removed ${count(res.Redundant.length, "rule", "rules")}.`);
+      } finally {
+        ui.offer.replaceChildren();
+        await Promise.all([loadQueue(), loadRules(), loadSuggestions(), search()]);
+      }
+    }),
+  });
+  ui.offer.replaceChildren(confirm.box);
+  confirm.open();
+}
+
 function scheduleSearch() {
   clearTimeout(searchTimer);
   searchTimer = setTimeout(() => run(search), SEARCH_DELAY_MS);
@@ -292,16 +393,20 @@ async function apply() {
     Remember: ui.remember.checked,
   };
   ui.apply.disabled = true;
+  ui.offer.replaceChildren();
+  let offered: ApplyView | null = null;
   try {
     const res = await app.Apply(req);
     remember("category", [req.Category]);
     remember("labels", req.Labels);
     say(res.Message + (res.RuleSaved ? " Rule saved." : ""));
+    if (res.Redundant.length) offered = res;
   } catch (err) {
     toastError(err);
   } finally {
-    await Promise.all([loadQueue(), loadRules(), loadLabels(), search()]);
+    await Promise.all([loadQueue(), loadRules(), loadLabels(), loadSuggestions(), search()]);
   }
+  if (offered) offerRemoval(req.Text.trim(), offered);
 }
 
 function renderMatches() {

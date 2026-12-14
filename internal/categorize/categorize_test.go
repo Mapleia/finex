@@ -23,7 +23,7 @@ const (
 
 // setup opens a temp ledger with two Wise CAD accounts, each holding its
 // fixture statement. The first account starts on start.
-func setup(t *testing.T, start time.Time) *ledger.Ledger {
+func setup(t testing.TB, start time.Time) *ledger.Ledger {
 	t.Helper()
 	led := ledgertest.Open(t)
 	reg := &statement.Registry{}
@@ -43,7 +43,7 @@ func setup(t *testing.T, start time.Time) *ledger.Ledger {
 	return led
 }
 
-func addCategories(t *testing.T, led *ledger.Ledger, names ...string) {
+func addCategories(t testing.TB, led *ledger.Ledger, names ...string) {
 	t.Helper()
 	if err := led.AddCategories(names...); err != nil {
 		t.Fatal(err)
@@ -398,7 +398,7 @@ func applyCount(led *ledger.Ledger) (int, error) {
 }
 
 // storeRows stores synthetic June rows in wise-jan and returns their ids.
-func storeRows(t *testing.T, led *ledger.Ledger, descs ...string) []int64 {
+func storeRows(t testing.TB, led *ledger.Ledger, descs ...string) []int64 {
 	t.Helper()
 	rows := make([]ledgertest.Row, len(descs))
 	for i, d := range descs {

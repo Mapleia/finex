@@ -29,3 +29,24 @@ func (a *App) LabelUsage() ([]appcore.LabelView, error) { return a.core.LabelUsa
 
 // RemoveLabel takes a label off every row and every rule.
 func (a *App) RemoveLabel(name string) (appcore.LabelChange, error) { return a.core.RemoveLabel(name) }
+
+// Suggestions lists the rules the user's categorizing backs.
+func (a *App) Suggestions() ([]appcore.SuggestionView, error) { return a.core.Suggestions() }
+
+// Dismissed lists the hidden suggestions.
+func (a *App) Dismissed() ([]appcore.DismissalView, error) { return a.core.Dismissed() }
+
+// DismissSuggestion hides a suggestion.
+func (a *App) DismissSuggestion(pattern, category string) error {
+	return a.core.DismissSuggestion(pattern, category)
+}
+
+// RestoreSuggestion shows a dismissed suggestion again.
+func (a *App) RestoreSuggestion(pattern, category string) error {
+	return a.core.RestoreSuggestion(pattern, category)
+}
+
+// RemoveRedundant deletes older rules a new rule covers.
+func (a *App) RemoveRedundant(ruleID int64, ids []int64) error {
+	return a.core.RemoveRedundant(ruleID, ids)
+}
