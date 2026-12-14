@@ -3,12 +3,12 @@
 // transfers pair with a candidate or stop being transfers, pairs can be unpaired. Text from Go goes in via textContent only.
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
-import { el } from "./dom.ts";
+import { el, headRow } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
-import { answer, candidateMeta, howLabel, notTransferRequest, rememberByDefault, runWrite, sendRequest, unpairedTitle } from "./transfers-state.ts";
+import { answer, candidateMeta, howLabel, notTransferRequest, runWrite, sendRequest } from "./transfers-state.ts";
 import type { Pick } from "./transfers-state.ts";
 import type { GoApp } from "./api.d.ts";
-import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide, UnpairedTransfer } from "./models.d.ts";
+import type { MirrorOffer, PairRuleView, PairView, TransferCandidate, TransferQuestion, TransfersView, TransferSide, UnpairedTransfer } from "./models.d.ts";
 
 let app: GoApp, groups: HTMLDivElement, counts: HTMLParagraphElement, rules: HTMLDetailsElement;
 
@@ -55,16 +55,17 @@ function pickRow(name: string, meta: string, desc: string, amount: string, onPic
     el("span", { className: "num", text: amount }));
 }
 
+// candidateStack is the radio group of a row's candidates, plus any extra choices after them.
+function candidateStack(name: string, row: TransferSide, candidates: TransferCandidate[], onPick: (id: number) => void, ...extra: HTMLElement[]) {
+  return el("div", { className: "tf-stack", role: "radiogroup", "aria-label": `Other side of ${row.Description}` },
+    ...candidates.map((c) => pickRow(name, candidateMeta(c), c.Description, c.Amount, () => onPick(c.TxnID))), ...extra);
+}
+
 function question(q: TransferQuestion) {
   let pick: Pick = null;
   const name = `tf-q-${q.Row.TxnID}`;
-  const rows = q.Candidates.map((c) =>
-    pickRow(name, candidateMeta(c), c.Description, c.Amount, () => { pick = c.TxnID; }));
-  if (q.SendTo.AccountID) {
-    rows.push(pickRow(name, "Mirrored wallet", `Send to ${q.SendTo.Wallet}`, "", () => { pick = "send"; }));
-  }
-  const stack = el("div", { className: "tf-stack", role: "radiogroup" }, ...rows);
-  stack.setAttribute("aria-label", `Other side of ${q.Row.Description}`);
+  const stack = candidateStack(name, q.Row, q.Candidates, (id) => { pick = id; },
+    ...(q.SendTo.AccountID ? [pickRow(name, "Mirrored wallet", `Send to ${q.SendTo.Wallet}`, "", () => { pick = "send"; })] : []));
   const remember = el("input", { type: "checkbox", checked: true });
   const pattern = el("input", { type: "text", value: q.Row.Description });
   pattern.setAttribute("aria-label", "Description contains");
@@ -92,7 +93,7 @@ function question(q: TransferQuestion) {
 function offer(o: MirrorOffer) {
   const id = `tf-o-${o.Row.TxnID}`;
   const select = el("select", { id: `${id}-w` }, ...o.Wallets.map((w) => el("option", { value: w.AccountID, text: w.Wallet })));
-  const remember = el("input", { type: "checkbox", checked: rememberByDefault(o.Row) });
+  const remember = el("input", { type: "checkbox", checked: o.Row.Description.trim() !== "" });
   const pattern = el("input", { type: "text", id: `${id}-p`, value: o.Row.Description });
   const send = el("button", { type: "button", text: "Send" });
   send.addEventListener("click", () =>
@@ -118,9 +119,7 @@ function unpairedLine(u: UnpairedTransfer) {
   if (u.Candidates.length > 0) {
     let pick: Pick = null;
     const name = `tf-u-${u.Row.TxnID}`;
-    const stack = el("div", { className: "tf-stack", role: "radiogroup" },
-      ...u.Candidates.map((c) => pickRow(name, candidateMeta(c), c.Description, c.Amount, () => { pick = c.TxnID; })));
-    stack.setAttribute("aria-label", `Other side of ${u.Row.Description}`);
+    const stack = candidateStack(name, u.Row, u.Candidates, (id) => { pick = id; });
     const pairBtn = el("button", { type: "button", className: "primary", text: "Pair" });
     pairBtn.addEventListener("click", () => {
       const a = answer(u, pick, false, "");
@@ -177,7 +176,6 @@ function ruleRow(r: PairRuleView) {
 }
 
 function render(v: TransfersView) {
-  const unpaired = unpairedTitle(v.Unpaired.length);
   const hasMirror = v.Offers.length > 0 || v.Questions.some((q) => q.SendTo.AccountID);
   counts.textContent = [count(v.Questions.length, "question", "questions"),
     `${v.Offers.length} waiting for the other side`, `${v.Pairs.length} paired`].join(" · ");
@@ -186,13 +184,13 @@ function render(v: TransfersView) {
       ...(v.Questions.length ? v.Questions.map(question) : [empty("No transfers to confirm.")])),
     ...(hasMirror ? [group("Waiting for the other side", "Send to a mirrored wallet; only wallets in the row's currency",
       ...(v.Offers.length ? v.Offers.map(offer) : [empty("Nothing is waiting for its other side.")]))] : []),
-    ...(unpaired ? [group(unpaired, "Marked as transfers, with no other side yet",
+    ...(v.Unpaired.length > 0 ? [group(`Unpaired transfers (${v.Unpaired.length})`, "Marked as transfers, with no other side yet",
       ...v.Unpaired.map(unpairedLine))] : []),
     group("Paired", "Pairs with at least one side not yet in Spendee",
       ...(v.Pairs.length ? v.Pairs.flatMap(pairLine) : [empty("No pairs waiting for export.")])));
   rules.replaceChildren(el("summary", { text: `Pair rules (${v.Rules.length})` }),
     v.Rules.length === 0 ? empty("No pair rules yet.") : el("table", {},
-      el("thead", {}, el("tr", {}, ...["Wallet", "Description contains", "Goes to", ""].map((t) => el("th", { text: t })))),
+      headRow(["Wallet", "Description contains", "Goes to", ""]),
       el("tbody", {}, ...v.Rules.map(ruleRow))));
 }
 

@@ -50,10 +50,9 @@ body {
 }
 
 /* One type scale: Bahnschrift for headings and labels that name things. */
-h1, h2, h3 { margin: 0 0 10px; line-height: 1.2; font-family: var(--head); font-weight: 600; }
+h1, h2 { margin: 0 0 10px; line-height: 1.2; font-family: var(--head); font-weight: 600; }
 h1 { font-size: 22px; }
 h2 { font-size: 17px; margin-top: var(--space-section); }
-h3 { font-size: 15px; }
 small { font-size: var(--text-sm); }
 
 /* Title bar: the name, then the screen tabs, over a 2px rule. */
@@ -133,6 +132,19 @@ table { border-collapse: collapse; }
   font: 600 12px/1.4 var(--head);
   white-space: nowrap;
 }
+
+/* Pills by status: Files cards and the wallet view's statements. Error tags are filled. */
+.pill:is([data-status="balanced"], [data-status="committed"]) { --tone: var(--proof); }
+.pill:is([data-status="red"], [data-status="refused"], [data-status="error"]) { --tone: var(--error); background: var(--error); color: var(--on-ink); }
+.pill:is([data-status="accepted"], [data-status^="needs-"], [data-status="duplicate"]) { --tone: var(--warn); }
+
+/* Muted text: hints and notes on every screen. */
+.hint, .wallets-hint, .cz-hint, .tf-muted { color: var(--muted); }
+
+/* Buttons side by side, in forms and in the confirm box (confirm.ts). */
+.buttons { display: flex; gap: var(--space-2); }
+#settings .confirm-box, .wallet-head .confirm-box { padding: 10px 12px; border: 1.5px solid var(--ink); }
+#settings .confirm-box p, .wallet-head .confirm-box p { margin: 0 0 8px; }
 
 /* Error text. An empty error line keeps its live region but takes no space. */
 .error { color: var(--error); }

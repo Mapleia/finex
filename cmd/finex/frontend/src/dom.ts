@@ -19,3 +19,8 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag: K, props: Props<K
   node.append(...children);
   return node;
 }
+
+// headRow is a table head with one th per column; Amount is right-aligned.
+export function headRow(cols: string[]) {
+  return el("thead", {}, el("tr", {}, ...cols.map((t) => el("th", { text: t, className: t === "Amount" ? "num" : "" }))));
+}

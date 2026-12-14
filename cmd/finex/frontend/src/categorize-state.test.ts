@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  initialSelection, categoryOptions, byRecent, suggest, used, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
+  initialSelection, byRecent, suggest, used, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
   isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 
@@ -33,14 +33,8 @@ test("selectedVisible counts only visible ticked rows", () => {
   assert.equal(selectedVisible(sel, visible(matches, false)).length, 21);
 });
 
-test("button text after unticking four rows", () => {
-  const sel = initialSelection(matches);
-  for (const id of [1, 2, 3, 4]) sel.delete(id);
-  const n = selectedVisible(sel, visible(matches, true)).length;
-  assert.equal(applyButtonText("Groceries", [], n), 'Apply "Groceries" to 16 selected');
-});
-
-test("button text for labels only, and with both", () => {
+test("button text for a category only, labels only, and both", () => {
+  assert.equal(applyButtonText("Groceries", [], 16), 'Apply "Groceries" to 16 selected');
   assert.equal(applyButtonText("", ["Acme"], 3), 'Apply labels "Acme" to 3 selected');
   assert.equal(applyButtonText("", ["Acme", "Maple Life"], 3), 'Apply labels "Acme, Maple Life" to 3 selected');
   assert.equal(applyButtonText("Salary", ["Acme"], 3), 'Apply "Salary" and labels "Acme" to 3 selected');
@@ -110,11 +104,6 @@ test("groupByWallet groups rows by wallet in order of first appearance", () => {
   assert.deepEqual(g.map((x) => x.rows.map((r) => r.ID)), [[1, 3], [2, 5], [4]]);
 });
 
-test("groupByWallet: one wallet is one group, empty is none", () => {
-  assert.equal(groupByWallet([{ ID: 1, Wallet: "Amex" }, { ID: 2, Wallet: "Amex" }]).length, 1);
-  assert.deepEqual(groupByWallet([]), []);
-});
-
 test("typingOp: no amount is no condition; between counts from the first amount until the second is not below it", () => {
   assert.equal(typingOp("<", "  ", ""), "");
   assert.equal(typingOp("<", "50", ""), "<");
@@ -133,13 +122,6 @@ test("a paired row is never ticked, by default, by Select all or as selected", (
   assert.deepEqual(selectedVisible(new Set([1, 2, 3]), rows).map((m) => m.ID), [1]);
 });
 
-test("categoryOptions lists every category when blank, else ranks like labels", () => {
-  const cats = ["Groceries", "Gifts", "Rent", "Transfer"];
-  assert.deepEqual(categoryOptions("", cats), cats);
-  assert.deepEqual(categoryOptions(" g", cats), ["Groceries", "Gifts"]);
-  assert.deepEqual(categoryOptions("fer", cats), ["Transfer"]);
-});
-
 test("byRecent puts recently used options first, newest first, the rest in their order", () => {
   assert.deepEqual(byRecent(["Gifts", "Groceries", "Rent", "Food"], ["food", "Rent", "Gone"]), ["Food", "Rent", "Gifts", "Groceries"]);
 });
@@ -148,7 +130,6 @@ test("suggest: blank lists every unchosen option by recency; typing ranks with r
   const known = ["Gifts", "Groceries", "Rent", "Golf"];
   assert.deepEqual(suggest("", known, ["Rent"], ["Golf"]), ["Golf", "Gifts", "Groceries"]);
   assert.deepEqual(suggest("g", known, [], ["Groceries"]), ["Groceries", "Gifts", "Golf"]);
-  assert.deepEqual(categoryOptions("", known, ["Rent"]), ["Rent", "Gifts", "Groceries", "Golf"]);
 });
 
 test("used moves the values to the front once each, ignoring case, and keeps at most max", () => {

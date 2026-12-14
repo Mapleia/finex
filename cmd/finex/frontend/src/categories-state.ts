@@ -23,23 +23,16 @@ export function deleteLabelText(u: LabelView): string {
   return `Delete '${u.Name}' from ${count(u.Rows, "row", "rows")} and ${count(u.Rules, "rule", "rules")}?`;
 }
 
-/** The note shown when some of the label's rows are already in Spendee; "" when none. */
-export function exportedNote(u: LabelView): string {
-  return spendeeNote(u.Exported, "are");
-}
-
-// spendeeNote reminds the user to change rows already exported in Spendee too.
-function spendeeNote(n: number, verb: string): string {
-  if (!n) return "";
-  return `${count(n, "row", "rows")} ${n === 1 ? verb.replace("are", "is") : verb} already in Spendee; change the label there too.`;
-}
+/** The note shown when n of the label's rows are already in Spendee; "" when none. */
+export const spendeeNote = (n: number): string =>
+  n ? `${count(n, "row", "rows")} ${n === 1 ? "is" : "are"} already in Spendee; change the label there too.` : "";
 
 /** The toast after RemoveLabel, from its {Rows, InSpendee, Rules, RulesDeleted} result. */
 export function deletedText(name: string, r: LabelChange): string {
-  const rules = (r.Rules ?? 0) + (r.RulesDeleted ?? 0);
+  const rules = r.Rules + r.RulesDeleted;
   const parts = [`Deleted '${name}' from ${count(r.Rows, "row", "rows")} and ${count(rules, "rule", "rules")}.`];
   if (r.RulesDeleted) parts.push(`${count(r.RulesDeleted, "rule", "rules")} had nothing left and ${r.RulesDeleted === 1 ? "was" : "were"} deleted.`);
-  const note = spendeeNote(r.InSpendee, "are");
+  const note = spendeeNote(r.InSpendee);
   if (note) parts.push(`Of those rows, ${note.charAt(0).toLowerCase()}${note.slice(1)}`);
   return parts.join(" ");
 }

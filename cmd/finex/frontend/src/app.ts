@@ -3,6 +3,7 @@
 // Text from Go only ever goes in via textContent, never innerHTML.
 import type { GoApp, On, Runtime } from "./api.d.ts";
 import type { FileView } from "./models.d.ts";
+import { el } from "./dom.ts";
 import { toastError } from "./toast.ts";
 import * as files from "./files.ts";
 import * as wallets from "./wallets.ts";
@@ -40,10 +41,7 @@ function ready(): Promise<{ App: GoApp; runtime: Runtime }> {
 }
 
 function banner(text: string) {
-  const p = document.createElement("p");
-  p.className = "banner";
-  p.textContent = text;
-  $("banners").append(p);
+  $("banners").append(el("p", { className: "banner", text }));
 }
 
 function pick(name: string) {

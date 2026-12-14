@@ -1,6 +1,6 @@
 // The category list and the label table, the two sections at the top of Settings.
 // Text from Go only ever goes in via textContent, never innerHTML.
-import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./categories-state.ts";
+import { categoryEdits, deleteLabelText, spendeeNote, deletedText } from "./categories-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
@@ -25,8 +25,6 @@ export function mount(categoriesSection: HTMLElement, labelsSection: HTMLElement
 export async function show() {
   try {
     [categories, labelUsage] = await Promise.all([app.Categories(), app.LabelUsage()]);
-    categories ??= [];
-    labelUsage ??= [];
   } catch (err) {
     toastError(err);
   }
@@ -90,10 +88,9 @@ function categoriesSection(): HTMLElement[] {
           const edits = [...rows.querySelectorAll<HTMLDivElement>(".category-row")]
             .map((r) => ({ Was: r.dataset.was ?? "", Name: r.querySelector("input")!.value }));
           const message = await app.SaveCategories(categoryEdits(edits));
-          categories = (await app.Categories()) ?? [];
+          categories = await app.Categories();
           fill(categories);
           setHint();
-          status.className = "";
           status.textContent = message;
         } catch (err) {
           status.textContent = "";
@@ -140,7 +137,7 @@ function labelsSection(): HTMLElement[] {
 
 // deleteConfirm is the confirm row under a label, shown by the Delete button.
 function deleteConfirm(u: LabelView, opener: HTMLElement) {
-  const note = exportedNote(u);
+  const note = spendeeNote(u.Exported);
   const host = el("tr", { className: "label-confirm" });
   const confirm = confirmBox({
     label: `Delete label ${u.Name}`, opener, host, action: "Delete", onConfirm: () => doDelete(u.Name),

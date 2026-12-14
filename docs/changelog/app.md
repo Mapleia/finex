@@ -52,11 +52,12 @@ The "Match (optional)" field takes several comma-separated identifiers (Wise bal
 
 ## Page visual system
 
-*Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-11-27
+*Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-12-13
 
 The page looks like an audited financial statement: each screen is a white sheet with a 2px black rule across its top on a pale grey ground, light theme only. The rules are in `DESIGN.md`.
 
 - **Tokens:** `styles.css` holds every colour as a `:root` token (ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn); screen stylesheets use the tokens and are scoped to their section id. `src/dev/contrast.test.ts` checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1; a low pair or a missing token fails it.
+- **Shared rules:** `styles.css` also holds what screens repeat: the status-tone rules for `.pill[data-status]`, muted hint text and the `.buttons` row. A screen stylesheet holds only what is its own.
 - **Type:** Bahnschrift for headings, tabs, table headers and status tags; Segoe UI Variable Text, with tabular lining figures, for the rest. Both are Windows system fonts, so nothing is bundled.
 - **Colour:** green is for proof only (Balanced, Committed, ready). Each status tag names its state in words and the colour repeats it.
 - **Layout:** each panel has one solid ink primary button, others outlined; focus is a 2px ink outline; tabs follow the workflow (Files, Transfers, Categorize, Wallets, Settings) and the app opens on Wallets.
@@ -110,9 +111,9 @@ A problem the user can fix shows as a toast in the bottom-right corner with Go's
 
 ## Page helpers: `dom.ts`, `count.ts`, `confirm.ts`
 
-*Where:* `cmd/finex/frontend/src/dom.ts`, `count.ts`, `confirm.ts` · *Updated:* 2026-11-30
+*Where:* `cmd/finex/frontend/src/dom.ts`, `count.ts`, `confirm.ts` · *Updated:* 2026-12-13
 
-The page has one `el(tag, props, ...children)`. Props are assigned as DOM properties (so `onclick` works), except `aria-*`, which use `setAttribute`; the `text` prop sets text content (the type refuses `textContent`, so every screen spells it the same way) and string children become text nodes. `count(n, "row", "rows")` returns "1 row" or "3 rows".
+The page has one `el(tag, props, ...children)`. Props are assigned as DOM properties (so `onclick` works), except `aria-*`, which use `setAttribute`; the `text` prop sets text content (the type refuses `textContent`, so every screen spells it the same way) and string children become text nodes. `headRow(cols)` is the table head the screens share (Amount right-aligned). `count(n, "row", "rows")` returns "1 row" or "3 rows".
 
 `confirmBox` is the one in-page confirm, used by Start over, Unpair, a wallet's removal and Settings' label deletion. It builds a hidden `role="group"` box (class `confirm-box`; a caller adds its own class to `box`) holding the question and a confirming button and Cancel. The caller wires its opener's click to `open`, which shows the box (or its `host`, such as a table row), can hide the opener while open, sets the opener's `aria-expanded` and focuses Cancel. Cancel and Escape close it and focus the opener; the confirming button runs `onConfirm`, which closes the box or re-renders. `close(false)` closes without moving focus, for a screen being left.
 
@@ -187,7 +188,7 @@ The writes return only an error. `TransferQuestion.Note` says when a candidate w
 
 One grid (Out, How, In, action) is shared by every line, so a pair reads across; under 640px the columns stack Out, How, In. `index.html` links `transfers.css`, and `page.test.ts` fails when any `*.css` in the frontend folder isn't linked. A side's column comes from Go's `TransferSide.Out`, not from the amount text.
 
-A question's candidates are radio rows on the other side, one Pair button acts on the pick, and "None of these" calls `NoneOfThese`. A candidate that was a row sent to a mirrored wallet shows "Sent to <wallet>" in its meta line (`MirrorWallet`), beside the question's `Note`. `answer` builds the request in the state module: a pick that isn't one of the question's rows is the same "Pick the row it pairs with." toast as no pick. The Remember box decides whether a rule is saved, for a pair and for Send alike: ticked, the request carries the pattern (`RuleTxnID` for a pair, `Remember` for a send); unticked, it carries no pattern and Go saves no rule. Offers hold the Send form in a dashed slot with its own Remember box, ticked by default only when the row has a description (`rememberByDefault`), since a blank pattern can't be saved; unticked, `sendRequest` sends no pattern and Go saves no rule; "Waiting for the other side" is hidden when no mirrored wallet appears in the offers or a `SendTo`.
+A question's candidates are radio rows on the other side, one Pair button acts on the pick, and "None of these" calls `NoneOfThese`. A candidate that was a row sent to a mirrored wallet shows "Sent to <wallet>" in its meta line (`MirrorWallet`), beside the question's `Note`. `answer` builds the request in the state module: a pick that isn't one of the question's rows is the same "Pick the row it pairs with." toast as no pick. The Remember box decides whether a rule is saved, for a pair and for Send alike: ticked, the request carries the pattern (`RuleTxnID` for a pair, `Remember` for a send); unticked, it carries no pattern and Go saves no rule. Offers hold the Send form in a dashed slot with its own Remember box, ticked by default only when the row has a description, since a blank pattern can't be saved; unticked, `sendRequest` sends no pattern and Go saves no rule; "Waiting for the other side" is hidden when no mirrored wallet appears in the offers or a `SendTo`.
 
 Each pair shows Unpair, or `PairView.Refusal` in its place when Go says Unpair would be refused; the page decides nothing about which side is the mirrored row. Unpair opens the shared in-page confirm. Every write goes through `runWrite`: the view is reloaded after it; a failed write, which saved nothing, reloads the view first and then toasts the error, so a question made stale by another change disappears instead of failing again.
 

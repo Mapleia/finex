@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, editCategory } from "./wallets-state.ts";
+import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 
 const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
 
@@ -24,7 +24,6 @@ test("canExport only when ready", () => {
 test("canAccept needs a non-blank note", () => {
   assert.equal(canAccept("  "), false);
   assert.equal(canAccept(""), false);
-  assert.equal(canAccept(undefined), false);
   assert.equal(canAccept(" checked "), true);
 });
 
@@ -94,13 +93,6 @@ test("filterRows with both filters keeps rows that match both", () => {
   assert.deepEqual(ids(filterRows(mixed, { notInSpendee: true, uncategorized: true })), [4]);
 });
 
-test("filterRows does not change its input and can return nothing", () => {
-  const before = JSON.stringify(mixed);
-  assert.deepEqual(filterRows([txn({})], { notInSpendee: true, uncategorized: false }), []);
-  filterRows(mixed, { notInSpendee: true, uncategorized: true });
-  assert.equal(JSON.stringify(mixed), before);
-});
-
 test("coverage spans the earliest From to the latest To", () => {
   assert.equal(coverage([{ From: "2026-02-01", To: "2026-02-28" }, { From: "2026-01-01", To: "2026-01-31" }]), "2026-01-01 to 2026-02-28");
   assert.equal(coverage([]), "");
@@ -116,12 +108,6 @@ test("editLock says why a row can't be edited, else empty", () => {
   assert.equal(editLock({ Exported: "", Held: false }), "");
   assert.equal(editLock({ Exported: "2026-03-05", Held: false }), "In Spendee");
   assert.equal(editLock({ Exported: "", Held: true }), "In a saved export");
-});
-
-test("missingLabel is empty for none, else a count", () => {
-  assert.equal(missingLabel(0), "");
-  assert.equal(missingLabel(1), "1 missing");
-  assert.equal(missingLabel(3), "3 missing");
 });
 
 

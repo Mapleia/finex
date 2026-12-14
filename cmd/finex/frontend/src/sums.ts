@@ -2,6 +2,7 @@
 // Go supplies every figure as text; the page does no money maths, it only
 // picks which lines to show.
 import { count } from "./count.ts";
+import { el } from "./dom.ts";
 import type { StatementView } from "./models.d.ts";
 
 /** The figures sumLines reads. A StatementDetail has no In or Out. */
@@ -41,14 +42,6 @@ export function sumLines(s: Sums): Line[] {
 // sumsTable draws the lines as a two-column table; Files and Wallets share it.
 // Values go in via textContent.
 export function sumsTable(lines: Line[]): HTMLTableElement {
-  const table = document.createElement("table");
-  table.className = "sums";
-  const body = table.createTBody();
-  for (const l of lines) {
-    const row = body.insertRow();
-    row.className = l.kind;
-    row.insertCell().textContent = l.label;
-    row.insertCell().textContent = l.value;
-  }
-  return table;
+  return el("table", { className: "sums" },
+    el("tbody", {}, ...lines.map((l) => el("tr", { className: l.kind }, el("td", { text: l.label }), el("td", { text: l.value })))));
 }

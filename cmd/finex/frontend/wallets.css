@@ -32,7 +32,6 @@
 .wallets-panel > h2 { padding-top: var(--space-3); border-top: var(--rule); }
 .wallets-panel .sums { max-width: 420px; margin-bottom: 8px; }
 .wallets-problems { color: var(--error); padding-left: 18px; }
-.wallets-hint { color: var(--muted); }
 .wallets-warn { padding: 8px 12px; border: 1.5px solid var(--warn); color: var(--warn); }
 .wallets-panel textarea { display: block; width: 100%; margin: 4px 0 8px; }
 .wallets-actions { display: flex; gap: 8px; margin-top: 12px; }
@@ -58,11 +57,11 @@
 .wallet-back { margin-bottom: var(--space-3); }
 .wallet-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   column-gap: 12px;
   align-items: start;
 }
-.wallet-head h1 { margin-bottom: 2px; overflow-wrap: anywhere; }
+.wallet-head h1 { margin-bottom: 2px; overflow-wrap: anywhere; justify-self: start; }
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
 .wallet-sub { grid-column: 1; margin: 0; color: var(--muted); }
@@ -78,18 +77,12 @@
 }
 .wallet-block h2 { margin: 0 0 8px; font-size: 15px; overflow-wrap: anywhere; }
 .wallet-file { color: var(--muted); font-weight: 400; font-family: var(--body); }
-.wallet-block .pill[data-status="balanced"] { --tone: var(--proof); }
-.wallet-block .pill[data-status="red"] { --tone: var(--error); background: var(--error); color: var(--on-ink); }
-.wallet-block .pill[data-status="accepted"] { --tone: var(--warn); }
 .wallet-note { margin: var(--space-2) var(--edit-col) 0 auto; width: min(100%, 360px); color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
-#wallets .wallet-rows { margin-bottom: 4px; }
+#wallets .wallet-rows { margin-bottom: 4px; table-layout: fixed; } /* one column grid for every block, so the figures line up down the sheet */
 .wallet-date, .wallet-not-yet { white-space: nowrap; }
 .wallet-not-yet { color: var(--muted); }
 .wallet-none { color: var(--warn); }
 #wallets .wallet-block .sums { width: min(100%, 360px); margin: var(--space-3) var(--edit-col) 0 auto; }
-.wallet-head h1 { justify-self: start; }
-/* One column grid for every block, so the figures line up down the sheet. */
-#wallets .wallet-rows { table-layout: fixed; }
 .wallet-rows th:nth-child(1) { width: 7.5em; }
 .wallet-rows th:nth-child(3) { width: 13em; }
 .wallet-rows th:nth-child(4) { width: 7.5em; }
@@ -110,16 +103,14 @@
 /* Add wallet, the account form and the waiting list sit above the table; Edit wallet opens the same form under the wallet view header. */
 .wallets-top { margin-bottom: var(--space-4); }
 .wallets-top > button { margin-bottom: var(--space-3); }
-.wallets-form:empty { display: none; }
 #wallets .account-form { display: grid; gap: 12px; max-width: 480px; margin-bottom: var(--space-section); padding-top: var(--space-3); border-top: var(--rule); }
 #wallets .account-form h2 { margin: 0; }
 #wallets .field { display: grid; gap: 4px; }
 #wallets .field > span { font-weight: 600; }
-#wallets .field small, #wallets .formats small, #wallets .hint { color: var(--muted); }
+#wallets .field small, #wallets .formats small { color: var(--muted); }
 #wallets .formats { border: 1px solid var(--control); border-radius: var(--radius); }
 #wallets .formats legend { font-weight: 600; padding: 0 4px; }
 #wallets .check { margin-right: 12px; }
-#wallets .account-form .buttons { display: flex; gap: 8px; }
 
 #wallets .waiting-list { max-width: 640px; margin-bottom: var(--space-section); }
 #wallets .waiting-list h2 { margin: 0 0 8px; }
@@ -128,10 +119,7 @@
 #wallets .waiting p { margin: 2px 0 6px; }
 
 /* Edit wallet and Remove wallet sit beside the heading; the remove confirm takes a full row under the header. */
-.wallet-head { grid-template-columns: minmax(0, 1fr) auto auto; }
 .wallet-tools { grid-column: 3; grid-row: 1; display: flex; gap: 8px; }
-.wallet-head .confirm-box { grid-column: 1 / -1; margin-top: var(--space-2); padding: 10px 12px; border: 1.5px solid var(--ink); }
-.wallet-head .confirm-box p { margin: 0 0 8px; }
-.wallet-head .confirm-box .buttons { display: flex; gap: 8px; }
+.wallet-head .confirm-box { grid-column: 1 / -1; margin-top: var(--space-2); }
 .wallet-head .pill, .wallet-tools { align-self: center; }
 .wallet-view .wallets-form:not(:empty) { margin-top: var(--space-3); }

@@ -53,7 +53,7 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
 
 export async function show() {
   hideCommitted = (await App.Boot()).HideCommitted;
-  const kept = (await App.PendingFiles()) ?? [];
+  const kept = await App.PendingFiles();
   list = [...kept, ...list.filter((v) => !v.ID)]; // Go keeps every view that has an ID
   render();
 }
@@ -269,11 +269,10 @@ function pill(status: string) {
 function statement(view: FileView, s: StatementView, editable: boolean, stored: string, showAccount: boolean) {
   const box = el("div", { className: "statement" });
   const i = s.Index;
-  const cands = s.Candidates;
 
-  if (editable && (cands.length > 1 || !s.AccountID)) {
+  if (editable && (s.Candidates.length > 1 || !s.AccountID)) {
     const select = el("select", { name: `account-${i}` }, el("option", { value: "", text: "Pick an account" }));
-    for (const c of cands) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
+    for (const c of s.Candidates) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
     box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
     if (needsNewWallet(view, s)) box.append(waitingStatement(view, s, () => newWallet(view, i)));
   } else if (showAccount) {
@@ -291,8 +290,7 @@ function statement(view: FileView, s: StatementView, editable: boolean, stored: 
     `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}${stored ? ` · ${stored}` : ""}` }));
   const lines = sumLines(s);
   if (lines.length) box.append(sumsTable(lines));
-  const problems = s.Problems;
-  if (problems.length) box.append(el("ul", { className: "problems" }, ...problems.map((p) => el("li", { text: p }))));
+  if (s.Problems.length) box.append(el("ul", { className: "problems" }, ...s.Problems.map((p) => el("li", { text: p }))));
   if (s.Refused) box.append(el("p", { className: "refused", text: s.Refused }));
   return box;
 }

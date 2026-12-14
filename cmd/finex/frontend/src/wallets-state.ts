@@ -38,7 +38,7 @@ export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? 
 
 export const canExport = (w: WalletView): boolean => walletState(w) === "ready";
 
-export const canAccept = (note?: string): boolean => (note ?? "").trim() !== "";
+export const canAccept = (note: string): boolean => note.trim() !== "";
 
 // exportSteps is what to do in Spendee with the built file, in order.
 export function exportSteps(view: ExportView): string[] {
@@ -46,7 +46,7 @@ export function exportSteps(view: ExportView): string[] {
     `In Spendee, import a file and upload "${view.Name}".`,
     `Pick the wallet "${view.Wallet}".`,
     `Leave "Include first row" unticked: it is the header.`,
-    ...(view.Mapping ?? []),
+    ...view.Mapping,
   ];
   if (view.NewCategories.length > 0) {
     steps.push(`For the new categories, choose "Create a new Category".`);
@@ -81,9 +81,6 @@ export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
   if (r.Exported) return "In Spendee";
   return r.Held ? "In a saved export" : "";
 }
-
-// missingLabel is the pill text for n missing periods, or "" for none.
-export const missingLabel = (n: number): string => (n > 0 ? `${n} missing` : "");
 
 /** The row Edit's category: blank means uncategorized; anything else must be listed. Go checks again. */
 export function editCategory(typed: string, listed: string[]): { category: string } | { error: string } {

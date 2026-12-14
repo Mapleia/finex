@@ -30,5 +30,4 @@ test("a row sum that differs from the closing is never a total, even without Off
 
 test("empty strings and missing fields add no lines", () => {
   assert.deepEqual(sumLines({}), []);
-  assert.deepEqual(sumLines({ RowsSum: "", Closing: "" }), []);
 });

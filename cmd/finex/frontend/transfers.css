@@ -3,7 +3,6 @@
 #transfers > * { max-width: var(--measure); }
 #transfers h1 { margin-bottom: 4px; }
 #transfers .tf-counts { margin: 0 0 6px; color: var(--muted); }
-#transfers .tf-muted { color: var(--muted); }
 #transfers .tf-small { font-size: var(--text-sm); }
 #transfers .tf-empty { color: var(--muted); padding: var(--space-2) 0; margin: 0; }
 #transfers .tf-wallet { font-weight: 600; }
@@ -80,7 +79,7 @@
 
 #transfers .tf-confirm { padding: 8px 10px 12px; background: var(--hover); border-bottom: 1px solid var(--line); }
 #transfers .tf-confirm p { margin: 0 0 6px; }
-#transfers .tf-confirm .buttons { display: flex; gap: 8px; margin-top: 8px; }
+#transfers .tf-confirm .buttons { margin-top: 8px; }
 
 #transfers .tf-rules { margin-top: var(--space-section); padding-top: 12px; border-top: 1px solid var(--line); }
 #transfers .tf-rules summary { font: 600 15px var(--head); cursor: pointer; }

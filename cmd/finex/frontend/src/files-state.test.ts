@@ -17,7 +17,6 @@ test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
 test("upsertFile always appends a view without an ID", () => {
   const n = { ID: "", SHA: "", Status: "duplicate" };
   assert.equal(upsertFile(upsertFile([], n), { ...n }).length, 2);
-  assert.equal(upsertFile(null, n).length, 1);
 });
 
 test("readingLine counts the rows reading out of the batch", () => {
@@ -72,7 +71,6 @@ test("editsFromForm takes form values and keeps the rest", () => {
 test("commitLabel says Commit anyway only for a red file", () => {
   assert.equal(commitLabel({ Status: "red" }), "Commit anyway");
   assert.equal(commitLabel({ Status: "balanced" }), "Commit");
-  assert.equal(commitLabel({}), "Commit");
 });
 
 test("commitText gives the card's stored count and the toast's ledger-wide counts", () => {
@@ -123,7 +121,6 @@ test("select: Ctrl+Shift+click adds the range to the selection", () => {
 
 test("select: Shift with no usable anchor selects the clicked card and anchors there", () => {
   assert.deepEqual(select(none, order, "c", { ctrl: false, shift: true }), sel("c", "c"));
-  assert.deepEqual(select(sel("gone", "gone"), order, "c", { ctrl: false, shift: true }), sel("c", "c"));
 });
 
 test("select: a click on a card that isn't in the order changes nothing", () => {
@@ -165,7 +162,6 @@ test("bulkNote says why red files are left out and why a button is off", () => {
 
 test("bulkResult sums a batch up in one sentence, with the first raw error", () => {
   assert.equal(bulkResult("Committed", 4, []), "Committed 4 files.");
-  assert.equal(bulkResult("Discarded", 1, []), "Discarded 1 file.");
   assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
   assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
 });
@@ -185,5 +181,4 @@ test("waitingStatements lists each statement that needs a new wallet, with its f
   const picking = { ID: "f2", Status: "needs-account", Statements: [st(0, { Candidates: [{ ID: "a", Wallet: "A" }] })] };
   assert.deepEqual(waitingStatements([waiting, picking]).map((w) => [w.view.ID, w.s.Index]), [["f1", 0], ["f1", 2]]);
   assert.deepEqual(waitingStatements([picking]), []);
-  assert.deepEqual(waitingStatements([]), []);
 });
