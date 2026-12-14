@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialSelection, byRecent, suggest, used, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
-  isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp,
+  isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp, suggestionLine, redundantText,
 } from "./categorize-state.ts";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
@@ -135,4 +135,23 @@ test("suggest: blank lists every unchosen option by recency; typing ranks with r
 test("used moves the values to the front once each, ignoring case, and keeps at most max", () => {
   assert.deepEqual(used(["Rent", "Food", "Gifts"], ["food", "Golf", "Golf"], 4), ["food", "Golf", "Rent", "Gifts"]);
   assert.deepEqual(used(["Rent"], ["", " "], 4), ["Rent"]);
+});
+
+test("suggestionLine gives the pattern, category and evidence", () => {
+  const s = { Pattern: "COFFEE", Category: "Food & Drinks", Agree: 3, Catch: 1, Kept: [] };
+  assert.equal(suggestionLine(s), '"COFFEE" → Food & Drinks · 3 rows agree · would also catch 1 uncategorized');
+});
+
+test("suggestionLine names the exceptions that rules keep, with plurals by count", () => {
+  const s = { Pattern: "COFFEE", Category: "Food & Drinks", Agree: 1, Catch: 0, Kept: [{ Rule: "SAMPLE COFFEE BEANS", Rows: 1 }] };
+  assert.equal(suggestionLine(s), '"COFFEE" → Food & Drinks · 1 row agrees · would also catch 0 uncategorized · 1 exception kept by rule "SAMPLE COFFEE BEANS"');
+  const two = { ...s, Kept: [{ Rule: "A B", Rows: 2 }, { Rule: "C D", Rows: 1 }] };
+  assert.match(suggestionLine(two), / · 3 exceptions kept by rules "A B", "C D"$/);
+});
+
+test("redundantText says how many rules the new one covers", () => {
+  assert.equal(redundantText("COFFEE", [{ Pattern: "SAMPLE COFFEE" }, { Pattern: "MAPLE COFFEE BAR" }]),
+    "COFFEE now covers 2 rules with the same category: SAMPLE COFFEE, MAPLE COFFEE BAR");
+  assert.equal(redundantText("COFFEE", [{ Pattern: "SAMPLE COFFEE" }]),
+    "COFFEE now covers 1 rule with the same category: SAMPLE COFFEE");
 });
