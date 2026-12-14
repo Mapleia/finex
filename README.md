@@ -21,7 +21,7 @@ Supported formats today:
 
 A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
 
-Later plans add more banks, a backfill guide for missing statements, and the installer.
+Later plans add more banks and a backfill guide for missing statements.
 
 ## Install
 
@@ -31,7 +31,9 @@ The MSI is not code-signed, so Windows SmartScreen says "Windows protected your 
 
 finex keeps its data in `%LOCALAPPDATA%\finex`. Uninstalling leaves that folder, so reinstalling picks up where you left off. Delete the folder yourself to remove your data.
 
-## Requirements
+## Building from source
+
+To build from source you need:
 
 - Windows
 - [Go](https://go.dev/dl/) 1.26 or newer
@@ -44,7 +46,7 @@ finex looks for `pdftotext` in this order:
 2. `bin\pdftotext.exe` next to the app
 3. your `PATH`
 
-## Building
+### Build
 
 ```powershell
 cd cmd/finex/frontend
@@ -95,7 +97,7 @@ Some tests read your real statements, to catch layouts the made-up fixtures don'
 
    For one session only, use `$env:FINEX_PRIVATE_SAMPLES = "D:\statements"`.
 
-3. PDF tests also need `pdftotext` (see Requirements). Set `FINEX_PDFTOTEXT` if it isn't next to the app or on your `PATH`.
+3. PDF tests also need `pdftotext` (see Building from source). Set `FINEX_PDFTOTEXT` if it isn't next to the app or on your `PATH`.
 
 4. Run `go test ./internal/parsers/...`. Each parser checks that every sample parses and adds up against its printed balances; RBC Visa also checks that each statement continues the previous one. Wealthsimple activities prints no balances, so it only checks that each file parses. A missing or empty subfolder is skipped.
 
@@ -120,4 +122,4 @@ A bank or format is one parser package under `internal/parsers/` plus one line i
 
 ## Licence
 
-finex is free software under the GNU General Public License, version 3: see [LICENSE](LICENSE). The third-party components in the installer, including the GPL-licensed xpdf `pdftotext`, and their licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
+Copyright (C) 2026 Mapleia. finex is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE). The third-party components in the installer, including the GPL-licensed xpdf `pdftotext`, and their licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).

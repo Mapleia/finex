@@ -1,4 +1,9 @@
-finex is licensed under the GNU General Public License, version 3 (see LICENSE).
+Copyright (C) 2026 Mapleia
+
+finex is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See the file LICENSE.
 
 This file lists the third-party components in the finex installer and their
 licences. Each licence text is reproduced in full in the second part.
@@ -14,7 +19,12 @@ runs it as its own process. It is not part of finex and keeps its own licence.
       LICENSE file.
       Copyright 1996-2025 Glyph & Cog, LLC.
       https://www.xpdfreader.com/
-      Source code: https://www.xpdfreader.com/download.html
+      Source code for this exact version:
+      https://dl.xpdfreader.com/xpdf-4.06.tar.gz
+      (older versions are kept under https://dl.xpdfreader.com/old/)
+      xpdf's own README, COPYING, COPYING3 and pdftotext help text are in the
+      bin folder as xpdf-README.txt, xpdf-COPYING.txt, xpdf-COPYING3.txt and
+      xpdf-pdftotext.txt.
 
 Go code linked into finex.exe itself. The module list is what
 "go version -m finex.exe" reports; versions are those in go.mod.
