@@ -34,7 +34,7 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 2. **Words:** split each description on whitespace, ignoring case. A word with no letters is dropped and breaks a run: standalone numbers like `12`, `#12`, `0423` and dates like `12/03`. A word with letters keeps its digits, so `7-ELEVEN` and `A1` stay whole.
 3. **Candidates:** every run of 1–3 consecutive kept words, joined by one space, uppercased.
 4. **Counts use the real matcher.** A candidate's rows are the evidence rows that `ledger.Contains` matches with that pattern. So the count is exactly what the saved rule would catch: a run split by a dropped word, or by double spaces in the raw text, counts only rows it really matches.
-5. **Keep** a candidate when it has at least 3 rows, all in one category.
+5. **Keep** a candidate when it has at least 3 rows, all in one category, not counting **kept exceptions**. A kept exception is a row in another category whose category comes from an existing rule that outranks the candidate in `ledger.Rules()` order (exact, or a longer pattern). That rule keeps winning the row after the new rule is saved, so the row can't be mis-filed. A row in another category that was set by hand, or by a rule the candidate would outrank, blocks the candidate: it means the word isn't reliable for future rows.
 6. **Drop** a candidate when:
    - a kept candidate with a shorter pattern catches a superset of its rows in the same category (COFFEE beats SAMPLE COFFEE);
    - or every row it catches, uncategorized ones included, already gets that category from an existing rule.
@@ -47,7 +47,32 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 - One line per suggestion: `"COFFEE" → Food & Drinks · 3 rows agree · would also catch 1 uncategorized`.
 - **Clicking a line** fills Description (contains, with the pattern) and Category, clears labels and the amount condition, and runs the search, so the match list shows what it catches.
 - Apply with "Remember as rule" saves it. The list refreshes after any Apply, so a saved suggestion disappears.
+- A suggestion with kept exceptions says so: `"COFFEE" → Food & Drinks · 10 rows agree · 1 exception kept by rule "SAMPLE COFFEE BEANS"`.
 - An empty list shows one line: "No suggestions yet. They appear once 3 or more categorized rows share a word."
+
+## Overlap with older rules
+
+Today the most specific rule wins (`ledger.Rules()` order), and rows set by hand never change. So a new broad rule never overrides an older, longer rule, whatever its category (see kept exceptions above). The remaining overlap is **redundant older rules**.
+
+After Apply with "Remember as rule" saves a `contains` rule, finex lists the older rules the new one makes redundant, and offers to remove them all in one step:
+
+```
+COFFEE now covers 2 rules with the same category:
+  SAMPLE COFFEE, MAPLE COFFEE BAR      [Remove them]  [Keep]
+```
+
+An older rule is redundant only when removing it changes nothing:
+- the same category;
+- its labels are all in the new rule's labels (ignoring case);
+- no amount bound;
+- its pattern contains the new rule's pattern, ignoring case. Every row it matches is then matched by the new rule.
+
+This holds for both modes, since an exact pattern containing the word also contains it as a substring.
+
+- **Remove them** deletes those rules and re-checks every row with the rules, in one transaction (all or nothing, like every rule write). Nothing changes category. A row the removed rule set is now credited to the new rule.
+- **Keep** leaves them.
+
+Go re-checks redundancy at removal time. It refuses a rule that is no longer redundant, so a stale page can't delete a rule that matters. The offer appears whether or not the rule came from a suggestion.
 
 ## Left to the builder
 
