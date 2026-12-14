@@ -303,7 +303,8 @@ func TestRemoveRedundantJointly(t *testing.T) {
 }
 
 // TestRemoveRedundantRefusesStale: only ids Redundant lists now are removed;
-// anything else refuses the whole call.
+// anything else refuses the whole call. A rule that gained an amount bound is
+// not tested: rules can't be edited to gain one.
 func TestRemoveRedundantRefusesStale(t *testing.T) {
 	led := suggestSetup(t)
 	ids := coffeeRules(t, led)

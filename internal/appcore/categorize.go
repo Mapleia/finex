@@ -186,11 +186,14 @@ func (c *Core) Search(text, mode, op, amount, to string) ([]MatchView, error) {
 
 // Apply adds the category and labels to the ticked rows, then runs pairing
 // in the same transaction, since a new Transfer category can make a row a
-// candidate. A category must already be in the list; labels are only added.
-// An error means nothing was saved.
+// candidate. With Remember it also lists, in the same transaction, the older
+// rules the new rule makes redundant (see categorize.Redundant). A category
+// must already be in the list; labels are only added. An error means nothing
+// was saved.
 func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 	return call(c, "apply", func() (ApplyView, error) {
 		var res categorize.Result
+		var red []ledger.Rule
 		q, err := query(r.Text, r.Mode, r.Op, r.Amount, r.To)
 		if err != nil {
 			return ApplyView{}, err
@@ -201,19 +204,17 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 			if err != nil {
 				return err
 			}
-			_, _, err = c.pairAll()
+			if _, _, err = c.pairAll(); err != nil || res.RuleID == 0 {
+				return err
+			}
+			red, err = categorize.Redundant(c.led, res.RuleID)
 			return err
 		})
 		if err != nil {
 			return ApplyView{}, err
 		}
-		v := ApplyView{RuleSaved: res.RuleID != 0, RuleID: res.RuleID, Redundant: []RuleView{},
+		v := ApplyView{RuleSaved: res.RuleID != 0, RuleID: res.RuleID, Redundant: ruleViews(red),
 			Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
-		if res.RuleID != 0 {
-			if v.Redundant, err = c.redundantViews(res.RuleID); err != nil {
-				return ApplyView{}, err
-			}
-		}
 		if res.Exported > 0 {
 			v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
 		}
@@ -293,12 +294,6 @@ func ruleViews(rules []ledger.Rule) []RuleView {
 	return out
 }
 
-// redundantViews lists the older rules rule id covers. The caller holds c.mu.
-func (c *Core) redundantViews(id int64) ([]RuleView, error) {
-	red, err := categorize.Redundant(c.led, id)
-	return ruleViews(red), err
-}
-
 // RemoveRedundant deletes the older rules ids, which must all still be
 // covered by rule ruleID (see categorize.Redundant), then re-runs the rules and
 // pairing in the same transaction: no row changes category, and the rows those
@@ -363,7 +358,8 @@ func (c *Core) Dismissed() ([]DismissalView, error) {
 }
 
 // DismissSuggestion hides the suggestion (pattern, category); a repeat is a
-// no-op and a blank field is refused.
+// no-op and a blank field is refused. It is one SQL statement, so it needs no
+// c.atomic; nor does RestoreSuggestion.
 func (c *Core) DismissSuggestion(pattern, category string) error {
 	return callErr(c, "dismiss suggestion", func() error {
 		return c.led.Dismiss(ledger.Dismissal{Pattern: pattern, Category: category})

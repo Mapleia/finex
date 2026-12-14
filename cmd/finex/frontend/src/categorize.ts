@@ -181,6 +181,15 @@ async function run(fn: () => Promise<void>) {
   }
 }
 
+// runToasting calls fn and toasts any failure: a problem the user can fix.
+async function runToasting(fn: () => Promise<void>) {
+  try {
+    await fn();
+  } catch (err) {
+    toastError(err);
+  }
+}
+
 // say shows text in the status line; isError colours it as an error.
 function say(text: string, isError = false) {
   ui.status.textContent = text;
@@ -265,8 +274,8 @@ async function loadSuggestions() {
   ui.dismissed.replaceChildren(...(hidden.length === 0
     ? [el("li", { className: "cz-empty", text: "Nothing dismissed." })]
     : hidden.map((d) => {
-      const restore = el("button", { type: "button", text: "Restore" });
-      restore.addEventListener("click", () => run(async () => {
+      const restore = el("button", { type: "button", text: "Restore", "aria-label": `Restore suggestion ${d.Pattern}` });
+      restore.addEventListener("click", () => runToasting(async () => {
         await app.RestoreSuggestion(d.Pattern, d.Category);
         await loadSuggestions();
       }));
@@ -292,12 +301,15 @@ function suggestionRow(s: SuggestionView) {
   const dismiss = el("button", { type: "button", className: "cz-x", text: "×", "aria-label": `Dismiss suggestion ${s.Pattern}` });
   const row = el("li", { className: "cz-sline" }, use, dismiss);
   dismiss.addEventListener("click", () => {
+    const at = [...ui.suggested.children].indexOf(row);
     row.remove();
-    run(async () => {
+    runToasting(async () => {
       try {
         await app.DismissSuggestion(s.Pattern, s.Category);
       } finally {
         await loadSuggestions();
+        // Focus the next line's ×, or the summary when none is left.
+        (ui.suggested.querySelectorAll<HTMLElement>(".cz-x")[at] ?? ui.suggestedCount).focus();
       }
     });
   });
@@ -307,9 +319,10 @@ function suggestionRow(s: SuggestionView) {
 // offerRemoval asks whether to remove the older rules the saved rule covers.
 function offerRemoval(pattern: string, res: ApplyView) {
   const confirm = confirmBox({
-    label: "Remove covered rules", opener: ui.apply, action: "Remove them", cancel: "Keep",
+    // Apply may be disabled after an Apply; Remember stays focusable.
+    label: "Remove covered rules", opener: ui.remember, action: "Remove them", cancel: "Keep",
     body: [el("p", { text: redundantText(pattern, res.Redundant) })],
-    onConfirm: () => run(async () => {
+    onConfirm: () => runToasting(async () => {
       try {
         await app.RemoveRedundant(res.RuleID, res.Redundant.map((r) => r.ID));
         say(`Removed ${count(res.Redundant.length, "rule", "rules")}.`);
