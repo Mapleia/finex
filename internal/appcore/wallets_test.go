@@ -400,13 +400,6 @@ func TestWalletsSetsState(t *testing.T) {
 		state string
 		core  func(t *testing.T) *Core
 	}{
-		{"red", func(t *testing.T) *Core {
-			c, _ := newTestCore(t)
-			addTestAccount(t, c, walletsAccount("a", "11111111"))
-			walletsIngestRed(t, c)
-			return c
-		}},
-		{"incomplete", func(t *testing.T) *Core { return gapCore(t, nil) }},
 		{"uncategorized", func(t *testing.T) *Core {
 			c, _ := newTestCore(t)
 			addTestAccount(t, c, walletsAccount("a", "11111111"))

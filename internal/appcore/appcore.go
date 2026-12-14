@@ -218,8 +218,9 @@ func (c *Core) fail(step string, err error) error {
 
 // call runs fn under c.mu once the app is ready. An error from fn is logged
 // under step and returned as the page's sentence, with fn's value dropped.
-// Methods with their own error wording or several steps lock and check ready
-// themselves.
+// Methods that wrap the error with their own text (notSaved), need a different
+// log step per failure, or run outside the lock do it themselves; a refusal
+// that is already a sentence passes through unchanged.
 func call[T any](c *Core, step string, fn func() (T, error)) (T, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

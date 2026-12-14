@@ -11,7 +11,7 @@ import { errorText, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
@@ -187,7 +187,7 @@ async function openDetail(w: WalletView, id: number) {
       el("td", { className: "num", text: r.Amount }), el("td", { text: r.Category })))));
   const note = el("textarea", { rows: 2, placeholder: "Why this statement is right as it is" });
   const accept = el("button", { type: "button", className: "primary", text: "Accept", disabled: true });
-  note.addEventListener("input", () => { accept.disabled = !canAccept(note.value); });
+  note.addEventListener("input", () => { accept.disabled = note.value.trim() === ""; });
   accept.addEventListener("click", () => done(() => App.AcceptStatement(w.AccountID, id, note.value)));
   panel.replaceChildren(
     el("h2", { text: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
