@@ -271,6 +271,25 @@ func Edit(led *ledger.Ledger, id int64, category string, labels []string) error 
 	return led.SetCategoryEach([]ledger.CategoryChange{{ID: id, Category: c.Category, Labels: canonical(c.Labels, spell)}})
 }
 
+// matching returns the rules that apply to m, in the order of rules: the
+// pattern matches m's description and its amount is within the bounds.
+func matching(rules []ledger.Rule, m Match) ([]ledger.Rule, error) {
+	var out []ledger.Rule
+	for _, r := range rules {
+		if !r.Mode.Matches(r.Pattern, m.Txn.Description) {
+			continue
+		}
+		ok, err := inRange(r.Min, r.Max, m)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
 // ApplyRules re-checks every row the rules may set and returns the ids of the
 // rows whose category or labels changed. Those rows are unexported, not held
 // (a held row must match its saved file), and either uncategorized or
@@ -305,17 +324,11 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 	for _, m := range open {
 		x := m.Txn
 		c := ledger.CategoryChange{ID: x.ID, Labels: x.Labels}
-		for _, r := range rules {
-			if !r.Mode.Matches(r.Pattern, x.Description) {
-				continue
-			}
-			ok, err := inRange(r.Min, r.Max, m)
-			if err != nil {
-				return nil, err
-			}
-			if !ok {
-				continue
-			}
+		apply, err := matching(rules, m)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range apply {
 			if c.RuleID == 0 && slices.Contains(categories, r.Category) {
 				c.Category, c.RuleID = r.Category, r.ID
 			}

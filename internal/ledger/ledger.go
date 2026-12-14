@@ -307,6 +307,16 @@ var migrations = []func(*sql.Tx) error{
 			);`)
 		return err
 	},
+	func(tx *sql.Tx) error {
+		// Rule suggestions the user hid; see Dismissal.
+		_, err := tx.Exec(`
+			CREATE TABLE dismissed_suggestions (
+				pattern  TEXT NOT NULL CHECK (pattern <> ''),
+				category TEXT NOT NULL CHECK (category <> ''),
+				PRIMARY KEY (pattern, category)
+			);`)
+		return err
+	},
 }
 
 // backfillRuleIDs gives each unexported categorized row the id of the one
