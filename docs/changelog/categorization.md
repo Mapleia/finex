@@ -139,3 +139,19 @@ A search can have an amount condition, picked from a dropdown: any amount, =, <,
 `Redundant` lists the rules older than a `contains` rule that it makes redundant: the same category, labels it has (ignoring case), no amount bound, a pattern containing its pattern, and no stored row it matches whose category would change without it: with the older rule removed, the rule that wins the row (`winner`, as `ApplyRules` picks it) gives the same category as now. An exact or bounded new rule makes none redundant, since it doesn't match every row the older one does. `RemoveRedundant` re-checks each id against `Redundant` and removes them only if all pass; the caller runs it in `appcore`'s transaction, which re-runs the rules.
 
 **Why:** removing a redundant rule must change nothing. The four pattern conditions alone miss a rule ranked between the two: with an older SAMPLE COFFEE → Food, COFFEE BAR → Groceries and a new COFFEE → Food, removing SAMPLE COFFEE would move a SAMPLE COFFEE BAR row to Groceries. The check covers stored rows only. A stale page must not delete a rule that still decides a row.
+
+## Suggestions on the Categorize page
+
+*Where:* `internal/appcore/categorize.go`, `cmd/finex/frontend/src/categorize.ts`, `categorize-state.ts` · *Updated:* 2026-12-14
+
+A "Suggested rules · N" section sits beside "Rules · N". Each line reads `"COFFEE" → Food & Drinks · 3 rows agree · would also catch 1 uncategorized`, plus ` · 1 exception kept by rule "…"` when rules keep exceptions. Clicking a line fills the form as a contains search for the pattern with the category, clears labels and the amount condition, and runs the search; the user saves it with Apply and Remember as rule. A × dismisses a pair at once, and a nested "Dismissed · N" list restores it. The lists reload after every Apply, dismiss and restore, so Go stays the one source of the list.
+
+**Why:** filling the existing form reuses the live match list and Apply, so a suggestion needs no rule editor of its own.
+
+## Removing covered rules after Apply
+
+*Where:* `internal/appcore/categorize.go` (`ApplyView.RuleID`, `Redundant`; `RemoveRedundant`), `categorize.ts` · *Updated:* 2026-12-14
+
+When Apply saves a rule, `ApplyView` carries its ID and `categorize.Redundant`'s older rules (never nil). The page shows them in the shared confirm box with **Remove them** and **Keep**. `RemoveRedundant` runs in `pairedWrite`, so the rules re-run in the same transaction: no row changes category, and the rows an older rule decided are credited to the new rule. Go re-checks every ID, so a stale offer removes nothing.
+
+**Why:** the page is untrusted and the rules may have changed since the offer; `categorize.RemoveRedundant` refuses any rule that is no longer covered.

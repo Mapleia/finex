@@ -76,3 +76,14 @@
 .cz-rules { margin-top: var(--space-section); padding-top: 12px; border-top: 1px solid var(--line); }
 .cz-rules summary { font: 600 15px var(--head); cursor: pointer; }
 .cz-rules table { margin-top: 8px; }
+
+/* Suggested rules: a line to click, and a × or Restore at its end. */
+.cz-sugg { list-style: none; margin: 8px 0 0; padding: 0; }
+.cz-sline { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.cz-use { flex: 1; min-height: 0; padding: 6px; border: 0; border-radius: 0; background: none; font-weight: 400; text-align: left; }
+.cz-use:hover { background: var(--hover); }
+.cz-x { min-height: 0; padding: 2px 8px; }
+.cz-dismissed { margin-top: 8px; }
+.cz-dismissed summary { font: 600 var(--text-sm) var(--head); cursor: pointer; }
+.cz-rules + .cz-rules { margin-top: 0; }
+

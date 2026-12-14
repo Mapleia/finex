@@ -18,6 +18,8 @@ export interface ConfirmOptions {
   host?: HTMLElement;
   /** hideOpener hides the opener while the box is open. */
   hideOpener?: boolean;
+  /** cancel is the dismissing button's text; default "Cancel". */
+  cancel?: string;
 }
 
 export interface Confirm {
@@ -32,7 +34,7 @@ export interface Confirm {
 export function confirmBox(o: ConfirmOptions): Confirm {
   const host = (): HTMLElement => o.host ?? box;
   const go = el("button", { type: "button", className: "primary", text: o.action });
-  const cancel = el("button", { type: "button", text: "Cancel" });
+  const cancel = el("button", { type: "button", text: o.cancel ?? "Cancel" });
   const box = el("div", { className: "confirm-box", role: "group", "aria-label": o.label },
     ...o.body, el("div", { className: "buttons" }, go, cancel));
   const set = (open: boolean) => {

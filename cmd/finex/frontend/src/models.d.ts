@@ -39,6 +39,8 @@ export interface ApplyRequest {
 export interface ApplyView {
   RuleSaved: boolean;
   Message: string;
+  RuleID: number;
+  Redundant: RuleView[];
 }
 
 export interface RuleView {
@@ -48,6 +50,19 @@ export interface RuleView {
   Category: string;
   Labels: string[];
   Amount: string;
+}
+
+export interface SuggestionView {
+  Pattern: string;
+  Category: string;
+  Agree: number;
+  Catch: number;
+  Kept: KeptView[];
+}
+
+export interface DismissalView {
+  Pattern: string;
+  Category: string;
 }
 
 export interface LabelView {
@@ -196,6 +211,11 @@ export interface MirrorRequest {
 export interface StartOverResult {
   Backup: string;
   Warning: string;
+}
+
+export interface KeptView {
+  Rule: string;
+  Rows: number;
 }
 
 export interface StatementView {
