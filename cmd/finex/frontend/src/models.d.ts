@@ -6,7 +6,6 @@ export interface BootState {
   Error: string;
   PDFReader: boolean;
   DebugLog: boolean;
-  LogDir: string;
   HideCommitted: boolean;
 }
 
@@ -38,8 +37,6 @@ export interface ApplyRequest {
 }
 
 export interface ApplyView {
-  Changed: number;
-  Exported: number;
   RuleSaved: boolean;
   Message: string;
 }
@@ -75,7 +72,6 @@ export interface FileView {
   Status: string;
   Message: string;
   Statements: StatementView[];
-  New: number;
   AlreadyKnown: number;
   Categorized: number;
   Paired: number;
@@ -144,7 +140,7 @@ export interface StatementDetail {
   Problems: string[];
   Blockers: string[];
   AcceptNote: string;
-  Rows: RowView[];
+  Rows: TxnRow[];
 }
 
 export interface EditRowRequest {
@@ -212,7 +208,6 @@ export interface StatementView {
   Candidates: Choice[];
   From: string;
   To: string;
-  IDMethod: string;
   Rows: number;
   Opening: string;
   Closing: string;
@@ -237,11 +232,15 @@ export interface BlockerView {
   Period: string;
 }
 
-export interface RowView {
+export interface TxnRow {
+  ID: number;
   Date: string;
   Description: string;
   Amount: string;
   Category: string;
+  Labels: string[];
+  Exported: string;
+  Held: boolean;
 }
 
 export interface StatementBlock {
@@ -310,17 +309,6 @@ export interface Choice {
 export interface KindChoice {
   Kind: string;
   Formats: FormatChoice[];
-}
-
-export interface TxnRow {
-  ID: number;
-  Date: string;
-  Description: string;
-  Amount: string;
-  Category: string;
-  Labels: string[];
-  Exported: string;
-  Held: boolean;
 }
 
 export interface MissingView {

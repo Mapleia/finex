@@ -199,10 +199,17 @@ func transferSide(s pairing.Side) (TransferSide, error) {
 		Held: s.Txn.Held && s.Txn.BatchID == 0, Out: s.Txn.Amount < 0}, nil
 }
 
-// transferCandidate converts a pairing candidate for the page.
-func transferCandidate(c pairing.Candidate) (TransferCandidate, error) {
-	side, err := transferSide(c.Side)
-	return TransferCandidate{side, c.MirrorWallet}, err
+// transferCandidates converts pairing candidates for the page; never nil.
+func transferCandidates(cs []pairing.Candidate) ([]TransferCandidate, error) {
+	out := make([]TransferCandidate, 0, len(cs))
+	for _, c := range cs {
+		side, err := transferSide(c.Side)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, TransferCandidate{side, c.MirrorWallet})
+	}
+	return out, nil
 }
 
 // Transfers returns what the Transfers screen shows: the questions, the rows
@@ -231,15 +238,14 @@ func (c *Core) transfers() (TransfersView, error) {
 		if err != nil {
 			return v, err
 		}
-		tq := TransferQuestion{Row: row, Candidates: []TransferCandidate{}}
+		tq := TransferQuestion{Row: row}
+		if tq.Candidates, err = transferCandidates(q.Candidates); err != nil {
+			return v, err
+		}
 		for _, cand := range q.Candidates {
-			tc, err := transferCandidate(cand)
-			if err != nil {
-				return v, err
-			}
-			tq.Candidates = append(tq.Candidates, tc)
-			if tq.Note == "" && cand.MirrorWallet != "" {
+			if cand.MirrorWallet != "" {
 				tq.Note = "This looks like the other side of a row you sent to " + cand.MirrorWallet + "."
+				break
 			}
 		}
 		if q.SendTo != "" {
@@ -274,13 +280,9 @@ func (c *Core) transfers() (TransfersView, error) {
 		if err != nil {
 			return v, err
 		}
-		ut := UnpairedTransfer{Row: row, Labels: append([]string{}, u.Row.Txn.Labels...), Candidates: []TransferCandidate{}}
-		for _, cand := range u.Candidates {
-			tc, err := transferCandidate(cand)
-			if err != nil {
-				return v, err
-			}
-			ut.Candidates = append(ut.Candidates, tc)
+		ut := UnpairedTransfer{Row: row, Labels: append([]string{}, u.Row.Txn.Labels...)}
+		if ut.Candidates, err = transferCandidates(u.Candidates); err != nil {
+			return v, err
 		}
 		v.Unpaired = append(v.Unpaired, ut)
 	}

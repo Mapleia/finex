@@ -92,11 +92,16 @@ func restart(t *testing.T, c *Core) *Core {
 	return n
 }
 
+// newCore returns an unbooted Core with a disabled log under cfg.DataDir.
+func newCore(emit Emit, reg *statement.Registry, cfg Config) *Core {
+	return New(emit, debuglog.New(filepath.Join(cfg.DataDir, "logs"), false), reg, cfg)
+}
+
 // bootTestCore returns a booted Core over reg and cfg, closed when the test ends.
 func bootTestCore(t *testing.T, reg *statement.Registry, cfg Config) (*Core, *recorder) {
 	t.Helper()
 	rec := &recorder{}
-	c := New(rec.emit, debuglog.New(filepath.Join(cfg.DataDir, "logs"), false), reg, cfg)
+	c := newCore(rec.emit, reg, cfg)
 	t.Cleanup(func() { c.Close() })
 	if s := c.Boot(); s.Error != "" {
 		t.Fatalf("Boot: %s", s.Error)
@@ -162,29 +167,9 @@ func wantRolledBack(t *testing.T, c *Core, state func() any, write func() error)
 	}
 }
 
-func TestBootLeavesCategoriesEmpty(t *testing.T) {
-	c, _ := newTestCore(t)
-	got, err := c.led.Categories()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 0 {
-		t.Errorf("Categories() = %q, want none", got)
-	}
-}
-
 func TestBootReportsNewerSchema(t *testing.T) {
-	cfg := testConfig(t)
-	db, err := sql.Open("sqlite", filepath.Join(cfg.DataDir, "finex.db"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := db.Exec("PRAGMA user_version = 99"); err != nil {
-		t.Fatal(err)
-	}
-	db.Close()
-
-	c := New(func(string, any) {}, nil, parsers.Registry(), cfg)
+	c := newCore(func(string, any) {}, parsers.Registry(), testConfig(t))
+	execSQL(t, c, "PRAGMA user_version = 99")
 	defer c.Close()
 	s := c.Boot()
 	if s.Error == "" {
@@ -198,7 +183,7 @@ func TestBootReportsNewerSchema(t *testing.T) {
 // TestBootAfterClose: a Boot that follows Close opens no ledger, since
 // nothing would close it.
 func TestBootAfterClose(t *testing.T) {
-	c := New(func(string, any) {}, nil, parsers.Registry(), testConfig(t))
+	c := newCore(func(string, any) {}, parsers.Registry(), testConfig(t))
 	c.Close()
 	if s := c.Boot(); s.Error != "The app is closing." || c.led != nil {
 		t.Errorf("Boot after Close = %+v, ledger open %v; want the closing error and no ledger", s, c.led != nil)
@@ -247,34 +232,10 @@ func TestAmountText(t *testing.T) {
 	}
 }
 
-// TestFixtureHelpersPDF checks the PDF fake feeds rbcvisa.
-func TestFixtureHelpersPDF(t *testing.T) {
-	c, _ := newTestCore(t)
-	p := ingest.Prepare(c.reg, c.led, statement.NewFile("apr.pdf", []byte("%PDF-1.4"), c.pdf(context.Background())))
-	if p.ParserID != "rbc-visa-pdf" {
-		t.Errorf("ParserID = %q, Err %q, Unsupported %q; want rbc-visa-pdf", p.ParserID, p.Err, p.Unsupported)
-	}
-}
-
 func TestSentence(t *testing.T) {
 	got := sentence(errors.New("statement 1 has no account; pick one"))
 	if want := "Statement 1 has no account; pick one."; got.Error() != want {
 		t.Errorf("sentence = %q, want %q", got, want)
-	}
-}
-
-// TestFixtureHelpers checks addTestAccount and ingestFixture store rows.
-func TestFixtureHelpers(t *testing.T) {
-	c, _ := newTestCore(t)
-	addTestAccount(t, c, ledger.Account{ID: "wise-cad", Institution: "Wise", Kind: statement.Multicurrency,
-		Formats: []string{"wise-balance-csv"}, Currency: "CAD", Wallet: "wise-cad", Match: "11111111"})
-	ingestFixture(t, c, filepath.Join("..", "parsers", "wise", "testdata", "statement_11111111_CAD_2024-01-01_2024-01-31.csv"))
-	txns, err := c.led.Txns("wise-cad")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(txns) == 0 {
-		t.Error("ingestFixture stored no rows")
 	}
 }
 

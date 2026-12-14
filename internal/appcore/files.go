@@ -16,7 +16,6 @@ import (
 	"finex/internal/debuglog"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
-	"finex/internal/money"
 	"finex/internal/statement"
 )
 
@@ -37,7 +36,6 @@ type StatementView struct {
 	AccountID  string
 	Candidates []Choice
 	From, To   string // YYYY-MM-DD or ""
-	IDMethod   string
 	Rows       int
 	Opening    string // amountText, "" when not printed
 	Closing    string
@@ -69,7 +67,7 @@ type FileView struct {
 	Statements []StatementView
 	// Set when committed, which has no Message. Categorized and Paired count
 	// rows across the whole ledger.
-	New, AlreadyKnown, Categorized, Paired int
+	AlreadyKnown, Categorized, Paired int
 }
 
 // StatementEdit is the user's account pick and period for one statement.
@@ -132,6 +130,17 @@ const msgListNotStored = "the files list couldn't be stored"
 
 // errReading refuses a change to an entry whose file is still being read.
 var errReading = errors.New("This file is still being read.")
+
+// listed refuses an entry that isn't in the list (nil) or is still being read.
+func listed(e *fileEntry) error {
+	switch {
+	case e == nil:
+		return errors.New("This file isn't in the list.")
+	case e.view.Status == "reading":
+		return errReading
+	}
+	return nil
+}
 
 // job is one entry's file to read outside c.mu: the entry's ID and what was
 // read from its source.
@@ -427,7 +436,7 @@ func (c *Core) fileView(p ingest.Preview, accounts []ledger.Account) FileView {
 	}
 	for i, pl := range p.Statements {
 		sv := StatementView{Index: i, Account: pl.St.Account, AccountID: pl.AccountID, Candidates: []Choice{},
-			From: day(pl.St.From), To: day(pl.St.To), IDMethod: pl.St.IDMethod, Rows: len(pl.St.Txns),
+			From: day(pl.St.From), To: day(pl.St.To), Rows: len(pl.St.Txns),
 			Problems: append([]string{}, pl.Problems...), Refused: pl.Refused, NeedsPeriod: pl.NeedsPeriod}
 		for _, id := range pl.Candidates {
 			if w, ok := wallets[id]; ok {
@@ -489,22 +498,6 @@ func statementSums(sv *StatementView, st statement.Statement) error {
 	return nil
 }
 
-// rowsSumOffBy returns Opening + rows, and its absolute difference from
-// Closing. rowsSum is nil without an opening; offBy is nil without a closing
-// or when the two agree.
-func rowsSumOffBy(opening, closing *money.Minor, rows money.Minor) (rowsSum, offBy *money.Minor) {
-	if opening == nil {
-		return nil, nil
-	}
-	s := *opening + rows
-	rowsSum = &s
-	if closing != nil && s != *closing {
-		d := max(s-*closing, *closing-s)
-		offBy = &d
-	}
-	return rowsSum, offBy
-}
-
 // EditFile applies the page's edits to the stored preview, re-checks it and
 // stores the edits so they survive a restart.
 func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
@@ -514,11 +507,8 @@ func (c *Core) EditFile(sha string, edits []StatementEdit) (FileView, error) {
 		return FileView{}, err
 	}
 	_, e := c.entry(sha)
-	switch {
-	case e == nil:
-		return FileView{}, errors.New("This file isn't in the list.")
-	case e.view.Status == "reading":
-		return FileView{}, errReading
+	if err := listed(e); err != nil {
+		return FileView{}, err
 	}
 	accounts, err := c.led.Accounts()
 	if err != nil {
@@ -611,43 +601,37 @@ func editDate(text string, have time.Time, editable bool) (time.Time, error) {
 // automatic pairing over the ledger, all in one transaction. An error means
 // nothing was stored and the file can be committed again.
 func (c *Core) CommitFile(sha string) (FileView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return FileView{}, err
-	}
-	_, e := c.entry(sha)
-	if e == nil {
-		return FileView{}, errors.New("This file isn't in the list.")
-	}
-	if e.view.Status == "reading" {
-		return FileView{}, errReading
-	}
-	if s := e.view.Status; s != "red" && s != "balanced" {
-		return FileView{}, errors.New("Only a balanced or red file can be committed.")
-	}
-	var res ledger.IngestResult
-	var n, paired int
-	err := c.atomic(func() error {
-		var err error
-		if res, err = ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now()); err != nil {
-			return err
+	return call(c, "commit file", func() (FileView, error) {
+		_, e := c.entry(sha)
+		if err := listed(e); err != nil {
+			return FileView{}, err
 		}
-		if err := c.led.DeletePendingFile(e.view.ID); err != nil {
-			return err
+		if s := e.view.Status; s != "red" && s != "balanced" {
+			return FileView{}, errors.New("Only a balanced or red file can be committed.")
 		}
-		paired, n, err = c.pairAll()
-		return err
+		var res ledger.IngestResult
+		var n, paired int
+		err := c.atomic(func() error {
+			var err error
+			if res, err = ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now()); err != nil {
+				return err
+			}
+			if err := c.led.DeletePendingFile(e.view.ID); err != nil {
+				return err
+			}
+			paired, n, err = c.pairAll()
+			return err
+		})
+		if err != nil {
+			return FileView{}, err
+		}
+		v := &e.view
+		v.Status, v.Message = "committed", ""
+		v.AlreadyKnown, v.Categorized, v.Paired = res.AlreadyKnown, n, paired
+		out := *v
+		c.dropCommitted()
+		return out, nil
 	})
-	if err != nil {
-		return FileView{}, c.fail("commit file", err)
-	}
-	v := &e.view
-	v.Status, v.Message = "committed", ""
-	v.New, v.AlreadyKnown, v.Categorized, v.Paired = res.New, res.AlreadyKnown, n, paired
-	out := *v
-	c.dropCommitted()
-	return out, nil
 }
 
 // SetHideCommitted stores the setting; turning it on drops the files already
@@ -684,11 +668,8 @@ func (c *Core) DiscardFile(id string) error {
 		return err
 	}
 	i, e := c.entryByID(id)
-	switch {
-	case e == nil:
-		return errors.New("This file isn't in the list.")
-	case e.view.Status == "reading":
-		return errReading
+	if err := listed(e); err != nil {
+		return err
 	}
 	if err := c.led.DeletePendingFile(id); err != nil {
 		c.fail("discard file", err)
@@ -748,13 +729,10 @@ func (c *Core) RetryFile(id string) (FileView, error) {
 	c.mu.Lock()
 	_, e := c.entryByID(id)
 	err := c.ready()
-	switch {
-	case err != nil:
-	case e == nil:
-		err = errors.New("This file isn't in the list.")
-	case e.view.Status == "reading":
-		err = errReading
-	case e.view.Status != "error" && e.view.Status != "unsupported":
+	if err == nil {
+		err = listed(e)
+	}
+	if err == nil && e.view.Status != "error" && e.view.Status != "unsupported" {
 		err = errors.New("Only a file that failed or isn't supported can be tried again.")
 	}
 	if err != nil {
