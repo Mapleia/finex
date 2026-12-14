@@ -316,13 +316,28 @@ func (l *Ledger) ExportAnchor(accountID string) (time.Time, bool, error) {
 	return t, err == nil, err
 }
 
+// ExportOpening returns the opening amount stored on the account's first
+// batch, 0 when none was stored, and false if the account has never been
+// exported.
+func (l *Ledger) ExportOpening(accountID string) (money.Minor, bool, error) {
+	var opening sql.NullInt64
+	err := l.q().QueryRow(`SELECT opening FROM batches WHERE account_id=? ORDER BY id LIMIT 1`, accountID).Scan(&opening)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, false, nil
+	}
+	if err != nil {
+		return 0, false, err
+	}
+	return money.Minor(opening.Int64), true, nil
+}
+
 // HasBatch reports whether any export batch has been confirmed for the account.
 func (l *Ledger) HasBatch(accountID string) (bool, error) {
 	return exists(l.q(), `SELECT 1 FROM batches WHERE account_id=?`, accountID)
 }
 
 // ConfirmBatch records that the listed transactions were exported, with the
-// opening-balance amount exported alongside them (nil when there was none),
+// wallet's starting amount on its first export (nil when zero or later),
 // and returns the new batch id. The account's first batch must carry anchor,
 // the From of the statement whose Opening it used; later batches ignore it.
 // Every id must be an unexported transaction of the account, listed once, and
@@ -330,7 +345,7 @@ func (l *Ledger) HasBatch(accountID string) (bool, error) {
 // also takes every other unexported row of the account posted (or, with no
 // posting date, dated) before anchor, since the opening already counts it.
 func (l *Ledger) ConfirmBatch(accountID string, txnIDs []int64, opening *money.Minor, anchor, at time.Time) (int64, error) {
-	// An empty batch would make HasBatch true and suppress the opening row for good.
+	// An empty batch would make HasBatch true and fix the starting amount with nothing exported.
 	if len(txnIDs) == 0 {
 		return 0, errors.New("a batch needs at least one transaction")
 	}

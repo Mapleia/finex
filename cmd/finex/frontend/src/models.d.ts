@@ -170,6 +170,7 @@ export interface WalletDetailView {
   Wallet: string;
   Currency: string;
   State: string;
+  StartingAmount: string;
   Statements: StatementBlock[];
   Backfill: BackfillView;
 }
@@ -179,7 +180,7 @@ export interface ExportView {
   Wallet: string;
   Name: string;
   Rows: number;
-  Opening: string;
+  StartingAmount: string;
   Mapping: string[];
   NewCategories: string[];
   MaybeTransfers: string;

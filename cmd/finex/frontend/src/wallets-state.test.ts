@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
@@ -76,4 +76,9 @@ test("editCategory: blank is uncategorized, a listed name is kept, anything else
   assert.deepEqual(editCategory("  ", listed), { category: "" });
   assert.deepEqual(editCategory(" Rent ", listed), { category: "Rent" });
   assert.deepEqual(editCategory("Rnet", listed), { error: "'Rnet' isn't one of your categories. Pick one from the list, or add it on Categorize first." });
+});
+
+test("startingAmountText names the amount and currency, or nothing when unknown", () => {
+  assert.equal(startingAmountText("0.00", "CAD"), "Spendee starting amount: 0.00 CAD");
+  assert.equal(startingAmountText("", "CAD"), "");
 });

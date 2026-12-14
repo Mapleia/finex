@@ -35,6 +35,12 @@ export interface RowFilter {
   uncategorized: boolean;
 }
 
+// startingAmountText is the line naming the wallet's Spendee starting amount,
+// or "" when the amount is unknown.
+export function startingAmountText(amount: string, currency: string): string {
+  return amount ? `Spendee starting amount: ${amount} ${currency}` : "";
+}
+
 // filterRows keeps the rows every ticked filter accepts, in order. It hides
 // rows only; the statement's figures stay as Go sent them.
 export function filterRows(rows: TxnRow[], f: RowFilter): TxnRow[] {
