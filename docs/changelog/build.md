@@ -12,10 +12,11 @@ The project uses only:
 - xpdf `pdftotext` 4.06, an external program
 - `github.com/tc-hib/go-winres` v0.3.3, a build-time tool that embeds the icon (see "The exe's icon"); it is not in `go.mod`
 - `typescript` from npm, a dev-only compiler, pinned exactly in `cmd/finex/frontend/package-lock.json`
+- WiX 6.0.2 with its UI and Util extensions, a build-time tool for the MSI (a dotnet global tool, not in `go.mod`)
 
 Adding anything else needs the user's approval first. Go versions are pinned in `go.sum`, and `go mod verify` must pass. Nothing from npm ships in the app: `typescript` is a devDependency, and the app embeds only its output. Excel files are read with `archive/zip` and `encoding/xml`.
 
-**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time.
+**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time. The user approved WiX 6.0.2 on 2026-12-14 for the installer, the same version vid-to-gif uses; it ships nothing of its own.
 
 ## PDF text comes from xpdf `pdftotext` 4.06
 
@@ -51,8 +52,52 @@ The window is `github.com/wailsapp/wails/v2` v2.17.0, the version vid-to-gif shi
 
 ## The exe's icon is embedded with go-winres
 
-*Where:* `cmd/finex/icon.svg`, `icon-small.svg`, `icon.ico`, `winres.json`, `rsrc_windows_amd64.syso`, `main.go` · *Updated:* 2026-11-28
+*Where:* `cmd/finex/icon.svg`, `icon-small.svg`, `icon.ico`, `winres.json`, `rsrc_windows_amd64.syso`, `main.go` · *Updated:* 2026-12-14
 
-The icon is the "f over the rule" monogram. `icon.svg` is the full design (48, 64 and 256 px); `icon-small.svg` is the simplified one (16, 24 and 32 px). `icon.ico` packs all six sizes as PNG entries. `winres.json` embeds it as icon group 3, the group Wails loads for the window icon (`winc.AppIconID`), and as 32512 (`IDI_APPLICATION`, the window class icon); Explorer shows the first group, 3. It also sets the version info: product name `finex`, a plain description, version 0.1.0, no company. The `//go:generate` line in `main.go` runs `go-winres` v0.3.3 through `go run pkg@version`, so `go.mod` and `go.sum` don't change. The generated `rsrc_windows_amd64.syso` is committed, and the Go linker picks it up on a plain `go build`.
+The icon is the "f over the rule" monogram. `icon.svg` is the full design (48, 64 and 256 px); `icon-small.svg` is the simplified one (16, 24 and 32 px). `icon.ico` packs all six sizes as PNG entries. `winres.json` embeds it as icon group 3, the group Wails loads for the window icon (`winc.AppIconID`), and as 32512 (`IDI_APPLICATION`, the window class icon); Explorer shows the first group, 3. It also sets the version info: product name `finex`, a plain description, no company, and version 0.0.0 as the dev default; a release build overrides both versions with `--file-version` and `--product-version` (see "The version comes from the release build"). The `//go:generate` line in `main.go` runs `go-winres` v0.3.3 through `go run pkg@version`, so `go.mod` and `go.sum` don't change. The generated `rsrc_windows_amd64.syso` is committed, and the Go linker picks it up on a plain `go build`.
 
 **Why:** the exe and the window showed the default icon. go-winres is the tool vid-to-gif already uses for the same job, and it runs only at build time, so nothing from it ships. The user approved it on 2026-11-28.
+
+## finex is GPL-3.0-or-later
+
+*Where:* `LICENSE`, `README.md`, `THIRD-PARTY-NOTICES.txt`, `installer/license.rtf` · *Updated:* 2026-12-14
+
+finex is "Copyright (C) 2026 Mapleia", under the GNU General Public License version 3 or, at the user's option, any later version. `LICENSE` is the bare GPL-3.0 text, which grants version 3 only, so the "or any later version" grant and the copyright line are stated in the README's Licence section, at the top of `THIRD-PARTY-NOTICES.txt` and in `installer/license.rtf`. `THIRD-PARTY-NOTICES.txt` lists the bundled xpdf `pdftotext` and the Go modules linked into the exe, each with its licence, and reproduces every licence text. `license.rtf` is a short hand-written notice (copyright, the grant, "the full text is `LICENSE` in the install folder", the bundled xpdf); it holds no copy of the GPL, so there is nothing to regenerate when `LICENSE` changes.
+
+**Why:** the user chose a copyleft licence: anyone may use, share and even charge for finex, but whoever passes it on must give the source under the same licence. The MSI installs `LICENSE`, so the licence dialog doesn't need a second 680-line copy.
+
+## pdftotext is pinned in `deps.json` and fetched by `build/fetchtools`
+
+*Where:* `deps.json`, `build/fetchtools` · *Updated:* 2026-12-14
+
+`deps.json` pins xpdf `pdftotext` 4.06: the Windows zip's https URL, the path of the exe inside it, and the sha256 of that extracted exe (not of the zip). `go run ./build/fetchtools deps.json bin` skips the download when `bin\pdftotext.exe` already has that hash; an existing file with another hash is removed before the download, so a failed fetch leaves no `pdftotext.exe`. The zip is read into memory (at most 128 MB; the real one is about 20 MB), the entry is read from it (at most 32 MB; the real one is about 2 MB), the hash is checked, and only then is the exe written to a temp file in `bin` and renamed into place. The zip isn't hash-pinned, so the caps are what stop a swapped download from filling the disk before the hash check; reading past a cap is an error. A URL that isn't https is refused before any request, and so is a redirect to anything but https. A `deps.json` that lists no tools is an error, so a misspelled key can't pass with nothing checked. The program is stdlib only and is run by `release.ps1`; the app never downloads anything. Tests use a synthetic zip on a local `httptest` TLS server, never the real URL.
+
+**Why:** the exe is bundled into the installer, so a wrong or tampered file must never reach `bin`. Hashing the extracted exe (the file that ships) rather than the zip keeps the pin valid if xpdf repackages the zip, and a rename after verification means a crash can't leave a half-written exe that later passes for good. In-memory handling is the shortest code for two small files, and the caps keep it bounded. The same pin-and-verify approach vid-to-gif uses for ffmpeg.
+
+## The version comes from the release build
+
+*Where:* `cmd/finex/app.go`, `cmd/finex/winres.json` · *Updated:* 2026-12-14
+
+`var version = "dev"` in `cmd/finex` is set by `-ldflags "-X main.version=<x.y.z>"`; the first debug-log line is `finex <version> on Windows ...`. The exe's version resource comes from `winres.json` (0.0.0 for dev builds); the release script runs `go-winres make --in winres.json --out rsrc --arch amd64 --file-version <x.y.z> --product-version <x.y.z>` (v0.3.3) before building, which replaces both the fixed and the string versions, and restores the committed `rsrc_windows_amd64.syso` afterwards.
+
+**Why:** the version is written once, at release time, and flows to the exe's properties, the log and the installer, so nothing in the repo needs editing per release and a dev build can't pass for a release.
+
+## The MSI installs per machine, with the app's data left alone
+
+*Where:* `installer/finex.wxs`, `installer/license.rtf`, `third_party/xpdf/` · *Updated:* 2026-12-14
+
+The MSI is per-machine only (admin needed) and installs to `C:\Program Files\finex`: `finex.exe`, `LICENSE`, `THIRD-PARTY-NOTICES.txt`, and in `bin\` `pdftotext.exe` (the path the app looks in first after `FINEX_PDFTOTEXT`) with xpdf's own `xpdf-README.txt`, `xpdf-COPYING.txt`, `xpdf-COPYING3.txt` and `xpdf-pdftotext.txt` (the help text). Those four are committed unchanged in `third_party/xpdf/` (copied from the xpdf 4.06 tools zip; `.gitattributes` keeps their bytes as they are). xpdf's licence requires all of its documentation when unmodified binaries are redistributed, and the notices link the exact 4.06 source archive. The MSI adds a Start-menu shortcut (a child of the exe's file, so no per-user registry key path is needed) and the ARP icon `cmd/finex/icon.ico`. The UI is `WixUI_InstallDir`: welcome, licence, folder, install. The licence dialog shows `license.rtf` (see "finex is GPL-3.0-or-later"). `MajorUpgrade` replaces older versions, also one with the same version (a rebuilt release gets a new ProductCode, so without that there would be two entries in Programs and Features), and refuses a downgrade with a message.
+
+The UpgradeCode is `BD412DC7-1086-4674-9253-7BBAF1541A06`. It identifies finex across versions and must never change. The manufacturer is `Mapleia`.
+
+Nothing is written under LocalAppData. The database and settings in `%LOCALAPPDATA%\finex` survive uninstall and upgrade.
+
+**Why:** the app has no per-user needs, and one install location lets the app find `bin\pdftotext.exe` next to the exe. The user's ledger is their financial record, so no installer step touches it. The layout adapts vid-to-gif's `vid2gif.wxs`, minus its per-user scope, optional tool features and data-folder removal, which finex doesn't need.
+
+## `release.ps1` builds, checks and publishes a release
+
+*Where:* `release.ps1` · *Updated:* 2026-12-14
+
+The script asks for an `a.b.c` tag (`v1.2.3`; MSI versions are numeric, so there are no pre-release tags) and stops if a GitHub release for it already exists, or if HEAD isn't on `origin` (`git branch -r --contains HEAD`). It then clears `dist\`, fetches the pinned `pdftotext` into `bin\` (`go run ./build/fetchtools deps.json bin`), builds the page (`npm ci && npm run build`), regenerates the exe's resources with the version through `go-winres`, builds `dist\finex.exe` with `-X main.version`, and restores the committed `rsrc_windows_amd64.syso` (`git checkout`, on success and on failure). It builds `dist\finex-<version>.msi` with `wix build -pdbtype none` and writes `checksums.txt`. After a `y` it runs `gh release create --target <HEAD sha>`, which creates the tag.
+
+**Why:** one script keeps the steps in the order the build needs: the page before the exe, the resources before the exe, `pdftotext` before the MSI. The publish step is confirmed so a build can be checked in `dist\` first. Letting `gh` create the tag on a pushed commit replaces local and remote tag handling: the tag can't point at an unpushed commit. Restoring the `.syso` keeps the tree clean and a dev build from carrying a release version. `bin\` and `dist\` are git-ignored.

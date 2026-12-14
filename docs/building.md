@@ -38,4 +38,6 @@ On a dev machine, point `FINEX_PDFTOTEXT` at a `pdftotext.exe` (xpdf 4.06) befor
 
 The app keeps its data in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` and `webview\`.
 
-Packaging (the installer and the bundled `pdftotext`) is plan 6.
+## Releasing
+
+One-time setup: WiX 6.0.2 (`dotnet tool install --global wix --version 6.0.2`, then `wix extension add --global WixToolset.UI.wixext/6.0.2`), `gh` logged in, and the release commit pushed to `origin`. Then run `.\release.ps1` and give an `a.b.c` tag such as `v0.1.0`. The script fetches the pinned `pdftotext` into `bin\` (about 20 MB the first time, checked against `deps.json`), builds the page and the exe with the version, builds `dist\finex-<version>.msi`, writes `dist\checksums.txt`, and after a `y` runs `gh release create`, which tags the pushed HEAD. Nothing is published until that `y`, so check `dist\` first. The installer layout is in `installer\finex.wxs`.

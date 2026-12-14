@@ -8,6 +8,9 @@ One Go module, `finex`. It follows go.dev/doc/modules/layout's server-project sh
 
 ```
 go.mod
+deps.json                  pins the external tool (xpdf pdftotext): URL, zip entry, sha256
+release.ps1                interactive release: build, MSI, checksums, gh release
+LICENSE                    GPL-3.0 text; THIRD-PARTY-NOTICES.txt lists what ships with it
 cmd/finex/                 desktop app: Wails main, bound App struct, paths
   frontend/                the page: index.html and CSS here; tsc turns src/ into js/
     src/                   TypeScript modules and their *.test.ts
@@ -15,6 +18,10 @@ cmd/finex/                 desktop app: Wails main, bound App struct, paths
       api.d.ts             the bound App methods and runtime functions, by hand
       dev/                 contrast check and its test; tsc skips it, so js/ never holds it
     js/                    tsc output (generated, ignored); the app embeds it
+build/fetchtools/          release-time: fetches the pinned pdftotext into bin/ (stdlib; tests use a local TLS server)
+installer/                 finex.wxs (WiX 6 MSI) and license.rtf (the licence dialog's notice)
+third_party/xpdf/          xpdf's README, COPYING, COPYING3 and pdftotext help, shipped beside pdftotext.exe
+bin/  dist/                generated and git-ignored: the fetched pdftotext; the release's exe, MSI and checksums
 internal/
   money/                   integer minor units, parse/format per currency
   statement/               domain types (Statement, Txn, Kind, Proof) + Parser contract + Registry
@@ -234,3 +241,5 @@ Errors returned from `internal/` packages are wrapped with `%w` and say which fi
 ## Building
 
 `npm ci` and `npm run build` in `cmd/finex/frontend`, then `go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif (full commands in `docs/building.md`). The `wails` CLI isn't needed: the page's only build step is `tsc`. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.
+
+Releases are built by `release.ps1`: it fetches the pinned `pdftotext` (`build/fetchtools`), builds the exe and the MSI (`installer/`) and publishes with `gh`. See "Releasing" in `docs/building.md`.

@@ -1,0 +1,8 @@
+{
+  "pdftotext": {
+    "version": "4.06",
+    "url": "https://dl.xpdfreader.com/xpdf-tools-win-4.06.zip",
+    "entry": "xpdf-tools-win-4.06/bin64/pdftotext.exe",
+    "sha256": "11fdcebb19c91c7733d6067105a5b1c08f0dc4110de20dc11a66e7936b65d968"
+  }
+}

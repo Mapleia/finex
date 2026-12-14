@@ -1,0 +1,67 @@
+<!--
+  finex MSI. Build (from the repo root):
+  wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
+  ToolsDir holds pdftotext.exe at the pin in deps.json (release.ps1 fills it
+  with build\fetchtools). LICENSE and THIRD-PARTY-NOTICES.txt come from the
+  repo root; license.rtf is the short licence notice the licence dialog shows.
+  xpdf's own README, COPYING, COPYING3 and help text come from
+  third_party\xpdf and are installed beside pdftotext.exe, as xpdf's licence
+  requires.
+
+  Per-machine only (needs admin): C:\Program Files\finex, with pdftotext.exe in
+  its bin folder, where the app looks for it. Nothing goes under LocalAppData:
+  the app's data folder (%LOCALAPPDATA%\finex) is the user's and survives
+  uninstall and upgrade.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+  <Package Name="finex" Manufacturer="Mapleia" Version="$(Version)"
+           UpgradeCode="BD412DC7-1086-4674-9253-7BBAF1541A06" Scope="perMachine">
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of finex is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <!-- Installed apps / Programs and Features -->
+    <Icon Id="AppIcon.ico" SourceFile="$(AppIcon)" />
+    <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)license.rtf" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="finex">
+        <Directory Id="BINFOLDER" Name="bin" />
+      </Directory>
+    </StandardDirectory>
+    <StandardDirectory Id="ProgramMenuFolder" />
+
+    <Feature Id="Main" Title="finex" AllowAbsent="no">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="AppExe" Source="$(AppExe)" Name="finex.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="finex"
+                    WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
+        </File>
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\LICENSE" Name="LICENSE" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\THIRD-PARTY-NOTICES.txt" Name="THIRD-PARTY-NOTICES.txt" />
+      </Component>
+      <Component Directory="BINFOLDER">
+        <File Source="$(ToolsDir)\pdftotext.exe" Name="pdftotext.exe" />
+      </Component>
+      <Component Directory="BINFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\README" Name="xpdf-README.txt" />
+      </Component>
+      <Component Directory="BINFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\COPYING" Name="xpdf-COPYING.txt" />
+      </Component>
+      <Component Directory="BINFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\COPYING3" Name="xpdf-COPYING3.txt" />
+      </Component>
+      <Component Directory="BINFOLDER">
+        <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\pdftotext.txt" Name="xpdf-pdftotext.txt" />
+      </Component>
+    </Feature>
+  </Package>
+</Wix>

@@ -24,8 +24,8 @@ import (
 var formFeedEscape = []byte{'\\', 'f'}
 
 // skippedDirs are directory names whose files may hold form feeds: sample
-// statements, dependencies and tsc output.
-var skippedDirs = []string{"testdata", "node_modules", "js"}
+// statements, dependencies, upstream files kept byte for byte and tsc output.
+var skippedDirs = []string{"testdata", "node_modules", "third_party", "js"}
 
 // hasEscape reports whether line has an f after an odd run of backslashes: a
 // form feed escape. Lines that are only a // comment are exempt, since a path
