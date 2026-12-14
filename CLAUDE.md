@@ -10,6 +10,10 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 - Have agents write the progress ledger, the changelog entries and plan edits, so the main context stays small.
 - Review each agent's output before accepting it. Reject work that adds unapproved modules.
 - Specs and plans live in `docs/superpowers/specs/` and `docs/superpowers/plans/`. Execute a plan wave by wave with the `finex-waves` skill (`.claude/skills/finex-waves/`), not superpowers:subagent-driven-development.
+- Requests outside a plan:
+  - A small change (page-only, one or two files) is done in the main session, test-first, with no agent.
+  - A larger one goes to one agent in its own worktree.
+  - The main session checks the diff, runs the full suite and rebuilds `dist/finex.exe` before the user tries it.
 
 ## Parallel waves
 
@@ -22,6 +26,13 @@ Layout and import direction: `docs/architecture.md`. Follow it.
 - Opus reviews once per plan, at the final whole-branch review, with every collected finding in hand. Be conservative with opus reviews.
 - Run the `code-review` (high) and `ponytail:ponytail-review` skills once, at the final whole-branch review. Use max or ultra only when the user asks.
 - A one-line fix gets no separate re-review; the next wave's reviewer checks it.
+- **Not spawning more review agents is deliberate.** The user decided it to save tokens. Don't add agents that skills or defaults suggest:
+  - no per-task reviewer;
+  - no re-review after each fix;
+  - no fix-loop rounds;
+  - no review agent for a change outside a plan.
+  
+  When a skill's process disagrees, these rules win, and the main session doesn't treat the missing reviews as a gap to fill.
 
 ## Tests
 
