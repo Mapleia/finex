@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   initialSelection, byRecent, suggest, used, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply, emptyMatchesText,
-  isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp, suggestionLine, redundantText,
+  isNear, rankSuggestions, resolveLabel, groupByWallet, typingOp, suggestionLine, redundantText, splitSuggestions,
 } from "./categorize-state.ts";
 
 // 23 matches, ids 1..23; ids 5, 12 and 18 are already categorized.
@@ -144,7 +144,7 @@ test("suggestionLine gives the pattern, category and evidence", () => {
 
 test("suggestionLine names the exceptions that rules keep, with plurals by count", () => {
   const s = { Pattern: "COFFEE", Category: "Food & Drinks", Agree: 1, Catch: 0, Kept: [{ Rule: "SAMPLE COFFEE BEANS", Rows: 1 }] };
-  assert.equal(suggestionLine(s), '"COFFEE" → Food & Drinks · 1 row agrees · would also catch 0 uncategorized · 1 exception kept by rule "SAMPLE COFFEE BEANS"');
+  assert.equal(suggestionLine(s), '"COFFEE" → Food & Drinks · 1 row agrees · 1 exception kept by rule "SAMPLE COFFEE BEANS"');
   const two = { ...s, Kept: [{ Rule: "A B", Rows: 2 }, { Rule: "C D", Rows: 1 }] };
   assert.match(suggestionLine(two), / · 3 exceptions kept by rules "A B", "C D"$/);
 });
@@ -154,4 +154,14 @@ test("redundantText says how many rules the new one covers", () => {
     "COFFEE now covers 2 rules with the same category: SAMPLE COFFEE, MAPLE COFFEE BAR");
   assert.equal(redundantText("COFFEE", [{ Pattern: "SAMPLE COFFEE" }]),
     "COFFEE now covers 1 rule with the same category: SAMPLE COFFEE");
+});
+
+test("suggestionLine leaves out the catch when it would catch nothing new", () => {
+  assert.equal(suggestionLine({ Pattern: "TRANSIT", Category: "Transport", Agree: 4, Catch: 0, Kept: [] }), '"TRANSIT" → Transport · 4 rows agree');
+});
+
+test("splitSuggestions shows the ones that catch a new row, keeping Go's order", () => {
+  const s = (Pattern: string, Catch: number) => ({ Pattern, Category: "C", Agree: 3, Catch, Kept: [] });
+  const all = [s("A", 5), s("B", 1), s("C", 0), s("D", 0)];
+  assert.deepEqual(splitSuggestions(all), { catching: [all[0], all[1]], more: [all[2], all[3]] });
 });

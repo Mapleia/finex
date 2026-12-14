@@ -46,7 +46,8 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 ## Page
 
 - A collapsible **"Suggested rules · N"** section on Categorize, next to the existing "Rules · N".
-- One line per suggestion: `"COFFEE" → Food & Drinks · 3 rows agree · would also catch 1 uncategorized`.
+- One line per suggestion: `"COFFEE" → Food & Drinks · 3 rows agree · would also catch 1 uncategorized`. The catch part is left out when it is 0.
+- At first only suggestions that would catch an uncategorized row show, and the section count is theirs. "Show N more that catch nothing new" reveals the rest (amended 2026-12-14 at the user's request).
 - **Clicking a line** fills Description (contains, with the pattern) and Category, clears labels and the amount condition, and runs the search, so the match list shows what it catches.
 - Apply with "Remember as rule" saves it. The list refreshes after any Apply, so a saved suggestion disappears.
 - A suggestion with kept exceptions says so: `"COFFEE" → Food & Drinks · 10 rows agree · 1 exception kept by rule "SAMPLE COFFEE BEANS"`.

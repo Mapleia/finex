@@ -153,13 +153,18 @@ export function typingOp(op: string, amount: string, to: string): string {
 
 /** A suggestion's line: the rule, the evidence, and the exceptions that rules keep. */
 export function suggestionLine(s: SuggestionView): string {
-  const parts = [`"${s.Pattern}" → ${s.Category}`, `${count(s.Agree, "row", "rows")} ${s.Agree === 1 ? "agrees" : "agree"}`,
-    `would also catch ${s.Catch} uncategorized`];
+  const parts = [`"${s.Pattern}" → ${s.Category}`, `${count(s.Agree, "row", "rows")} ${s.Agree === 1 ? "agrees" : "agree"}`];
+  if (s.Catch > 0) parts.push(`would also catch ${s.Catch} uncategorized`);
   if (s.Kept.length) {
     const rows = s.Kept.reduce((n, k) => n + k.Rows, 0);
     parts.push(`${count(rows, "exception", "exceptions")} kept by ${s.Kept.length === 1 ? "rule" : "rules"} ${s.Kept.map((k) => `"${k.Rule}"`).join(", ")}`);
   }
   return parts.join(" · ");
+}
+
+/** splitSuggestions puts first the suggestions that would catch an uncategorized row; the rest wait behind "Show more". */
+export function splitSuggestions<T extends Pick<SuggestionView, "Catch">>(list: T[]): { catching: T[]; more: T[] } {
+  return { catching: list.filter((s) => s.Catch > 0), more: list.filter((s) => s.Catch === 0) };
 }
 
 /** What the new rule makes redundant, for the offer to remove the older rules. */
