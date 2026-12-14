@@ -38,6 +38,7 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 6. **Drop** a candidate when:
    - the user dismissed that pattern and category (see Dismissing);
    - a kept, undismissed candidate with a shorter pattern catches a superset of its rows in the same category (COFFEE beats SAMPLE COFFEE; once COFFEE is dismissed, SAMPLE COFFEE can show);
+   - another kept, undismissed candidate in the same category catches exactly the same rows (agreeing and uncategorized) and has a longer pattern. Of TIM, HORTONS and TIM HORTONS over the same rows, only TIM HORTONS shows; the user trims it from there. A candidate that catches strictly more rows is a different suggestion, and the superset rule above applies to it;
    - or every row it catches, uncategorized ones included, already gets that category from an existing rule.
 7. **Catch count:** the uncategorized, unexported rows (Categorize's queue) the pattern matches.
 8. **Order:** catch count first, then agreeing rows, then pattern A–Z. Show at most 20.
