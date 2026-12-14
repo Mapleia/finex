@@ -15,6 +15,7 @@ import (
 	"finex/internal/export"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
 	"finex/internal/statement"
 )
@@ -33,18 +34,10 @@ func walletsAccount(id, match string) ledger.Account {
 // walletsCategorizeAll gives every unexported row of the account the category cat.
 func walletsCategorizeAll(t *testing.T, c *Core, accountID, cat string) {
 	t.Helper()
-	txns, err := c.led.Txns(accountID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []int64
-	for _, x := range txns {
+	for _, x := range ledgertest.Txns(t, c.led, accountID) {
 		if x.BatchID == 0 {
-			ids = append(ids, x.ID)
+			ledgertest.SetCategory(t, c.led, x.ID, cat)
 		}
-	}
-	if err := c.led.SetCategory(ids, cat, nil); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -261,9 +254,7 @@ func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Groceries", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Groceries")
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatalf("ConfirmExport after a recategorization: %v", err)
 	}
@@ -291,9 +282,7 @@ func TestSaveExportRefusesChangedLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Food", "moved")
 	path := filepath.Join(t.TempDir(), "out.csv")
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err == nil {
 		t.Error("SaveExport after a recategorization: no error")
@@ -321,7 +310,7 @@ func TestSaveExportDialogHoldsNoLock(t *testing.T) {
 			t.Error("another call waited for the save dialog")
 		}
 		txns, _ := c.led.Txns("a")
-		if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
+		if err := c.led.SetCategoryEach([]ledger.CategoryChange{{ID: txns[0].ID, Category: "Food", Labels: []string{"moved"}}}); err != nil {
 			t.Error(err)
 		}
 		return path
@@ -561,9 +550,7 @@ func TestWalletDetailNewestFirst(t *testing.T) {
 	c, _ := newTestCore(t)
 	detailTwo(t, c)
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"weekly", "cash"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Food", "weekly", "cash")
 	v, err := c.WalletDetail("a")
 	if err != nil {
 		t.Fatal(err)

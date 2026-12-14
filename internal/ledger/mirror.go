@@ -38,9 +38,6 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 	}
 	ids := slices.Clone(sourceIDs)
 	slices.Sort(ids)
-	if slices.Contains(ids, 0) {
-		return 0, errors.New("transaction id is zero")
-	}
 	if len(slices.Compact(slices.Clone(ids))) != len(ids) {
 		return 0, errors.New("a transaction is listed more than once")
 	}
@@ -155,9 +152,6 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 // Refused, writing nothing, when the pair isn't an unrefused ByMirror pair or its generated row is exported.
 // A side of p that isn't movable (see pairRow.movable) is refused too.
 func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at time.Time) error {
-	if mirrorPairID == 0 {
-		return errors.New("pair id is zero")
-	}
 	if p.How != ByUser {
 		return fmt.Errorf("a pair that replaces a mirror is made by the user, not %q", p.How)
 	}
@@ -166,31 +160,21 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 		return err
 	}
 	defer tx.Rollback()
-	m, err := loadPair(tx, mirrorPairID)
+	m, out, in, err := loadPairRows(tx, mirrorPairID)
 	if err != nil {
 		return err
 	}
 	if m.How != ByMirror || m.Refused {
 		return fmt.Errorf("pair %d is not a mirror", mirrorPairID)
 	}
-	gen, err := loadRow(tx, m.InID)
-	if err != nil {
-		return err
-	}
-	srcID := m.OutID
-	if gen.kind != statement.Mirrored {
-		if gen, err = loadRow(tx, m.OutID); err != nil {
-			return err
-		}
-		srcID = m.InID
-	}
+	gen, src := mirrorSides(out, in)
 	if gen.exported {
 		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so it can't be replaced", gen.wallet)
 	}
-	if p.OutID != srcID && p.InID != srcID {
-		return fmt.Errorf("pair %d/%d doesn't include transaction %d, the mirrored row's source", p.OutID, p.InID, srcID)
+	if p.OutID != src.id && p.InID != src.id {
+		return fmt.Errorf("pair %d/%d doesn't include transaction %d, the mirrored row's source", p.OutID, p.InID, src.id)
 	}
-	if err := unmirror(tx, mirrorPairID, gen, srcID); err != nil {
+	if err := unmirror(tx, mirrorPairID, gen, src.id); err != nil {
 		return err
 	}
 	for _, id := range []int64{p.OutID, p.InID} {

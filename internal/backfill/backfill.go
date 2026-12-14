@@ -61,7 +61,6 @@ const (
 type Guide struct {
 	Cadence Cadence
 	First   ledger.Statement // the earliest statement; zero when there are none
-	Anchor  time.Time        // the first export's anchor; zero when not exported
 	Next    *Next            // nil when there are no statements, the account has no Start, or the guide is stopped
 	Stopped Stop
 	Missing []Missing // oldest first
@@ -87,7 +86,7 @@ func For(led *ledger.Ledger, a ledger.Account, today time.Time) (Guide, error) {
 	}
 	today = time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
 	first := sts[0]
-	g := Guide{Cadence: cadence(sts), First: first, Anchor: anchor, Stopped: stopped(a, first, anchor, marks)}
+	g := Guide{Cadence: cadence(sts), First: first, Stopped: stopped(a, first, anchor, marks)}
 	start := a.Start // periods before the earliest are listed only while going back
 	switch {
 	case g.Stopped != NotStopped:

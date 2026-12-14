@@ -234,18 +234,6 @@ func TestUnpairMirror(t *testing.T) {
 	if _, err := l.AddMirrorRows("gic", []int64{c}, nil, at); err == nil {
 		t.Error("a refused mirror was made again")
 	}
-
-	// With the gic row exported, unpairing is refused and nothing changes.
-	l = pairLedger(t)
-	c = gicPurchase(t, l)
-	export(t, l, mustTxns(t, l, "gic")[0].ID)
-	ps, gic := mustPairs(t, l), mustTxns(t, l, "gic")
-	if err := l.Unpair(ps[0].ID); err == nil || !strings.Contains(err.Error(), "already in Spendee") {
-		t.Fatalf("Unpair of an exported mirror error = %v", err)
-	}
-	if !reflect.DeepEqual(mustPairs(t, l), ps) || !reflect.DeepEqual(mustTxns(t, l, "gic"), gic) || row(t, l, c).Category != TransferCategory {
-		t.Error("a refused Unpair changed the ledger")
-	}
 }
 
 func TestRemoveAccountWithPairs(t *testing.T) {

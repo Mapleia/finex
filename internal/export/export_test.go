@@ -67,18 +67,10 @@ func store(t *testing.T, led *ledger.Ledger, acct ledger.Account, sha string, fr
 // categorizeAll gives every unexported transaction the category "Food".
 func categorizeAll(t *testing.T, led *ledger.Ledger, acct ledger.Account) {
 	t.Helper()
-	txns, err := led.Txns(acct.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []int64
-	for _, x := range txns {
+	for _, x := range ledgertest.Txns(t, led, acct.ID) {
 		if x.BatchID == 0 {
-			ids = append(ids, x.ID)
+			ledgertest.SetCategory(t, led, x.ID, "Food")
 		}
-	}
-	if err := led.SetCategory(ids, "Food", nil); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -333,12 +325,9 @@ func TestBuildNewCategories(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := led.SetCategory([]int64{txns[0].ID, txns[1].ID}, "Food & Drink", nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := led.SetCategory([]int64{txns[2].ID}, "Salary", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, txns[0].ID, "Food & Drink")
+	ledgertest.SetCategory(t, led, txns[1].ID, "Food & Drink")
+	ledgertest.SetCategory(t, led, txns[2].ID, "Salary")
 
 	f := mustBuild(t, led, acct)
 	if got := strings.Join(f.NewCategories, "|"); got != "Opening balance|Salary" {

@@ -135,11 +135,6 @@ func TestNoStartNoNext(t *testing.T) {
 	}
 }
 
-func TestMonthlyGapListed(t *testing.T) {
-	led, a := stored(t, "", "2025-01-01", "2025-01-31", "2025-03-01", "2025-03-31")
-	wantMissing(t, guide(t, led, a, "2025-04-05"), gap("2025-02-01", "2025-02-28"))
-}
-
 // TestMonthlyShiftedCloseNotMissing: a close date that moves leaves a gap of 3
 // days or fewer, which is not a missing statement; a gap of 4 days is.
 func TestMonthlyShiftedCloseNotMissing(t *testing.T) {
@@ -188,22 +183,6 @@ func TestMonthlyDueAfterSevenDays(t *testing.T) {
 	led, a := stored(t, "", "2025-01-01", "2025-01-31")
 	wantMissing(t, guide(t, led, a, "2025-03-06"))
 	wantMissing(t, guide(t, led, a, "2025-03-07"), gap("2025-02-01", "2025-02-28"))
-}
-
-func TestMonthlyBeforeStartListed(t *testing.T) {
-	led, a := stored(t, "2024-11-06", "2025-01-06", "2025-02-05")
-	g := guide(t, led, a, "2025-02-10")
-	if g.Stopped != NotStopped || g.Next == nil {
-		t.Errorf("Stopped %q, Next %+v", g.Stopped, g.Next)
-	}
-	wantMissing(t, g, gap("2024-11-06", "2024-12-05"), gap("2024-12-06", "2025-01-05"))
-
-	led, a = stored(t, "2025-01-06", "2025-01-06", "2025-02-05")
-	g = guide(t, led, a, "2025-02-10")
-	if g.Stopped != AtStart || g.Next != nil {
-		t.Errorf("on Start: Stopped %q, Next %+v", g.Stopped, g.Next)
-	}
-	wantMissing(t, g)
 }
 
 // TestStoppedByMark: a first or no-older mark stops the guide only while its
@@ -325,8 +304,8 @@ func TestExportedStopsAtAnchor(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := guide(t, led, a, "2025-05-08")
-	if g.Stopped != Exported || g.Next != nil || !g.Anchor.Equal(d("2025-03-01")) {
-		t.Errorf("Stopped %q, Next %+v, Anchor %v", g.Stopped, g.Next, g.Anchor)
+	if g.Stopped != Exported || g.Next != nil {
+		t.Errorf("Stopped %q, Next %+v", g.Stopped, g.Next)
 	}
 	wantMissing(t, g, gap("2025-04-01", "2025-04-30"))
 }

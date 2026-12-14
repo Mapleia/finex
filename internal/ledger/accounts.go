@@ -133,7 +133,7 @@ func (a Account) validate(reg *statement.Registry) error {
 
 // kinds are the statement kinds an account can have.
 var kinds = []statement.Kind{
-	statement.Chequing, statement.Savings, statement.Credit, statement.Prepaid,
+	statement.Chequing, statement.Savings, statement.Credit,
 	statement.Multicurrency, statement.Investment, statement.Mirrored,
 }
 

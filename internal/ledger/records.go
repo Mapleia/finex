@@ -265,20 +265,6 @@ func (l *Ledger) Txns(accountID string) ([]Txn, error) {
 	}, accountID)
 }
 
-// SetCategory sets the category and labels of every listed transaction by
-// hand, so none keeps a RuleID, in one SQL transaction. An unknown id changes nothing and is an error. No ids is a
-// no-op.
-func (l *Ledger) SetCategory(ids []int64, category string, labels []string) error {
-	if len(ids) == 0 {
-		return nil
-	}
-	changes := make([]CategoryChange, len(ids))
-	for i, id := range ids {
-		changes[i] = CategoryChange{ID: id, Category: category, Labels: labels}
-	}
-	return l.SetCategoryEach(changes)
-}
-
 // CategoryChange is the category and labels to write to one transaction.
 type CategoryChange struct {
 	ID       int64

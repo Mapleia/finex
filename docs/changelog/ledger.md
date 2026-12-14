@@ -168,7 +168,7 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 
 *Where:* `internal/ledger/ledgertest` · *Updated:* 2026-12-05
 
-`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize`, `backfill` and `appcore`. It has `Open` (temp ledger), `Txns`, `Pairs`, `SetCategory`, `Store` (rows as one file, one statement per account; returns the new row ids), `Statement` (one empty statement with chosen dates and opening; returns its id), and `WiseFixture`/`IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
+`ledgertest` is imported only from `_test.go` files of `pairing`, `export`, `ingest`, `categorize`, `backfill` and `appcore`. It has `Open` (temp ledger), `Txns`, `Pairs`, `SetCategory` (one row's category and labels by hand, through `SetCategoryEach`; the ledger has no batch-by-hand setter of its own), `Store` (rows as one file, one statement per account; returns the new row ids), `Statement` (one empty statement with chosen dates and opening; returns its id), and `WiseFixture`/`IngestWise` (a Wise testdata file, checked against its proof and stored). Tests inside package `ledger` keep their own helpers, because importing `ledgertest` from there is an import cycle.
 
 **Why:** the same temp-ledger setup and row-storing code was written out in eight test files.
 

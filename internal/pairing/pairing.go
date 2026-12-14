@@ -10,6 +10,7 @@ package pairing
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -404,17 +405,12 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 		}
 	}
 	send := map[string][]int64{}
-	var targets []string
 	for _, n := range s.order {
 		if n.autoMirror != "" {
-			if send[n.autoMirror] == nil {
-				targets = append(targets, n.autoMirror)
-			}
 			send[n.autoMirror] = append(send[n.autoMirror], n.Txn.ID)
 		}
 	}
-	slices.Sort(targets)
-	for _, acct := range targets {
+	for _, acct := range slices.Sorted(maps.Keys(send)) {
 		n, err := storeEach(send[acct], func(ids []int64) error {
 			_, err := led.AddMirrorRows(acct, ids, nil, now)
 			return err
@@ -422,7 +418,7 @@ func Auto(led *ledger.Ledger, shared []string, now time.Time) (Result, error) {
 		res.Mirrored += n
 		errs = append(errs, wrap(fmt.Sprintf("sending rows to mirrored account %q", acct), err))
 	}
-	if len(targets) > 0 {
+	if len(send) > 0 {
 		if err := reload(); err != nil {
 			return fail(err)
 		}

@@ -22,7 +22,6 @@ const (
 	Chequing      Kind = "chequing"
 	Savings       Kind = "savings"
 	Credit        Kind = "credit"
-	Prepaid       Kind = "prepaid"
 	Multicurrency Kind = "multicurrency"
 	Investment    Kind = "investment"
 	Mirrored      Kind = "mirrored"
@@ -35,7 +34,6 @@ type Proof int
 // The proof levels, from weakest to strongest guarantee in the format.
 const (
 	ProofNone      Proof = iota // no balances printed
-	ProofTotals                 // total in and total out only
 	ProofFinal                  // closing balance only
 	ProofStatement              // opening and closing balance per statement
 	ProofRunning                // a running balance on every row
@@ -111,14 +109,13 @@ func (t *Txn) SetForeign(currency string, amount money.Minor, rate string) {
 
 // Statement is one account's statement for one period.
 type Statement struct {
-	Account           string // identifier read from the file: card last four, balance id, account number
-	Currency          string
-	Kind              Kind
-	From, To          time.Time
-	Opening, Closing  *money.Minor
-	TotalIn, TotalOut *money.Minor // for totals-only formats; TotalOut is positive
-	IDMethod          string       // "content", "filename", or "" when the user must supply the account
-	Txns              []Txn        // in statement order, oldest first
+	Account          string // identifier read from the file: card last four, balance id, account number
+	Currency         string
+	Kind             Kind
+	From, To         time.Time
+	Opening, Closing *money.Minor
+	IDMethod         string // "content", "filename", or "" when the user must supply the account
+	Txns             []Txn  // in statement order, oldest first
 }
 
 // Flow sums the rows into money in (positive) and money out (negative).
