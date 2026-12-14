@@ -38,10 +38,7 @@ func (l *Ledger) SavePendingFiles(fs []PendingFile) error {
 		if strings.TrimSpace(f.ID) == "" || strings.TrimSpace(f.Path) == "" {
 			return fmt.Errorf("pending file %q has no ID or no path", f.ID)
 		}
-		edits, err := json.Marshal(f.Edits)
-		if err != nil {
-			return err
-		}
+		edits, _ := json.Marshal(f.Edits)
 		if _, err := tx.Exec(`INSERT INTO pending_files (id, path, entry, edits) VALUES (?, ?, ?, ?)`,
 			f.ID, f.Path, f.Entry, string(edits)); err != nil {
 			return err

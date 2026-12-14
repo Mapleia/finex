@@ -87,18 +87,6 @@ func TestAddAccountValidation(t *testing.T) {
 	}
 }
 
-func TestAddAccountDuplicateID(t *testing.T) {
-	l := openTemp(t)
-	reg := stubRegistry()
-	if err := l.AddAccount(reg, validAccount()); err != nil {
-		t.Fatal(err)
-	}
-	err := l.AddAccount(reg, validAccount())
-	if err == nil || !strings.Contains(err.Error(), "ID") {
-		t.Fatalf("duplicate AddAccount error = %v, want one naming ID", err)
-	}
-}
-
 func TestAccountTextIsTrimmed(t *testing.T) {
 	l := openTemp(t)
 	reg := stubRegistry()

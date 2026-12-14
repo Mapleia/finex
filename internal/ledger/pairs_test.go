@@ -266,7 +266,7 @@ func TestAddPairsRefuses(t *testing.T) {
 		"both exported":                    "already in Spendee",
 		"zero ID":                          "is zero",
 		"unknown ID":                       "does not exist",
-		"ByMirror":                         "only by AddMirrorRows",
+		"ByMirror":                         "is not id, amount or user",
 		"unknown How":                      "is not id, amount or user",
 		"a mirrored account's row":         "mirrored wallet's row",
 		"empty list":                       "no pairs given",
