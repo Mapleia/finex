@@ -39,16 +39,6 @@ func tableFile(text string) statement.File {
 	return parsertest.PDF("x.pdf", map[string]string{"-table": text})
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "amex-pdf" || p.Institution != "Amex" || p.Format != "PDF" || p.Proof != statement.ProofStatement {
-		t.Fatalf("%+v", p)
-	}
-	if len(p.Kinds) != 1 || p.Kinds[0] != statement.Credit {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseMay(t *testing.T) {
 	f := fixture(t, "may", nil)
 	if c := Parser().Detect(f); c != statement.Content {

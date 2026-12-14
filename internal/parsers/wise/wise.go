@@ -4,14 +4,10 @@
 package wise
 
 import (
-	"bytes"
-	"encoding/csv"
-	"errors"
 	"fmt"
 	"io"
 	"regexp"
 	"slices"
-	"strings"
 	"time"
 
 	"finex/internal/money"
@@ -37,27 +33,16 @@ func Parser() statement.Parser {
 	}
 }
 
-// header reads the first CSV record of f, ignoring a leading UTF-8 BOM.
-func header(f statement.File) []string {
-	data := bytes.TrimPrefix(f.Data, []byte("\xef\xbb\xbf"))
-	rec, err := csv.NewReader(bytes.NewReader(data)).Read()
-	if err != nil {
-		return nil
-	}
-	return rec
-}
-
 func detect(f statement.File) statement.Confidence {
-	h := header(f)
-	if slices.Contains(h, "TransferWise ID") && slices.Contains(h, "Running Balance") {
+	if _, _, err := f.CSV("TransferWise ID", "Running Balance"); err == nil {
 		return statement.Content
 	}
 	return statement.None
 }
 
 func reject(f statement.File) string {
-	h := header(f)
-	if len(h) >= 4 && h[0] == "ID" && h[1] == "Status" && h[2] == "Direction" && h[3] == "Created on" {
+	_, col, err := f.CSV("ID", "Status", "Direction", "Created on")
+	if err == nil && col["ID"] == 0 && col["Status"] == 1 && col["Direction"] == 2 && col["Created on"] == 3 {
 		return "this is Wise's transaction history; download the balance statement (CSV) for each currency instead"
 	}
 	return ""
@@ -66,20 +51,9 @@ func reject(f statement.File) string {
 // parse returns no statements for a file with a header and no rows (a balance
 // that was never used) and one statement otherwise.
 func parse(f statement.File) ([]statement.Statement, error) {
-	data := bytes.TrimPrefix(f.Data, []byte("\xef\xbb\xbf"))
-	r := csv.NewReader(bytes.NewReader(data))
-	head, err := r.Read()
+	r, col, err := f.CSV("TransferWise ID", "Date", "Amount", "Currency", "Description", "Running Balance")
 	if err != nil {
-		return nil, fmt.Errorf("wise: reading header: %w", err)
-	}
-	col := map[string]int{}
-	for i, name := range head {
-		col[name] = i
-	}
-	for _, name := range []string{"TransferWise ID", "Date", "Amount", "Currency", "Description", "Running Balance"} {
-		if _, ok := col[name]; !ok {
-			return nil, fmt.Errorf("wise: column %q not found", name)
-		}
+		return nil, fmt.Errorf("wise: %w", err)
 	}
 
 	var s statement.Statement
@@ -143,11 +117,7 @@ func parseRow(rec []string, col map[string]int, currency string) (statement.Txn,
 	if err != nil {
 		return statement.Txn{}, err
 	}
-	text := rec[col["Running Balance"]]
-	if strings.TrimSpace(text) == "" {
-		return statement.Txn{}, errors.New("no running balance")
-	}
-	balance, err := money.Parse(text, decimals)
+	balance, err := money.Parse(rec[col["Running Balance"]], decimals)
 	if err != nil {
 		return statement.Txn{}, err
 	}

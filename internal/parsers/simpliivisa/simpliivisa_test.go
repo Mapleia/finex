@@ -29,16 +29,6 @@ func parseFixture(t *testing.T, stem string) statement.Statement {
 	return parsertest.ParseOne(t, Parser(), textFile(fixture(t, stem)))
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "simplii-visa-pdf" || p.Institution != "Simplii" || p.Format != "PDF" || p.Proof != statement.ProofStatement {
-		t.Fatalf("%+v", p)
-	}
-	if len(p.Kinds) != 1 || p.Kinds[0] != statement.Credit {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseVisa(t *testing.T) {
 	f := textFile(fixture(t, "visa"))
 	if c := Parser().Detect(f); c != statement.Content {

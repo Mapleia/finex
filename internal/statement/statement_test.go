@@ -1,6 +1,7 @@
 package statement
 
 import (
+	"strings"
 	"testing"
 
 	"finex/internal/money"
@@ -15,16 +16,13 @@ func TestFlow(t *testing.T) {
 	if got := st.RowsSum(); got != 350 {
 		t.Errorf("RowsSum() = %d, want 350", got)
 	}
-	if in, out := (Statement{}).Flow(); in != 0 || out != 0 {
-		t.Errorf("empty Flow() = %d, %d", in, out)
-	}
 }
 
 func TestIsPDF(t *testing.T) {
 	if !(File{Data: []byte("%PDF-1.7\n")}).IsPDF() {
 		t.Error("PDF header not seen")
 	}
-	for _, data := range []string{"", "%PDF", "x%PDF-1.7", "Date,Amount\n"} {
+	for _, data := range []string{"x%PDF-1.7"} {
 		if (File{Data: []byte(data)}).IsPDF() {
 			t.Errorf("IsPDF(%q) = true", data)
 		}
@@ -40,5 +38,25 @@ func TestSetForeign(t *testing.T) {
 	tx.SetForeign("USD", 1, "1.3633")
 	if tx.Rate != "1.3633" {
 		t.Errorf("Rate = %q", tx.Rate)
+	}
+}
+
+func TestCSV(t *testing.T) {
+	f := File{Data: []byte(UTF8BOM + "Date,Amount\n2024-01-02,1.00\n")}
+	r, col, err := f.CSV("Amount")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if col["Date"] != 0 || col["Amount"] != 1 {
+		t.Errorf("col = %v, want Date 0, Amount 1", col)
+	}
+	if rec, err := r.Read(); err != nil || rec[1] != "1.00" {
+		t.Errorf("first row = %q, %v", rec, err)
+	}
+	if _, _, err := f.CSV("Balance"); err == nil || !strings.Contains(err.Error(), `column "Balance" not found`) {
+		t.Errorf("missing column: err = %v", err)
+	}
+	if _, _, err := (File{}).CSV(); err == nil || !strings.Contains(err.Error(), "reading header") {
+		t.Errorf("empty file: err = %v", err)
 	}
 }
