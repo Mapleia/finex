@@ -79,26 +79,46 @@ func TestSuggestCountsWithRealMatcher(t *testing.T) {
 	}
 }
 
-// TestSuggestExceptions: a row an outranking rule set to another category is
-// a kept exception; the same row set by hand blocks the word.
+// TestSuggestExceptions: a row in another category is a kept exception only
+// when an outranking rule matches it and gives it that category, whether the
+// rule or Apply with Remember set it. A row set by hand, or by a rule COFFEE
+// would outrank, blocks the word.
 func TestSuggestExceptions(t *testing.T) {
-	for _, byRule := range []bool{true, false} {
-		t.Run(fmt.Sprint("byRule=", byRule), func(t *testing.T) {
+	beans := ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE BEANS", Category: "Groceries"}
+	kept := []Suggestion{{Pattern: "COFFEE", Category: food, Agree: 3, Kept: []Kept{{"SAMPLE COFFEE BEANS", 1}}}}
+	cases := map[string]struct {
+		build func(*testing.T, *ledger.Ledger)
+		want  []Suggestion
+	}{
+		"by rule": {func(t *testing.T, led *ledger.Ledger) {
+			storeRows(t, led, "SAMPLE COFFEE BEANS")
+			addRules(t, led, beans)
+			if _, err := ApplyRules(led); err != nil {
+				t.Fatal(err)
+			}
+		}, kept},
+		"by remember": {func(t *testing.T, led *ledger.Ledger) {
+			ids := storeRows(t, led, "SAMPLE COFFEE BEANS")
+			mustApply(t, led, Query{Text: beans.Pattern, Mode: ledger.Contains}, ids, Change{Category: "Groceries"}, true)
+		}, kept},
+		"by hand": {func(t *testing.T, led *ledger.Ledger) {
+			storeAs(t, led, "Groceries", "SAMPLE COFFEE BEANS")
+		}, []Suggestion{}},
+		"by shorter rule": {func(t *testing.T, led *ledger.Ledger) {
+			storeRows(t, led, "SAMPLE COFFEE BEANS")
+			addRules(t, led, ledger.Rule{Mode: ledger.Contains, Pattern: "BEANS", Category: "Groceries"})
+			if _, err := ApplyRules(led); err != nil {
+				t.Fatal(err)
+			}
+		}, []Suggestion{}},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
 			led := suggestSetup(t)
 			storeAs(t, led, food, "MAPLE COFFEE", "JOE COFFEE", "SAMPLE COFFEE")
-			want := []Suggestion{}
-			if byRule {
-				storeRows(t, led, "SAMPLE COFFEE BEANS")
-				addRules(t, led, ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE BEANS", Category: "Groceries"})
-				if _, err := ApplyRules(led); err != nil {
-					t.Fatal(err)
-				}
-				want = []Suggestion{{Pattern: "COFFEE", Category: food, Agree: 3, Kept: []Kept{{"SAMPLE COFFEE BEANS", 1}}}}
-			} else {
-				storeAs(t, led, "Groceries", "SAMPLE COFFEE BEANS")
-			}
-			if got := mustSuggest(t, led); !reflect.DeepEqual(got, want) {
-				t.Errorf("Suggest = %+v, want %+v", got, want)
+			tc.build(t, led)
+			if got := mustSuggest(t, led); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("Suggest = %+v, want %+v", got, tc.want)
 			}
 		})
 	}
@@ -115,6 +135,7 @@ func TestSuggestNeedsEvidence(t *testing.T) {
 			addCategories(t, led, ledger.TransferCategory)
 			storeAs(t, led, ledger.TransferCategory, coffees...)
 		},
+		"category not in the list": func(t *testing.T, led *ledger.Ledger) { storeAs(t, led, "Travel", coffees...) },
 		"covered by a rule": func(t *testing.T, led *ledger.Ledger) {
 			storeAs(t, led, food, coffees...)
 			addRules(t, led, ledger.Rule{Mode: ledger.Contains, Pattern: "coffee", Category: food})
@@ -241,6 +262,43 @@ func TestRedundantKeepsRuleThatDecidesARow(t *testing.T) {
 	}
 	if err := RemoveRedundant(led, ids[2], ids[:1]); err == nil {
 		t.Error("RemoveRedundant = nil, want a refusal")
+	}
+}
+
+// TestRemoveRedundantJointly: SAMPLE COFFEE BAR and SAMPLE COFFEE each back
+// the other up, but without both E COFFEE wins the row and moves it to
+// Groceries. Redundant lists at most one, removing both is refused, and
+// removing what it lists leaves the row in Food.
+func TestRemoveRedundantJointly(t *testing.T) {
+	led := suggestSetup(t)
+	row := storeRows(t, led, "SAMPLE COFFEE BAR")[0]
+	ids := addRules(t, led,
+		ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE BAR", Category: food},
+		ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: food},
+		ledger.Rule{Mode: ledger.Contains, Pattern: "E COFFEE", Category: "Groceries"},
+		ledger.Rule{Mode: ledger.Contains, Pattern: "COFFEE", Category: food})
+	if _, err := ApplyRules(led); err != nil {
+		t.Fatal(err)
+	}
+	before, _ := led.Rules()
+	if err := RemoveRedundant(led, ids[3], ids[:2]); err == nil {
+		t.Error("RemoveRedundant of both = nil, want a refusal")
+	}
+	if after, _ := led.Rules(); !reflect.DeepEqual(after, before) {
+		t.Errorf("rules changed by a refused removal: %v", ruleIDs(after))
+	}
+	listed, err := Redundant(led, ids[3])
+	if err != nil || len(listed) != 1 {
+		t.Fatalf("Redundant = %v, %v; want one of the two", ruleIDs(listed), err)
+	}
+	if err := RemoveRedundant(led, ids[3], ruleIDs(listed)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ApplyRules(led); err != nil {
+		t.Fatal(err)
+	}
+	if x, err := Row(led, row); err != nil || x.Category != food {
+		t.Errorf("row after removal = %q, %v; want %q", x.Category, err, food)
 	}
 }
 
