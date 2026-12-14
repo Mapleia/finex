@@ -36,7 +36,8 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 4. **Counts use the real matcher.** A candidate's rows are the evidence rows that `ledger.Contains` matches with that pattern. So the count is exactly what the saved rule would catch: a run split by a dropped word, or by double spaces in the raw text, counts only rows it really matches.
 5. **Keep** a candidate when it has at least 3 rows, all in one category, not counting **kept exceptions**. A kept exception is a row in another category whose category comes from an existing rule that outranks the candidate in `ledger.Rules()` order (exact, or a longer pattern). That rule keeps winning the row after the new rule is saved, so the row can't be mis-filed. A row in another category that was set by hand, or by a rule the candidate would outrank, blocks the candidate: it means the word isn't reliable for future rows.
 6. **Drop** a candidate when:
-   - a kept candidate with a shorter pattern catches a superset of its rows in the same category (COFFEE beats SAMPLE COFFEE);
+   - the user dismissed that pattern and category (see Dismissing);
+   - a kept, undismissed candidate with a shorter pattern catches a superset of its rows in the same category (COFFEE beats SAMPLE COFFEE; once COFFEE is dismissed, SAMPLE COFFEE can show);
    - or every row it catches, uncategorized ones included, already gets that category from an existing rule.
 7. **Catch count:** the uncategorized, unexported rows (Categorize's queue) the pattern matches.
 8. **Order:** catch count first, then agreeing rows, then pattern A–Z. Show at most 20.
@@ -48,7 +49,18 @@ Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and
 - **Clicking a line** fills Description (contains, with the pattern) and Category, clears labels and the amount condition, and runs the search, so the match list shows what it catches.
 - Apply with "Remember as rule" saves it. The list refreshes after any Apply, so a saved suggestion disappears.
 - A suggestion with kept exceptions says so: `"COFFEE" → Food & Drinks · 10 rows agree · 1 exception kept by rule "SAMPLE COFFEE BEANS"`.
+- Each line has a **Dismiss** button (×, labelled "Dismiss suggestion COFFEE"), and the line goes at once.
 - An empty list shows one line: "No suggestions yet. They appear once 3 or more categorized rows share a word."
+
+## Dismissing
+
+- **What is stored:** a dismissal is the pair (pattern, category), in uppercase. It's stored in the ledger, in a new table from migration **12**, so it survives restarts and is in every backup. Dismissing COFFEE → Food & Drinks hides only that pair:
+  - COFFEE → Groceries could still appear if the history changes;
+  - a longer pattern COFFEE used to cover (SAMPLE COFFEE) can now show.
+- **Undo:** the section ends with "Dismissed · N". Expanding it lists the dismissed pairs, each with **Restore**, which deletes the stored pair.
+- **Clearing:** Start over clears dismissals with everything else.
+- **Validation:** Go refuses a blank pattern or category. A repeat dismissal is a no-op. A dismissal needn't match a current suggestion, since the page may be stale; it simply hides that pair from then on.
+- **Saving a rule** for the same pattern needs no dismissal: an existing rule already hides it (step 6).
 
 ## Overlap with older rules
 
