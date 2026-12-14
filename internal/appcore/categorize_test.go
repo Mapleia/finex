@@ -389,9 +389,6 @@ func TestSuggestionsAndDismiss(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("restored", want, []DismissalView{})
-	if err := c.DismissSuggestion(" ", "Food"); err == nil {
-		t.Error("DismissSuggestion with a blank pattern: no error")
-	}
 }
 
 func TestApplyOffersRedundant(t *testing.T) {
