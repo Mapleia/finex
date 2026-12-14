@@ -313,7 +313,8 @@ function suggestionRow(s: SuggestionView) {
   const dismiss = el("button", { type: "button", className: "cz-x", text: "×", "aria-label": `Dismiss suggestion ${s.Pattern}` });
   const row = el("li", { className: "cz-sline" }, use, dismiss);
   dismiss.addEventListener("click", () => {
-    const at = [...ui.suggested.children].indexOf(row);
+    // Position among the × buttons, since other lines (the empty note, the toggle) have none.
+    const at = [...ui.suggested.querySelectorAll(".cz-x")].indexOf(dismiss);
     row.remove();
     runToasting(async () => {
       try {

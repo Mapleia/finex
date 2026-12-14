@@ -3,16 +3,19 @@
 //	go run ./build/fetchtools deps.json bin
 //
 // Each tool is a zip download; the pin's entry is extracted into the bin
-// directory under its own file name, and only after its sha256 matches.
+// directory under its own file name, and only after its sha256 matches. The
+// zip and the entry are held in memory, capped by maxZip and maxEntry.
 package main
 
 import (
 	"archive/zip"
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -21,6 +24,15 @@ import (
 	"slices"
 	"strings"
 	"time"
+)
+
+// Size caps, set well above the real xpdf pin (a ~20 MB zip, a ~2 MB exe).
+// The zip isn't hash-pinned, only the extracted exe is, so without them a bad
+// server could make the tool read without limit before the hash check.
+// Variables so tests can lower them.
+var (
+	maxZip   int64 = 128 << 20
+	maxEntry int64 = 32 << 20
 )
 
 // pin is one deps.json entry. SHA256 is the hash of the extracted file, not of
@@ -53,13 +65,11 @@ func run(depsPath, binDir string) error {
 	if err := json.Unmarshal(b, &pins); err != nil {
 		return fmt.Errorf("%s: %w", depsPath, err)
 	}
-	client := &http.Client{Timeout: 5 * time.Minute}
-	names := make([]string, 0, len(pins))
-	for name := range pins {
-		names = append(names, name)
+	if len(pins) == 0 {
+		return fmt.Errorf("%s lists no tools", depsPath)
 	}
-	slices.Sort(names)
-	for _, name := range names {
+	client := &http.Client{Timeout: 5 * time.Minute}
+	for _, name := range slices.Sorted(maps.Keys(pins)) {
 		if err := fetch(client, pins[name], binDir); err != nil {
 			return fmt.Errorf("%s %s: %w", name, pins[name].Version, err)
 		}
@@ -68,8 +78,10 @@ func run(depsPath, binDir string) error {
 }
 
 // fetch puts p's entry in binDir, downloading only when the file there doesn't
-// already have p's hash. It writes through temp files in binDir and renames the
-// verified result into place, so a failure leaves no partial file behind.
+// already have p's hash. A file with the wrong hash is removed first, so a
+// failed download can't leave it behind to be shipped. The verified exe is
+// written through a temp file and renamed into place, so a failure leaves no
+// partial file.
 func fetch(client *http.Client, p pin, binDir string) error {
 	if p.SHA256 == "" || p.Entry == "" {
 		return fmt.Errorf("pin needs an entry and a sha256")
@@ -78,100 +90,101 @@ func fetch(client *http.Client, p pin, binDir string) error {
 		return fmt.Errorf("url %q must be https", p.URL)
 	}
 	dest := filepath.Join(binDir, path.Base(p.Entry))
-	if got, err := hashFile(dest); err == nil && strings.EqualFold(got, p.SHA256) {
-		fmt.Println("up to date:", dest)
-		return nil
+	if b, err := os.ReadFile(dest); err == nil {
+		if strings.EqualFold(hashHex(b), p.SHA256) {
+			fmt.Println("up to date:", dest)
+			return nil
+		}
+		if err := os.Remove(dest); err != nil {
+			return err
+		}
+	}
+	zipData, err := download(client, p.URL)
+	if err != nil {
+		return err
+	}
+	exe, err := extract(zipData, p)
+	if err != nil {
+		return err
 	}
 	if err := os.MkdirAll(binDir, 0o755); err != nil {
 		return err
 	}
-	zipPath, err := download(client, p.URL, binDir)
+	tmp, err := os.CreateTemp(binDir, "extract-*.tmp")
 	if err != nil {
 		return err
 	}
-	defer os.Remove(zipPath)
-	exePath, err := extract(zipPath, p, binDir)
-	if err != nil {
-		return err
+	_, err = tmp.Write(exe)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
 	}
-	if err := os.Rename(exePath, dest); err != nil {
-		os.Remove(exePath)
+	if err == nil {
+		err = os.Rename(tmp.Name(), dest)
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
 		return err
 	}
 	fmt.Println("installed:", dest)
 	return nil
 }
 
-// download saves from to a new temp file in dir and returns its path. The file
-// is removed on failure.
-func download(client *http.Client, from, dir string) (string, error) {
-	resp, err := client.Get(from)
+// download returns the body of a GET of from, refusing more than maxZip bytes
+// and any redirect that leaves https.
+func download(client *http.Client, from string) ([]byte, error) {
+	c := *client
+	c.CheckRedirect = func(r *http.Request, _ []*http.Request) error {
+		if r.URL.Scheme != "https" {
+			return fmt.Errorf("redirect to %s is not https", r.URL)
+		}
+		return nil
+	}
+	resp, err := c.Get(from)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("GET %s: %s", from, resp.Status)
+		return nil, fmt.Errorf("GET %s: %s", from, resp.Status)
 	}
-	f, err := os.CreateTemp(dir, "download-*.zip")
-	if err != nil {
-		return "", err
-	}
-	_, err = io.Copy(f, resp.Body)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		os.Remove(f.Name())
-		return "", err
-	}
-	return f.Name(), nil
+	return readCapped(resp.Body, maxZip, "download")
 }
 
-// extract copies p.Entry out of the zip into a temp file in dir and returns
-// its path if the sha256 matches. The temp file is removed on any failure.
-func extract(zipPath string, p pin, dir string) (string, error) {
-	zr, err := zip.OpenReader(zipPath)
+// extract returns p.Entry from the zip if its sha256 matches p.SHA256.
+func extract(zipData []byte, p pin) ([]byte, error) {
+	zr, err := zip.NewReader(bytes.NewReader(zipData), int64(len(zipData)))
 	if err != nil {
-		return "", fmt.Errorf("open zip: %w", err)
+		return nil, fmt.Errorf("open zip: %w", err)
 	}
-	defer zr.Close()
 	zf, err := zr.Open(p.Entry)
 	if err != nil {
-		return "", fmt.Errorf("zip has no entry %s", p.Entry)
+		return nil, fmt.Errorf("zip has no entry %s", p.Entry)
 	}
 	defer zf.Close()
-	out, err := os.CreateTemp(dir, "extract-*.tmp")
+	exe, err := readCapped(zf, maxEntry, p.Entry)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, h), zf)
-	if cerr := out.Close(); err == nil {
-		err = cerr
+	if got := hashHex(exe); !strings.EqualFold(got, p.SHA256) {
+		return nil, fmt.Errorf("sha256 mismatch for %s: got %s, want %s", p.Entry, got, p.SHA256)
 	}
-	if err == nil {
-		if got := hex.EncodeToString(h.Sum(nil)); !strings.EqualFold(got, p.SHA256) {
-			err = fmt.Errorf("sha256 mismatch for %s: got %s, want %s", p.Entry, got, p.SHA256)
-		}
-	}
-	if err != nil {
-		os.Remove(out.Name())
-		return "", err
-	}
-	return out.Name(), nil
+	return exe, nil
 }
 
-// hashFile returns the hex sha256 of the file at name.
-func hashFile(name string) (string, error) {
-	f, err := os.Open(name)
+// readCapped reads all of r, failing if it holds more than limit bytes.
+func readCapped(r io.Reader, limit int64, what string) ([]byte, error) {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	defer f.Close()
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return "", err
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s is larger than %d bytes", what, limit)
 	}
-	return hex.EncodeToString(h.Sum(nil)), nil
+	return b, nil
+}
+
+// hashHex returns the hex sha256 of b.
+func hashHex(b []byte) string {
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
 }

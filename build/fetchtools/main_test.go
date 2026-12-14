@@ -147,3 +147,61 @@ func TestFetchRefusesBadHTTPStatus(t *testing.T) {
 	}
 	wantOnly(t, dir)
 }
+
+func TestFetchRefusesOversizeEntry(t *testing.T) {
+	p, c, _ := serveZip(t, map[string][]byte{testEntry: bytes.Repeat([]byte("x"), 100)})
+	old := maxEntry
+	maxEntry = 99
+	t.Cleanup(func() { maxEntry = old })
+	dir := t.TempDir()
+	if err := fetch(c, p, dir); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("err = %v, want a size refusal", err)
+	}
+	wantOnly(t, dir)
+}
+
+func TestFetchRefusesOversizeDownload(t *testing.T) {
+	p, c, _ := serveZip(t, map[string][]byte{testEntry: testExe})
+	old := maxZip
+	maxZip = 10
+	t.Cleanup(func() { maxZip = old })
+	dir := t.TempDir()
+	if err := fetch(c, p, dir); err == nil || !strings.Contains(err.Error(), "larger than") {
+		t.Fatalf("err = %v, want a size refusal", err)
+	}
+	wantOnly(t, dir)
+}
+
+func TestFetchFailureRemovesBadExisting(t *testing.T) {
+	p, c, _ := serveZip(t, map[string][]byte{"tool-1.0/other.exe": testExe}) // no entry: the fetch fails
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "tool.exe"), []byte("stale"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := fetch(c, p, dir); err == nil {
+		t.Fatal("fetch succeeded")
+	}
+	wantOnly(t, dir)
+}
+
+func TestFetchRefusesRedirectToHTTP(t *testing.T) {
+	plain := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(plain.Close)
+	srv := httptest.NewTLSServer(http.RedirectHandler(plain.URL, http.StatusFound))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	err := fetch(srv.Client(), pin{URL: srv.URL + "/x.zip", Entry: testEntry, SHA256: "00"}, dir)
+	if err == nil || !strings.Contains(err.Error(), "not https") {
+		t.Fatalf("err = %v, want an https refusal", err)
+	}
+}
+
+func TestRunRefusesEmptyDeps(t *testing.T) {
+	deps := filepath.Join(t.TempDir(), "deps.json")
+	if err := os.WriteFile(deps, []byte("{}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(deps, t.TempDir()); err == nil || !strings.Contains(err.Error(), "no tools") {
+		t.Fatalf("err = %v, want a no-tools refusal", err)
+	}
+}

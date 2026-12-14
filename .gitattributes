@@ -1,2 +1,4 @@
 * text=auto eol=lf
 **/testdata/** -text
+# xpdf's documentation is shipped unchanged, byte for byte
+third_party/xpdf/** -text
