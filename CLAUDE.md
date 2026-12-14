@@ -60,6 +60,7 @@ Only these are allowed:
 - `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run` in `go generate`; not in go.mod)
 - `typescript` (npm, dev-only compiler, pinned in package-lock.json)
 - WiX 6.0.2 with `WixToolset.UI.wixext` and `WixToolset.Util.wixext` 6.0.2 (build-time, for the MSI; a dotnet global tool, not in go.mod)
+- GitHub Actions `actions/checkout`, `actions/setup-go` and `actions/setup-node`, pinned by commit SHA (the release workflow only)
 
 Ask the user in chat before adding anything else. Briefs point here instead of repeating the list. The policy is recorded in `docs/changelog/build.md`.
 
