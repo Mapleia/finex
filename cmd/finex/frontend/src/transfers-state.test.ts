@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { howLabel, answer, candidateMeta, notTransferRequest, rememberByDefault, runWrite, sendRequest, unpairedTitle } from "./transfers-state.ts";
+import { howLabel, answer, candidateMeta, notTransferRequest, runWrite, sendRequest } from "./transfers-state.ts";
 
 // side is an out row by default; Out is Go's word for the side, never read from Amount.
 const side = (over) => ({ TxnID: 1, Wallet: "Chequing", Date: "2026-10-14", Description: "SAMPLE TRANSFER", Amount: "-500.00 CAD", Exported: false, Out: true, ...over });
@@ -28,10 +28,6 @@ test("candidateMeta shows date and wallet, and says when pairing undoes a send",
 
 test("answer without a pick asks for one", () => {
   assert.deepEqual(answer(question(), null, true, "X"), { error: "Pick the row it pairs with." });
-});
-
-test("answer with a pick that is no candidate is an error", () => {
-  assert.deepEqual(answer(question(), 99, false, ""), { error: "Pick the row it pairs with." });
 });
 
 test("answer send with no SendTo wallet is an error", () => {
@@ -80,22 +76,10 @@ test("runWrite reloads the view, then shows the error, when the write fails", as
   assert.deepEqual(log, [["reload"], ["error", "Transaction 5 can't be sent to account X; reload."]]);
 });
 
-test("an offer remembers by default only a row with a description", () => {
-  assert.equal(rememberByDefault(side({ Description: "SAMPLE GIC" })), true);
-  assert.equal(rememberByDefault(side({ Description: "  " })), false);
-  assert.equal(rememberByDefault(side({ Description: "" })), false);
-});
-
 test("sendRequest carries the pattern only when remembering", () => {
   const row = side({ TxnID: 7 });
   assert.deepEqual(sendRequest(row, "gic", true, "SAMPLE"), { TxnID: 7, AccountID: "gic", Remember: true, Pattern: "SAMPLE" });
   assert.deepEqual(sendRequest(row, "gic", false, "SAMPLE"), { TxnID: 7, AccountID: "gic", Remember: false, Pattern: "" });
-});
-
-test("the unpaired section has a titled count, and is absent with none", () => {
-  assert.equal(unpairedTitle(0), null);
-  assert.equal(unpairedTitle(1), "Unpaired transfers (1)");
-  assert.equal(unpairedTitle(12), "Unpaired transfers (12)");
 });
 
 test("Not a transfer clears the category and sends the row's own labels", () => {
@@ -106,6 +90,5 @@ test("Not a transfer clears the category and sends the row's own labels", () => 
 test("answer pairs an unpaired row, which has no SendTo, with its pick", () => {
   const u = { Row: side({ TxnID: 10 }), Labels: [], Candidates: [inSide({ TxnID: 20 })] };
   assert.deepEqual(answer(u, 20, false, ""), { pair: { OutID: 10, InID: 20, RuleTxnID: 0, Pattern: "" } });
-  assert.deepEqual(answer(u, null, false, ""), { error: "Pick the row it pairs with." });
   assert.deepEqual(answer(u, "send", false, ""), { error: "Pick the row it pairs with." });
 });

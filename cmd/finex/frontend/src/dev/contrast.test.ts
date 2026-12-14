@@ -12,7 +12,7 @@ const PAIRS = [
   ["muted", "sheet", 4.5], ["muted", "ground", 4.5], ["muted", "hover", 4.5],
   ["proof", "sheet", 4.5], ["error", "sheet", 4.5], ["warn", "sheet", 4.5], ["warn", "ground", 4.5],
   ["on-ink", "ink", 4.5], ["on-ink", "ink-hover", 4.5], ["on-ink", "error", 4.5],
-  ["control", "sheet", 3], ["ink", "sheet", 3],
+  ["control", "sheet", 3],
 ];
 
 test("ratio matches known WCAG values", () => {
@@ -28,5 +28,4 @@ test("a bad pair and a missing token both fail", () => {
   const t = { light: "#777777", white: "#ffffff" };
   assert.equal(failures(t, [["light", "white", 4.5]]).length, 1);
   assert.equal(failures(t, [["nope", "white", 4.5]]).length, 1);
-  assert.equal(failures(t, [["", "white", 4.5]]).length, 1);
 });

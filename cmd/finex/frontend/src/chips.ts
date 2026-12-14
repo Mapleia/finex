@@ -29,7 +29,6 @@ function suggestions(input: HTMLInputElement, listID: string, rank: () => string
   function render() {
     options = rank();
     if (options.length === 0) return close();
-    if (active >= options.length) active = options.length - 1;
     listbox.replaceChildren(...options.map((o, i) => {
       const li = el("li", { id: `${listID}-${i}`, text: o });
       li.setAttribute("role", "option");
