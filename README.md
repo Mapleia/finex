@@ -23,6 +23,14 @@ A `.zip` of these statements is accepted too: finex opens it in memory and adds 
 
 Later plans add more banks, a backfill guide for missing statements, and the installer.
 
+## Install
+
+Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) page and run it. It includes `pdftotext`, so PDF statements work out of the box.
+
+The MSI is not code-signed, so Windows SmartScreen says "Windows protected your PC" with an "unknown publisher". Choose "More info", then "Run anyway".
+
+finex keeps its data in `%LOCALAPPDATA%\finex`. Uninstalling leaves that folder, so reinstalling picks up where you left off. Delete the folder yourself to remove your data.
+
 ## Requirements
 
 - Windows
@@ -109,3 +117,7 @@ A bank or format is one parser package under `internal/parsers/` plus one line i
 - [Changelog](docs/changelog/README.md): the current state of each area, and why
 - [Debugging](docs/debugging/README.md): diagnosed problems by area
 - [CLAUDE.md](CLAUDE.md): working rules for agent sessions
+
+## Licence
+
+finex is free software under the GNU General Public License, version 3: see [LICENSE](LICENSE). The third-party components in the installer, including the GPL-licensed xpdf `pdftotext`, and their licences are in [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt).
