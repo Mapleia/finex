@@ -52,8 +52,24 @@ The window is `github.com/wailsapp/wails/v2` v2.17.0, the version vid-to-gif shi
 
 ## The exe's icon is embedded with go-winres
 
-*Where:* `cmd/finex/icon.svg`, `icon-small.svg`, `icon.ico`, `winres.json`, `rsrc_windows_amd64.syso`, `main.go` · *Updated:* 2026-11-28
+*Where:* `cmd/finex/icon.svg`, `icon-small.svg`, `icon.ico`, `winres.json`, `rsrc_windows_amd64.syso`, `main.go` · *Updated:* 2026-12-14
 
-The icon is the "f over the rule" monogram. `icon.svg` is the full design (48, 64 and 256 px); `icon-small.svg` is the simplified one (16, 24 and 32 px). `icon.ico` packs all six sizes as PNG entries. `winres.json` embeds it as icon group 3, the group Wails loads for the window icon (`winc.AppIconID`), and as 32512 (`IDI_APPLICATION`, the window class icon); Explorer shows the first group, 3. It also sets the version info: product name `finex`, a plain description, version 0.1.0, no company. The `//go:generate` line in `main.go` runs `go-winres` v0.3.3 through `go run pkg@version`, so `go.mod` and `go.sum` don't change. The generated `rsrc_windows_amd64.syso` is committed, and the Go linker picks it up on a plain `go build`.
+The icon is the "f over the rule" monogram. `icon.svg` is the full design (48, 64 and 256 px); `icon-small.svg` is the simplified one (16, 24 and 32 px). `icon.ico` packs all six sizes as PNG entries. `winres.json` embeds it as icon group 3, the group Wails loads for the window icon (`winc.AppIconID`), and as 32512 (`IDI_APPLICATION`, the window class icon); Explorer shows the first group, 3. It also sets the version info: product name `finex`, a plain description, no company, and version 0.0.0 as the dev default; a release build overrides both versions with `--file-version` and `--product-version` (see "The version comes from the release build"). The `//go:generate` line in `main.go` runs `go-winres` v0.3.3 through `go run pkg@version`, so `go.mod` and `go.sum` don't change. The generated `rsrc_windows_amd64.syso` is committed, and the Go linker picks it up on a plain `go build`.
 
 **Why:** the exe and the window showed the default icon. go-winres is the tool vid-to-gif already uses for the same job, and it runs only at build time, so nothing from it ships. The user approved it on 2026-11-28.
+
+## pdftotext is pinned in `deps.json` and fetched by `build/fetchtools`
+
+*Where:* `deps.json`, `build/fetchtools` · *Updated:* 2026-12-14
+
+`deps.json` pins xpdf `pdftotext` 4.06: the Windows zip's https URL, the path of the exe inside it, and the sha256 of that extracted exe (not of the zip). `go run ./build/fetchtools deps.json bin` skips the download when `bin\pdftotext.exe` already has that hash. Otherwise it downloads the zip to a temp file in `bin`, extracts the entry to a second temp file, checks the hash, and only then renames it into place. Any failure removes both temp files, leaves no `pdftotext.exe`, and exits non-zero with the reason. A URL that isn't https is refused before any request. The program is stdlib only and is run by `release.ps1`; the app never downloads anything. Tests use a synthetic zip on a local `httptest` TLS server, never the real URL.
+
+**Why:** the exe is bundled into the installer, so a wrong or tampered file must never reach `bin`. Hashing the extracted exe (the file that ships) rather than the zip keeps the pin valid if xpdf repackages the zip, and a rename after verification means a crash can't leave a half-written exe that later passes for good. The same pin-and-verify approach vid-to-gif uses for ffmpeg.
+
+## The version comes from the release build
+
+*Where:* `cmd/finex/app.go`, `cmd/finex/winres.json` · *Updated:* 2026-12-14
+
+`var version = "dev"` in `cmd/finex` is set by `-ldflags "-X main.version=<x.y.z>"`; the first debug-log line is `finex <version> on Windows ...`. The exe's version resource comes from `winres.json` (0.0.0 for dev builds); the release script runs `go-winres make --in winres.json --out rsrc --arch amd64 --file-version <x.y.z> --product-version <x.y.z>` (v0.3.3) before building, which replaces both the fixed and the string versions.
+
+**Why:** the version is written once, at release time, and flows to the exe's properties, the log and the installer, so nothing in the repo needs editing per release and a dev build can't pass for a release.
