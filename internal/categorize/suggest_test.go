@@ -1,0 +1,253 @@
+package categorize
+
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
+)
+
+const food = "Food & Drinks"
+
+// suggestSetup is setup with the categories these tests use.
+func suggestSetup(t *testing.T) *ledger.Ledger {
+	t.Helper()
+	led := setup(t, time.Time{})
+	addCategories(t, led, food, "Health", "Groceries")
+	return led
+}
+
+// storeAs stores rows with descs and sets each to category by hand.
+func storeAs(t *testing.T, led *ledger.Ledger, category string, descs ...string) {
+	t.Helper()
+	for _, id := range storeRows(t, led, descs...) {
+		ledgertest.SetCategory(t, led, id, category)
+	}
+}
+
+func mustSuggest(t *testing.T, led *ledger.Ledger) []Suggestion {
+	t.Helper()
+	ss, err := Suggest(led)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ss == nil {
+		t.Fatal("Suggest returned nil")
+	}
+	return ss
+}
+
+// patterns returns each suggestion's pattern.
+func patterns(ss []Suggestion) []string {
+	out := []string{}
+	for _, s := range ss {
+		out = append(out, s.Pattern)
+	}
+	return out
+}
+
+// TestSuggestFindsSharedWord is the spec's worked example: only COFFEE has
+// 3 rows, all in one category.
+func TestSuggestFindsSharedWord(t *testing.T) {
+	led := suggestSetup(t)
+	storeAs(t, led, food, "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA", "MAPLE COFFEE BAR TORONTO")
+	storeAs(t, led, "Health", "SAMPLE PHARMACY TORONTO")
+	storeRows(t, led, "SAMPLE COFFEE #7 TORONTO")
+	want := []Suggestion{{Pattern: "COFFEE", Category: food, Agree: 3, Catch: 1, Kept: []Kept{}}}
+	if got := mustSuggest(t, led); !reflect.DeepEqual(got, want) {
+		t.Errorf("Suggest = %+v, want %+v", got, want)
+	}
+}
+
+// TestSuggestCountsWithRealMatcher: a run counts only the rows
+// ledger.Contains matches, so double spaces and hyphens don't count.
+func TestSuggestCountsWithRealMatcher(t *testing.T) {
+	led := suggestSetup(t)
+	storeAs(t, led, food, "SAMPLE COFFEE", "SAMPLE COFFEE", "SAMPLE  COFFEE", "SAMPLE-COFFEE")
+	got := map[string]int{}
+	for _, s := range mustSuggest(t, led) {
+		got[s.Pattern] = s.Agree
+	}
+	if _, ok := got["SAMPLE COFFEE"]; ok || got["COFFEE"] != 4 {
+		t.Errorf("Agree by pattern = %v; want COFFEE 4 and no SAMPLE COFFEE", got)
+	}
+}
+
+// TestSuggestExceptions: a row an outranking rule set to another category is
+// a kept exception; the same row set by hand blocks the word.
+func TestSuggestExceptions(t *testing.T) {
+	for _, byRule := range []bool{true, false} {
+		t.Run(fmt.Sprint("byRule=", byRule), func(t *testing.T) {
+			led := suggestSetup(t)
+			storeAs(t, led, food, "MAPLE COFFEE", "JOE COFFEE", "SAMPLE COFFEE")
+			want := []Suggestion{}
+			if byRule {
+				storeRows(t, led, "SAMPLE COFFEE BEANS")
+				addRules(t, led, ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE BEANS", Category: "Groceries"})
+				if _, err := ApplyRules(led); err != nil {
+					t.Fatal(err)
+				}
+				want = []Suggestion{{Pattern: "COFFEE", Category: food, Agree: 3, Kept: []Kept{{"SAMPLE COFFEE BEANS", 1}}}}
+			} else {
+				storeAs(t, led, "Groceries", "SAMPLE COFFEE BEANS")
+			}
+			if got := mustSuggest(t, led); !reflect.DeepEqual(got, want) {
+				t.Errorf("Suggest = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+// TestSuggestNeedsEvidence: no suggestion without 3 agreeing categorized,
+// non-Transfer rows that a rule doesn't already cover.
+func TestSuggestNeedsEvidence(t *testing.T) {
+	coffees := []string{"MAPLE COFFEE", "JOE COFFEE", "SAMPLE COFFEE"}
+	cases := map[string]func(*testing.T, *ledger.Ledger){
+		"two rows":      func(t *testing.T, led *ledger.Ledger) { storeAs(t, led, food, coffees[:2]...) },
+		"uncategorized": func(t *testing.T, led *ledger.Ledger) { storeRows(t, led, coffees...) },
+		"transfer": func(t *testing.T, led *ledger.Ledger) {
+			addCategories(t, led, ledger.TransferCategory)
+			storeAs(t, led, ledger.TransferCategory, coffees...)
+		},
+		"covered by a rule": func(t *testing.T, led *ledger.Ledger) {
+			storeAs(t, led, food, coffees...)
+			addRules(t, led, ledger.Rule{Mode: ledger.Contains, Pattern: "coffee", Category: food})
+		},
+	}
+	for name, build := range cases {
+		t.Run(name, func(t *testing.T) {
+			led := suggestSetup(t)
+			build(t, led)
+			if got := mustSuggest(t, led); len(got) != 0 {
+				t.Errorf("Suggest = %+v, want none", got)
+			}
+		})
+	}
+}
+
+// TestSuggestAfterDismiss: the shorter COFFEE hides SAMPLE COFFEE until
+// COFFEE is dismissed.
+func TestSuggestAfterDismiss(t *testing.T) {
+	led := suggestSetup(t)
+	storeAs(t, led, food, "SAMPLE COFFEE", "SAMPLE COFFEE", "SAMPLE COFFEE", "MAPLE COFFEE")
+	storeAs(t, led, "Health", "SAMPLE PHARMACY") // keeps SAMPLE alone out
+	check := func(want ...string) {
+		t.Helper()
+		if got := patterns(mustSuggest(t, led)); !reflect.DeepEqual(got, want) {
+			t.Errorf("patterns = %q, want %q", got, want)
+		}
+	}
+	check("COFFEE")
+	d := ledger.Dismissal{Pattern: "coffee", Category: food}
+	if err := led.Dismiss(d); err != nil {
+		t.Fatal(err)
+	}
+	check("SAMPLE COFFEE")
+	if err := led.Undismiss(d); err != nil {
+		t.Fatal(err)
+	}
+	check("COFFEE")
+}
+
+// TestSuggestOrderAndCap: most catches first, then most agreeing rows, then
+// A–Z, at most MaxSuggestions.
+func TestSuggestOrderAndCap(t *testing.T) {
+	led := suggestSetup(t)
+	var descs, want []string
+	for i := range MaxSuggestions + 2 {
+		w := fmt.Sprintf("SHOP%c", 'A'+i)
+		descs = append(descs, w, w, w)
+		want = append(want, w)
+	}
+	last, prev := want[len(want)-1], want[len(want)-2]
+	storeAs(t, led, food, append(descs, prev)...) // prev: 4 agree
+	storeRows(t, led, last)                       // last: catches 1
+	want = append([]string{last, prev}, want[:MaxSuggestions-2]...)
+	if got := patterns(mustSuggest(t, led)); !reflect.DeepEqual(got, want) {
+		t.Errorf("patterns = %q, want %q", got, want)
+	}
+}
+
+// coffeeRules stores the rules TestRedundant and
+// TestRemoveRedundantRefusesStale share, then COFFEE → Food & Drinks with
+// label Cafe, and returns the ids by name.
+func coffeeRules(t *testing.T, led *ledger.Ledger) map[string]int64 {
+	t.Helper()
+	ten := int64(1000)
+	named := []struct {
+		name string
+		r    ledger.Rule
+	}{
+		{"same", ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: food, Labels: []string{"cafe"}}},
+		{"other label", ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: food, Labels: []string{"Other"}}},
+		{"bounded", ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: food, Min: &ten}},
+		{"other category", ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: "Groceries"}},
+		{"exact", ledger.Rule{Mode: ledger.Exact, Pattern: "SAMPLE COFFEE BAR", Category: food}},
+		{"new", ledger.Rule{Mode: ledger.Contains, Pattern: "COFFEE", Category: food, Labels: []string{"Cafe"}}},
+		{"newer", ledger.Rule{Mode: ledger.Contains, Pattern: "MAPLE COFFEE", Category: food}},
+	}
+	ids := map[string]int64{}
+	for _, n := range named {
+		ids[n.name] = addRules(t, led, n.r)[0]
+	}
+	return ids
+}
+
+func ruleIDs(rs []ledger.Rule) []int64 {
+	out := []int64{}
+	for _, r := range rs {
+		out = append(out, r.ID)
+	}
+	return out
+}
+
+// TestRedundant: an older rule is redundant under the new contains rule only
+// with the same category, labels it has, no bound, and its pattern.
+func TestRedundant(t *testing.T) {
+	led := suggestSetup(t)
+	ids := coffeeRules(t, led)
+	got, err := Redundant(led, ids["new"])
+	if want := []int64{ids["exact"], ids["same"]}; err != nil || !reflect.DeepEqual(ruleIDs(got), want) {
+		t.Errorf("Redundant = %v, %v; want %v", ruleIDs(got), err, want)
+	}
+	for _, id := range []int64{ids["exact"], 999} {
+		if got, err := Redundant(led, id); err != nil || got == nil || len(got) != 0 {
+			t.Errorf("Redundant(%d) = %v, %v; want empty", id, got, err)
+		}
+	}
+	if _, err := Redundant(led, 0); err == nil {
+		t.Error("Redundant(0) = nil error")
+	}
+}
+
+// TestRemoveRedundantRefusesStale: only ids Redundant lists now are removed;
+// anything else refuses the whole call.
+func TestRemoveRedundantRefusesStale(t *testing.T) {
+	led := suggestSetup(t)
+	ids := coffeeRules(t, led)
+	before, err := led.Rules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, bad := range [][]int64{{ids["other category"]}, {ids["new"]}, nil, {ids["same"], ids["same"]}} {
+		err := RemoveRedundant(led, ids["new"], bad)
+		if after, _ := led.Rules(); err == nil || !reflect.DeepEqual(after, before) {
+			t.Errorf("RemoveRedundant(%v) = %v; want an error and rules unchanged", bad, err)
+		}
+		if i < 2 && !strings.Contains(fmt.Sprint(err), "COFFEE") {
+			t.Errorf("error %q doesn't name the rule", err)
+		}
+	}
+	if err := RemoveRedundant(led, ids["new"], []int64{ids["same"]}); err != nil {
+		t.Fatal(err)
+	}
+	after, _ := led.Rules()
+	if len(after) != len(before)-1 || slices.Contains(ruleIDs(after), ids["same"]) {
+		t.Errorf("rules after removal = %v", ruleIDs(after))
+	}
+}
