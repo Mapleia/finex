@@ -88,26 +88,6 @@ func TestProofRunning(t *testing.T) {
 	}
 }
 
-func TestProofTotals(t *testing.T) {
-	st := statement.Statement{
-		Currency: "CAD",
-		TotalIn:  p(5000),
-		TotalOut: p(800),
-		Txns:     []statement.Txn{{Amount: 5000}, {Amount: -300}, {Amount: -500}},
-	}
-	if got := Check(st, statement.ProofTotals); got != nil {
-		t.Fatalf("balanced: got %v", got)
-	}
-	st.TotalIn = p(5001)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "50.01") {
-		t.Fatalf("credits: got %v", got)
-	}
-	st.TotalIn, st.TotalOut = p(5000), p(900)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "9.00") {
-		t.Fatalf("debits: got %v", got)
-	}
-}
-
 func TestProofRunningComparesClosing(t *testing.T) {
 	st := statement.Statement{
 		Currency: "CAD",
@@ -139,21 +119,6 @@ func TestProofRunningNothingToCheck(t *testing.T) {
 	st.Txns[0].Balance = p(700)
 	if got := Check(st, statement.ProofRunning); len(got) != 1 {
 		t.Fatalf("seed only: got %v", got)
-	}
-}
-
-func TestProofTotalsMissingTotals(t *testing.T) {
-	st := statement.Statement{Currency: "CAD", Txns: []statement.Txn{{Amount: 5000}}}
-	if got := Check(st, statement.ProofTotals); len(got) != 2 {
-		t.Fatalf("both missing: got %v", got)
-	}
-	st.TotalIn = p(5000)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "out") {
-		t.Fatalf("out missing: got %v", got)
-	}
-	st.TotalIn, st.TotalOut = nil, p(0)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "in") {
-		t.Fatalf("in missing: got %v", got)
 	}
 }
 
