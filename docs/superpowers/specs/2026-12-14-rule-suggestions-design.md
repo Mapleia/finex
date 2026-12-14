@@ -31,7 +31,7 @@ The user picked B.
 Worked example: rows "SAMPLE COFFEE #12 TORONTO", "SAMPLE COFFEE #40 OTTAWA" and "MAPLE COFFEE BAR TORONTO" are Food & Drinks, and "SAMPLE PHARMACY TORONTO" is Health. TORONTO and SAMPLE fail (they appear in two categories), SAMPLE COFFEE and MAPLE COFFEE BAR fail (fewer than 3 rows), and COFFEE passes (3 rows, all Food & Drinks).
 
 1. **Evidence** is every row with a category other than `Transfer`, exported or not.
-2. **Words:** split each description on whitespace, ignoring case. A word containing a digit (store numbers, `#12`, dates, codes) is dropped and breaks a run.
+2. **Words:** split each description on whitespace, ignoring case. A word with no letters is dropped and breaks a run: standalone numbers like `12`, `#12`, `0423` and dates like `12/03`. A word with letters keeps its digits, so `7-ELEVEN` and `A1` stay whole.
 3. **Candidates:** every run of 1–3 consecutive kept words, joined by one space, uppercased.
 4. **Counts use the real matcher.** A candidate's rows are the evidence rows that `ledger.Contains` matches with that pattern. So the count is exactly what the saved rule would catch: a run split by a dropped word, or by double spaces in the raw text, counts only rows it really matches.
 5. **Keep** a candidate when it has at least 3 rows, all in one category.
