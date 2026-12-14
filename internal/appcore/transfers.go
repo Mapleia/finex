@@ -26,6 +26,14 @@ type TransferCandidate struct {
 	MirrorWallet string // non-empty: pairing with this row undoes its send to that mirrored wallet
 }
 
+// UnpairedTransfer is a row categorized Transfer that is in no live pair and that no
+// question or offer lists. Labels are its own, for "Not a transfer" to keep.
+type UnpairedTransfer struct {
+	Row        TransferSide
+	Labels     []string
+	Candidates []TransferCandidate // empty when no row in another wallet could be its other side
+}
+
 // WalletChoice is a wallet the user may pick.
 type WalletChoice struct{ AccountID, Wallet string }
 
@@ -61,6 +69,7 @@ type PairRuleView struct {
 type TransfersView struct {
 	Questions []TransferQuestion
 	Offers    []MirrorOffer
+	Unpaired  []UnpairedTransfer
 	Pairs     []PairView
 	Rules     []PairRuleView
 }
@@ -190,15 +199,21 @@ func transferSide(s pairing.Side) (TransferSide, error) {
 		Held: s.Txn.Held && s.Txn.BatchID == 0, Out: s.Txn.Amount < 0}, nil
 }
 
+// transferCandidate converts a pairing candidate for the page.
+func transferCandidate(c pairing.Candidate) (TransferCandidate, error) {
+	side, err := transferSide(c.Side)
+	return TransferCandidate{side, c.MirrorWallet}, err
+}
+
 // Transfers returns what the Transfers screen shows: the questions, the rows
-// that may go to a mirrored wallet, the pairs with an unexported side and the
+// that may go to a mirrored wallet, the Transfer rows still without a pair, the pairs with an unexported side and the
 // pair rules. Go recomputes all of it; the page sends nothing.
 func (c *Core) Transfers() (TransfersView, error) {
 	return call(c, "transfers", c.transfers)
 }
 
 func (c *Core) transfers() (TransfersView, error) {
-	v := TransfersView{Questions: []TransferQuestion{}, Offers: []MirrorOffer{}, Pairs: []PairView{}, Rules: []PairRuleView{}}
+	v := TransfersView{Questions: []TransferQuestion{}, Offers: []MirrorOffer{}, Unpaired: []UnpairedTransfer{}, Pairs: []PairView{}, Rules: []PairRuleView{}}
 	accts, err := c.led.Accounts()
 	if err != nil {
 		return v, err
@@ -218,11 +233,11 @@ func (c *Core) transfers() (TransfersView, error) {
 		}
 		tq := TransferQuestion{Row: row, Candidates: []TransferCandidate{}}
 		for _, cand := range q.Candidates {
-			side, err := transferSide(cand.Side)
+			tc, err := transferCandidate(cand)
 			if err != nil {
 				return v, err
 			}
-			tq.Candidates = append(tq.Candidates, TransferCandidate{side, cand.MirrorWallet})
+			tq.Candidates = append(tq.Candidates, tc)
 			if tq.Note == "" && cand.MirrorWallet != "" {
 				tq.Note = "This looks like the other side of a row you sent to " + cand.MirrorWallet + "."
 			}
@@ -249,6 +264,25 @@ func (c *Core) transfers() (TransfersView, error) {
 			mo.Wallets = append(mo.Wallets, WalletChoice{w.ID, w.Wallet})
 		}
 		v.Offers = append(v.Offers, mo)
+	}
+	unpaired, err := pairing.UnpairedTransfers(c.led)
+	if err != nil {
+		return v, err
+	}
+	for _, u := range unpaired {
+		row, err := transferSide(u.Row)
+		if err != nil {
+			return v, err
+		}
+		ut := UnpairedTransfer{Row: row, Labels: append([]string{}, u.Row.Txn.Labels...), Candidates: []TransferCandidate{}}
+		for _, cand := range u.Candidates {
+			tc, err := transferCandidate(cand)
+			if err != nil {
+				return v, err
+			}
+			ut.Candidates = append(ut.Candidates, tc)
+		}
+		v.Unpaired = append(v.Unpaired, ut)
 	}
 	pairs, err := pairing.Pending(c.led)
 	if err != nil {

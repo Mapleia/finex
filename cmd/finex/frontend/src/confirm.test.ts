@@ -1,31 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { confirmBox } from "./confirm.ts";
-
-// FakeEl is just enough of an element for dom.ts's el and confirmBox.
-class FakeEl {
-  hidden = false;
-  textContent = "";
-  children: unknown[] = [];
-  attrs: Record<string, string> = {};
-  listeners: Record<string, ((e: unknown) => void)[]> = {};
-  tag: string;
-  constructor(tag: string) { this.tag = tag; }
-  append(...c: unknown[]) { this.children.push(...c); }
-  setAttribute(k: string, v: string) { this.attrs[k] = v; }
-  addEventListener(t: string, f: (e: unknown) => void) { (this.listeners[t] ??= []).push(f); }
-  dispatch(t: string, e: unknown = {}) { for (const f of this.listeners[t] ?? []) f(e); }
-  focus() { (globalThis as any).document.activeElement = this; }
-  find(text: string): FakeEl {
-    const hit = (n: any): FakeEl | undefined => n instanceof FakeEl
-      ? (n.tag === "button" && n.textContent === text ? n : n.children.map(hit).find(Boolean))
-      : undefined;
-    return hit(this)!;
-  }
-}
+import { FakeEl, install } from "./dev/fakedom.ts";
 
 function setup(over: Record<string, unknown> = {}) {
-  (globalThis as any).document = { createElement: (tag: string) => new FakeEl(tag), activeElement: null };
+  install();
   const opener = new FakeEl("button");
   const confirmed: string[] = [];
   const c = confirmBox({ label: "Unpair X", opener: opener as any, body: ["Sure?"], action: "Unpair",

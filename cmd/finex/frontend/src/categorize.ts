@@ -72,7 +72,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   section = sec;
   ui.queueCount = el("h2");
   ui.queueList = el("ul", { className: "cz-queue" });
-  ui.categoryField = pickField({ id: "cz-category", rank: (text) => categoryOptions(text, categories, recent("category")), onChange: () => renderControls() });
+  ui.categoryField = pickField({ id: "cz-category", label: "category", rank: (text) => categoryOptions(text, categories, recent("category")), onChange: () => renderControls() });
   ui.category = ui.categoryField.input;
   ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });

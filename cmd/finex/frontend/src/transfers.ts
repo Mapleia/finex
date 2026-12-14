@@ -1,14 +1,14 @@
 // The Transfers screen: Out and In side by side with How between them.
-// Questions pick a row, offers send a row to a mirrored wallet, pairs can be
-// unpaired. Text from Go goes in via textContent only.
+// Questions pick a row, offers send a row to a mirrored wallet, unpaired
+// transfers pair with a candidate or stop being transfers, pairs can be unpaired. Text from Go goes in via textContent only.
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
-import { answer, candidateMeta, howLabel, rememberByDefault, runWrite, sendRequest } from "./transfers-state.ts";
+import { answer, candidateMeta, howLabel, notTransferRequest, rememberByDefault, runWrite, sendRequest, unpairedTitle } from "./transfers-state.ts";
 import type { Pick } from "./transfers-state.ts";
 import type { GoApp } from "./api.d.ts";
-import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide } from "./models.d.ts";
+import type { MirrorOffer, PairRuleView, PairView, TransferQuestion, TransfersView, TransferSide, UnpairedTransfer } from "./models.d.ts";
 
 let app: GoApp, groups: HTMLDivElement, counts: HTMLParagraphElement, rules: HTMLDetailsElement;
 
@@ -106,6 +106,42 @@ function offer(o: MirrorOffer) {
   return line(o.Row, tag("tag-send", "Send"), slot);
 }
 
+const NO_CANDIDATE = "No matching row in another wallet. Import the other side, or mark it not a transfer.";
+
+// unpairedLine is a Transfer row with no other side. Its foot offers Not a
+// transfer, and Pair with… (a panel of Go's candidates) only when Go found some.
+function unpairedLine(u: UnpairedTransfer) {
+  const notBtn = el("button", { type: "button", text: "Not a transfer", "aria-label": `${u.Row.Description} is not a transfer` });
+  notBtn.addEventListener("click", () => run(() => app.EditRow(notTransferRequest(u))));
+  const buttons = el("span", { className: "tf-buttons" }, notBtn);
+  const extra: HTMLElement[] = [];
+  if (u.Candidates.length > 0) {
+    let pick: Pick = null;
+    const name = `tf-u-${u.Row.TxnID}`;
+    const stack = el("div", { className: "tf-stack", role: "radiogroup" },
+      ...u.Candidates.map((c) => pickRow(name, candidateMeta(c), c.Description, c.Amount, () => { pick = c.TxnID; })));
+    stack.setAttribute("aria-label", `Other side of ${u.Row.Description}`);
+    const pairBtn = el("button", { type: "button", className: "primary", text: "Pair" });
+    pairBtn.addEventListener("click", () => {
+      const a = answer(u, pick, false, "");
+      if ("pair" in a) run(() => app.ConfirmPair(a.pair));
+      else if ("error" in a) toast(a.error, { error: true });
+    });
+    const panel = el("div", { className: "tf-confirm", hidden: true }, stack, el("div", { className: "buttons" }, pairBtn));
+    const open = el("button", { type: "button", text: "Pair with…", "aria-expanded": "false" });
+    open.addEventListener("click", () => {
+      panel.hidden = !panel.hidden;
+      open.setAttribute("aria-expanded", String(!panel.hidden));
+    });
+    buttons.append(open);
+    extra.push(panel);
+  }
+  const note = u.Candidates.length > 0 ? count(u.Candidates.length, "possible match", "possible matches") : NO_CANDIDATE;
+  return el("div", { className: "tf-question" },
+    line(u.Row, tag("tag-unpaired", "Unpaired"), el("span", { className: "tf-muted tf-small", text: note })),
+    el("div", { className: "tf-foot" }, el("span"), buttons), ...extra);
+}
+
 // pairLine is one pair with Unpair behind a confirm row, or Go's reason it
 // can't be unpaired in its place.
 function pairLine(p: PairView) {
@@ -141,6 +177,7 @@ function ruleRow(r: PairRuleView) {
 }
 
 function render(v: TransfersView) {
+  const unpaired = unpairedTitle(v.Unpaired.length);
   const hasMirror = v.Offers.length > 0 || v.Questions.some((q) => q.SendTo.AccountID);
   counts.textContent = [count(v.Questions.length, "question", "questions"),
     `${v.Offers.length} waiting for the other side`, `${v.Pairs.length} paired`].join(" · ");
@@ -149,6 +186,8 @@ function render(v: TransfersView) {
       ...(v.Questions.length ? v.Questions.map(question) : [empty("No transfers to confirm.")])),
     ...(hasMirror ? [group("Waiting for the other side", "Send to a mirrored wallet; only wallets in the row's currency",
       ...(v.Offers.length ? v.Offers.map(offer) : [empty("Nothing is waiting for its other side.")]))] : []),
+    ...(unpaired ? [group(unpaired, "Marked as transfers, with no other side yet",
+      ...v.Unpaired.map(unpairedLine))] : []),
     group("Paired", "Pairs with at least one side not yet in Spendee",
       ...(v.Pairs.length ? v.Pairs.flatMap(pairLine) : [empty("No pairs waiting for export.")])));
   rules.replaceChildren(el("summary", { text: `Pair rules (${v.Rules.length})` }),

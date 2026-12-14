@@ -66,18 +66,31 @@ function suggestions(input: HTMLInputElement, listID: string, rank: () => string
   };
 }
 
-/** What pickField needs: the input id, the choices and a change hook. */
+// clearButton is the × that empties a field in one click; the field then
+// reopens its suggestions, since focus never left it. CSS shows the × only
+// while the field holds something (see .chip-clear in styles.css).
+function clearButton(what: string, onClear: () => void): HTMLButtonElement {
+  const b = el("button", { type: "button", className: "chip-clear", text: "×" });
+  b.setAttribute("aria-label", `Clear ${what}`);
+  b.addEventListener("mousedown", (e) => e.preventDefault()); // keep focus in the input
+  b.addEventListener("click", onClear);
+  return b;
+}
+
+/** What pickField needs: the input id, what it holds (for "Clear <label>"), the choices and a change hook. */
 export interface PickOptions {
   id: string;
+  label: string;
   rank: (text: string) => string[];
   onChange: () => void;
 }
 
 // pickField is one text value with the same box and suggestion list as the
 // chip field. Focus or a click opens the list; picking fills the input.
-export function pickField({ id, rank, onChange }: PickOptions) {
-  const input = el("input", { type: "text", id, autocomplete: "off" });
-  const box = el("div", { className: "chip-box" }, input);
+export function pickField({ id, label, rank, onChange }: PickOptions) {
+  const input = el("input", { type: "text", id, autocomplete: "off", placeholder: `Pick a ${label}` });
+  const clear = clearButton(label, () => { input.value = ""; onChange(); input.focus(); s.refresh(); });
+  const box = el("div", { className: "chip-box" }, input, clear);
   const pick = (o: string) => { input.value = o; s.close(); onChange(); };
   const s = suggestions(input, `${id}-list`, () => rank(input.value), pick);
   const root = el("div", { className: "chip-field" }, box, s.listbox);
@@ -104,7 +117,8 @@ export function chipField({ id, known, onChange }: ChipOptions) {
   let chips: string[] = [];
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: "Type a label, then Enter or a comma" });
   const list = el("ul", { className: "chip-chips" });
-  const box = el("div", { className: "chip-box" }, list, input);
+  const clear = clearButton("labels", () => { reset(); onChange(); input.focus(); s.refresh(); });
+  const box = el("div", { className: "chip-box" }, list, input, clear);
   const s = suggestions(input, `${id}-list`, () => suggest(input.value, known(), chips, recent("labels")), (o) => commit(o));
   const close = s.close;
   const ask = el("div", { className: "chip-ask", hidden: true });
@@ -120,6 +134,15 @@ export function chipField({ id, known, onChange }: ChipOptions) {
       x.addEventListener("click", () => { chips = chips.filter((v) => v !== c); renderChips(); onChange(); input.focus(); });
       return el("li", { className: "chip" }, el("span", { text: c }), x);
     }));
+  }
+
+  // reset drops every chip, the typed text and any open question.
+  function reset() {
+    chips = [];
+    input.value = "";
+    ask.hidden = true;
+    close();
+    renderChips();
   }
 
   function add(label: string) {
@@ -179,14 +202,7 @@ export function chipField({ id, known, onChange }: ChipOptions) {
       return r.kind === "skip" ? [...chips] : [...chips, r.label];
     },
     // clear removes every chip and any typed text.
-    clear: () => {
-      chips = [];
-      input.value = "";
-      ask.hidden = true;
-      close();
-      renderChips();
-      onChange();
-    },
+    clear: () => { reset(); onChange(); },
     // flush turns leftover text into a chip as typed, closing any open question.
     flush: () => {
       const r = resolveLabel(input.value, known(), chips);
