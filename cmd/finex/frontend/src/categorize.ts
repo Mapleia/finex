@@ -277,7 +277,7 @@ async function loadSuggestions() {
   lines.push(...catching.map(suggestionRow), ...(showAllSuggestions ? more.map(suggestionRow) : []));
   if (more.length) {
     const toggle = el("button", { type: "button", className: "cz-more",
-      text: showAllSuggestions ? "Show fewer" : `Show ${more.length} more that catch nothing new` });
+      text: showAllSuggestions ? "Show fewer" : `Show ${more.length} more` });
     toggle.addEventListener("click", () => { showAllSuggestions = !showAllSuggestions; runToasting(loadSuggestions); });
     lines.push(el("li", {}, toggle));
   }
