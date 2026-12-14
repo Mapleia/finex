@@ -109,9 +109,12 @@ func Search(led *ledger.Ledger, q Query) ([]Match, error) {
 	return out, nil
 }
 
+// queued reports whether x is in the queue: no category, not in an export batch.
+func queued(x ledger.Txn) bool { return x.Category == "" && x.BatchID == 0 }
+
 // Queue returns the transactions with no category and no export batch, newest first.
 func Queue(led *ledger.Ledger) ([]Match, error) {
-	return rows(led, func(x ledger.Txn) bool { return x.Category == "" && x.BatchID == 0 })
+	return rows(led, queued)
 }
 
 // Change is what Apply writes to each selected row.
@@ -290,6 +293,16 @@ func matching(rules []ledger.Rule, m Match) ([]ledger.Rule, error) {
 	return out, nil
 }
 
+// pick returns the first of apply, the rules that apply to a row in their
+// priority order, whose category is in categories.
+func pick(apply []ledger.Rule, categories []string) (ledger.Rule, bool) {
+	i := slices.IndexFunc(apply, func(r ledger.Rule) bool { return slices.Contains(categories, r.Category) })
+	if i < 0 {
+		return ledger.Rule{}, false
+	}
+	return apply[i], true
+}
+
 // ApplyRules re-checks every row the rules may set and returns the ids of the
 // rows whose category or labels changed. Those rows are unexported, not held
 // (a held row must match its saved file), and either uncategorized or
@@ -328,10 +341,10 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 		if err != nil {
 			return nil, err
 		}
+		if r, ok := pick(apply, categories); ok {
+			c.Category, c.RuleID = r.Category, r.ID
+		}
 		for _, r := range apply {
-			if c.RuleID == 0 && slices.Contains(categories, r.Category) {
-				c.Category, c.RuleID = r.Category, r.ID
-			}
 			c.Labels = addLabels(c.Labels, canonical(r.Labels, spell))
 		}
 		moved := c.Category != x.Category || len(c.Labels) != len(x.Labels)

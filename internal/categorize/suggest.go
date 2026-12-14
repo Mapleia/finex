@@ -79,12 +79,13 @@ func outranks(r ledger.Rule, pattern string) bool {
 // outranking rule keeps in another. Patterns are runs of 1 to 3 words of
 // those rows' descriptions, counted with ledger.Contains. It drops dismissed
 // pairs, a pattern a shorter suggestion with the same category covers, and
-// one whose rows the rules already give that category. Most catches come
+// one whose rows the rules already give that category. Of candidates catching
+// exactly the same rows, only the longest pattern stays. Most catches come
 // first, then most agreeing rows, then A–Z; at most MaxSuggestions. Never nil.
-// ponytail: patterns x rows substring checks; fine for a personal ledger,
-// index rows by word if it ever lags.
+// ponytail: each pattern is checked against the rows that contain its first
+// word; fine for a personal ledger.
 func Suggest(led *ledger.Ledger) ([]Suggestion, error) {
-	all, err := rows(led, func(x ledger.Txn) bool { return evidence(x) || (x.Category == "" && x.BatchID == 0) })
+	all, err := rows(led, func(x ledger.Txn) bool { return evidence(x) || queued(x) })
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +105,7 @@ func Suggest(led *ledger.Ledger) ([]Suggestion, error) {
 	for _, r := range rules {
 		byID[r.ID] = r
 	}
-	// Lower each description once; Matches lowers it again cheaply.
+	// Lower each description once; ledger.Contains matches lowercased text.
 	lower := make([]string, len(all))
 	patterns := map[string]bool{}
 	for i, m := range all {
@@ -116,8 +117,14 @@ func Suggest(led *ledger.Ledger) ([]Suggestion, error) {
 		}
 	}
 	var kept []candidate
+	with := wordRows(lower)
+	var word string // first word of the last pattern; patterns sort by it
+	var near []int
 	for _, p := range slices.Sorted(maps.Keys(patterns)) {
-		if c, ok := judge(p, all, lower, byID); ok && !slices.Contains(dismissed, ledger.Dismissal{Pattern: p, Category: c.Category}) {
+		if w, _, _ := strings.Cut(strings.ToLower(p), " "); w != word {
+			word, near = w, with(w)
+		}
+		if c, ok := judge(p, all, lower, near, byID); ok && !slices.Contains(dismissed, ledger.Dismissal{Pattern: p, Category: c.Category}) {
 			kept = append(kept, c)
 		}
 	}
@@ -140,16 +147,57 @@ func Suggest(led *ledger.Ledger) ([]Suggestion, error) {
 	return out[:min(len(out), MaxSuggestions)], nil
 }
 
-// judge counts the rows pattern p matches and returns it as a candidate when
-// at least MinRows evidence rows agree on one category and every other
-// evidence row it matches is kept by an outranking rule (see outranks).
-func judge(p string, all []Match, lower []string, byID map[int64]ledger.Rule) (candidate, bool) {
+// wordRows returns a function that finds the ascending indexes of the rows of
+// lower whose text contains a word. A word has no space, so a match lies in
+// one space-separated token; the tokens are searched once, joined in one
+// string, instead of every row.
+func wordRows(lower []string) func(word string) []int {
+	byToken := map[string][]int{}
+	for i, d := range lower {
+		for _, tok := range strings.Fields(d) {
+			if r := byToken[tok]; len(r) == 0 || r[len(r)-1] != i {
+				byToken[tok] = append(r, i)
+			}
+		}
+	}
+	tokens := slices.Sorted(maps.Keys(byToken))
+	starts := make([]int, len(tokens))
+	var sb strings.Builder
+	for i, tok := range tokens {
+		starts[i] = sb.Len()
+		sb.WriteString(tok + " ")
+	}
+	corpus := sb.String()
+	return func(word string) []int {
+		var out []int
+		for pos := 0; word != "" && pos < len(corpus); {
+			j := strings.Index(corpus[pos:], word)
+			if j < 0 {
+				break
+			}
+			k, found := slices.BinarySearch(starts, pos+j)
+			if !found {
+				k-- // the token that starts before the match
+			}
+			out = append(out, byToken[tokens[k]]...)
+			pos = starts[k] + len(tokens[k]) + 1
+		}
+		slices.Sort(out)
+		return slices.Compact(out)
+	}
+}
+
+// judge counts the rows pattern p matches among near, the rows that contain
+// its first word, and returns it as a candidate when at least MinRows
+// evidence rows agree on one category and every other evidence row it matches
+// is kept by an outranking rule (see outranks).
+func judge(p string, all []Match, lower []string, near []int, byID map[int64]ledger.Rule) (candidate, bool) {
 	c := candidate{Suggestion: Suggestion{Pattern: p, Kept: []Kept{}}}
 	lp := strings.ToLower(p)
 	free := ""                // the category of the rows no outranking rule set
 	count := map[string]int{} // evidence rows per category
-	for i := range all {
-		if !ledger.Contains.Matches(lp, lower[i]) {
+	for _, i := range near {
+		if !strings.Contains(lower[i], lp) { // what ledger.Contains.Matches does, minus the lowering
 			continue
 		}
 		c.hits = append(c.hits, i)
@@ -190,12 +238,20 @@ func judge(p string, all []Match, lower []string, byID map[int64]ledger.Rule) (c
 	return c, true
 }
 
-// covered reports whether a shorter candidate in kept, with c's category,
-// matches every row c matches.
+// covered reports whether a candidate in kept with c's category hides c: a
+// shorter pattern that matches every row c matches and more, or a longer one
+// that matches exactly the rows c does.
 func covered(c candidate, kept []candidate) bool {
 	n := utf8.RuneCountInString(c.Pattern)
 	return slices.ContainsFunc(kept, func(o candidate) bool {
-		return o.Category == c.Category && utf8.RuneCountInString(o.Pattern) < n &&
+		m := utf8.RuneCountInString(o.Pattern)
+		if o.Category != c.Category || m == n {
+			return false
+		}
+		if m > n {
+			return slices.Equal(o.hits, c.hits)
+		}
+		return len(o.hits) > len(c.hits) &&
 			!slices.ContainsFunc(c.hits, func(i int) bool { _, ok := slices.BinarySearch(o.hits, i); return !ok })
 	})
 }
@@ -223,11 +279,8 @@ func winner(rules []ledger.Rule, categories []string, m Match) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	i := slices.IndexFunc(apply, func(r ledger.Rule) bool { return slices.Contains(categories, r.Category) })
-	if i < 0 {
-		return "", nil
-	}
-	return apply[i].Category, nil
+	r, _ := pick(apply, categories) // no rule: the zero Rule, category ""
+	return r.Category, nil
 }
 
 // decides reports whether removing rules[i] would change the category the

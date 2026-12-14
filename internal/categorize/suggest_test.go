@@ -10,12 +10,13 @@ import (
 
 	"finex/internal/ledger"
 	"finex/internal/ledger/ledgertest"
+	"finex/internal/money"
 )
 
 const food = "Food & Drinks"
 
 // suggestSetup is setup with the categories these tests use.
-func suggestSetup(t *testing.T) *ledger.Ledger {
+func suggestSetup(t testing.TB) *ledger.Ledger {
 	t.Helper()
 	led := setup(t, time.Time{})
 	addCategories(t, led, food, "Health", "Groceries")
@@ -267,5 +268,96 @@ func TestRemoveRedundantRefusesStale(t *testing.T) {
 	after, _ := led.Rules()
 	if len(after) != len(before)-1 || slices.Contains(ruleIDs(after), ids["same"]) {
 		t.Errorf("rules after removal = %v", ruleIDs(after))
+	}
+
+	// A rule listed as redundant is refused once its labels change.
+	listed, err := Redundant(led, ids["new"])
+	if err != nil || !slices.Contains(ruleIDs(listed), ids["exact"]) {
+		t.Fatalf("Redundant = %v, %v; want it to list the exact rule", ruleIDs(listed), err)
+	}
+	if err := led.SetLabelsEach(nil, []ledger.LabelEdit{{ID: ids["exact"], Labels: []string{"Other"}}}, nil); err != nil {
+		t.Fatal(err)
+	}
+	before, _ = led.Rules()
+	if err := RemoveRedundant(led, ids["new"], []int64{ids["exact"]}); err == nil {
+		t.Error("RemoveRedundant of a rule whose labels changed = nil, want a refusal")
+	}
+	if after, _ := led.Rules(); !reflect.DeepEqual(after, before) {
+		t.Errorf("rules changed by a refused removal: %v", ruleIDs(after))
+	}
+}
+
+// TestRuns: runs of 1 to 3 words; a word with no letter ends a run; a word
+// with letters stays whole.
+func TestRuns(t *testing.T) {
+	for desc, want := range map[string][]string{
+		"SAMPLE COFFEE 12 BAR":  {"SAMPLE", "COFFEE", "SAMPLE COFFEE", "BAR"},
+		"7-eleven #4 a1":        {"7-ELEVEN", "A1"},
+		"a b c d":               {"A", "B", "A B", "C", "B C", "A B C", "D", "C D", "B C D"},
+		"  12/03  0423 #12  ":   {},
+		"sample  coffee":        {"SAMPLE", "COFFEE", "SAMPLE COFFEE"},
+		"coffee 12 coffee 5 x1": {"COFFEE", "COFFEE", "X1"},
+	} {
+		if got := runs(desc); !slices.Equal(got, want) && !(len(got) == 0 && len(want) == 0) {
+			t.Errorf("runs(%q) = %q, want %q", desc, got, want)
+		}
+	}
+}
+
+// TestSuggestPartialWordsAndTransfer: a pattern also counts rows where it is
+// only part of a word, and a Transfer row that contains it is no evidence
+// against it.
+func TestSuggestPartialWordsAndTransfer(t *testing.T) {
+	led := suggestSetup(t)
+	addCategories(t, led, ledger.TransferCategory)
+	storeAs(t, led, food, "MAPLE COFFEE", "JOE COFFEEHOUSE", "SAMPLE ICOFFEE")
+	storeAs(t, led, ledger.TransferCategory, "SAMPLE COFFEE TRANSFER")
+	want := []Suggestion{{Pattern: "COFFEE", Category: food, Agree: 3, Kept: []Kept{}}}
+	if got := mustSuggest(t, led); !reflect.DeepEqual(got, want) {
+		t.Errorf("Suggest = %+v, want %+v", got, want)
+	}
+}
+
+// TestSuggestIdenticalRowsKeepLongest: TIM, HORTONS and TIM HORTONS catch the
+// same rows, so only the longest shows.
+func TestSuggestIdenticalRowsKeepLongest(t *testing.T) {
+	led := suggestSetup(t)
+	storeAs(t, led, food, "TIM HORTONS", "TIM HORTONS", "TIM HORTONS")
+	if got, want := patterns(mustSuggest(t, led)), []string{"TIM HORTONS"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("patterns = %q, want %q", got, want)
+	}
+}
+
+// BenchmarkSuggest times Suggest on 5,000 categorized and 500 queued rows of
+// 3 to 5 words over about 200 merchants. Most rows end in a unique reference
+// word, so the ledger has the many distinct runs a real one does.
+func BenchmarkSuggest(b *testing.B) {
+	led := suggestSetup(b)
+	cities := []string{"TORONTO", "OTTAWA", "MONTREAL", "CALGARY", "HALIFAX"}
+	kinds := []string{"PURCHASE", "ONLINE", "STORE", "PAYMENT"}
+	var rows []ledgertest.Row
+	for i := range 5500 {
+		d := fmt.Sprintf("MERCHANT%d %s %s", i%200, kinds[i%4], cities[i%5])
+		if i%3 != 0 {
+			d += fmt.Sprintf(" REF%d", i)
+		}
+		if i%7 == 0 {
+			d += fmt.Sprintf(" #%d", i)
+		}
+		rows = append(rows, ledgertest.Row{Account: "wise-jan", Date: "2024-06-01", Amount: money.Minor(-100 * (i + 1)), Desc: d})
+	}
+	ids := ledgertest.Store(b, led, now, rows...)
+	changes := make([]ledger.CategoryChange, 5000)
+	for i := range changes {
+		changes[i] = ledger.CategoryChange{ID: ids[i], Category: []string{food, "Health", "Groceries"}[i%200%3]}
+	}
+	if err := led.SetCategoryEach(changes); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for range b.N {
+		if _, err := Suggest(led); err != nil {
+			b.Fatal(err)
+		}
 	}
 }

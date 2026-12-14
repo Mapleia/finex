@@ -20,7 +20,7 @@ import (
 )
 
 // Open opens an empty ledger in a temp dir and closes it when the test ends.
-func Open(t *testing.T) *ledger.Ledger {
+func Open(t testing.TB) *ledger.Ledger {
 	t.Helper()
 	l, err := ledger.Open(filepath.Join(t.TempDir(), "finex.db"))
 	if err != nil {
@@ -31,7 +31,7 @@ func Open(t *testing.T) *ledger.Ledger {
 }
 
 // Txns returns the stored rows of an account or fails the test.
-func Txns(t *testing.T, l *ledger.Ledger, account string) []ledger.Txn {
+func Txns(t testing.TB, l *ledger.Ledger, account string) []ledger.Txn {
 	t.Helper()
 	x, err := l.Txns(account)
 	if err != nil {
@@ -71,13 +71,13 @@ var fileSeq atomic.Int64
 // Store ingests rows at time at as one file of parser "sample-csv", one
 // statement per account, each in the account's own currency and kind. It
 // returns the new row ids in the order of rows.
-func Store(t *testing.T, l *ledger.Ledger, at time.Time, rows ...Row) []int64 {
+func Store(t testing.TB, l *ledger.Ledger, at time.Time, rows ...Row) []int64 {
 	t.Helper()
 	return StoreFormat(t, l, at, "sample-csv", rows...)
 }
 
 // StoreFormat is Store for a file read by parser parserID.
-func StoreFormat(t *testing.T, l *ledger.Ledger, at time.Time, parserID string, rows ...Row) []int64 {
+func StoreFormat(t testing.TB, l *ledger.Ledger, at time.Time, parserID string, rows ...Row) []int64 {
 	t.Helper()
 	var recs []ledger.StatementRecord
 	idx := map[string]int{}
@@ -141,7 +141,7 @@ func Statement(t *testing.T, l *ledger.Ledger, account, from, to string, opening
 }
 
 // newestStatement returns the id of the account's latest stored statement.
-func newestStatement(t *testing.T, l *ledger.Ledger, account string) int64 {
+func newestStatement(t testing.TB, l *ledger.Ledger, account string) int64 {
 	t.Helper()
 	sts, err := l.Statements(account)
 	if err != nil {
@@ -155,7 +155,7 @@ func newestStatement(t *testing.T, l *ledger.Ledger, account string) int64 {
 }
 
 // newestIDs returns the row ids of the account's latest statement, ascending.
-func newestIDs(t *testing.T, l *ledger.Ledger, account string) []int64 {
+func newestIDs(t testing.TB, l *ledger.Ledger, account string) []int64 {
 	t.Helper()
 	last := newestStatement(t, l, account)
 	var ids []int64
@@ -183,7 +183,7 @@ func Date(s string) time.Time {
 
 // WiseFixture reads a file from the Wise parser's testdata. The path is
 // relative to a test in internal/<package>.
-func WiseFixture(t *testing.T, name string) []byte {
+func WiseFixture(t testing.TB, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "parsers", "wise", "testdata", name))
 	if err != nil {
@@ -194,7 +194,7 @@ func WiseFixture(t *testing.T, name string) []byte {
 
 // IngestWise parses data as a Wise statement file called name, checks it
 // against its balance proof, and stores it for the account at time at.
-func IngestWise(t *testing.T, l *ledger.Ledger, accountID, name string, data []byte, at time.Time) {
+func IngestWise(t testing.TB, l *ledger.Ledger, accountID, name string, data []byte, at time.Time) {
 	t.Helper()
 	p := wise.Parser()
 	sts, err := p.Parse(statement.NewFile(name, data, nil))
