@@ -87,8 +87,8 @@ func mustBuild(t *testing.T, led *ledger.Ledger, acct ledger.Account) File {
 	return f
 }
 
-// TestBuildFirstExportZeroOpening: the January fixture opens at 0, so there is
-// no opening row, and TRANSFER-1 is exported although it is dated before Start.
+// TestBuildFirstExportZeroOpening: the January fixture opens at 0, so Opening is
+// nil, and TRANSFER-1 is exported although it is dated before Start.
 func TestBuildFirstExportZeroOpening(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
@@ -258,8 +258,7 @@ func TestBuildOpeningWithOverlap(t *testing.T) {
 		t.Fatalf("Opening = %v, TxnIDs = %v; want 5000 and T1, T2, T3", show(f.Opening), f.TxnIDs)
 	}
 	lines := csvLines(f)
-	if len(lines) != 5 || lines[1] != "2024/01/03,Income,Opening balance,50.00,,Opening balance" ||
-		!strings.Contains(lines[2], "Sample Payer") || !strings.Contains(lines[3], "Sample Shop") || !strings.Contains(lines[4], "Sample Cafe") {
+	if len(lines) != 4 || !strings.Contains(lines[1], "Sample Payer") || !strings.Contains(lines[2], "Sample Shop") || !strings.Contains(lines[3], "Sample Cafe") {
 		t.Fatalf("CSV\n%s", f.CSV)
 	}
 }
@@ -294,7 +293,7 @@ func TestBuildOpeningBeforeEarliestPrinted(t *testing.T) {
 	if f.Opening == nil || *f.Opening != 17000 || !f.Anchor.Equal(day(2024, 2, 1)) || len(f.TxnIDs) != 3 {
 		t.Fatalf("Opening = %v, Anchor = %v, TxnIDs = %v; want 17000, 2024-02-01 and 3 rows", show(f.Opening), f.Anchor, f.TxnIDs)
 	}
-	if lines := csvLines(f); lines[1] != "2024/01/05,Income,Opening balance,170.00,,Opening balance" {
+	if lines := csvLines(f); len(lines) != 4 || strings.Contains(string(f.CSV), "Opening balance") {
 		t.Fatalf("CSV\n%s", f.CSV)
 	}
 }
@@ -309,6 +308,27 @@ func TestBuildOpeningUsesPostedDate(t *testing.T) {
 
 	if f := mustBuild(t, led, acct); f.Opening == nil || *f.Opening != 20000 {
 		t.Fatalf("Opening = %v, want 20000", show(f.Opening))
+	}
+}
+
+// TestStartingAmount: before the first export it is the computed opening;
+// after it, the amount stored with the first batch.
+func TestStartingAmount(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	if m, err := StartingAmount(led, acct); err != nil || m != nil {
+		t.Fatalf("no statements: StartingAmount = %v, %v; want nil", show(m), err)
+	}
+	store(t, led, acct, "jan", day(2024, 1, 1), day(2024, 1, 31), minor(500), minor(2000),
+		statement.Txn{Date: day(2024, 1, 5), Amount: 1500, Description: "Sample Payer", SourceID: "TRANSFER-811/in"})
+	categorizeAll(t, led, acct)
+	if m, err := StartingAmount(led, acct); err != nil || m == nil || *m != 500 {
+		t.Fatalf("before export: StartingAmount = %v, %v; want 500", show(m), err)
+	}
+	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := StartingAmount(led, acct); err != nil || m == nil || *m != 500 {
+		t.Fatalf("after export: StartingAmount = %v, %v; want 500", show(m), err)
 	}
 }
 
@@ -330,8 +350,8 @@ func TestBuildNewCategories(t *testing.T) {
 	ledgertest.SetCategory(t, led, txns[2].ID, "Salary")
 
 	f := mustBuild(t, led, acct)
-	if got := strings.Join(f.NewCategories, "|"); got != "Opening balance|Salary" {
-		t.Fatalf("NewCategories = %q, want Opening balance|Salary", f.NewCategories)
+	if got := strings.Join(f.NewCategories, "|"); got != "Salary" {
+		t.Fatalf("NewCategories = %q, want Salary", f.NewCategories)
 	}
 }
 

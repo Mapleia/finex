@@ -176,7 +176,7 @@ A start date **per account**, set in setup (the first user: around 2021-01-01; t
 
 **Every ingested row is exported.** No row is excluded for being dated before the start date, and the review queue and the match search include all rows.
 
-Each wallet's first export includes one "Opening balance" transaction, so the Spendee wallet starts right without any manual override. Its amount is the Opening of the account's earliest statement (by From) that prints one, it is dated the first exported row's date, and it is omitted when zero. (Card wallets opened in the window start at 0 and need none.)
+finex exports no opening-balance transaction. It shows each wallet's Spendee starting amount, which the user sets in the wallet's settings in Spendee before the first import. The amount is the Opening of the account's earliest statement (by From) that prints one, less the stored rows posted before it. (Card wallets opened in the window start at 0 and need none.)
 
 The start date can be changed at any time, also after an export, because it changes no exported data. An account's currency can't be changed after an export.
 

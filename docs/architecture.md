@@ -31,7 +31,7 @@ internal/
   pairing/                 transfer pairing and mirror rules
   categorize/              rules, rule suggestions and redundancy, and the match search behind the panel
   backfill/                the backfill guide: next statement to fetch, missing periods
-  export/                  picks rows, guards, opening balance, batches
+  export/                  picks rows, guards, starting amount, batches
     spendee/               the Spendee CSV layout
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
   repocheck/               tests only: fail on a form feed in a tracked text file or a backslash-f escape in Go and TypeScript source (no code, imports nothing)
@@ -137,7 +137,7 @@ flowchart TD
     cat --> ledger
     pair --> ledger
 
-    ledger --> build["export.Build<br/>guards, opening row"]
+    ledger --> build["export.Build<br/>guards, starting amount"]
     build --> csv[/"Spendee CSV"/]
     csv -->|"rows held until confirmed"| ledger
     csv --> spendee{{"you import it into Spendee"}}

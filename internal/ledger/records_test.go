@@ -259,6 +259,9 @@ func TestConfirmBatch(t *testing.T) {
 	if _, ok, err := l.ExportAnchor("stub-visa"); err != nil || ok {
 		t.Fatalf("ExportAnchor before = %v, %v", ok, err)
 	}
+	if _, ok, err := l.ExportOpening("stub-visa"); err != nil || ok {
+		t.Fatalf("ExportOpening before = %v, %v", ok, err)
+	}
 
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
 	if _, err := l.ConfirmBatch("stub-visa", []int64{txns[2].ID}, minor(-10000), time.Time{}, at); err == nil {
@@ -285,6 +288,9 @@ func TestConfirmBatch(t *testing.T) {
 	anchor, ok, err := l.ExportAnchor("stub-visa")
 	if err != nil || !ok || !anchor.Equal(day(2026, 2, 1)) {
 		t.Errorf("ExportAnchor = %v, %v, %v; want 2026-02-01", anchor, ok, err)
+	}
+	if m, ok, err := l.ExportOpening("stub-visa"); err != nil || !ok || m != -10000 {
+		t.Errorf("ExportOpening = %v, %v, %v; want -10000", m, ok, err)
 	}
 
 	t.Run("same id again", func(t *testing.T) {

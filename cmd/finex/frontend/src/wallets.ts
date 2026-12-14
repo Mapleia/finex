@@ -11,7 +11,7 @@ import { errorText, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
@@ -208,7 +208,8 @@ async function openExport(w: WalletView) {
   const confirm = el("button", { type: "button", className: "primary", text: "I imported it into Spendee", hidden: true });
   const kids: HTMLElement[] = [
     el("h2", { text: `Export ${v.Wallet}` }),
-    el("p", { text: `${v.Name}: ${v.Rows} rows${v.Opening ? `, including an opening balance of ${v.Opening}` : ""}.` }),
+    el("p", { text: `${v.Name}: ${v.Rows} rows.` }),
+    ...(v.StartingAmount ? [el("p", { text: `${startingAmountText(v.StartingAmount, w.Currency)}. Set this in the wallet's settings in Spendee before you import.` })] : []),
     el("ol", { className: "wallets-steps" }, ...exportSteps(v).map((s) => el("li", { text: s }))),
   ];
   const ok = el("input", { type: "checkbox" }); // only shown, so only ticked, when there are new categories
@@ -290,6 +291,7 @@ async function openWallet(id: string) {
       pill,
       el("div", { className: "wallet-tools" }, edit, remove),
       el("p", { className: "wallet-sub", text: span ? `${d.Currency} · ${span}` : d.Currency }),
+      d.StartingAmount ? el("p", { className: "wallet-sub", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),
     editSlot, guide, filters, blocks);
   drawGuide();

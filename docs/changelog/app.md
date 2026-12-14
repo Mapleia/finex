@@ -28,7 +28,7 @@ Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (th
 
 *Where:* `internal/appcore` · *Updated:* 2026-11-27
 
-`Boot` seeds no categories. The user builds the list in Settings' Categories section, one text field per category. Exporting can add names, such as "Opening balance".
+`Boot` seeds no categories. The user builds the list in Settings' Categories section, one text field per category. Exporting can add names the user types on rows.
 
 **Why:** categories differ per person and must match the user's Spendee categories. A seeded list would hold names the user has to delete first.
 
@@ -157,7 +157,7 @@ The page's modules are strict TypeScript with no `any`. `models.d.ts` holds one 
 
 *Where:* `internal/appcore/wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-11-28
 
-Clicking a wallet's name opens `WalletDetail`, read-only: the wallet, its currency, its `State` (the same `WalletView.State` the list shows, set by Go's `walletState`; the page only maps it to a label) and a `StatementBlock` per statement, newest first. A block has the file name, period, figures (as in `StatementDetail`), rows in statement order, `AcceptNote`, and a `Status`: "red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note, whether it was off or a chain break; else "balanced". A `TxnRow`'s `Exported` is the batch's date or "" when not in Spendee; a row whose batch is missing is an error, not a blank. A blank or unknown account ID is refused like the other wallet methods.
+Clicking a wallet's name opens `WalletDetail`, read-only: the wallet, its currency, its Spendee `StartingAmount` (`export.StartingAmount`; "" when unknown), its `State` (the same `WalletView.State` the list shows, set by Go's `walletState`; the page only maps it to a label) and a `StatementBlock` per statement, newest first. A block has the file name, period, figures (as in `StatementDetail`), rows in statement order, `AcceptNote`, and a `Status`: "red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note, whether it was off or a chain break; else "balanced". A `TxnRow`'s `Exported` is the batch's date or "" when not in Spendee; a row whose batch is missing is an error, not a blank. A blank or unknown account ID is refused like the other wallet methods.
 
 The page's two row filters ("Only not in Spendee", "Only uncategorized") hide rows through `filterRows` and never change a figure. `AcceptStatement` re-checks in Go that the statement is one of the account's current blockers and refuses any other, so only a blocker carries a note. An accepted statement isn't a blocker; its tag is Accepted (warn colour, not proof green), its stack keeps any Off by total, and its note shows under the stack.
 
