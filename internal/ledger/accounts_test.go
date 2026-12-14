@@ -197,8 +197,8 @@ func catLedger(t *testing.T) (*Ledger, catRows) {
 		held:     addRow(t, l, "chq", day(2024, 6, 3), -3000, "SAMPLE BAKERY", ""),
 		rent:     addRow(t, l, "chq", day(2024, 6, 4), -4000, "SAMPLE LANDLORD", ""),
 	}
-	if err := l.SetCategory([]int64{r.food, r.exported, r.held}, "Food", []string{"Trip"}); err != nil {
-		t.Fatal(err)
+	for _, id := range []int64{r.food, r.exported, r.held} {
+		setCat(t, l, id, "Food", "Trip")
 	}
 	setCat(t, l, r.rent, "Rent")
 	export(t, l, r.exported)

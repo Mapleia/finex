@@ -326,29 +326,6 @@ func assertBatchCount(t *testing.T, l *Ledger, want int) {
 	}
 }
 
-func TestSetCategory(t *testing.T) {
-	l := ledgerWithAccounts(t)
-	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	txns := mustTxns(t, l, "stub-visa")
-
-	labels := []string{"trip", "japan"}
-	if err := l.SetCategory([]int64{txns[0].ID, txns[1].ID}, "Food", labels); err != nil {
-		t.Fatal(err)
-	}
-	got := mustTxns(t, l, "stub-visa")
-	for i := range 2 {
-		if got[i].Category != "Food" || !reflect.DeepEqual(got[i].Labels, labels) {
-			t.Errorf("txn %d: %q %q, want Food %q", i, got[i].Category, got[i].Labels, labels)
-		}
-	}
-	if got[2].Category != "" || got[2].Labels != nil {
-		t.Errorf("txn 2 changed: %q %q", got[2].Category, got[2].Labels)
-	}
-	if err := l.SetCategory([]int64{txns[2].ID + 100}, "Food", nil); err == nil {
-		t.Error("SetCategory of an unknown id succeeded")
-	}
-}
-
 func TestConfirmBatchNeedsTransactions(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	at := time.Date(2026, 3, 5, 12, 0, 0, 0, time.UTC)
@@ -425,9 +402,7 @@ func TestSetCategoryEach(t *testing.T) {
 	l := ledgerWithAccounts(t)
 	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
 	txns := mustTxns(t, l, "stub-visa")
-	if err := l.SetCategory([]int64{txns[2].ID}, "Income", nil); err != nil {
-		t.Fatal(err)
-	}
+	setCat(t, l, txns[2].ID, "Income")
 	err := l.SetCategoryEach([]CategoryChange{
 		{ID: txns[0].ID, Category: "Food", Labels: []string{"Home"}},
 		{ID: txns[1].ID, Category: "Food", Labels: []string{"Trip"}},

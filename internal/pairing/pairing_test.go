@@ -1035,9 +1035,7 @@ func TestZeroAmountRowsNeverPair(t *testing.T) {
 func TestAutoWithExportedRow(t *testing.T) {
 	l := newLedger(t, true)
 	c := one(t, l, r{"chq", "2024-03-04", "", -35000, "SAMPLE PAYMENT", ""})
-	if err := l.SetCategory([]int64{c}, ledger.TransferCategory, []string{"SAMPLE"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, l, c, ledger.TransferCategory, "SAMPLE")
 	export(t, l, c)
 	before := txn(t, l, c)
 	one(t, l, r{"visa", "2024-03-05", "", 35000, "SAMPLE", ""})
