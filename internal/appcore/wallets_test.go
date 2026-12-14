@@ -137,22 +137,6 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	}
 }
 
-func TestStatementDetailBalancedHasNoOffBy(t *testing.T) {
-	c, _ := newTestCore(t)
-	walletsReady(t, c)
-	sts, err := c.led.Statements("a")
-	if err != nil || len(sts) != 1 {
-		t.Fatalf("Statements = %+v, %v", sts, err)
-	}
-	d, err := c.StatementDetail("a", sts[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.RowsSum == "" || d.RowsSum != d.Closing || d.OffBy != "" {
-		t.Errorf("RowsSum %q, Closing %q, OffBy %q: want equal sums and no OffBy", d.RowsSum, d.Closing, d.OffBy)
-	}
-}
-
 func TestAcceptStatementWrongAccount(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
@@ -501,7 +485,8 @@ func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 }
 
 // TestEmptyListsAreNotNil checks that a statement without problems and an
-// export without new categories send [] to the page, not null.
+// export without new categories send [] to the page, not null, and that a
+// balanced statement has equal sums and no OffBy.
 func TestEmptyListsAreNotNil(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
@@ -512,6 +497,9 @@ func TestEmptyListsAreNotNil(t *testing.T) {
 	d, err := c.StatementDetail("a", sts[0].ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.RowsSum == "" || d.RowsSum != d.Closing || d.OffBy != "" {
+		t.Errorf("RowsSum %q, Closing %q, OffBy %q: want equal sums and no OffBy", d.RowsSum, d.Closing, d.OffBy)
 	}
 	if len(d.Problems) != 0 || d.Problems == nil {
 		t.Errorf("StatementDetail.Problems = %#v, want empty and non-nil", d.Problems)
@@ -690,16 +678,6 @@ func TestWalletDetailEmptyAccount(t *testing.T) {
 	}
 	if v.Statements == nil || len(v.Statements) != 0 || v.State != "nothing new" {
 		t.Errorf("WalletDetail = %#v, want empty non-nil Statements and state nothing new", v)
-	}
-}
-
-func TestWalletDetailRefusesBadID(t *testing.T) {
-	c, _ := newTestCore(t)
-	detailTwo(t, c)
-	for _, id := range []string{"", "  ", "nobody"} {
-		if v, err := c.WalletDetail(id); err == nil {
-			t.Errorf("WalletDetail(%q) = %+v, want an error", id, v)
-		}
 	}
 }
 

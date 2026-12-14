@@ -60,7 +60,6 @@ type BootState struct {
 	Error     string // the ledger couldn't open; every screen is disabled
 	PDFReader bool   // false: PDFs will fail; the page says how to fix it
 	DebugLog  bool
-	LogDir    string
 	// HideCommitted drops a file from the Files list once it is committed.
 	HideCommitted bool
 }
@@ -76,11 +75,9 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 		cfg.Now = time.Now
 	}
 	var shared []string // the formats whose rows pair by a shared id
-	if reg != nil {
-		for _, p := range reg.All() {
-			if p.SharedIDs {
-				shared = append(shared, p.ID)
-			}
+	for _, p := range reg.All() {
+		if p.SharedIDs {
+			shared = append(shared, p.ID)
 		}
 	}
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
@@ -123,7 +120,7 @@ func (c *Core) Boot() BootState {
 
 // firstBoot opens the ledger and applies the debug-log setting. The caller holds c.mu.
 func (c *Core) firstBoot() BootState {
-	s := BootState{PDFReader: c.cfg.PDF != nil, LogDir: c.Log.Dir()}
+	s := BootState{PDFReader: c.cfg.PDF != nil}
 	c.boot = &s
 	if err := c.open(); err != nil {
 		s.Error = c.fail("boot", err).Error()

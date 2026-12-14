@@ -147,15 +147,7 @@ func xferCommitOut(t *testing.T, c *Core) FileView {
 	if err := os.WriteFile(path, []byte(xferOutCSV), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	v := c.AddFiles([]string{path})[0]
-	if v.Status != "balanced" && v.Status != "red" {
-		t.Fatalf("status %q (%s)", v.Status, v.Message)
-	}
-	got, err := c.CommitFile(v.SHA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got
+	return commitOne(t, c, path, "balanced", "red")
 }
 
 func TestCoreCommitPairs(t *testing.T) {

@@ -76,24 +76,21 @@ func (c *Core) SetupOptions() SetupOptions {
 
 // Accounts lists every account.
 func (c *Core) Accounts() ([]AccountView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return nil, err
-	}
-	list, err := c.led.Accounts()
-	if err != nil {
-		return nil, c.fail("accounts", err)
-	}
-	out := make([]AccountView, 0, len(list))
-	for _, a := range list {
-		v, err := c.view(a)
+	return call(c, "accounts", func() ([]AccountView, error) {
+		list, err := c.led.Accounts()
 		if err != nil {
-			return nil, c.fail("accounts view", err)
+			return nil, err
 		}
-		out = append(out, v)
-	}
-	return out, nil
+		out := make([]AccountView, 0, len(list))
+		for _, a := range list {
+			v, err := c.view(a)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, v)
+		}
+		return out, nil
+	})
 }
 
 // view builds a's AccountView. The caller holds c.mu.
@@ -155,7 +152,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 		if err := c.led.UpdateAccount(c.reg, a); err != nil {
 			return err
 		}
-		if old.ID != "" && (a.Currency != old.Currency || a.Kind != old.Kind) {
+		if a.Currency != old.Currency || a.Kind != old.Kind {
 			_, _, err = c.pairAll()
 		}
 		return err
@@ -163,10 +160,7 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 	if err != nil {
 		return AccountView{}, c.fail("save account", err)
 	}
-	stored, ok, err := c.led.Account(strings.TrimSpace(a.ID))
-	if err == nil && !ok {
-		err = errors.New("account missing after save")
-	}
+	stored, _, err := c.led.Account(strings.TrimSpace(a.ID)) // found: the save just committed it
 	if err != nil {
 		return AccountView{}, c.fail("save account reload", err)
 	}
@@ -185,11 +179,8 @@ func (c *Core) SaveAccount(f AccountForm) (AccountView, error) {
 func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
 	return call(c, "account draft", func() (AccountForm, error) {
 		_, e := c.entryByID(fileID)
-		if e == nil {
-			return AccountForm{}, errors.New("This file isn't in the list.")
-		}
-		if e.view.Status == "reading" {
-			return AccountForm{}, errReading
+		if err := listed(e); err != nil {
+			return AccountForm{}, err
 		}
 		if e.view.Status != "needs-account" {
 			return AccountForm{}, errors.New("Only a file waiting for an account can start a new wallet.")
@@ -201,14 +192,8 @@ func (c *Core) AccountDraft(fileID string, index int) (AccountForm, error) {
 		if pl.AccountID != "" || len(e.view.Statements[index].Candidates) > 0 {
 			return AccountForm{}, errors.New("This statement already has an account, or accounts to pick from.")
 		}
-		parser, ok := c.reg.ByID(e.preview.ParserID)
-		if !ok || len(parser.Kinds) == 0 {
-			return AccountForm{}, fmt.Errorf("unknown parser %q", e.preview.ParserID)
-		}
+		parser, _ := c.reg.ByID(e.preview.ParserID) // set by ingest.Parse from this registry
 		kind := pl.St.Kind
-		if !slices.Contains(parser.Kinds, kind) {
-			kind = parser.Kinds[0]
-		}
 		return AccountForm{Institution: parser.Institution, Kind: kind, Formats: []string{parser.ID},
 			Currency: pl.St.Currency, Wallet: fmt.Sprintf("%s %s", parser.Institution, kind), Match: pl.St.Account}, nil
 	})

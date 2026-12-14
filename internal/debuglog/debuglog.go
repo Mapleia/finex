@@ -18,7 +18,7 @@ const (
 	keepOld    = 4 // plus this run's file = 5 on disk
 )
 
-// Log is safe for concurrent use. A nil *Log is valid and does nothing.
+// Log is safe for concurrent use.
 type Log struct {
 	dir string
 
@@ -57,9 +57,6 @@ func New(dir string, enabled bool) *Log {
 
 // SetEnabled turns logging on or off.
 func (l *Log) SetEnabled(on bool) {
-	if l == nil {
-		return
-	}
 	l.mu.Lock()
 	l.enabled = on
 	l.mu.Unlock()
@@ -67,9 +64,6 @@ func (l *Log) SetEnabled(on bool) {
 
 // Enabled reports whether Printf currently writes.
 func (l *Log) Enabled() bool {
-	if l == nil {
-		return false
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.enabled
@@ -77,9 +71,6 @@ func (l *Log) Enabled() bool {
 
 // Dir returns the folder the log files live in.
 func (l *Log) Dir() string {
-	if l == nil {
-		return ""
-	}
 	return l.dir
 }
 
@@ -99,9 +90,6 @@ func Safe[T ~string | ~int | ~int64](v T) any { return safe{v} }
 // as its Go type only, and anything else as "…". A write failure
 // drops the line.
 func (l *Log) Printf(format string, args ...any) {
-	if l == nil {
-		return
-	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if !l.enabled {

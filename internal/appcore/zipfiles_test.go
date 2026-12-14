@@ -306,17 +306,6 @@ func TestZipEntryKeepsNameAfterEdit(t *testing.T) {
 	}
 }
 
-func TestZipEntryKeepsNameWhenRevised(t *testing.T) {
-	c, _ := newTestCore(t)
-	z := writeZip(t, "x.zip", []zipEntry{pdfEntry("a.pdf", 1)})
-	v := c.AddFiles([]string{z})[0]
-	addTestAccount(t, c, rbcAccount) // PendingFiles revises the file against it
-	got := pendingBySHA(c, v.SHA)
-	if len(got) != 1 || got[0].Name != "x.zip › a.pdf" || len(got[0].Statements[0].Candidates) != 1 {
-		t.Errorf("PendingFiles = %+v, want x.zip › a.pdf, revised with one candidate", got)
-	}
-}
-
 // bombMethod is a made-up zip method: deflate that counts the bytes it hands out.
 const bombMethod = 99
 

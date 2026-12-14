@@ -10,11 +10,11 @@ The page sends IDs and edits only. Go keeps previews and built exports, re-reads
 
 ## One mutex around every operation; most methods go through `call`
 
-*Where:* `internal/appcore/appcore.go` · *Updated:* 2026-12-02
+*Where:* `internal/appcore/appcore.go` · *Updated:* 2026-12-13
 
 Every `Core` method holds one mutex for its whole run, except while a file is read: `AddFiles`, `RetryFile` and the restore read files without it (see "Files load in the background"). When `Boot` couldn't open the ledger, every later method returns `Boot`'s error. `call(c, step, fn)` (and `callErr` for a method returning only an error) takes the mutex, checks the app is ready, runs `fn` and, on error, logs it under `step` and returns the page's sentence with a zero value. A method uses it when it does one operation under one step with the default wording. A method stays explicit when it words an error itself or runs several steps.
 
-**Why:** the ledger has one writer and one person uses the app, so serialising removes every race (a recategorize against an export confirm) at no cost anyone would notice. Thirteen methods repeated the lock, ready check and log; one helper keeps the lock scope identical, and the exceptions stay visible because they don't use it.
+**Why:** the ledger has one writer and one person uses the app, so serialising removes every race (a recategorize against an export confirm) at no cost anyone would notice. Many methods repeated the lock, ready check and log; one helper keeps the lock scope identical, and the exceptions stay visible because they don't use it.
 
 ## Data folder
 
@@ -301,11 +301,11 @@ The queue is one open-by-default `<details>` per wallet, ordered by the wallet's
 
 ## A new wallet from a waiting statement
 
-*Where:* `internal/appcore/setup.go` (`AccountDraft`), `cmd/finex/frontend/src/waiting.ts`, `files.ts`, `wallets.ts`, `app.ts`, `files-state.ts` (`needsNewWallet`, `waitingStatements`) · *Updated:* 2026-12-12
+*Where:* `internal/appcore/setup.go` (`AccountDraft`), `cmd/finex/frontend/src/waiting.ts`, `files.ts`, `wallets.ts`, `app.ts`, `files-state.ts` (`needsNewWallet`, `waitingStatements`) · *Updated:* 2026-12-13
 
 A statement that waits for an account with no candidates (`needsNewWallet`) shows a **New wallet from this statement** button, drawn by `waitingStatement`, on its Files card and in the Wallets screen's **Statements waiting for an account** list. That list sits under the form and above the wallet table, and is absent when no statement waits (`paintWaiting` in `waiting.ts`). Both buttons call one function in `app.ts`: `App.AccountDraft(fileID, index)`, then `wallets.editDraft(form)`, then the Wallets screen, whose `show` opens the Add form filled with the draft. An error is a toast with Go's text.
 
-`AccountDraft` takes the file ID and statement index only and builds the form from the stored preview: the parser's institution and ID as the one format, the statement's kind when the parser lists it (else the parser's first), the statement's currency, its printed account as Match, `<Institution> <kind>` as the wallet name (the kind as stored, as the page shows kinds everywhere), and no Start. It refuses an unknown file or index, a file still being read or in any status but needs-account (a stale index past the statements the view shows can't reach a missing one), and a statement that has an account or candidates. Saving is the ordinary `SaveAccount`, with all its checks. Wallets then calls `PendingFiles`, and Files does on show, so the waiting file is re-checked against the new account and moves on without a second drop.
+`AccountDraft` takes the file ID and statement index only and builds the form from the stored preview: the parser's institution and ID as the one format, the statement's kind (every parser sets one from its own kinds), the statement's currency, its printed account as Match, `<Institution> <kind>` as the wallet name (the kind as stored, as the page shows kinds everywhere), and no Start. It refuses an unknown file or index, a file still being read or in any status but needs-account (a stale index past the statements the view shows can't reach a missing one), and a statement that has an account or candidates. Saving is the ordinary `SaveAccount`, with all its checks. Wallets then calls `PendingFiles`, and Files does on show, so the waiting file is re-checked against the new account and moves on without a second drop.
 
 **Why:** the user had to copy a statement's currency and account number into the form by hand. The values come from Go so the page can't send a draft the statement doesn't support.
 
