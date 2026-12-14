@@ -12,10 +12,11 @@ The project uses only:
 - xpdf `pdftotext` 4.06, an external program
 - `github.com/tc-hib/go-winres` v0.3.3, a build-time tool that embeds the icon (see "The exe's icon"); it is not in `go.mod`
 - `typescript` from npm, a dev-only compiler, pinned exactly in `cmd/finex/frontend/package-lock.json`
+- WiX 6.0.2 with its UI and Util extensions, a build-time tool for the MSI (a dotnet global tool, not in `go.mod`)
 
 Adding anything else needs the user's approval first. Go versions are pinned in `go.sum`, and `go mod verify` must pass. Nothing from npm ships in the app: `typescript` is a devDependency, and the app embeds only its output. Excel files are read with `archive/zip` and `encoding/xml`.
 
-**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time.
+**Why:** the app handles financial statements, so every dependency is a security risk. The user asked for well-known, high-visibility packages only. The Go ones are the same ones the user's vid-to-gif app already ships, and none of them needs a C compiler. The user approved `typescript` on 2026-11-27 so the page can be type-checked against the Go types; it runs only at build time. The user approved WiX 6.0.2 on 2026-12-14 for the installer, the same version vid-to-gif uses; it ships nothing of its own.
 
 ## PDF text comes from xpdf `pdftotext` 4.06
 

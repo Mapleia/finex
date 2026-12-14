@@ -59,6 +59,7 @@ Only these are allowed:
 - xpdf `pdftotext` 4.06, pinned by sha256
 - `github.com/tc-hib/go-winres` v0.3.3 (build-time, via `go run` in `go generate`; not in go.mod)
 - `typescript` (npm, dev-only compiler, pinned in package-lock.json)
+- WiX 6.0.2 with `WixToolset.UI.wixext` and `WixToolset.Util.wixext` 6.0.2 (build-time, for the MSI; a dotnet global tool, not in go.mod)
 
 Ask the user in chat before adding anything else. Briefs point here instead of repeating the list. The policy is recorded in `docs/changelog/build.md`.
 
