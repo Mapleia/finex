@@ -208,22 +208,56 @@ func ruled(c candidate, all []Match, rules []ledger.Rule, categories []string) (
 		if evidence(m.Txn) && m.Txn.Category != c.Category {
 			continue // a kept exception
 		}
-		apply, err := matching(rules, m)
-		if err != nil {
+		cat, err := winner(rules, categories, m)
+		if err != nil || cat != c.Category {
 			return false, err
-		}
-		i := slices.IndexFunc(apply, func(r ledger.Rule) bool { return slices.Contains(categories, r.Category) })
-		if i < 0 || apply[i].Category != c.Category {
-			return false, nil
 		}
 	}
 	return true, nil
 }
 
+// winner returns the category ApplyRules would give m under rules: that of
+// the first matching rule whose category is in categories, or "".
+func winner(rules []ledger.Rule, categories []string, m Match) (string, error) {
+	apply, err := matching(rules, m)
+	if err != nil {
+		return "", err
+	}
+	i := slices.IndexFunc(apply, func(r ledger.Rule) bool { return slices.Contains(categories, r.Category) })
+	if i < 0 {
+		return "", nil
+	}
+	return apply[i].Category, nil
+}
+
+// decides reports whether removing rules[i] would change the category the
+// rules give any stored row in all.
+func decides(rules []ledger.Rule, i int, categories []string, all []Match) (bool, error) {
+	without := slices.Delete(slices.Clone(rules), i, i+1)
+	for _, m := range all {
+		if !rules[i].Mode.Matches(rules[i].Pattern, m.Txn.Description) {
+			continue
+		}
+		with, err := winner(rules, categories, m)
+		if err != nil {
+			return false, err
+		}
+		cat, err := winner(without, categories, m)
+		if err != nil {
+			return false, err
+		}
+		if cat != with {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // Redundant returns the rules older than rule ruleID that it makes
 // redundant: each has its category, only labels it has (ignoring case), no
-// amount bound, and a pattern containing its pattern (ignoring case), so the
-// new rule matches every row the older one does. A rule that is exact or
+// amount bound, a pattern containing its pattern (ignoring case), so the
+// new rule matches every row the older one does, and no stored row would
+// change category without it (see decides). A rule that is exact or
 // bounded, or an unknown id, gives none. Id 0 is an error. Never nil.
 func Redundant(led *ledger.Ledger, ruleID int64) ([]ledger.Rule, error) {
 	_, out, err := redundant(led, ruleID)
@@ -249,10 +283,25 @@ func redundant(led *ledger.Ledger, ruleID int64) (ledger.Rule, []ledger.Rule, er
 	if n.Mode != ledger.Contains || n.Min != nil || n.Max != nil {
 		return n, out, nil
 	}
-	for _, r := range rules {
+	categories, err := led.Categories()
+	if err != nil {
+		return n, out, err
+	}
+	all, err := rows(led, func(ledger.Txn) bool { return true })
+	if err != nil {
+		return n, out, err
+	}
+	for j, r := range rules {
 		lacks := func(l string) bool { return !ledger.HasLabel(n.Labels, l) }
-		if r.ID < n.ID && r.Category == n.Category && r.Min == nil && r.Max == nil &&
-			!slices.ContainsFunc(r.Labels, lacks) && ledger.Contains.Matches(n.Pattern, r.Pattern) {
+		if r.ID >= n.ID || r.Category != n.Category || r.Min != nil || r.Max != nil ||
+			slices.ContainsFunc(r.Labels, lacks) || !ledger.Contains.Matches(n.Pattern, r.Pattern) {
+			continue
+		}
+		decided, err := decides(rules, j, categories, all)
+		if err != nil {
+			return n, out, err
+		}
+		if !decided {
 			out = append(out, r)
 		}
 	}

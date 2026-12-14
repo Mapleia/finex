@@ -225,6 +225,24 @@ func TestRedundant(t *testing.T) {
 	}
 }
 
+// TestRedundantKeepsRuleThatDecidesARow: without the older SAMPLE COFFEE,
+// COFFEE BAR would win a stored row and move it to Groceries, so the older
+// rule isn't redundant and RemoveRedundant refuses it.
+func TestRedundantKeepsRuleThatDecidesARow(t *testing.T) {
+	led := suggestSetup(t)
+	storeRows(t, led, "SAMPLE COFFEE BAR")
+	ids := addRules(t, led,
+		ledger.Rule{Mode: ledger.Contains, Pattern: "SAMPLE COFFEE", Category: food},
+		ledger.Rule{Mode: ledger.Contains, Pattern: "COFFEE BAR", Category: "Groceries"},
+		ledger.Rule{Mode: ledger.Contains, Pattern: "COFFEE", Category: food})
+	if got, err := Redundant(led, ids[2]); err != nil || len(got) != 0 {
+		t.Errorf("Redundant = %v, %v; want none", ruleIDs(got), err)
+	}
+	if err := RemoveRedundant(led, ids[2], ids[:1]); err == nil {
+		t.Error("RemoveRedundant = nil, want a refusal")
+	}
+}
+
 // TestRemoveRedundantRefusesStale: only ids Redundant lists now are removed;
 // anything else refuses the whole call.
 func TestRemoveRedundantRefusesStale(t *testing.T) {

@@ -136,6 +136,6 @@ A search can have an amount condition, picked from a dropdown: any amount, =, <,
 
 *Where:* `internal/categorize/suggest.go` · *Updated:* 2026-12-14
 
-`Redundant` lists the rules older than a `contains` rule that it makes redundant: the same category, labels it has (ignoring case), no amount bound, and a pattern containing its pattern. An exact or bounded new rule makes none redundant, since it doesn't match every row the older one does. `RemoveRedundant` re-checks each id against `Redundant` and removes them only if all pass; the caller runs it in `appcore`'s transaction, which re-runs the rules.
+`Redundant` lists the rules older than a `contains` rule that it makes redundant: the same category, labels it has (ignoring case), no amount bound, a pattern containing its pattern, and no stored row it matches whose category would change without it: with the older rule removed, the rule that wins the row (`winner`, as `ApplyRules` picks it) gives the same category as now. An exact or bounded new rule makes none redundant, since it doesn't match every row the older one does. `RemoveRedundant` re-checks each id against `Redundant` and removes them only if all pass; the caller runs it in `appcore`'s transaction, which re-runs the rules.
 
-**Why:** a stale page must not delete a rule that still decides a row.
+**Why:** removing a redundant rule must change nothing. The four pattern conditions alone miss a rule ranked between the two: with an older SAMPLE COFFEE → Food, COFFEE BAR → Groceries and a new COFFEE → Food, removing SAMPLE COFFEE would move a SAMPLE COFFEE BAR row to Groceries. The check covers stored rows only. A stale page must not delete a rule that still decides a row.
