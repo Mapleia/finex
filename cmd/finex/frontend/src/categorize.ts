@@ -2,7 +2,7 @@
 // Text from Go goes in via textContent only.
 import {
   initialSelection, tickable, suggest, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
-  emptyMatchesText, groupByWallet, typingOp, suggestionLine, redundantText,
+  emptyMatchesText, groupByWallet, typingOp, suggestionLine, redundantText, splitSuggestions,
 } from "./categorize-state.ts";
 import { chipField, pickField } from "./chips.ts";
 import { confirmBox } from "./confirm.ts";
@@ -263,13 +263,25 @@ async function loadRules() {
   }));
 }
 
+// showAllSuggestions is whether the list also shows suggestions that catch no uncategorized row.
+let showAllSuggestions = false;
+
 // loadSuggestions lists the suggested rules and the dismissed ones.
 async function loadSuggestions() {
   const [suggestions, hidden] = await Promise.all([app.Suggestions(), app.Dismissed()]);
-  ui.suggestedCount.textContent = `Suggested rules · ${suggestions.length}`;
-  ui.suggested.replaceChildren(...(suggestions.length === 0
+  const { catching, more } = splitSuggestions(suggestions);
+  ui.suggestedCount.textContent = `Suggested rules · ${catching.length}`;
+  const lines: HTMLElement[] = suggestions.length === 0
     ? [el("li", { className: "cz-empty", text: "No suggestions yet. They appear once 3 or more categorized rows share a word." })]
-    : suggestions.map(suggestionRow)));
+    : catching.length === 0 ? [el("li", { className: "cz-empty", text: "None would catch an uncategorized row right now." })] : [];
+  lines.push(...catching.map(suggestionRow), ...(showAllSuggestions ? more.map(suggestionRow) : []));
+  if (more.length) {
+    const toggle = el("button", { type: "button", className: "cz-more",
+      text: showAllSuggestions ? "Show fewer" : `Show ${more.length} more` });
+    toggle.addEventListener("click", () => { showAllSuggestions = !showAllSuggestions; runToasting(loadSuggestions); });
+    lines.push(el("li", {}, toggle));
+  }
+  ui.suggested.replaceChildren(...lines);
   ui.dismissedCount.textContent = `Dismissed · ${hidden.length}`;
   ui.dismissed.replaceChildren(...(hidden.length === 0
     ? [el("li", { className: "cz-empty", text: "Nothing dismissed." })]
