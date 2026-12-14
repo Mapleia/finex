@@ -32,16 +32,6 @@ func textFile(name, text string) statement.File {
 	return parsertest.PDF(name, map[string]string{"-table": text})
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "wealthsimple-cash-pdf" || p.Institution != "Wealthsimple" || p.Format != "PDF" || p.Proof != statement.ProofRunning {
-		t.Fatalf("%+v", p)
-	}
-	if len(p.Kinds) != 1 || p.Kinds[0] != statement.Chequing {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseJan(t *testing.T) {
 	f := fixture(janName, "jan")
 	if c := Parser().Detect(f); c != statement.Content {

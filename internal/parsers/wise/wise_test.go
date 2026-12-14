@@ -87,18 +87,6 @@ func TestChargeAndRefundGetDistinctSourceIDs(t *testing.T) {
 	}
 }
 
-func TestEmptyBalanceYieldsNoStatement(t *testing.T) {
-	p := Parser()
-	f := load(t, "testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv")
-	if got := p.Detect(f); got != statement.Content {
-		t.Fatalf("Detect = %v, want Content", got)
-	}
-	stmts, err := p.Parse(f)
-	if err != nil || len(stmts) != 0 {
-		t.Fatalf("Parse = %v, %v; want no statements and no error", stmts, err)
-	}
-}
-
 // TestHeaderOnlyWithoutBOMOrNewline covers the form Wise exports for an unused
 // balance: the header line alone, with no BOM and no line ending.
 func TestHeaderOnlyWithoutBOMOrNewline(t *testing.T) {

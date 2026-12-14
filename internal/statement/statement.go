@@ -6,6 +6,7 @@ package statement
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"fmt"
 	"strings"
@@ -84,6 +85,30 @@ func NewFile(name string, data []byte, pdf func(data []byte, mode string) (strin
 // IsPDF reports whether the file starts with the PDF header.
 func (f File) IsPDF() bool {
 	return bytes.HasPrefix(f.Data, []byte("%PDF-"))
+}
+
+// UTF8BOM is the byte-order mark some exports put before their first byte.
+const UTF8BOM = "\xef\xbb\xbf"
+
+// CSV returns a reader over f's rows after the header, ignoring a leading
+// UTF8BOM, and the header's column indexes by name. It fails when the header
+// can't be read or lacks a required column.
+func (f File) CSV(required ...string) (*csv.Reader, map[string]int, error) {
+	r := csv.NewReader(bytes.NewReader(bytes.TrimPrefix(f.Data, []byte(UTF8BOM))))
+	head, err := r.Read()
+	if err != nil {
+		return nil, nil, fmt.Errorf("reading header: %w", err)
+	}
+	col := map[string]int{}
+	for i, name := range head {
+		col[name] = i
+	}
+	for _, name := range required {
+		if _, ok := col[name]; !ok {
+			return nil, nil, fmt.Errorf("column %q not found", name)
+		}
+	}
+	return r, col, nil
 }
 
 // Txn is one transaction row.

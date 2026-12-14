@@ -5,9 +5,7 @@
 package wsactivities
 
 import (
-	"bytes"
 	"cmp"
-	"encoding/csv"
 	"fmt"
 	"io"
 	"maps"
@@ -33,7 +31,6 @@ const (
 	colCurrency    = "currency"
 	colAmount      = "net_cash_amount"
 	moneyMovement  = "MoneyMovement" // the only activity_type kept
-	utf8BOM        = "\xef\xbb\xbf"
 )
 
 // Parser returns the Wealthsimple activities-export parser.
@@ -49,14 +46,8 @@ func Parser() statement.Parser {
 	}
 }
 
-// reader returns a CSV reader over f's data without a leading UTF-8 BOM.
-func reader(f statement.File) *csv.Reader {
-	return csv.NewReader(bytes.NewReader(bytes.TrimPrefix(f.Data, []byte(utf8BOM))))
-}
-
 func detect(f statement.File) statement.Confidence {
-	h, _ := reader(f).Read()
-	if slices.Contains(h, colAccount) && slices.Contains(h, colActivity) && slices.Contains(h, colAmount) {
+	if _, _, err := f.CSV(colAccount, colActivity, colAmount); err == nil {
 		return statement.Content
 	}
 	if fileName.MatchString(f.Name) {
@@ -71,19 +62,9 @@ type wallet struct{ account, currency string }
 // parse returns one statement per wallet, sorted by account then currency,
 // and no statements for a file with no money movements.
 func parse(f statement.File) ([]statement.Statement, error) {
-	r := reader(f)
-	head, err := r.Read()
+	r, col, err := f.CSV(colDate, colAccount, colActivity, colDescription, colCurrency, colAmount)
 	if err != nil {
-		return nil, fmt.Errorf("wsactivities: reading header: %w", err)
-	}
-	col := map[string]int{}
-	for i, name := range head {
-		col[name] = i
-	}
-	for _, name := range []string{colDate, colAccount, colActivity, colDescription, colCurrency, colAmount} {
-		if _, ok := col[name]; !ok {
-			return nil, fmt.Errorf("wsactivities: column %q not found", name)
-		}
+		return nil, fmt.Errorf("wsactivities: %w", err)
 	}
 
 	byWallet := map[wallet]*statement.Statement{}

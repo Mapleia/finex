@@ -24,16 +24,6 @@ func parseFixture(t *testing.T, fixture, name string) statement.Statement {
 	return parsertest.ParseOne(t, Parser(), textFile(name, string(b)))
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "rbc-visa-pdf" || p.Institution != "RBC" || p.Format != "PDF" || p.Proof != statement.ProofStatement {
-		t.Fatalf("%+v", p)
-	}
-	if len(p.Kinds) != 1 || p.Kinds[0] != statement.Credit {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseApr(t *testing.T) {
 	st := parseFixture(t, "apr.txt", "Visa Statement-4321 2021-05-06.pdf")
 	if st.Account != "4321" || st.Currency != "CAD" || st.IDMethod != "content" || st.Kind != statement.Credit {

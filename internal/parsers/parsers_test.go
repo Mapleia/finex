@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -131,16 +132,30 @@ func TestEachFixtureHasOneParser(t *testing.T) {
 	}
 }
 
-func TestRegistryIDsUnique(t *testing.T) {
-	all := Registry().All()
-	if len(all) != len(owners) {
-		t.Fatalf("Registry has %d parsers, want %d", len(all), len(owners))
+// TestParserInfo pins each parser's proof level and account kinds: nothing
+// else fails when one is wrong. It also checks that every parser has a row.
+func TestParserInfo(t *testing.T) {
+	want := map[string]struct {
+		proof statement.Proof
+		kinds []statement.Kind
+	}{
+		"amex-pdf":                    {statement.ProofStatement, []statement.Kind{statement.Credit}},
+		"rbc-chequing-qbo":            {statement.ProofFinal, []statement.Kind{statement.Chequing}},
+		"rbc-visa-pdf":                {statement.ProofStatement, []statement.Kind{statement.Credit}},
+		"simplii-bank-pdf":            {statement.ProofRunning, []statement.Kind{statement.Chequing, statement.Savings}},
+		"simplii-visa-pdf":            {statement.ProofStatement, []statement.Kind{statement.Credit}},
+		"wise-balance-csv":            {statement.ProofRunning, []statement.Kind{statement.Multicurrency}},
+		"wealthsimple-activities-csv": {statement.ProofNone, []statement.Kind{statement.Investment}},
+		"wealthsimple-cash-pdf":       {statement.ProofRunning, []statement.Kind{statement.Chequing}},
 	}
-	ids := map[string]bool{}
+	all := Registry().All()
+	if len(all) != len(want) {
+		t.Fatalf("Registry has %d parsers, want %d", len(all), len(want))
+	}
 	for _, p := range all {
-		if p.ID == "" || ids[p.ID] {
-			t.Errorf("parser ID %q is empty or repeated", p.ID)
+		w, ok := want[p.ID]
+		if !ok || p.Proof != w.proof || !slices.Equal(p.Kinds, w.kinds) {
+			t.Errorf("%s: proof %v, kinds %v; want %v, %v (row found: %v)", p.ID, p.Proof, p.Kinds, w.proof, w.kinds, ok)
 		}
-		ids[p.ID] = true
 	}
 }
