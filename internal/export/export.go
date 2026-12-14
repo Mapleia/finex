@@ -1,6 +1,7 @@
 // Package export picks an account's rows that haven't gone to Spendee yet,
-// refuses while a statement is unproven, adds the opening-balance row on the
-// first export, and records a confirmed export as a batch.
+// refuses while a statement is unproven, works out the wallet's starting
+// amount for Spendee on the first export, and records a confirmed export as a
+// batch.
 package export
 
 import (
@@ -23,7 +24,7 @@ type File struct {
 	AccountID, Wallet, Name string // Name: "<Wallet> YYYY-MM-DD.csv", unsafe filename chars replaced by "_"
 	CSV                     []byte
 	TxnIDs                  []int64
-	Opening                 *money.Minor // non-nil when this file carries the opening-balance row
+	Opening                 *money.Minor // first export only: the wallet's starting amount for Spendee; nil when 0
 	Anchor                  time.Time    // first export only: From of the statement whose Opening it used
 	NewCategories           []string     // categories in the file missing from led.Categories(), sorted
 	// MaybeTransfers is the MaybeTransfers count, information only. A
@@ -65,9 +66,6 @@ var ErrUncategorized = errors.New("export: uncategorized transactions")
 
 // ErrNothing means the account has no rows that haven't been exported.
 var ErrNothing = errors.New("export: nothing new")
-
-// openingLabel is the category and note of the opening-balance row.
-const openingLabel = "Opening balance"
 
 // Build makes the Spendee file for every unexported row of acct. today names
 // the file. The ledger is not changed; Confirm records the export once the user
@@ -118,18 +116,13 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 		return File{}, err
 	}
 	if !hasBatch {
-		opening, anchor, err := openingBalance(sts, all)
-		if err != nil && (acct.Kind == statement.Investment || acct.Kind == statement.Mirrored) {
-			// Investment and mirrored wallets count net contributions, so they start at 0.
-			opening, anchor, err = 0, sts[0].From, nil
-		}
+		opening, anchor, err := startingAmount(acct, sts, all)
 		if err != nil {
 			return File{}, fmt.Errorf("export %s: %w", acct.ID, err)
 		}
 		f.Anchor = anchor
 		if opening != 0 {
 			f.Opening = &opening
-			rows = append(rows, spendee.Row{Date: picked[0].Date, Amount: opening, Category: openingLabel, Note: openingLabel})
 		}
 	}
 	partners, err := led.PairPartners(acct.ID)
@@ -309,6 +302,43 @@ func newCategories(led *ledger.Ledger, rows []spendee.Row) ([]string, error) {
 
 func period(s ledger.Statement) string {
 	return s.From.Format(time.DateOnly) + " to " + s.To.Format(time.DateOnly)
+}
+
+// StartingAmount is the wallet's starting amount for Spendee: the amount stored
+// with its first export, or before one, what the first export would record.
+// It is nil when no opening balance is known.
+func StartingAmount(led *ledger.Ledger, acct ledger.Account) (*money.Minor, error) {
+	stored, exported, err := led.ExportOpening(acct.ID)
+	if err != nil {
+		return nil, err
+	}
+	if exported {
+		return &stored, nil
+	}
+	sts, err := led.Statements(acct.ID)
+	if err != nil {
+		return nil, err
+	}
+	all, err := led.Txns(acct.ID)
+	if err != nil {
+		return nil, err
+	}
+	m, _, err := startingAmount(acct, sts, all)
+	if err != nil {
+		return nil, nil // the only error: no statement prints an opening
+	}
+	return &m, nil
+}
+
+// startingAmount is openingBalance, except that investment and mirrored
+// wallets without one start at 0 on their earliest statement: they count net
+// contributions.
+func startingAmount(acct ledger.Account, sts []ledger.Statement, all []ledger.Txn) (money.Minor, time.Time, error) {
+	m, anchor, err := openingBalance(sts, all)
+	if err != nil && len(sts) > 0 && (acct.Kind == statement.Investment || acct.Kind == statement.Mirrored) {
+		return 0, sts[0].From, nil
+	}
+	return m, anchor, err
 }
 
 // openingBalance is the balance before the first stored row: the Opening of

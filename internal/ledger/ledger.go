@@ -157,7 +157,7 @@ var migrations = []func(*sql.Tx) error{
 			CREATE TABLE batches (
 				id           INTEGER PRIMARY KEY,
 				account_id   TEXT NOT NULL REFERENCES accounts(id),
-				opening      INTEGER,      -- opening-balance row amount, NULL when none was exported
+				opening      INTEGER,      -- the wallet's starting amount on its first batch, NULL when zero or a later batch
 				confirmed_at TEXT NOT NULL -- RFC 3339, UTC
 			);
 			CREATE TABLE txns (

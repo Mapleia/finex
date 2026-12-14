@@ -53,6 +53,7 @@ type StatementDetail struct {
 type WalletDetailView struct {
 	AccountID, Wallet, Currency string
 	State                       string // red, incomplete, uncategorized, nothing new or ready, as in the wallets list
+	StartingAmount              string // export.StartingAmount; "" when no opening balance is known
 	Statements                  []StatementBlock
 	Backfill                    BackfillView
 }
@@ -80,8 +81,8 @@ type TxnRow struct {
 // ExportView is a built export as the page shows it.
 type ExportView struct {
 	AccountID, Wallet, Name string
-	Rows                    int // including the opening row
-	Opening                 string
+	Rows                    int
+	StartingAmount          string   // the wallet's starting amount for Spendee; first export only, else ""
 	Mapping                 []string // spendee.Mapping
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
@@ -321,6 +322,13 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		return v, err
 	}
 	v.State, v.Backfill = w.State, guide
+	start, err := export.StartingAmount(c.led, a)
+	if err != nil {
+		return v, err
+	}
+	if start != nil {
+		v.StartingAmount = text(*start)
+	}
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true
@@ -461,9 +469,12 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
 		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
 		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
-	if f.Opening != nil {
-		v.Rows++
-		if v.Opening, err = amountText(*f.Opening, a.Currency); err != nil {
+	if !f.Anchor.IsZero() { // first export
+		var m money.Minor
+		if f.Opening != nil {
+			m = *f.Opening
+		}
+		if v.StartingAmount, err = amountText(m, a.Currency); err != nil {
 			return ExportView{}, c.fail("build export", err)
 		}
 	}

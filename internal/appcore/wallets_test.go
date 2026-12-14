@@ -329,8 +329,8 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"Opening balance", "Severance"}; !slices.Equal(v.NewCategories, want) || v.Rows != 2 || v.Opening != "100.00" {
-		t.Errorf("ExportView = %+v, want NewCategories %q, 2 rows, opening 100.00", v, want)
+	if want := []string{"Severance"}; !slices.Equal(v.NewCategories, want) || v.Rows != 1 || v.StartingAmount != "100.00" {
+		t.Errorf("ExportView = %+v, want NewCategories %q, 1 row, starting amount 100.00", v, want)
 	}
 	path := filepath.Join(t.TempDir(), "out.csv")
 	pick := func(string) string { return path }
@@ -344,8 +344,11 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := c.led.Categories()
-	if !slices.Contains(got, "Severance") || !slices.Contains(got, "Opening balance") {
-		t.Errorf("Categories() = %q, want Severance and Opening balance added", got)
+	if !slices.Contains(got, "Severance") || slices.Contains(got, "Opening balance") {
+		t.Errorf("Categories() = %q, want Severance added and no Opening balance", got)
+	}
+	if d, err := c.WalletDetail("a"); err != nil || d.StartingAmount != "100.00" {
+		t.Errorf("WalletDetail after confirm: StartingAmount = %q, %v; want the stored 100.00", d.StartingAmount, err)
 	}
 }
 
@@ -578,7 +581,7 @@ func TestWalletDetailNewestFirst(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.AccountID != "a" || v.Wallet != "Wise a" || v.Currency != "CAD" || v.State != "red" {
+	if v.AccountID != "a" || v.Wallet != "Wise a" || v.Currency != "CAD" || v.State != "red" || v.StartingAmount != "100.00" {
 		t.Errorf("header = %+v", v)
 	}
 	if len(v.Statements) != 2 || v.Statements[0].From != "2026-02-01" || v.Statements[1].From != "2026-01-01" {
@@ -698,8 +701,8 @@ func TestWalletDetailEmptyAccount(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Statements == nil || len(v.Statements) != 0 || v.State != "nothing new" {
-		t.Errorf("WalletDetail = %#v, want empty non-nil Statements and state nothing new", v)
+	if v.Statements == nil || len(v.Statements) != 0 || v.State != "nothing new" || v.StartingAmount != "" {
+		t.Errorf("WalletDetail = %#v, want empty non-nil Statements, state nothing new and no starting amount", v)
 	}
 }
 
