@@ -167,7 +167,7 @@ func (d document) one(key string) (string, error) {
 
 // load tokenizes and reads f, refusing data that does not start like OFX.
 func load(f statement.File) (document, error) {
-	data := bytes.TrimSpace(bytes.TrimPrefix(f.Data, []byte("\xef\xbb\xbf")))
+	data := bytes.TrimSpace(bytes.TrimPrefix(f.Data, []byte(statement.UTF8BOM)))
 	if !bytes.HasPrefix(data, []byte("OFXHEADER")) && !bytes.HasPrefix(data, []byte("<?xml")) && !bytes.HasPrefix(data, []byte("<OFX>")) {
 		return document{}, errors.New("rbcqbo: not an OFX file")
 	}

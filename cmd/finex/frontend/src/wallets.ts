@@ -2,17 +2,17 @@
 // waiting for an account, a wallet view with every statement and its Edit and
 // Remove, a statement detail with Accept, and the export panel. Text from Go
 // goes in via textContent only.
-import { el } from "./dom.ts";
+import { el, headRow } from "./dom.ts";
 import { accountForm, removeButton } from "./accounts.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
 import { paintWaiting, type NewWallet } from "./waiting.ts";
 import { errorText, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
-import { categoryOptions } from "./categorize-state.ts";
+import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, missingLabel, editCategory } from "./wallets-state.ts";
-import type { RowFilter, WalletState } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { AccountForm, AccountView, BackfillView, FileView, SetupOptions, StatementBlock, TxnRow, WalletDetailView, WalletView } from "./models.d.ts";
@@ -24,14 +24,17 @@ let files: FileView[] = [];
 let newWallet: NewWallet;
 let draft: AccountForm | undefined; // editDraft ran: the next show opens the form filled with it
 
-// statePill is the coloured tag for a wallet's state.
-function statePill(state: WalletState) {
-  return el("span", { className: `pill wallets-${state.replace(" ", "-")}`, text: stateLabel(state) });
-}
+const STATE_LABELS: Record<string, string> = {
+  red: "Doesn't add up",
+  incomplete: "Missing statements",
+  ready: "Ready",
+  uncategorized: "Uncategorized",
+  "nothing new": "Nothing new",
+};
 
-// headRow is a table head with one th per column; Amount is right-aligned.
-function headRow(cols: string[]) {
-  return el("thead", {}, el("tr", {}, ...cols.map((t) => el("th", { text: t, className: t === "Amount" ? "num" : "" }))));
+// statePill is the coloured tag for a wallet's state, as Go sets it.
+function statePill(state: string) {
+  return el("span", { className: `pill wallets-${state.replace(" ", "-")}`, text: STATE_LABELS[state] });
 }
 
 function fail(err: unknown) {
@@ -126,23 +129,21 @@ export async function show() {
   const loaded = await call(() => Promise.all([App.Wallets(), App.PendingFiles()]));
   if (!loaded) return;
   const [ws] = loaded;
-  files = loaded[1] ?? [];
+  files = loaded[1];
   paintWaiting(waitingBox, files, newWallet);
   if (ws.length === 0) {
     // One muted line, never a bare header.
     list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 6, className: "wallets-hint", text: "No wallets yet." }))));
     return;
   }
-  list.replaceChildren(el("thead", {}, el("tr", {},
-    ...["Wallet", "Covers", "State", "Not exported", "Uncategorized", ""].map((t) => el("th", { text: t })))));
+  list.replaceChildren(headRow(["Wallet", "Covers", "State", "Not exported", "Uncategorized", ""]));
   const body = el("tbody");
   for (const w of ws) body.append(...walletRows(w));
   list.append(body);
 }
 
 function walletRows(w: WalletView) {
-  const state = walletState(w);
-  const exportBtn = el("button", { type: "button", text: "Export", disabled: !canExport(w) });
+  const exportBtn = el("button", { type: "button", text: "Export", disabled: w.State !== "ready" });
   exportBtn.addEventListener("click", () => openExport(w));
   const editBtn = el("button", { type: "button", text: "Edit" });
   editBtn.setAttribute("aria-label", `Edit wallet ${w.Wallet}`);
@@ -157,7 +158,7 @@ function walletRows(w: WalletView) {
   const rows = [el("tr", {},
     el("td", {}, nameBtn, ...nextLine(w)),
     el("td", { text: covers }),
-    el("td", {}, statePill(state)),
+    el("td", {}, statePill(w.State)),
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
     el("td", { className: "wallets-row-actions" }, editBtn, exportBtn))];
@@ -171,7 +172,7 @@ function walletRows(w: WalletView) {
 
 // nextLine is the muted backfill line under a wallet's name, with its missing-count pill.
 function nextLine(w: WalletView): HTMLElement[] {
-  const pill = missingLabel(w.Missing);
+  const pill = w.Missing > 0 ? `${w.Missing} missing` : "";
   if (!w.Next && !pill) return [];
   return [el("div", { className: "wallets-next" }, w.Next, ...(pill ? [" ", el("span", { className: "pill wallets-missing", text: pill })] : []))];
 }
@@ -186,10 +187,8 @@ async function openDetail(w: WalletView, id: number) {
       el("td", { className: "num", text: r.Amount }), el("td", { text: r.Category })))));
   const note = el("textarea", { rows: 2, placeholder: "Why this statement is right as it is" });
   const accept = el("button", { type: "button", className: "primary", text: "Accept", disabled: true });
-  note.addEventListener("input", () => { accept.disabled = !canAccept(note.value); });
-  accept.addEventListener("click", async () => {
-    if (canAccept(note.value)) done(() => App.AcceptStatement(w.AccountID, id, note.value));
-  });
+  note.addEventListener("input", () => { accept.disabled = note.value.trim() === ""; });
+  accept.addEventListener("click", () => done(() => App.AcceptStatement(w.AccountID, id, note.value)));
   panel.replaceChildren(
     el("h2", { text: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
     el("ul", { className: "wallets-problems" }, ...d.Blockers.map((r) => el("li", { text: r }))),
@@ -212,19 +211,16 @@ async function openExport(w: WalletView) {
     el("p", { text: `${v.Name}: ${v.Rows} rows${v.Opening ? `, including an opening balance of ${v.Opening}` : ""}.` }),
     el("ol", { className: "wallets-steps" }, ...exportSteps(v).map((s) => el("li", { text: s }))),
   ];
-  let ok: HTMLInputElement | undefined;
+  const ok = el("input", { type: "checkbox" }); // only shown, so only ticked, when there are new categories
   if (v.NewCategories.length > 0) {
-    const tick = el("input", { type: "checkbox" });
-    ok = tick;
     save.disabled = true;
-    tick.addEventListener("change", () => { save.disabled = !tick.checked; });
+    ok.addEventListener("change", () => { save.disabled = !ok.checked; });
     kids.push(
       el("p", { className: "wallets-warn", text: `Spendee will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` }),
-      el("label", {}, tick, " These names are right"));
+      el("label", {}, ok, " These names are right"));
   }
   save.addEventListener("click", async () => {
-    const res = await call(() => App.SaveExport(v.AccountID, ok ? ok.checked : false));
-    if (res?.Saved) confirm.hidden = false;
+    if (await call(() => App.SaveExport(v.AccountID, ok.checked))) confirm.hidden = false;
   });
   confirm.addEventListener("click", () => done(() => App.ConfirmExport(v.AccountID)));
   if (v.MaybeTransfers) kids.push(el("p", { className: "wallets-hint", text: v.MaybeTransfers }));
@@ -243,7 +239,7 @@ async function openWallet(id: string) {
   const loaded = await call(() => Promise.all([App.WalletDetail(id), App.Accounts()]));
   if (!loaded) return;
   const [first, accounts] = loaded;
-  const account = accounts?.find((a) => a.ID === id);
+  const account = accounts.find((a) => a.ID === id);
   if (!account) return fail("This wallet no longer exists.");
   let d: WalletDetailView = first;
   view.dataset.account = d.AccountID;
@@ -266,7 +262,7 @@ async function openWallet(id: string) {
     const next = await call(() => App.WalletDetail(id));
     if (!next) return;
     d = next;
-    pill.replaceWith(pill = statePill(d.State as WalletState));
+    pill.replaceWith(pill = statePill(d.State));
     drawGuide();
     drawBlocks();
     (target() ?? heading).focus();
@@ -283,7 +279,7 @@ async function openWallet(id: string) {
     tick("notInSpendee", "Only not in Spendee"), tick("uncategorized", "Only uncategorized"));
   filters.setAttribute("role", "group");
   filters.setAttribute("aria-label", "Filters");
-  let pill = statePill(d.State as WalletState);
+  let pill = statePill(d.State);
   const span = coverage(d.Statements);
   const editSlot = el("div", { className: "wallets-form" });
   const edit = el("button", { type: "button", text: "Edit wallet" });
@@ -324,8 +320,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
         button("No, keep going back", dismiss)));
   }
   const offers: HTMLElement[] = [];
-  if (b.OfferNoOlder) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
-  if (b.CanResume) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
+  if (b.Next) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
+  if (b.Marked) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
   if (offers.length > 0) out.push(el("div", { className: "wallets-actions" }, ...offers));
   if (b.Missing.length > 0) {
     out.push(el("table", { className: "wallet-gaps" },
@@ -346,20 +342,15 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
 // keeps, and the arithmetic stack.
 function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell: HTMLElement) => void): HTMLElement {
   const rows = filterRows(b.Rows, filter);
-  const none = (text: string) => el("p", { className: "wallets-hint", text: text });
-  let table: HTMLElement;
-  if (rows.length > 0) {
-    table = el("table", { className: "wallet-rows" },
+  const table = rows.length > 0
+    ? el("table", { className: "wallet-rows", "aria-label": `Rows from ${b.From} to ${b.To}` },
       headRow(["Date", "Description", "Category · Labels", "Spendee", "Amount", ""]),
       el("tbody", {}, ...rows.map((r) => {
         const cell = el("td", {}, categoryText(r));
         const lock = editLock(r);
-        let action: HTMLElement = el("span", { className: "wallet-not-yet", text: lock });
-        if (!lock) {
-          action = el("button", { type: "button", className: "wallet-edit", text: "Edit", "aria-label": `Edit ${r.Date} ${r.Description}` });
-          action.dataset.row = String(r.ID);
-          action.addEventListener("click", () => edit(r, cell));
-        }
+        const action = lock ? el("span", { className: "wallet-not-yet", text: lock })
+          : el("button", { type: "button", className: "wallet-edit", text: "Edit", "aria-label": `Edit ${r.Date} ${r.Description}`, onclick: () => edit(r, cell) });
+        if (!lock) action.dataset.row = String(r.ID);
         return el("tr", {},
           el("td", { className: "wallet-date", text: r.Date }),
           el("td", { text: r.Description }),
@@ -367,11 +358,8 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
           el("td", { className: r.Exported ? "wallet-date" : "wallet-not-yet", text: r.Exported || "Not yet" }),
           el("td", { className: "num", text: r.Amount }),
           el("td", {}, action));
-      })));
-    table.setAttribute("aria-label", `Rows from ${b.From} to ${b.To}`);
-  } else {
-    table = none(b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement.");
-  }
+      })))
+    : el("p", { className: "wallets-hint", text: b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement." });
   const tag = el("span", { className: "pill", text: statusLabel(b.Status) });
   tag.dataset.status = b.Status;
   return el("section", { className: "wallet-block" },
@@ -382,7 +370,7 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
 
 // categoryText is a row's category and labels, or "Uncategorized".
 function categoryText(r: TxnRow): HTMLElement {
-  return r.Category ? el("span", { text: [r.Category, ...(r.Labels ?? [])].join(" · ") }) : el("span", { className: "wallet-none", text: "Uncategorized" });
+  return r.Category ? el("span", { text: [r.Category, ...r.Labels].join(" · ") }) : el("span", { className: "wallet-none", text: "Uncategorized" });
 }
 
 // editRow swaps a row's category cell for a form: a category select and the
@@ -390,19 +378,21 @@ function categoryText(r: TxnRow): HTMLElement {
 async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>) {
   let categories: string[], labels: string[];
   try {
-    [categories, labels] = await Promise.all([App.Categories(), App.Labels()]);
+    const [cats, usage] = await Promise.all([App.Categories(), App.LabelUsage()]);
+    categories = cats;
+    labels = usage.map((u) => u.Name);
   } catch (err) {
     toastError(err);
     return;
   }
   // A category no longer in the list stays pickable, so Save keeps it.
   const listed = r.Category && !categories.includes(r.Category) ? [...categories, r.Category] : categories;
-  const pick = pickField({ id: `wallet-cat-${r.ID}`, label: "category", rank: (text) => categoryOptions(text, listed, recent("category")), onChange: () => {} });
+  const pick = pickField({ id: `wallet-cat-${r.ID}`, label: "category", rank: (text) => suggest(text, listed, [], recent("category")), onChange: () => {} });
   pick.input.value = r.Category;
   pick.input.placeholder = "Uncategorized";
   pick.input.setAttribute("aria-label", "Category");
   const chips = chipField({ id: `wallet-edit-${r.ID}`, known: () => labels, onChange: () => {} });
-  chips.set(r.Labels ?? []);
+  chips.set(r.Labels);
   const save = el("button", { type: "button", text: "Save" });
   const cancel = el("button", { type: "button", text: "Cancel" });
   cancel.addEventListener("click", () => cell.replaceChildren(categoryText(r)));

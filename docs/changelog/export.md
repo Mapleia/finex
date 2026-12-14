@@ -6,13 +6,13 @@
 
 `spendee.Write` writes the header `Date,Type,Category,Amount,Labels,Note`, then one line per row. Dates are `YYYY/MM/DD`. Type is `Income` for a positive amount, else `Expense`. Amounts are signed plain decimals with the wallet currency's decimals (`-1.23`, JPY `-1000`). Labels are joined with `,` in one quoted field. `spendee.Mapping` lists how each column is matched on Spendee's import screen.
 
-**Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so a label containing one is refused.
+**Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so a label containing one, or a blank one, is refused.
 
 ## Blockers: which statements stop an export
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-28
 
-`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note (the blocker is on the later statement), then the final-balance check on the latest statement with a closing balance (`reconciliation.md`). Each reason names the statement's period. Accepting a statement removes its blocker.
+`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note (the blocker is on the later statement), then the final-balance check on the latest statement with a closing balance (`reconciliation.md`). Each reason names the statement's period. `Blockers` and `MaybeTransfers` take the `ledger.Account` the caller already loaded and refused blank for. Accepting a statement removes its blocker.
 
 **Why:** the wallets overview must name each red statement so the user can open and accept it, and `Build` refuses on the same list. One function serves both, so they can't disagree.
 
@@ -62,6 +62,6 @@ The wallets screen exports in three calls keyed by account ID only. `BuildExport
 
 A pair goes out as two ordinary rows: an Expense on the wallet the money left and an Income on the wallet it reached, both in category `Transfer`, with the bank's description as the note. Only a paired row whose description is empty after trimming gets `Transfer to <other wallet>` (negative) or `Transfer from <other wallet>` (positive), the foreign suffix still following; an unpaired empty description stays empty. `Build` reads `ledger.PairPartners` once per build.
 
-`export.MaybeTransfers` counts the account's rows that are unexported, in no unrefused pair, and uncategorized, `Transfer` or categorized by a rule (`ledger.Txn.Movable`); `Build` puts it in `File.MaybeTransfers` and it never blocks a build. A blank or unknown account ID is an error. In a successful build only `Transfer` and rule-set rows can count, since uncategorized rows are refused.
+`export.MaybeTransfers` counts the account's rows that are unexported, in no unrefused pair, and uncategorized, `Transfer` or categorized by a rule (`ledger.Txn.Movable`); `Build` puts it in `File.MaybeTransfers` and it never blocks a build. In a successful build only `Transfer` and rule-set rows can count, since uncategorized rows are refused.
 
 **Why:** Spendee's CSV import has no transfer type, so a transfer arrives as one row per wallet. The bank's wording is what the user recognises, so it stays; an empty note would say nothing. A row's counterpart may sit in a bank whose files aren't imported yet, and pairing doesn't depend on import order, so the export warns instead of waiting for files that may never come.

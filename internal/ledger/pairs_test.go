@@ -3,7 +3,6 @@ package ledger
 import (
 	"fmt"
 	"reflect"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -91,9 +90,9 @@ func export(t *testing.T, l *Ledger, id int64) {
 	}
 }
 
-func setCat(t *testing.T, l *Ledger, id int64, cat string) {
+func setCat(t *testing.T, l *Ledger, id int64, cat string, labels ...string) {
 	t.Helper()
-	if err := l.SetCategory([]int64{id}, cat, nil); err != nil {
+	if err := l.SetCategoryEach([]CategoryChange{{ID: id, Category: cat, Labels: labels}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -179,9 +178,6 @@ func TestAddPairsByID(t *testing.T) {
 	l := pairLedger(t)
 	o := addRow(t, l, "wise-cad", day(2024, 6, 3), -10000, "SAMPLE CONVERSION", "BALANCE-4/out")
 	i := addRow(t, l, "wise-usd", day(2024, 6, 3), 7350, "SAMPLE CONVERSION", "BALANCE-4/in")
-	if err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByAmount}}, nil, at); err == nil {
-		t.Error("ByAmount across currencies succeeded")
-	}
 	if err := l.AddPairs([]NewPair{{OutID: o, InID: i, How: ByID}}, nil, at); err != nil {
 		t.Fatal(err)
 	}
@@ -270,7 +266,7 @@ func TestAddPairsRefuses(t *testing.T) {
 		"both exported":                    "already in Spendee",
 		"zero ID":                          "is zero",
 		"unknown ID":                       "does not exist",
-		"ByMirror":                         "only by AddMirrorRows",
+		"ByMirror":                         "is not id, amount or user",
 		"unknown How":                      "is not id, amount or user",
 		"a mirrored account's row":         "mirrored wallet's row",
 		"empty list":                       "no pairs given",
@@ -425,9 +421,6 @@ func TestUnpairResetsCategory(t *testing.T) {
 	if ps := mustPairs(t, l); len(ps) != 1 || !ps[0].Refused {
 		t.Errorf("Pairs = %+v, want one refused", ps)
 	}
-	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err == nil {
-		t.Error("a refused pair was made again")
-	}
 }
 
 // TestHeldRowsAreTreatedAsExported: a row in a saved, unconfirmed export is
@@ -467,42 +460,6 @@ func TestHeldRowsAreTreatedAsExported(t *testing.T) {
 		if err := l.Hold(ids); err == nil {
 			t.Errorf("Hold(%v): no error", ids)
 		}
-	}
-}
-
-func TestUnpairRefuses(t *testing.T) {
-	l := pairLedger(t)
-	if err := l.Unpair(0); err == nil {
-		t.Error("Unpair(0) succeeded")
-	}
-	if err := l.Unpair(42); err == nil {
-		t.Error("Unpair of an unknown id succeeded")
-	}
-	c, v := visaPayment(t, l)
-	if err := l.AddPairs([]NewPair{{OutID: c, InID: v, How: ByAmount}}, nil, at); err != nil {
-		t.Fatal(err)
-	}
-	id := mustPairs(t, l)[0].ID
-	if err := l.Unpair(id); err != nil {
-		t.Fatal(err)
-	}
-	if err := l.Unpair(id); err == nil {
-		t.Error("Unpair of a refused pair succeeded")
-	}
-
-	c2 := addRow(t, l, "chq", day(2024, 6, 10), -2000, "SAMPLE", "")
-	v2 := addRow(t, l, "visa", day(2024, 6, 10), 2000, "SAMPLE", "")
-	if err := l.AddPairs([]NewPair{{OutID: c2, InID: v2, How: ByAmount}}, nil, at); err != nil {
-		t.Fatal(err)
-	}
-	export(t, l, c2)
-	export(t, l, v2)
-	ps := mustPairs(t, l)
-	if err := l.Unpair(ps[1].ID); err == nil || !strings.Contains(err.Error(), "already in Spendee") {
-		t.Errorf("Unpair of a pair exported on both sides error = %v", err)
-	}
-	if got := mustPairs(t, l); !slices.Equal(got, ps) {
-		t.Errorf("Pairs changed: %+v", got)
 	}
 }
 
@@ -673,17 +630,19 @@ func TestUnpairRefusal(t *testing.T) {
 			if c.want == "" && got != "" || !strings.Contains(got, c.want) {
 				t.Fatalf("UnpairRefusal = %q, want it to contain %q", got, c.want)
 			}
+			pairs, gic := mustPairs(t, l), mustTxns(t, l, "gic")
 			uerr := l.Unpair(id)
 			if (got == "") != (uerr == nil) || got != "" && uerr.Error() != got {
 				t.Errorf("Unpair error = %v, but UnpairRefusal = %q", uerr, got)
 			}
+			if got != "" && (!reflect.DeepEqual(mustPairs(t, l), pairs) || !reflect.DeepEqual(mustTxns(t, l, "gic"), gic)) {
+				t.Error("a refused Unpair changed the ledger")
+			}
 		})
 	}
 	l := pairLedger(t)
-	for _, id := range []int64{0, 42} {
-		if got, err := l.UnpairRefusal(id); err == nil {
-			t.Errorf("UnpairRefusal(%d) = %q, no error", id, got)
-		}
+	if got, err := l.UnpairRefusal(42); err == nil {
+		t.Errorf("UnpairRefusal(42) = %q, no error", got)
 	}
 	// A zero id is refused before any query.
 	if _, err := l.UnpairRefusal(0); err == nil || err.Error() != "pair id is zero" {

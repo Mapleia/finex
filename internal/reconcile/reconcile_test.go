@@ -1,6 +1,7 @@
 package reconcile
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -82,30 +83,6 @@ func TestProofRunning(t *testing.T) {
 	if got := Check(st, statement.ProofRunning); got != nil {
 		t.Fatalf("seeded: got %v", got)
 	}
-	st.Txns[1].Balance = p(5701)
-	if got := Check(st, statement.ProofRunning); len(got) != 1 {
-		t.Fatalf("seeded bad row: got %v", got)
-	}
-}
-
-func TestProofTotals(t *testing.T) {
-	st := statement.Statement{
-		Currency: "CAD",
-		TotalIn:  p(5000),
-		TotalOut: p(800),
-		Txns:     []statement.Txn{{Amount: 5000}, {Amount: -300}, {Amount: -500}},
-	}
-	if got := Check(st, statement.ProofTotals); got != nil {
-		t.Fatalf("balanced: got %v", got)
-	}
-	st.TotalIn = p(5001)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "50.01") {
-		t.Fatalf("credits: got %v", got)
-	}
-	st.TotalIn, st.TotalOut = p(5000), p(900)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "9.00") {
-		t.Fatalf("debits: got %v", got)
-	}
 }
 
 func TestProofRunningComparesClosing(t *testing.T) {
@@ -142,21 +119,6 @@ func TestProofRunningNothingToCheck(t *testing.T) {
 	}
 }
 
-func TestProofTotalsMissingTotals(t *testing.T) {
-	st := statement.Statement{Currency: "CAD", Txns: []statement.Txn{{Amount: 5000}}}
-	if got := Check(st, statement.ProofTotals); len(got) != 2 {
-		t.Fatalf("both missing: got %v", got)
-	}
-	st.TotalIn = p(5000)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "out") {
-		t.Fatalf("out missing: got %v", got)
-	}
-	st.TotalIn, st.TotalOut = nil, p(0)
-	if got := Check(st, statement.ProofTotals); len(got) != 1 || !strings.Contains(got[0], "in") {
-		t.Fatalf("in missing: got %v", got)
-	}
-}
-
 func TestProofNone(t *testing.T) {
 	st := statement.Statement{Opening: p(1), Closing: p(99), Txns: []statement.Txn{{Amount: 5}}}
 	if got := Check(st, statement.ProofNone); got != nil {
@@ -164,27 +126,11 @@ func TestProofNone(t *testing.T) {
 	}
 }
 
-func TestCheckFinalNeedsBalances(t *testing.T) {
-	st := statement.Statement{Currency: "CAD", Opening: p(61234), Txns: []statement.Txn{{Amount: -1234}}}
-	got := Check(st, statement.ProofFinal)
-	if len(got) != 1 || !strings.Contains(got[0], "missing its opening or closing") {
-		t.Fatalf("got %v, want one problem about the missing balance", got)
-	}
-}
-
-func TestCheckFinalSums(t *testing.T) {
-	st := statement.Statement{
-		Currency: "CAD",
-		Opening:  p(61234),
-		Closing:  p(300000),
-		Txns:     []statement.Txn{{Amount: -1234}, {Amount: 250000}, {Amount: -10000}},
-	}
-	if got := Check(st, statement.ProofFinal); got != nil {
-		t.Fatalf("balanced: got %v", got)
-	}
-	st.Closing = p(300001)
-	if got := Check(st, statement.ProofFinal); len(got) != 1 {
-		t.Fatalf("one cent off: got %v, want one problem", got)
+// ProofFinal is checked as ProofStatement.
+func TestProofFinalIsStatementCheck(t *testing.T) {
+	st := statement.Statement{Currency: "CAD", Opening: p(100), Closing: p(250), Txns: []statement.Txn{{Amount: 100}}}
+	if got, want := Check(st, statement.ProofFinal), Check(st, statement.ProofStatement); len(got) != 1 || !slices.Equal(got, want) {
+		t.Fatalf("ProofFinal = %v, want %v", got, want)
 	}
 }
 

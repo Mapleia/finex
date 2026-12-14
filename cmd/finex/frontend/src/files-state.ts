@@ -20,8 +20,8 @@ const FIXED = ["committed", "duplicate", "unsupported", "error"];
 // upsertFile returns list with view in place of the entry with its ID, else
 // of the file with its SHA (a committed file dropped again), else appended. A
 // view without an ID (one Go doesn't keep) is always appended.
-export function upsertFile(list: FileView[] | null, view: FileView): FileView[] {
-  const out = [...(list ?? [])];
+export function upsertFile(list: FileView[], view: FileView): FileView[] {
+  const out = [...list];
   let i = view.ID ? out.findIndex((v) => v.ID === view.ID) : -1;
   if (i < 0 && view.ID && view.SHA) i = out.findIndex((v) => v.SHA === view.SHA);
   if (i >= 0) out[i] = view;
@@ -98,7 +98,7 @@ export function headerAccount(view: FileView): string {
 // editsFromForm turns form values named account-<i>, from-<i> and to-<i>
 // into StatementEdits; a missing field keeps the statement's current value.
 export function editsFromForm(view: FileView, values: Record<string, string>): StatementEdit[] {
-  const get = (name: string, have: string) => (values[name] ?? have ?? "").trim();
+  const get = (name: string, have: string) => (values[name] ?? have).trim();
   return view.Statements.map((s) => ({
     Index: s.Index,
     AccountID: get(`account-${s.Index}`, s.AccountID),

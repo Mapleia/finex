@@ -138,9 +138,7 @@ func TestSearchBlankText(t *testing.T) {
 func TestSearchListsCategorized(t *testing.T) {
 	led := setup(t, time.Time{})
 	x := find(t, led, "Refund from")
-	if err := led.SetCategory([]int64{x.ID}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, x.ID, "Food")
 	ms, err := Search(led, cafe)
 	if err != nil {
 		t.Fatal(err)
@@ -156,9 +154,7 @@ func TestQueueSkipsCategorizedAndExported(t *testing.T) {
 	if err != nil || len(all) != 7 {
 		t.Fatalf("Queue = %d rows, err %v; want all 7", len(all), err)
 	}
-	if err := led.SetCategory([]int64{find(t, led, "Refund from").ID}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, find(t, led, "Refund from").ID, "Food")
 	card2 := find(t, led, "12.34 CAD")
 	if _, err := led.ConfirmBatch("wise-jan", []int64{card2.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), now); err != nil {
 		t.Fatal(err)
@@ -236,9 +232,7 @@ func TestApplyEmptySelection(t *testing.T) {
 func TestApplyAddsLabelsKeepsOthers(t *testing.T) {
 	led := setup(t, time.Time{})
 	x := find(t, led, "Refund from")
-	if err := led.SetCategory([]int64{x.ID}, "", []string{"Corner Roasters"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, x.ID, "", "Corner Roasters")
 	q := Query{Text: "Refund from", Mode: ledger.Contains}
 	mustApply(t, led, q, []int64{x.ID}, Change{Labels: []string{"Acme", " ", "Acme"}}, false)
 	got := find(t, led, "Refund from").Labels
@@ -288,9 +282,7 @@ func TestApplyLabelsOnlyKeepsCategories(t *testing.T) {
 	led := setup(t, time.Time{})
 	addCategories(t, led, "Food")
 	refund := find(t, led, "Refund from")
-	if err := led.SetCategory([]int64{refund.ID}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, refund.ID, "Food")
 	ms, _ := Search(led, cafe)
 	res := mustApply(t, led, cafe, ids(ms), Change{Labels: []string{"Cafe"}}, false)
 	if res.Changed != 3 {
@@ -502,9 +494,7 @@ func TestEditSetsExactCategoryAndLabels(t *testing.T) {
 	led := setup(t, time.Time{})
 	addCategories(t, led, "Food")
 	x := find(t, led, "Refund from")
-	if err := led.SetCategory([]int64{x.ID}, "", []string{"Old", "Keep"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, x.ID, "", "Old", "Keep")
 	if err := Edit(led, x.ID, " Food ", []string{" Keep ", "", "New", "keep"}); err != nil {
 		t.Fatal(err)
 	}
@@ -525,9 +515,7 @@ func TestEditSetsExactCategoryAndLabels(t *testing.T) {
 func TestEditKeepsUnlistedCategory(t *testing.T) {
 	led := setup(t, time.Time{})
 	x := find(t, led, "Refund from")
-	if err := led.SetCategory([]int64{x.ID}, "Gone", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, led, x.ID, "Gone")
 	if err := Edit(led, x.ID, "Gone", []string{"New"}); err != nil {
 		t.Fatal(err)
 	}

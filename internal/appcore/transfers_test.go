@@ -147,15 +147,7 @@ func xferCommitOut(t *testing.T, c *Core) FileView {
 	if err := os.WriteFile(path, []byte(xferOutCSV), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	v := c.AddFiles([]string{path})[0]
-	if v.Status != "balanced" && v.Status != "red" {
-		t.Fatalf("status %q (%s)", v.Status, v.Message)
-	}
-	got, err := c.CommitFile(v.SHA)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return got
+	return commitOne(t, c, path, "balanced", "red")
 }
 
 func TestCoreCommitPairs(t *testing.T) {
@@ -464,9 +456,7 @@ func TestCoreApplyPairs(t *testing.T) {
 		xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"},
 		xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
 	out := xferID(t, c, "SAMPLE OUT")
-	if err := c.led.SetCategory([]int64{out}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, out, "Food")
 	if n := xferAuto(t, c); n != 0 {
 		t.Fatalf("a categorized row paired: %d", n)
 	}
@@ -564,9 +554,8 @@ func TestCoreMaybeTransfers(t *testing.T) {
 	if err := c.led.AddCategories("Food"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.led.SetCategory([]int64{xferID(t, c, "SAMPLE ONE"), xferID(t, c, "SAMPLE TWO")}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE ONE"), "Food")
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE TWO"), "Food")
 	if got := walletByID(t, c, "a").MaybeTransfers; got != "" {
 		t.Errorf("categorized rows count: %q", got)
 	}
@@ -579,9 +568,7 @@ func TestCoreExportMaybeTransfers(t *testing.T) {
 	if err := c.led.AddCategories("Food", "Transfer"); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.led.SetCategory([]int64{id}, "Transfer", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, id, "Transfer")
 	v, err := c.BuildExport("a")
 	if err != nil {
 		t.Fatal(err)

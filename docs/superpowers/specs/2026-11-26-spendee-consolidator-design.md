@@ -67,7 +67,7 @@ Each parser is registered under (institution, account kind, format), e.g. *RBC Â
 - **Detect**: given a file (bytes + name), does it recognize it, and with what confidence? Content signature first, filename pattern second.
 - **Identify**: the account identifier it can read (card last four, account number, Wise balance id + currency) and the period covered. Either may be missing; the user fills gaps.
 - **Parse**: normalized transactions (date(s), signed amount in minor units with the app's sign convention, description, optional source id, optional foreign amount/rate) plus whatever balance facts the file has.
-- **Proof level**: what the file can prove, which drives reconciliation generically: *running balance per row*, *opening + closing per statement*, *final balance only*, *totals only* (rows must sum to printed totals), or *none*.
+- **Proof level**: what the file can prove, which drives reconciliation generically: *running balance per row*, *opening + closing per statement*, *final balance only*, *totals only* (rows must sum to printed totals; not built yet, it comes with the EQ Bank Card parser), or *none*.
 - **Dedupe key**: source id if the format has one, else a declared fallback (e.g. statement + position, or a field tuple).
 - **Multi-wallet files**: a parser may yield rows for several wallets (Wealthsimple's one export covering TFSA and RRSP; Wise if a combined export were ever supported), routed by an identifier column.
 
@@ -148,7 +148,7 @@ For each dropped file: try content-based detection per format (above); if that f
 
 Driven by each parser's declared proof level, never by institution:
 
-- **Per statement**: opening + transactions = closing, to the minor unit. Formats with a running balance additionally check every row; *totals only* formats check rows against printed totals.
+- **Per statement**: opening + transactions = closing, to the minor unit. Formats with a running balance additionally check every row; *totals only* formats will check rows against printed totals once such a parser exists.
 - **Chain**: each statement's closing equals the next statement's opening for that wallet. A break means a missing or duplicated statement.
 - **Coverage / gaps view**: per wallet, which months are covered and which are missing (e.g. "RBC Visa: missing Mar 2022").
 - **Final balance**: for every wallet whose statements print a closing balance (RBC chequing's QBO, Wise, RBC Visa and the rest), the earliest opening plus every stored row up to the latest statement's end must equal that statement's closing balance. For RBC chequing this is the only check (final balance vs. the QBO ledger balance); for range exports that overlap, it catches a row stored twice. A mismatch blocks export like a red statement.

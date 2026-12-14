@@ -1,31 +1,9 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { BackfillView, ExportView, StatementBlock, TxnRow, WalletView } from "./models.d.ts";
-
-/** A wallet's row state on the overview. */
-export type WalletState = "red" | "incomplete" | "uncategorized" | "nothing new" | "ready";
+import type { BackfillView, ExportView, StatementBlock, TxnRow } from "./models.d.ts";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
 export const hasBackfill = (b: BackfillView): boolean => b.Next !== "" || b.Marked !== "" || b.Missing.length > 0;
-
-export function walletState(w: WalletView): WalletState {
-  if ((w.Blockers ?? []).length > 0) return "red";
-  if (w.Incomplete) return "incomplete";
-  if (w.Uncategorized > 0) return "uncategorized";
-  if (w.Unexported === 0) return "nothing new";
-  return "ready";
-}
-
-const STATE_LABELS: Record<WalletState, string> = {
-  red: "Doesn't add up",
-  incomplete: "Missing statements",
-  ready: "Ready",
-  uncategorized: "Uncategorized",
-  "nothing new": "Nothing new",
-};
-
-// stateLabel is the plain label for a walletState value.
-export const stateLabel = (state: WalletState): string => STATE_LABELS[state];
 
 const STATUS_LABELS: Record<string, string> = {
   balanced: "Balanced",
@@ -36,17 +14,13 @@ const STATUS_LABELS: Record<string, string> = {
 // statusLabel is the tag text for a StatementBlock.Status.
 export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? "Doesn't add up";
 
-export const canExport = (w: WalletView): boolean => walletState(w) === "ready";
-
-export const canAccept = (note?: string): boolean => (note ?? "").trim() !== "";
-
 // exportSteps is what to do in Spendee with the built file, in order.
 export function exportSteps(view: ExportView): string[] {
   const steps = [
     `In Spendee, import a file and upload "${view.Name}".`,
     `Pick the wallet "${view.Wallet}".`,
     `Leave "Include first row" unticked: it is the header.`,
-    ...(view.Mapping ?? []),
+    ...view.Mapping,
   ];
   if (view.NewCategories.length > 0) {
     steps.push(`For the new categories, choose "Create a new Category".`);
@@ -81,9 +55,6 @@ export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
   if (r.Exported) return "In Spendee";
   return r.Held ? "In a saved export" : "";
 }
-
-// missingLabel is the pill text for n missing periods, or "" for none.
-export const missingLabel = (n: number): string => (n > 0 ? `${n} missing` : "");
 
 /** The row Edit's category: blank means uncategorized; anything else must be listed. Go checks again. */
 export function editCategory(typed: string, listed: string[]): { category: string } | { error: string } {

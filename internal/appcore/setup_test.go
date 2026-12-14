@@ -201,9 +201,8 @@ func catPair(t *testing.T) *Core {
 		t.Fatal(err)
 	}
 	xferAdd(t, c, xrow{"a", "2024-05-01", -30000, "SAMPLE OUT"}, xrow{"b", "2024-05-02", 30000, "SAMPLE IN"})
-	if err := c.led.SetCategory([]int64{xferID(t, c, "SAMPLE OUT"), xferID(t, c, "SAMPLE IN")}, "Food", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE OUT"), "Food")
+	ledgertest.SetCategory(t, c.led, xferID(t, c, "SAMPLE IN"), "Food")
 	if n := xferAuto(t, c); n != 0 {
 		t.Fatalf("categorized rows paired: %d", n)
 	}

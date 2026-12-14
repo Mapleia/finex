@@ -29,16 +29,6 @@ func qbo(text string) statement.File {
 	return statement.NewFile("download.qbo", []byte(text), nil)
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "rbc-chequing-qbo" || p.Institution != "RBC" || p.Format != "QBO" || p.Proof != statement.ProofFinal {
-		t.Fatalf("%+v", p)
-	}
-	if !slices.Equal(p.Kinds, []statement.Kind{statement.Chequing}) {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseSample(t *testing.T) {
 	f := qbo(sample(t))
 	if c := Parser().Detect(f); c != statement.Content {

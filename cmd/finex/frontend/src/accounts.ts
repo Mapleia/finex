@@ -1,6 +1,6 @@
 // The account form and the Remove button with its confirm, used by the wallets
 // screen. Text from Go only ever goes in via textContent, never innerHTML.
-import { kindsFor, formatsFor, lockedFields, canRemove, formFor, MIRRORED } from "./accounts-state.ts";
+import { kindsFor, formatsFor, formFor, MIRRORED } from "./accounts-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
@@ -34,7 +34,6 @@ export interface AccountFormOptions {
 /** accountForm is the add or edit form for o.draft; it keeps its own copy of the values. */
 export function accountForm(o: AccountFormOptions): HTMLFormElement {
   let form: AccountForm = { ...o.draft, Formats: [...o.draft.Formats] };
-  const locked = lockedFields(o.current ?? {});
   const set = <F extends keyof AccountForm>(key: F, value: AccountForm[F]) => { form[key] = value; };
   const root = el("form", {
     className: "account-form",
@@ -80,7 +79,7 @@ export function accountForm(o: AccountFormOptions): HTMLFormElement {
         el("fieldset", { className: "formats", name: "Formats" }, el("legend", { text: "Statement formats" }),
           ...(checks.length ? checks : [el("small", { text: "Choose an institution and kind first." })])),
       ]),
-      field("Currency", select("Currency", o.options.Currencies, form.Currency, (v) => set("Currency", v), locked.includes("currency")),
+      field("Currency", select("Currency", o.options.Currencies, form.Currency, (v) => set("Currency", v), !!o.current?.CurrencyLock),
         o.current?.CurrencyLock ?? ""),
       ...(mirrored ? [] : [
         field("Match (optional)", el("input", { name: "Match", value: form.Match, oninput: (e) => set("Match", (e.target as HTMLInputElement).value) }),
@@ -105,8 +104,8 @@ export function accountForm(o: AccountFormOptions): HTMLFormElement {
  */
 export function removeButton(app: GoApp, a: AccountView, onRemoved: () => void): HTMLElement[] {
   const open = el("button", {
-    type: "button", text: "Remove wallet", disabled: !canRemove(a),
-    title: canRemove(a) ? "" : "This wallet has been exported and can't be removed.",
+    type: "button", text: "Remove wallet", disabled: a.Exported,
+    title: a.Exported ? "This wallet has been exported and can't be removed." : "",
   });
   const msg = a.Statements
     ? `Remove ${a.Wallet}? Its ${count(a.Statements, "ingested statement", "ingested statements")} and their rows will be deleted.`

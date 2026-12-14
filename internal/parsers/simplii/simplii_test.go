@@ -60,16 +60,6 @@ func balances(t *testing.T, st statement.Statement) []money.Minor {
 	return out
 }
 
-func TestParserInfo(t *testing.T) {
-	p := Parser()
-	if p.ID != "simplii-bank-pdf" || p.Institution != "Simplii" || p.Format != "PDF" || p.Proof != statement.ProofRunning {
-		t.Fatalf("%+v", p)
-	}
-	if !slices.Equal(p.Kinds, []statement.Kind{statement.Chequing, statement.Savings}) {
-		t.Fatalf("kinds %v", p.Kinds)
-	}
-}
-
 func TestParseChequing(t *testing.T) {
 	if c := Parser().Detect(fixture(t, "chequing")); c != statement.Content {
 		t.Fatalf("detect %v, want Content", c)

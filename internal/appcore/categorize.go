@@ -1,7 +1,6 @@
 package appcore
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -38,9 +37,8 @@ type ApplyRequest struct {
 
 // ApplyView is the outcome of Apply.
 type ApplyView struct {
-	Changed, Exported int
-	RuleSaved         bool
-	Message           string
+	RuleSaved bool
+	Message   string
 }
 
 // RuleView is a saved rule.
@@ -205,7 +203,7 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 		if err != nil {
 			return ApplyView{}, err
 		}
-		v := ApplyView{Changed: res.Changed, Exported: res.Exported, RuleSaved: res.RuleID != 0,
+		v := ApplyView{RuleSaved: res.RuleID != 0,
 			Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
 		if res.Exported > 0 {
 			v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
@@ -305,24 +303,6 @@ func (c *Core) AddCategory(name string) error {
 			return fmt.Errorf("%q is already in the list.", name)
 		}
 		return c.led.AddCategories(name)
-	})
-}
-
-// Labels lists every label used on a transaction or a rule, sorted ignoring
-// case. Spellings that differ only in case count as one: the most used
-// spelling is kept, and on a tie the one that sorts first.
-func (c *Core) Labels() ([]string, error) {
-	return call(c, "labels", func() ([]string, error) {
-		best, err := categorize.Spellings(c.led)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]string, 0, len(best))
-		for _, name := range best {
-			out = append(out, name)
-		}
-		slices.SortFunc(out, func(a, b string) int { return cmp.Compare(strings.ToLower(a), strings.ToLower(b)) })
-		return out, nil
 	})
 }
 

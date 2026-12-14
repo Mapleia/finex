@@ -60,7 +60,7 @@ func TestWalletsNextAndMissing(t *testing.T) {
 	}
 	b := d.Backfill
 	wantMissing := []MissingView{{From: "2026-07-27", To: "2026-08-26", Markable: true}, {From: "2026-09-27", To: "2026-10-26", Markable: true}}
-	if b.Next != w.Next || b.Marked != "" || b.StatementID != ids[0] || b.OfferFirst || !b.OfferNoOlder || b.CanResume || !slices.Equal(b.Missing, wantMissing) {
+	if b.Next != w.Next || b.Marked != "" || b.StatementID != ids[0] || b.OfferFirst || !slices.Equal(b.Missing, wantMissing) {
 		t.Errorf("Backfill = %+v", b)
 	}
 	if err := c.MarkUnavailable("a", "2026-09-27", "2026-10-26"); err != nil {
@@ -77,7 +77,7 @@ func TestWalletsNoStartNoPrompt(t *testing.T) {
 	c, _ := backfillCore(t, "", backfillGap...)
 	w := walletByID(t, c, "a")
 	b := mustBackfill(t, c)
-	if w.Next != "" || w.Missing != 1 || b.Next != "" || b.Marked != "" || b.OfferNoOlder || b.OfferFirst || len(b.Missing) != 1 {
+	if w.Next != "" || w.Missing != 1 || b.Next != "" || b.Marked != "" || b.OfferFirst || len(b.Missing) != 1 {
 		t.Errorf("WalletView %+v, Backfill %+v", w, b)
 	}
 }
@@ -113,7 +113,7 @@ func TestExportedGuideStops(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := mustBackfill(t, c)
-	if b.Next != "" || b.Marked != "" || b.OfferNoOlder || b.OfferFirst || b.CanResume ||
+	if b.Next != "" || b.Marked != "" || b.OfferFirst ||
 		len(b.Missing) != 1 || b.Missing[0].From != "2026-09-27" {
 		t.Errorf("Backfill = %+v", b)
 	}
@@ -175,27 +175,27 @@ func TestMarkFirstStopsThenResume(t *testing.T) {
 	id := ledgertest.Statement(t, c.led, "a", "2026-10-27", "2026-11-26", &zero)
 
 	b := mustBackfill(t, c)
-	if !b.OfferFirst || !b.OfferNoOlder || b.CanResume || b.StatementID != id || b.Next == "" || b.Marked != "" {
+	if !b.OfferFirst || b.StatementID != id || b.Next == "" || b.Marked != "" {
 		t.Fatalf("before: %+v", b)
 	}
 	if err := c.MarkFirstStatement("a", id); err != nil {
 		t.Fatal(err)
 	}
 	b = mustBackfill(t, c)
-	if b.OfferFirst || b.OfferNoOlder || !b.CanResume || b.Next != "" || b.Marked != "Marked as the first statement." {
+	if b.OfferFirst || b.Next != "" || b.Marked != "Marked as the first statement." {
 		t.Fatalf("stopped: %+v", b)
 	}
 	if err := c.ResumeBackfill("a"); err != nil {
 		t.Fatal(err)
 	}
-	if b = mustBackfill(t, c); b.CanResume || !b.OfferFirst || b.Marked != "" || len(backfillMarks(t, c)) != 0 {
+	if b = mustBackfill(t, c); !b.OfferFirst || b.Marked != "" || len(backfillMarks(t, c)) != 0 {
 		t.Fatalf("resumed: %+v, marks %v", b, backfillMarks(t, c))
 	}
 	// Nothing older is stopped and resumed the same way.
 	if err := c.MarkNothingOlder("a", id); err != nil {
 		t.Fatal(err)
 	}
-	if b = mustBackfill(t, c); !b.CanResume || b.Marked != "Marked: the bank has nothing older." {
+	if b = mustBackfill(t, c); b.Marked != "Marked: the bank has nothing older." {
 		t.Fatalf("no-older: %+v", b)
 	}
 	if err := c.ResumeBackfill("a"); err != nil || len(backfillMarks(t, c)) != 0 {
@@ -257,8 +257,8 @@ func wantState(t *testing.T, c *Core, state string, incomplete bool, blockers in
 	if err != nil {
 		t.Fatal(err)
 	}
-	if walletState(w) != state || d.State != state || w.Incomplete != incomplete || len(w.Blockers) != blockers {
-		t.Errorf("state %q (detail %q), Incomplete %v, Blockers %+v; want %q, %v, %d blockers", walletState(w), d.State, w.Incomplete, w.Blockers, state, incomplete, blockers)
+	if w.State != state || d.State != state || w.Incomplete != incomplete || len(w.Blockers) != blockers {
+		t.Errorf("state %q (detail %q), Incomplete %v, Blockers %+v; want %q, %v, %d blockers", w.State, d.State, w.Incomplete, w.Blockers, state, incomplete, blockers)
 	}
 }
 

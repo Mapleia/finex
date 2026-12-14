@@ -27,8 +27,6 @@ func Check(st statement.Statement, proof statement.Proof) []string {
 		return checkStatement(st, decimals)
 	case statement.ProofRunning:
 		return checkRunning(st, decimals)
-	case statement.ProofTotals:
-		return checkTotals(st, decimals)
 	}
 	return nil
 }
@@ -88,29 +86,6 @@ func checkRunning(st statement.Statement, decimals int) []string {
 	}
 	if checked == 0 {
 		return []string{"The statement has no balances to check the rows against, so it can't be checked."}
-	}
-	return problems
-}
-
-// checkTotals proves the rows' credits and debits match the printed totals.
-// A missing total is a problem, not a pass.
-func checkTotals(st statement.Statement, decimals int) []string {
-	in, out := st.Flow()
-	out = -out // TotalOut is positive
-	var problems []string
-	switch {
-	case st.TotalIn == nil:
-		problems = append(problems, "The statement's total in wasn't found, so it can't be checked.")
-	case in != *st.TotalIn:
-		problems = append(problems, fmt.Sprintf("The rows add up to %s in, but the statement says %s in.",
-			money.Format(in, decimals), money.Format(*st.TotalIn, decimals)))
-	}
-	switch {
-	case st.TotalOut == nil:
-		problems = append(problems, "The statement's total out wasn't found, so it can't be checked.")
-	case out != *st.TotalOut:
-		problems = append(problems, fmt.Sprintf("The rows add up to %s out, but the statement says %s out.",
-			money.Format(out, decimals), money.Format(*st.TotalOut, decimals)))
 	}
 	return problems
 }

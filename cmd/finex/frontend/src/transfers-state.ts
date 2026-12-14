@@ -51,22 +51,9 @@ export function sendRequest(row: TransferSide, accountID: string, remember: bool
   return { TxnID: row.TxnID, AccountID: accountID, Remember: remember, Pattern: remember ? pattern : "" };
 }
 
-/** unpairedTitle is the section's heading with its count; null with none, when the section is absent. */
-export function unpairedTitle(n: number): string | null {
-  return n > 0 ? `Unpaired transfers (${n})` : null;
-}
-
 /** notTransferRequest leaves an unpaired row uncategorized and keeps its labels. */
 export function notTransferRequest(u: UnpairedTransfer): EditRowRequest {
   return { ID: u.Row.TxnID, Category: "", Labels: [...u.Labels] };
-}
-
-/**
- * rememberByDefault is whether an offer's Remember box starts ticked: only when
- * the row has a description, since a blank pattern can't be saved as a rule.
- */
-export function rememberByDefault(row: TransferSide): boolean {
-  return row.Description.trim() !== "";
 }
 
 /**

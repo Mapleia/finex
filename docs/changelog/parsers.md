@@ -22,14 +22,14 @@ A parser may set `Reject`. When no parser claims a file, the first non-empty `Re
 
 ## Shared statement and money helpers for parsers
 
-*Where:* `internal/statement`, `internal/money` · *Updated:* 2026-11-30
+*Where:* `internal/statement`, `internal/money` · *Updated:* 2026-12-14
 
 Rules that more than one parser needs live once, next to the type they act on:
 
 - `statement.CivilDate(year, month, day)` dates a printed year, month name (short or full, any case) and day.
 - `statement.YearlessDate(to, month, day)` dates a month and day printed without a year: the year of the statement's `To`, minus one when the month is after `To`'s month. `YearlessDates` does it for a row's transaction and posting dates. An impossible day (Feb 29 in a common year included) or unknown month is an error.
 - `statement.Day(date, posted)` is a row's posting date, or its date when it has none.
-- `File.IsPDF` checks the `%PDF-` header. `Txn.SetForeign` fills the foreign fields and writes a leading "." rate as "0.".
+- `File.IsPDF` checks the `%PDF-` header. `File.CSV(required...)` skips a UTF-8 BOM (`statement.UTF8BOM`), reads the header and returns the row reader and column indexes by name, or an error naming a missing required column; the CSV parsers use it to detect and parse. `Txn.SetForeign` fills the foreign fields and writes a leading "." rate as "0.".
 - `Statement.Flow` sums rows into money in and money out (negative); `RowsSum` is their net.
 - `money.DecimalsOf` returns a currency's decimals or `unsupported currency "XYZ"`; `money.Owed` parses a printed card balance and negates it into wallet sign.
 
@@ -49,7 +49,7 @@ The registry holds, in order: `rbcvisa`, `rbcqbo`, `wise`, `simplii` (chequing a
 
 *Where:* `internal/parsers/wise` · *Updated:* 2026-11-30
 
-The `wise-balance-csv` parser claims a file at `Content` when the header has `TransferWise ID` and `Running Balance`; columns are found by header name and a UTF-8 BOM is accepted. `Date` is `DD-MM-YYYY`. Wise lists rows newest first and the parser reverses them. Every row keeps its running balance. `Opening` is the oldest row's balance minus its amount and `Closing` the newest row's balance, so the proof is `opening + Σ amounts = closing`, checked on every row. A file that mixes currencies is an error. Card foreign-exchange columns are not read.
+The `wise-balance-csv` parser claims a file at `Content` when the header has `TransferWise ID` and `Running Balance`; columns are found by header name and a UTF-8 BOM is accepted. `Date` is `DD-MM-YYYY`. Wise lists rows newest first and the parser reverses them. Every row keeps its running balance. `Opening` is the oldest row's balance minus its amount and `Closing` the newest row's balance, so the proof is `opening + Σ amounts = closing`, checked on every row. A file that mixes currencies is an error. Card foreign-exchange columns are not read. A blank or unreadable Amount or Running Balance refuses the file, naming the row and the column (`wise: row 3: running balance: ...`).
 
 The account (balance id) and period come from the file name `statement_<id>_<CUR>_<from>_<to>.csv`, and the currency from the rows. When the name doesn't match, `Account` and `IDMethod` stay empty so the user picks the account, and the period is the first and last row dates.
 

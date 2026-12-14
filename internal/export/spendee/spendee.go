@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"finex/internal/ledger"
 	"finex/internal/money"
 )
 
@@ -31,8 +32,8 @@ var Mapping = []string{
 }
 
 // Write writes the header and rows, amounts with the given decimals. Labels
-// are joined with ",", so a label containing "," is an error; w may then hold
-// a partial file.
+// are joined with ",", so a blank label or one containing "," is an error; w
+// may then hold a partial file.
 func Write(w io.Writer, rows []Row, decimals int) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write([]string{"Date", "Type", "Category", "Amount", "Labels", "Note"}); err != nil {
@@ -40,8 +41,8 @@ func Write(w io.Writer, rows []Row, decimals int) error {
 	}
 	for _, r := range rows {
 		for _, l := range r.Labels {
-			if strings.Contains(l, ",") {
-				return fmt.Errorf("spendee: label %q contains a comma", l)
+			if err := ledger.CheckLabel(l); err != nil {
+				return fmt.Errorf("spendee: %w", err)
 			}
 		}
 		kind := "Expense"

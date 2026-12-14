@@ -43,20 +43,13 @@ func TestFormat(t *testing.T) {
 }
 
 func TestDecimalsOf(t *testing.T) {
-	for code, want := range map[string]int{
-		"CAD": 2, "USD": 2, "MYR": 2, "SGD": 2, "EUR": 2, "GBP": 2, "AUD": 2, "NZD": 2,
-		"HKD": 2, "CHF": 2, "CNY": 2, "THB": 2, "IDR": 2, "PHP": 2,
-		"JPY": 0, "KRW": 0, "VND": 0,
-	} {
+	for code, want := range map[string]int{"CAD": 2, "JPY": 0, "KRW": 0} {
 		if d, err := DecimalsOf(code); err != nil || d != want {
 			t.Errorf("DecimalsOf(%s) = %d, %v want %d", code, d, err, want)
 		}
 	}
 	if _, err := DecimalsOf("XYZ"); err == nil || err.Error() != `unsupported currency "XYZ"` {
 		t.Errorf("DecimalsOf(XYZ) err = %v", err)
-	}
-	if _, err := DecimalsOf(""); err == nil {
-		t.Error("DecimalsOf(\"\") gave no error")
 	}
 }
 

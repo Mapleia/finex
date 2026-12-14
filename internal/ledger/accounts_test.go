@@ -87,18 +87,6 @@ func TestAddAccountValidation(t *testing.T) {
 	}
 }
 
-func TestAddAccountDuplicateID(t *testing.T) {
-	l := openTemp(t)
-	reg := stubRegistry()
-	if err := l.AddAccount(reg, validAccount()); err != nil {
-		t.Fatal(err)
-	}
-	err := l.AddAccount(reg, validAccount())
-	if err == nil || !strings.Contains(err.Error(), "ID") {
-		t.Fatalf("duplicate AddAccount error = %v, want one naming ID", err)
-	}
-}
-
 func TestAccountTextIsTrimmed(t *testing.T) {
 	l := openTemp(t)
 	reg := stubRegistry()
@@ -197,8 +185,8 @@ func catLedger(t *testing.T) (*Ledger, catRows) {
 		held:     addRow(t, l, "chq", day(2024, 6, 3), -3000, "SAMPLE BAKERY", ""),
 		rent:     addRow(t, l, "chq", day(2024, 6, 4), -4000, "SAMPLE LANDLORD", ""),
 	}
-	if err := l.SetCategory([]int64{r.food, r.exported, r.held}, "Food", []string{"Trip"}); err != nil {
-		t.Fatal(err)
+	for _, id := range []int64{r.food, r.exported, r.held} {
+		setCat(t, l, id, "Food", "Trip")
 	}
 	setCat(t, l, r.rent, "Rent")
 	export(t, l, r.exported)

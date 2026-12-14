@@ -1,7 +1,7 @@
 // The categorize screen: review queue left, search and apply panel right.
 // Text from Go goes in via textContent only.
 import {
-  initialSelection, tickable, categoryOptions, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
+  initialSelection, tickable, suggest, visible, counts, toggleAll, selectedVisible, applyButtonText, canApply,
   emptyMatchesText, groupByWallet, typingOp,
 } from "./categorize-state.ts";
 import { chipField, pickField } from "./chips.ts";
@@ -28,7 +28,7 @@ function formRow(text: string, input: HTMLElement, extra: HTMLElement = el("span
 // Go's Before/Hit/After; without a hit it is the plain text.
 function described(m: MatchView): (Node | string)[] {
   if (!m.Hit) return [m.Description];
-  return [m.Before ?? "", el("mark", { text: m.Hit }), m.After ?? ""];
+  return [m.Before, el("mark", { text: m.Hit }), m.After];
 }
 
 // emptyRow is a muted one-line row spanning the table.
@@ -72,7 +72,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   section = sec;
   ui.queueCount = el("h2");
   ui.queueList = el("ul", { className: "cz-queue" });
-  ui.categoryField = pickField({ id: "cz-category", label: "category", rank: (text) => categoryOptions(text, categories, recent("category")), onChange: () => renderControls() });
+  ui.categoryField = pickField({ id: "cz-category", label: "category", rank: (text) => suggest(text, categories, [], recent("category")), onChange: () => renderControls() });
   ui.category = ui.categoryField.input;
   ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
@@ -143,7 +143,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   });
   ui.addCategory.addEventListener("click", () => run(addCategory));
   ui.apply.addEventListener("click", () => run(apply));
-  renderAll();
+  renderMatches();
 }
 
 export function show() {
@@ -169,14 +169,13 @@ function say(text: string, isError = false) {
 }
 
 async function loadCategories() {
-  categories = (await app.Categories()) ?? [];
+  categories = await app.Categories();
   renderControls();
 }
 
-// loadLabels fetches the labels used before, for suggestions. An app without
-// App.Labels gives none.
+// loadLabels fetches the labels used before, for suggestions.
 async function loadLabels() {
-  knownLabels = typeof app.Labels === "function" ? await app.Labels() : [];
+  knownLabels = (await app.LabelUsage()).map((u) => u.Name);
 }
 
 async function loadQueue() {
@@ -305,11 +304,6 @@ async function apply() {
   }
 }
 
-function renderAll() {
-  renderMatches();
-  renderControls();
-}
-
 function renderMatches() {
   const c = counts(matches);
   const shown = visible(matches, ui.only.checked);
@@ -317,12 +311,7 @@ function renderMatches() {
   const open = shown.filter(tickable);
   ui.all.checked = open.length > 0 && open.every((m) => selection.has(m.ID));
   ui.all.disabled = open.length === 0;
-  if (shown.length === 0) {
-    ui.rows.replaceChildren(emptyRow(6, emptyMatchesText(ui.similar.value, matches.length)));
-    renderControls();
-    return;
-  }
-  ui.rows.replaceChildren(...shown.map((m) => {
+  ui.rows.replaceChildren(...(shown.length === 0 ? [emptyRow(6, emptyMatchesText(ui.similar.value, matches.length))] : shown.map((m) => {
     const tick = el("input", { type: "checkbox", checked: tickable(m) && selection.has(m.ID), disabled: !tickable(m) });
     tick.setAttribute("aria-label", `Select ${m.Description}`);
     tick.addEventListener("change", () => {
@@ -338,7 +327,7 @@ function renderMatches() {
     if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "In Spendee" }));
     if (m.Paired) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "Paired" }));
     return row;
-  }));
+  })));
   renderControls();
 }
 

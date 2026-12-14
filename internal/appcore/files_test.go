@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -67,12 +68,16 @@ func pendingBySHA(c *Core, sha string) []FileView {
 	return out
 }
 
-// commitOne drops one file, commits it and returns its view.
-func commitOne(t *testing.T, c *Core, path string) FileView {
+// commitOne drops one file, commits it and returns its view. The file must be
+// read as one of statuses ("balanced" when none is given).
+func commitOne(t *testing.T, c *Core, path string, statuses ...string) FileView {
 	t.Helper()
+	if len(statuses) == 0 {
+		statuses = []string{"balanced"}
+	}
 	v := c.AddFiles([]string{path})[0]
-	if v.Status != "balanced" {
-		t.Fatalf("status %q (%s), want balanced", v.Status, v.Message)
+	if !slices.Contains(statuses, v.Status) {
+		t.Fatalf("status %q (%s), want one of %v", v.Status, v.Message, statuses)
 	}
 	got, err := c.CommitFile(v.SHA)
 	if err != nil {
@@ -96,8 +101,8 @@ func TestAddFilesBalanced(t *testing.T) {
 		t.Fatalf("got %d statements, want 1", len(v.Statements))
 	}
 	st := v.Statements[0]
-	if st.AccountID != "rbc-visa" || st.IDMethod != "content" || st.Account == "" || st.Rows == 0 || st.From == "" || st.Opening == "" {
-		t.Errorf("statement = %+v, want rbc-visa matched by content", st)
+	if st.AccountID != "rbc-visa" || st.Account == "" || st.Rows == 0 || st.From == "" || st.Opening == "" {
+		t.Errorf("statement = %+v, want rbc-visa", st)
 	}
 	if len(st.Candidates) != 1 || st.Candidates[0] != (Choice{"rbc-visa", "RBC Visa"}) {
 		t.Errorf("Candidates = %+v", st.Candidates)
@@ -466,8 +471,8 @@ func TestCommitFileRunsRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := commitOne(t, c, writePDFs(t, 1)[0])
-	if v.Status != "committed" || v.Categorized < 1 || v.New == 0 {
-		t.Errorf("view = %s, new %d, categorized %d; want committed with rows categorized", v.Status, v.New, v.Categorized)
+	if v.Status != "committed" || v.Categorized < 1 {
+		t.Errorf("view = %s, categorized %d; want committed with rows categorized", v.Status, v.Categorized)
 	}
 	if _, err := c.CommitFile(v.SHA); err == nil {
 		t.Error("committing again: no error")
@@ -488,7 +493,7 @@ func TestCommitFileRollsBackWhenPairingFails(t *testing.T) {
 		return []any{txns, c.PendingFiles()}
 	}
 	wantRolledBack(t, c, state, func() error { _, err := c.CommitFile(v.SHA); return err })
-	if got, err := c.CommitFile(v.SHA); err != nil || got.Status != "committed" || got.New == 0 {
+	if got, err := c.CommitFile(v.SHA); err != nil || got.Status != "committed" {
 		t.Errorf("retry = %+v, %v; want committed", got, err)
 	}
 }

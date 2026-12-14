@@ -108,11 +108,6 @@ export function suggest(text: string, known: string[], chosen: string[], recent:
   return ordered.filter((k) => !chosen.some((c) => lower(c) === lower(k)));
 }
 
-/** The Category field's suggestions; see suggest. */
-export function categoryOptions(text: string, categories: string[], recent: string[] = []): string[] {
-  return suggest(text, categories, [], recent);
-}
-
 /** recent after values were used: each moved to the front once (ignoring case), blanks skipped, at most max kept. */
 export function used(recent: string[], values: string[], max: number): string[] {
   const front: string[] = [];

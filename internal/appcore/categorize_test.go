@@ -69,7 +69,7 @@ func TestCoreApplyMessageWarnsExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Changed != 1 || got.Exported != 0 || strings.Contains(got.Message, "already in Spendee") {
+	if got.Message != "Rows changed: 1." {
 		t.Errorf("unexported Apply = %+v, want one change and no warning", got)
 	}
 
@@ -81,8 +81,8 @@ func TestCoreApplyMessageWarnsExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Exported != 1 || !strings.Contains(got.Message, "already in Spendee") {
-		t.Errorf("exported Apply = %+v, want Exported 1 and the Spendee warning", got)
+	if !strings.Contains(got.Message, "1 of them are already in Spendee") {
+		t.Errorf("exported Apply = %+v, want the Spendee warning", got)
 	}
 }
 

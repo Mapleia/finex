@@ -50,10 +50,10 @@ func Pairs(t *testing.T, l *ledger.Ledger) []ledger.Pair {
 	return ps
 }
 
-// SetCategory gives one row a category, with no labels, or fails the test.
-func SetCategory(t *testing.T, l *ledger.Ledger, id int64, cat string) {
+// SetCategory gives one row a category and labels by hand, or fails the test.
+func SetCategory(t *testing.T, l *ledger.Ledger, id int64, cat string, labels ...string) {
 	t.Helper()
-	if err := l.SetCategory([]int64{id}, cat, nil); err != nil {
+	if err := l.SetCategoryEach([]ledger.CategoryChange{{ID: id, Category: cat, Labels: labels}}); err != nil {
 		t.Fatal(err)
 	}
 }

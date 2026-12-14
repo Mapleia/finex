@@ -2,19 +2,19 @@
 
 ## A statement is checked by the proof its format supports
 
-*Where:* `internal/reconcile` · *Updated:* 2026-11-28
+*Where:* `internal/reconcile` · *Updated:* 2026-12-14
 
 `reconcile.Check(statement, proof)` returns one plain sentence per problem, or nil when the statement adds up. What it tests depends on the parser's `Proof` level:
 
 - `ProofStatement`: opening + the sum of all rows = closing. A missing opening or closing is itself a problem. The sentence names both figures, for example `opening 41.27 + rows -54.45 = -13.18, statement says -13.19`.
 - `ProofFinal`: run as `ProofStatement`, but a `ProofFinal` statement is not checked on its own. The format prints only the closing balance and its parser derives the opening as the closing less the rows, so the sum holds by construction and the only thing that can fail is a missing balance. With a single file of the account, the final-balance check in `export.Blockers` also passes by construction. Its real checks are the overlap with the account's other files (a row stored twice shows in the final-balance check) and the user confirming, after the import, that the Spendee wallet balance matches the balance the bank shows.
 - `ProofRunning`: each row's printed balance equals the balance before it plus its amount, and the last balance equals `Closing` when there is one. A mismatch names the row's date and description. With no opening balance the first row's printed balance seeds the running balance. After a mismatch the printed balance is trusted again, so one bad row is reported once and not on every row after it. If nothing could be compared (no opening, no closing, and no row balances beyond the seed), that is reported as a problem.
-- `ProofTotals`: the rows' credits equal `TotalIn` and their debits equal `TotalOut`. A missing total is a problem ("wasn't found, so it can't be checked"), not a pass.
+- A totals-only proof (rows against printed total in and total out) is not built yet. No parser prints only totals; it comes with the EQ Bank Card parser, together with the `prepaid` kind.
 - `ProofNone`: nothing to test inside one statement, so the result is always nil.
 
 Amounts in the sentences use the statement currency's decimals, and 2 when the currency is empty or unknown.
 
-**Why:** Every proof is the same sum (opening + amounts = closing) because positive means money into the wallet, so cards and bank accounts need no special cases. Sentences are written for someone who isn't a programmer and has to decide what to do about the file. Check only reads a statement and never edits it. A statement never passes because nothing was tested: a missing balance or total is reported, because nil means "balanced".
+**Why:** Every proof is the same sum (opening + amounts = closing) because positive means money into the wallet, so cards and bank accounts need no special cases. Sentences are written for someone who isn't a programmer and has to decide what to do about the file. Check only reads a statement and never edits it. A statement never passes because nothing was tested: a missing balance is reported, because nil means "balanced".
 
 ## Statements of one account are chained by balance
 

@@ -2,11 +2,9 @@
 #settings section { max-width: 640px; padding: var(--space-3) 0; border-top: var(--rule); }
 #settings h1 { margin-bottom: var(--space-3); }
 #settings h2 { margin: 0 0 8px; }
-#settings .hint { color: var(--muted); margin: 8px 0; }
+#settings .hint { margin: 8px 0; }
 #settings label { display: inline-flex; gap: 6px; align-items: center; }
-#settings .confirm-box { margin-top: 12px; padding: 10px 12px; border: 1.5px solid var(--ink); }
-#settings .confirm-box p { margin: 0 0 8px; }
-#settings .buttons { display: flex; gap: var(--space-2); }
+#settings .confirm-box { margin-top: 12px; }
 #settings .empty { color: var(--muted); margin: 0; }
 
 /* Categories: one text field per category, then add and Save. */

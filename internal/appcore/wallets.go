@@ -35,10 +35,8 @@ type WalletView struct {
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
 	Next                                     string // the backfill prompt (BackfillView.Next); "" when the guide doesn't ask
 	Missing                                  int    // missing periods not marked unavailable
+	State                                    string // red, incomplete, uncategorized, nothing new or ready; the page's pill
 }
-
-// RowView is one stored row, with its amount as text.
-type RowView struct{ Date, Description, Amount, Category string }
 
 // StatementDetail is one statement with the rows stored under it.
 type StatementDetail struct {
@@ -48,7 +46,7 @@ type StatementDetail struct {
 	Problems                            []string
 	Blockers                            []string // why this statement stops its wallet's export, from export.Blockers; empty when it doesn't
 	AcceptNote                          string
-	Rows                                []RowView
+	Rows                                []TxnRow // Exported and Held are set only in WalletDetail's rows
 }
 
 // WalletDetailView is one wallet with every statement it holds, newest first.
@@ -88,12 +86,6 @@ type ExportView struct {
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
-}
-
-// SaveExportResult is what SaveExport returns. Saved is false when the user
-// cancelled.
-type SaveExportResult struct {
-	Saved bool
 }
 
 // walletsExport is the last build for one account, and whether it was saved.
@@ -171,7 +163,7 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 			gaps = append(gaps, m.To)
 		}
 	}
-	bs, err := export.Blockers(c.led, a.ID)
+	bs, err := export.Blockers(c.led, a)
 	if err != nil {
 		return w, b, err
 	}
@@ -182,8 +174,9 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
 		}
 	}
-	n, err := export.MaybeTransfers(c.led, a.ID)
+	n, err := export.MaybeTransfers(c.led, a)
 	w.MaybeTransfers = maybeTransfersText(n)
+	w.State = walletState(w)
 	return w, b, err
 }
 
@@ -208,7 +201,7 @@ func (c *Core) walletsAccount(id string) (ledger.Account, error) {
 	}
 	a, ok, err := c.led.Account(id)
 	if err != nil {
-		return a, c.fail("account", err)
+		return a, err
 	}
 	if !ok {
 		return a, errors.New("That wallet doesn't exist any more.")
@@ -224,7 +217,7 @@ func (c *Core) walletsStatement(accountID string, id int64) (ledger.Account, led
 	}
 	sts, err := c.led.Statements(a.ID)
 	if err != nil {
-		return a, ledger.Statement{}, c.fail("statements", err)
+		return a, ledger.Statement{}, err
 	}
 	for _, s := range sts {
 		if s.ID == id {
@@ -237,26 +230,19 @@ func (c *Core) walletsStatement(accountID string, id int64) (ledger.Account, led
 // StatementDetail returns one of the account's statements with its rows. The
 // id must belong to the account.
 func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return StatementDetail{}, err
-	}
-	a, s, err := c.walletsStatement(accountID, id)
-	if err != nil {
-		return StatementDetail{}, err
-	}
-	d, err := c.walletsDetail(a, s)
-	if err != nil {
-		return StatementDetail{}, c.fail("statement detail", err)
-	}
-	return d, nil
+	return call(c, "statement detail", func() (StatementDetail, error) {
+		a, s, err := c.walletsStatement(accountID, id)
+		if err != nil {
+			return StatementDetail{}, err
+		}
+		return c.walletsDetail(a, s)
+	})
 }
 
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-		Problems: append([]string{}, s.Problems...), Blockers: []string{}, AcceptNote: s.AcceptNote, Rows: []RowView{}}
-	bs, err := export.Blockers(c.led, a.ID)
+		Problems: append([]string{}, s.Problems...), Blockers: []string{}, AcceptNote: s.AcceptNote}
+	bs, err := export.Blockers(c.led, a)
 	if err != nil {
 		return d, err
 	}
@@ -273,48 +259,55 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 	if err != nil {
 		return d, err
 	}
+	xs := slices.DeleteFunc(txns, func(x ledger.Txn) bool { return x.StatementID != s.ID })
 	var sum money.Minor
-	for _, x := range txns {
-		if x.StatementID != s.ID {
-			continue
-		}
-		sum += x.Amount
-		d.Rows = append(d.Rows, RowView{x.Date.Format(time.DateOnly), x.Description, text(x.Amount), x.Category})
-	}
+	d.Rows, sum = txnRows(xs, text)
 	d.Opening, d.Closing, d.RowsSum, d.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 	return d, nil
 }
 
 // statementFigures formats a statement's printed balances with its row sum
-// and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
+// and OffBy; each is "" when it doesn't apply.
 func statementFigures(opening, closing *money.Minor, rows money.Minor, text func(money.Minor) string) (openingText, closingText, rowsSum, offBy string) {
-	rs, ob := rowsSumOffBy(opening, closing, rows)
-	var out [4]string
-	for i, m := range []*money.Minor{opening, closing, rs, ob} {
-		if m != nil {
-			out[i] = text(*m)
+	show := func(m *money.Minor) string {
+		if m == nil {
+			return ""
+		}
+		return text(*m)
+	}
+	openingText, closingText = show(opening), show(closing)
+	if opening != nil {
+		s := *opening + rows
+		rowsSum = text(s)
+		if closing != nil && s != *closing {
+			offBy = text(max(s-*closing, *closing-s))
 		}
 	}
-	return out[0], out[1], out[2], out[3]
+	return openingText, closingText, rowsSum, offBy
+}
+
+// txnRows formats xs as page rows, in order, and returns the sum of their amounts.
+func txnRows(xs []ledger.Txn, text func(money.Minor) string) ([]TxnRow, money.Minor) {
+	rows := make([]TxnRow, len(xs))
+	var sum money.Minor
+	for i, x := range xs {
+		sum += x.Amount
+		rows[i] = TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
+			Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...), Held: x.Held}
+	}
+	return rows, sum
 }
 
 // WalletDetail returns every statement of the account with its rows, newest
 // first. It reads only.
 func (c *Core) WalletDetail(accountID string) (WalletDetailView, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return WalletDetailView{}, err
-	}
-	a, err := c.walletsAccount(accountID)
-	if err != nil {
-		return WalletDetailView{}, err
-	}
-	v, err := c.walletDetail(a)
-	if err != nil {
-		return WalletDetailView{}, c.fail("wallet detail", err)
-	}
-	return v, nil
+	return call(c, "wallet detail", func() (WalletDetailView, error) {
+		a, err := c.walletsAccount(accountID)
+		if err != nil {
+			return WalletDetailView{}, err
+		}
+		return c.walletDetail(a)
+	})
 }
 
 func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
@@ -327,7 +320,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
-	v.State, v.Backfill = walletState(w), guide
+	v.State, v.Backfill = w.State, guide
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true
@@ -360,18 +353,15 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		xs := byStatement[s.ID]
 		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
 		var sum money.Minor
-		for _, x := range xs {
-			sum += x.Amount
-			r := TxnRow{ID: x.ID, Date: x.Date.Format(time.DateOnly), Description: x.Description,
-				Amount: text(x.Amount), Category: x.Category, Labels: append([]string{}, x.Labels...), Held: x.Held}
+		b.Rows, sum = txnRows(xs, text)
+		for i, x := range xs {
 			if x.BatchID != 0 {
 				at, ok := dates[x.BatchID]
 				if !ok {
 					return v, fmt.Errorf("transaction %d is in unknown batch %d", x.ID, x.BatchID)
 				}
-				r.Exported = at.Format(time.DateOnly)
+				b.Rows[i].Exported = at.Format(time.DateOnly)
 			}
-			b.Rows = append(b.Rows, r)
 		}
 		b.Opening, b.Closing, b.RowsSum, b.OffBy = statementFigures(s.Opening, s.Closing, sum, text)
 		b.Status = blockStatus(red[s.ID], s.AcceptNote != "", b.OffBy != "")
@@ -392,8 +382,8 @@ func blockStatus(blocker, accepted, off bool) string {
 	return "balanced"
 }
 
-// walletState is the wallets list's state for a wallet; the page's
-// walletState (wallets-state.ts) reads the same fields.
+// walletState is the state of a wallet's row: WalletView.State. The page maps
+// these five strings to labels in wallets.ts STATE_LABELS; rename both together.
 func walletState(w WalletView) string {
 	switch {
 	case len(w.Blockers) > 0:
@@ -411,36 +401,30 @@ func walletState(w WalletView) string {
 // AcceptStatement accepts one of the account's statements with a non-blank
 // note, clearing its blockers. A statement that is not a blocker is refused.
 func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := c.ready(); err != nil {
-		return err
-	}
-	if strings.TrimSpace(note) == "" {
-		return errors.New("Write a note saying why this statement is accepted.")
-	}
-	a, s, err := c.walletsStatement(accountID, id)
-	if err != nil {
-		return err
-	}
-	bs, err := export.Blockers(c.led, a.ID)
-	if err != nil {
-		return c.fail("accept statement", err)
-	}
-	if !slices.ContainsFunc(bs, func(b export.Blocker) bool { return b.StatementID == s.ID }) {
-		return fmt.Errorf("Statement %s to %s has nothing to accept.", s.From.Format(time.DateOnly), s.To.Format(time.DateOnly))
-	}
-	if err := c.led.Accept(id, note); err != nil {
-		return c.fail("accept statement", err)
-	}
-	return nil
+	return callErr(c, "accept statement", func() error {
+		if strings.TrimSpace(note) == "" {
+			return errors.New("Write a note saying why this statement is accepted.")
+		}
+		a, s, err := c.walletsStatement(accountID, id)
+		if err != nil {
+			return err
+		}
+		bs, err := export.Blockers(c.led, a)
+		if err != nil {
+			return err
+		}
+		if !slices.ContainsFunc(bs, func(b export.Blocker) bool { return b.StatementID == s.ID }) {
+			return fmt.Errorf("Statement %s to %s has nothing to accept.", s.From.Format(time.DateOnly), s.To.Format(time.DateOnly))
+		}
+		return c.led.Accept(id, note)
+	})
 }
 
 // walletsBuild runs export.Build for the account. The caller holds c.mu.
 func (c *Core) walletsBuild(accountID string) (ledger.Account, export.File, error) {
 	a, err := c.walletsAccount(accountID)
 	if err != nil {
-		return a, export.File{}, err
+		return a, export.File{}, c.fail("build export", err)
 	}
 	f, err := export.Build(c.led, a, c.cfg.Now())
 	var blocked *export.BlockedError
@@ -491,28 +475,28 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 // a fresh build still matches it. New categories need newCategoriesOK. pick
 // runs without c.mu, so other calls go on while the dialog is open; the
 // checks run again once it returns. pick returning "" means the user
-// cancelled: Saved is false. Writing the file, holding its rows and pairing
+// cancelled: it returns false. Writing the file, holding its rows and pairing
 // are one unit (see writeExport); an error means none of them happened.
-func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
+func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (bool, error) {
 	c.mu.Lock()
 	kept, err := c.savable(accountID, newCategoriesOK)
 	c.mu.Unlock()
 	if err != nil {
-		return SaveExportResult{}, err
+		return false, err
 	}
 	path := pick(kept.file.Name)
 	if path == "" {
-		return SaveExportResult{}, nil
+		return false, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if kept, err = c.savable(accountID, newCategoriesOK); err != nil {
-		return SaveExportResult{}, err
+		return false, err
 	}
 	if err := c.writeExport(kept, path); err != nil {
-		return SaveExportResult{}, c.fail("save export", err)
+		return false, c.fail("save export", err)
 	}
-	return SaveExportResult{Saved: true}, nil
+	return true, nil
 }
 
 // savable returns the account's kept build once a fresh build still matches

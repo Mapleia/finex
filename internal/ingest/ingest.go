@@ -85,32 +85,7 @@ func Check(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 	} else if ok {
 		return Preview{SHA: p.SHA, Name: p.Name, Duplicate: &rec}
 	}
-	if p.Unsupported != "" || p.Err != "" {
-		return p
-	}
-	parser, ok := reg.ByID(p.ParserID)
-	if !ok {
-		p.Err = fmt.Sprintf("unknown parser %q", p.ParserID)
-		return p
-	}
-	accounts, err := led.Accounts()
-	if err != nil {
-		p.Err = err.Error()
-		return p
-	}
-	p.Statements = slices.Clone(p.Statements)
-	for i := range p.Statements {
-		pl := &p.Statements[i]
-		pl.Candidates, pl.AccountID = match(accounts, parser.ID, pl.St)
-		pl.Problems = reconcile.Check(pl.St, parser.Proof)
-		if pl.AccountID != "" {
-			if pl.Refused, err = refusal(led, pl.AccountID, pl.St); err != nil {
-				p.Err = err.Error()
-				return p
-			}
-		}
-	}
-	return p
+	return Rematch(reg, led, p, nil)
 }
 
 // match returns the IDs of the accounts st fits, and the one it identifies by
@@ -261,7 +236,7 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 }
 
 // Rematch is Revise after giving each statement with no account the one
-// account that identifies it by itself, as Check does. It is for a pending
+// account that identifies it by itself. Check uses it, and so does a pending
 // file whose accounts may have changed since it was dropped. A statement that
 // already has an account keeps it, and so does one whose index is in picked,
 // whose account the user set, even to none.
@@ -347,12 +322,12 @@ func Commit(reg *statement.Registry, led *ledger.Ledger, p Preview, now time.Tim
 }
 
 // records checks each planned statement and turns it into a ledger record.
-// Candidates, refusal and problems are worked out again, since the Preview may
-// be edited or stale; its own Refused and Problems are ignored.
+// Revise works candidates, refusal and problems out again, since the Preview
+// may be edited or stale; its own Refused and Problems are ignored.
 func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.StatementRecord, error) {
-	parser, ok := reg.ByID(p.ParserID)
-	if !ok {
-		return nil, fmt.Errorf("unknown parser %q", p.ParserID)
+	p = Revise(reg, led, p)
+	if p.Err != "" {
+		return nil, errors.New(p.Err)
 	}
 	accounts, err := led.Accounts()
 	if err != nil {
@@ -360,31 +335,19 @@ func records(reg *statement.Registry, led *ledger.Ledger, p Preview) ([]ledger.S
 	}
 	var recs []ledger.StatementRecord
 	for i, pl := range p.Statements {
-		cands, auto := match(accounts, p.ParserID, pl.St)
-		mirror := mirrored(accounts, pl.AccountID)
 		switch {
 		case pl.AccountID == "":
 			return nil, fmt.Errorf("statement %d has no account; pick one", i+1)
-		case mirror != "":
-			return nil, fmt.Errorf("statement %d: %s", i+1, mirror)
-		case !slices.Contains(cands, pl.AccountID):
-			return nil, fmt.Errorf("statement %d doesn't fit account %q", i+1, pl.AccountID)
+		case pl.Refused != "":
+			return nil, fmt.Errorf("statement %d: %s", i+1, pl.Refused)
 		case pl.St.From.IsZero() || pl.St.To.IsZero():
 			return nil, fmt.Errorf("statement %d has no period; set its dates", i+1)
 		}
-		refused, err := refusal(led, pl.AccountID, pl.St)
-		if err != nil {
-			return nil, fmt.Errorf("statement %d: %w", i+1, err)
-		}
-		if refused != "" {
-			return nil, fmt.Errorf("statement %d: %s", i+1, refused)
-		}
 		method := pl.St.IDMethod
-		if method == "" || pl.NeedsPeriod || pl.AccountID != auto {
+		if _, auto := match(accounts, p.ParserID, pl.St); method == "" || pl.NeedsPeriod || pl.AccountID != auto {
 			method = "manual"
 		}
-		recs = append(recs, ledger.StatementRecord{AccountID: pl.AccountID, IDMethod: method, St: pl.St,
-			Problems: reconcile.Check(pl.St, parser.Proof)})
+		recs = append(recs, ledger.StatementRecord{AccountID: pl.AccountID, IDMethod: method, St: pl.St, Problems: pl.Problems})
 	}
 	return recs, nil
 }

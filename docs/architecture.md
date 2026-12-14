@@ -107,6 +107,7 @@ flowchart TD
     backfill --> ledger
     ingest --> ledger & reconcile & statement
     export --> ledger & reconcile & spendee
+    spendee --> ledger
     ledger --> statement
     reconcile --> statement
     parsers --> rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement

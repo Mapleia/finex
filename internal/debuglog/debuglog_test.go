@@ -51,15 +51,6 @@ func TestDisabledWritesNothing(t *testing.T) {
 	}
 }
 
-func TestNilLog(t *testing.T) {
-	var l *Log
-	l.SetEnabled(true)
-	l.Printf("x %d", 1)
-	if l.Enabled() || l.Dir() != "" {
-		t.Error("nil Log should report disabled and no dir")
-	}
-}
-
 func TestPrune(t *testing.T) {
 	dir := t.TempDir()
 	for _, d := range []string{"01", "02", "03", "04", "05", "06"} {

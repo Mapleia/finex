@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"finex/internal/ledger"
+	"finex/internal/parsers"
 )
 
 // startOverCore returns a booted Core with the clock fixed at 2026-01-02T03:04:05Z.
@@ -133,7 +134,7 @@ func TestStartOverKeepsDebugLogSetting(t *testing.T) {
 
 func TestStartOverBeforeBoot(t *testing.T) {
 	cfg := testConfig(t)
-	c := New(func(string, any) {}, nil, nil, cfg)
+	c := newCore(func(string, any) {}, parsers.Registry(), cfg)
 	if _, err := c.StartOver(); err == nil || err.Error() != "The app hasn't started yet." {
 		t.Errorf("StartOver before Boot = %v, want \"The app hasn't started yet.\"", err)
 	}

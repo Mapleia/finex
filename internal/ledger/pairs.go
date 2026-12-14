@@ -21,6 +21,10 @@ func (x Txn) Movable() bool {
 	return x.Category == "" || x.Category == TransferCategory || x.RuleID != 0
 }
 
+// Exported reports whether x is in Spendee, or in a saved export the user
+// hasn't confirmed yet (Held).
+func (x Txn) Exported() bool { return x.BatchID != 0 || x.Held }
+
 // BareSourceID returns id without the direction suffix ("/in" or "/out") a
 // parser adds, so both sides of one transfer share it. "" stays "".
 func BareSourceID(id string) string {
@@ -191,9 +195,6 @@ func (l *Ledger) AddPairs(ps []NewPair, rule *PairRule, at time.Time) error {
 	defer tx.Rollback()
 	seen := map[int64]bool{}
 	for _, p := range ps {
-		if p.How == ByMirror {
-			return errors.New("mirror pairs are made only by AddMirrorRows")
-		}
 		for _, id := range []int64{p.OutID, p.InID} {
 			if seen[id] {
 				return fmt.Errorf("transaction %d is listed more than once", id)
@@ -516,9 +517,6 @@ func (l *Ledger) DropAutoPairs(ids []int64) error {
 	}
 	defer tx.Rollback()
 	for _, id := range ids {
-		if id == 0 {
-			return errors.New("pair id is zero")
-		}
 		p, err := loadPair(tx, id)
 		if err != nil {
 			return err

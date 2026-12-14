@@ -174,37 +174,18 @@ func TestAutoByID(t *testing.T) {
 	}
 }
 
+// TestAutoByAmount pairs on amount alone: neither wording names a payment.
 func TestAutoByAmount(t *testing.T) {
 	l := newLedger(t, false)
 	ids := commit(t, l,
-		r{"chq", "2024-03-04", "", -35000, "PAYMENT SAMPLE VISA", ""},
-		r{"visa", "2024-03-06", "2024-03-07", 35000, "PAYMENT THANK YOU", ""},
+		r{"chq", "2024-03-04", "", -35000, "WITHDRAWAL", ""},
+		r{"visa", "2024-03-06", "2024-03-07", 35000, "Paiement reçu", ""},
 	)
 	if got := auto(t, l); got != (Result{ByAmount: 1}) {
 		t.Fatalf("Auto = %+v", got)
 	}
 	if ps := live(t, l); len(ps) != 1 || ps[0].OutID != ids[0] || ps[0].InID != ids[1] || ps[0].How != ledger.ByAmount {
 		t.Errorf("Pairs = %+v", ps)
-	}
-}
-
-func TestCardPaymentPairsWhateverTheWording(t *testing.T) {
-	for _, wording := range []string{"PAYMENT THANK YOU", "PAYMENT RECEIVED", "Paiement reçu"} {
-		t.Run(wording, func(t *testing.T) {
-			l := newLedger(t, false)
-			commit(t, l, r{"chq", "2024-03-04", "", -50000, "ONLINE BANKING PAYMENT", ""}, r{"visa", "2024-03-06", "", 50000, wording, ""})
-			if got := auto(t, l); got != (Result{ByAmount: 1}) {
-				t.Errorf("Auto = %+v", got)
-			}
-		})
-	}
-}
-
-func TestBareWithdrawalPairs(t *testing.T) {
-	l := newLedger(t, false)
-	commit(t, l, r{"chq", "2024-02-01", "", -20000, "WITHDRAWAL", ""}, r{"wise-cad", "2024-02-02", "", 20000, "Received money", ""})
-	if got := auto(t, l); got != (Result{ByAmount: 1}) {
-		t.Errorf("Auto = %+v", got)
 	}
 }
 
@@ -509,7 +490,7 @@ func TestMirrorTo(t *testing.T) {
 }
 
 func TestMirrorToRefuses(t *testing.T) {
-	type rows struct{ gic, usd, coffee, paired int64 }
+	type rows struct{ gic, usd, coffee, paired, exported int64 }
 	tests := []struct {
 		name, account, pattern string
 		pick                   func(rows) int64
@@ -523,6 +504,8 @@ func TestMirrorToRefuses(t *testing.T) {
 		{"zero id", "gic", "SAMPLE", func(x rows) int64 { return 0 }, "is zero"},
 		{"unknown wallet", "nope", "SAMPLE GIC", func(x rows) int64 { return x.gic }, "reload"},
 		{"empty wallet", "", "SAMPLE GIC", func(x rows) int64 { return x.gic }, "account ID is empty"},
+		{"pattern not matching", "gic", "SAMPLE NOPE", func(x rows) int64 { return x.gic }, "doesn't match"},
+		{"exported row", "gic", "SAMPLE GIC", func(x rows) int64 { return x.exported }, "reload"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -532,10 +515,12 @@ func TestMirrorToRefuses(t *testing.T) {
 				r{"wise-usd", "2024-06-04", "", -1000, "SAMPLE", ""},
 				r{"chq", "2024-06-04", "", -2000, "SAMPLE COFFEE", ""},
 				r{"chq", "2024-08-01", "", -3000, "SAMPLE", ""},
-				r{"visa", "2024-08-01", "", 3000, "SAMPLE", ""})
+				r{"visa", "2024-08-01", "", 3000, "SAMPLE", ""},
+				r{"chq", "2024-06-05", "", -40000, "SAMPLE GIC PURCHASE", ""})
 			ledgertest.SetCategory(t, l, ids[2], "Coffee")
+			export(t, l, ids[5])
 			auto(t, l)
-			x := rows{gic: ids[0], usd: ids[1], coffee: ids[2], paired: ids[3]}
+			x := rows{gic: ids[0], usd: ids[1], coffee: ids[2], paired: ids[3], exported: ids[5]}
 			before := ledgertest.Pairs(t, l)
 			if err := MirrorTo(l, tt.pick(x), tt.account, true, tt.pattern, now); err == nil || !strings.Contains(err.Error(), tt.phrase) {
 				t.Fatalf("MirrorTo error = %v, want one containing %q", err, tt.phrase)
@@ -1035,9 +1020,7 @@ func TestZeroAmountRowsNeverPair(t *testing.T) {
 func TestAutoWithExportedRow(t *testing.T) {
 	l := newLedger(t, true)
 	c := one(t, l, r{"chq", "2024-03-04", "", -35000, "SAMPLE PAYMENT", ""})
-	if err := l.SetCategory([]int64{c}, ledger.TransferCategory, []string{"SAMPLE"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, l, c, ledger.TransferCategory, "SAMPLE")
 	export(t, l, c)
 	before := txn(t, l, c)
 	one(t, l, r{"visa", "2024-03-05", "", 35000, "SAMPLE", ""})
@@ -1126,21 +1109,6 @@ func TestConfirmChecksItsInput(t *testing.T) {
 	rules, _ := l.PairRules()
 	if len(rules) != 1 || rules[0].AccountID != "tfsa" || rules[0].OtherAccountID != "chq" || rules[0].Pattern != "SAMPLE BANK" {
 		t.Errorf("PairRules = %+v", rules)
-	}
-}
-
-func TestMirrorToChecksRow(t *testing.T) {
-	l := newLedger(t, true)
-	g := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-	if err := MirrorTo(l, g, "gic", true, "SAMPLE NOPE", now); err == nil || !strings.Contains(err.Error(), "doesn't match") {
-		t.Errorf("MirrorTo with a pattern that doesn't match: %v", err)
-	}
-	export(t, l, g)
-	if err := MirrorTo(l, g, "gic", true, "SAMPLE GIC", now); err == nil || !strings.Contains(err.Error(), "reload") {
-		t.Errorf("MirrorTo of an exported row: %v", err)
-	}
-	if n := len(ledgertest.Txns(t, l, "gic")); n != 0 {
-		t.Errorf("gic has %d rows", n)
 	}
 }
 
@@ -1395,24 +1363,22 @@ func TestRuleKeepsItsAccount(t *testing.T) {
 }
 
 // TestMirrorToWithoutRemembering checks that remember=false sends the row
-// without a pair rule, whatever the pattern holds, and that the next row like
+// without a pair rule, even with a blank pattern, and that the next row like
 // it is not mirrored by itself.
 func TestMirrorToWithoutRemembering(t *testing.T) {
-	for _, pattern := range []string{"", "SAMPLE GIC", "SAMPLE NOPE"} {
-		l := newLedger(t, true)
-		id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-		if err := MirrorTo(l, id, "gic", false, pattern, now); err != nil {
-			t.Fatalf("pattern %q: %v", pattern, err)
-		}
-		if p := pending(t, l); len(p) != 1 || p[0].How != ledger.ByMirror || p[0].Out.Txn.ID != id {
-			t.Errorf("pattern %q: Pending = %+v", pattern, p)
-		}
-		if rules, err := l.PairRules(); err != nil || len(rules) != 0 {
-			t.Errorf("pattern %q: rules = %+v, %v; want none", pattern, rules, err)
-		}
-		one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
-		if got := auto(t, l); got.Mirrored != 0 {
-			t.Errorf("pattern %q: Auto mirrored %d rows with no rule", pattern, got.Mirrored)
-		}
+	l := newLedger(t, true)
+	id := one(t, l, r{"chq", "2024-06-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
+	if err := MirrorTo(l, id, "gic", false, "", now); err != nil {
+		t.Fatal(err)
+	}
+	if p := pending(t, l); len(p) != 1 || p[0].How != ledger.ByMirror || p[0].Out.Txn.ID != id {
+		t.Errorf("Pending = %+v", p)
+	}
+	if rules, err := l.PairRules(); err != nil || len(rules) != 0 {
+		t.Errorf("rules = %+v, %v; want none", rules, err)
+	}
+	one(t, l, r{"chq", "2024-07-03", "", -50000, "SAMPLE GIC PURCHASE", ""})
+	if got := auto(t, l); got.Mirrored != 0 {
+		t.Errorf("Auto mirrored %d rows with no rule", got.Mirrored)
 	}
 }

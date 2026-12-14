@@ -154,11 +154,10 @@ func rows(text string, to time.Time) ([]statement.Txn, error) {
 
 // extra applies a reference or foreign currency line to tx and ignores others.
 func extra(tx *statement.Txn, line string) error {
-	switch {
+	switch m := fxRe.FindStringSubmatch(line); {
 	case refRe.MatchString(line):
 		tx.SourceID = line
-	case fxRe.MatchString(line):
-		m := fxRe.FindStringSubmatch(line)
+	case m != nil:
 		// A currency money does not know is an error: its decimals would be a guess.
 		decimals, err := money.DecimalsOf(m[1])
 		if err != nil {

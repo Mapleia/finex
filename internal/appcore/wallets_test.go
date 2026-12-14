@@ -15,6 +15,7 @@ import (
 	"finex/internal/export"
 	"finex/internal/ingest"
 	"finex/internal/ledger"
+	"finex/internal/ledger/ledgertest"
 	"finex/internal/money"
 	"finex/internal/statement"
 )
@@ -33,18 +34,10 @@ func walletsAccount(id, match string) ledger.Account {
 // walletsCategorizeAll gives every unexported row of the account the category cat.
 func walletsCategorizeAll(t *testing.T, c *Core, accountID, cat string) {
 	t.Helper()
-	txns, err := c.led.Txns(accountID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var ids []int64
-	for _, x := range txns {
+	for _, x := range ledgertest.Txns(t, c.led, accountID) {
 		if x.BatchID == 0 {
-			ids = append(ids, x.ID)
+			ledgertest.SetCategory(t, c.led, x.ID, cat)
 		}
-	}
-	if err := c.led.SetCategory(ids, cat, nil); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -137,22 +130,6 @@ func TestWalletsShowsBlocker(t *testing.T) {
 	}
 }
 
-func TestStatementDetailBalancedHasNoOffBy(t *testing.T) {
-	c, _ := newTestCore(t)
-	walletsReady(t, c)
-	sts, err := c.led.Statements("a")
-	if err != nil || len(sts) != 1 {
-		t.Fatalf("Statements = %+v, %v", sts, err)
-	}
-	d, err := c.StatementDetail("a", sts[0].ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if d.RowsSum == "" || d.RowsSum != d.Closing || d.OffBy != "" {
-		t.Errorf("RowsSum %q, Closing %q, OffBy %q: want equal sums and no OffBy", d.RowsSum, d.Closing, d.OffBy)
-	}
-}
-
 func TestAcceptStatementWrongAccount(t *testing.T) {
 	c, _ := newTestCore(t)
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
@@ -221,9 +198,9 @@ func TestExportRoundTrip(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "out.csv")
 	var offered string
-	res, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
-	if err != nil || res != (SaveExportResult{Saved: true}) {
-		t.Fatalf("SaveExport = %+v, %v", res, err)
+	saved, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
+	if err != nil || !saved {
+		t.Fatalf("SaveExport = %v, %v", saved, err)
 	}
 	if offered != v.Name {
 		t.Errorf("pick got %q, want %q", offered, v.Name)
@@ -261,9 +238,7 @@ func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 		t.Fatal(err)
 	}
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Groceries", nil); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Groceries")
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatalf("ConfirmExport after a recategorization: %v", err)
 	}
@@ -291,9 +266,7 @@ func TestSaveExportRefusesChangedLedger(t *testing.T) {
 		t.Fatal(err)
 	}
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Food", "moved")
 	path := filepath.Join(t.TempDir(), "out.csv")
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err == nil {
 		t.Error("SaveExport after a recategorization: no error")
@@ -321,7 +294,7 @@ func TestSaveExportDialogHoldsNoLock(t *testing.T) {
 			t.Error("another call waited for the save dialog")
 		}
 		txns, _ := c.led.Txns("a")
-		if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"moved"}); err != nil {
+		if err := c.led.SetCategoryEach([]ledger.CategoryChange{{ID: txns[0].ID, Category: "Food", Labels: []string{"moved"}}}); err != nil {
 			t.Error(err)
 		}
 		return path
@@ -364,8 +337,8 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	if _, err := c.SaveExport("a", false, pick); err == nil {
 		t.Error("SaveExport without newCategoriesOK: no error")
 	}
-	if res, err := c.SaveExport("a", true, pick); err != nil || !res.Saved {
-		t.Fatalf("SaveExport(true) = %+v, %v", res, err)
+	if saved, err := c.SaveExport("a", true, pick); err != nil || !saved {
+		t.Fatalf("SaveExport(true) = %v, %v", saved, err)
 	}
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
@@ -386,6 +359,9 @@ func TestBuildExportUnknownAccount(t *testing.T) {
 		if _, err := c.StatementDetail(id, 1); err == nil {
 			t.Errorf("StatementDetail(%q): no error", id)
 		}
+		if _, err := c.WalletDetail(id); err == nil {
+			t.Errorf("WalletDetail(%q): no error", id)
+		}
 	}
 }
 
@@ -405,15 +381,47 @@ func TestSaveExportCancelled(t *testing.T) {
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.SaveExport("a", false, func(string) string { return "" })
-	if res != (SaveExportResult{}) || err != nil {
-		t.Errorf("SaveExport cancelled = %+v, %v; want nothing saved, nil", res, err)
+	saved, err := c.SaveExport("a", false, func(string) string { return "" })
+	if saved || err != nil {
+		t.Errorf("SaveExport cancelled = %v, %v; want false, nil", saved, err)
 	}
 	if err := c.ConfirmExport("a"); err == nil {
 		t.Error("ConfirmExport with nothing saved: no error")
 	}
 	if has, _ := c.led.HasBatch("a"); has {
 		t.Error("a batch was recorded")
+	}
+}
+
+// TestWalletsSetsState: each row of Wallets() carries the state the page
+// shows, one wallet per state.
+func TestWalletsSetsState(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		core  func(t *testing.T) *Core
+	}{
+		{"uncategorized", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			ingestFixture(t, c, walletsFixture(walletsJan))
+			return c
+		}},
+		{"nothing new", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			return c
+		}},
+		{"ready", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			return c
+		}},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			if got := walletByID(t, tc.core(t), "a").State; got != tc.state {
+				t.Errorf("State = %q, want %q", got, tc.state)
+			}
+		})
 	}
 }
 
@@ -501,7 +509,8 @@ func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 }
 
 // TestEmptyListsAreNotNil checks that a statement without problems and an
-// export without new categories send [] to the page, not null.
+// export without new categories send [] to the page, not null, and that a
+// balanced statement has equal sums and no OffBy.
 func TestEmptyListsAreNotNil(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
@@ -512,6 +521,9 @@ func TestEmptyListsAreNotNil(t *testing.T) {
 	d, err := c.StatementDetail("a", sts[0].ID)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if d.RowsSum == "" || d.RowsSum != d.Closing || d.OffBy != "" {
+		t.Errorf("RowsSum %q, Closing %q, OffBy %q: want equal sums and no OffBy", d.RowsSum, d.Closing, d.OffBy)
 	}
 	if len(d.Problems) != 0 || d.Problems == nil {
 		t.Errorf("StatementDetail.Problems = %#v, want empty and non-nil", d.Problems)
@@ -561,9 +573,7 @@ func TestWalletDetailNewestFirst(t *testing.T) {
 	c, _ := newTestCore(t)
 	detailTwo(t, c)
 	txns, _ := c.led.Txns("a")
-	if err := c.led.SetCategory([]int64{txns[0].ID}, "Food", []string{"weekly", "cash"}); err != nil {
-		t.Fatal(err)
-	}
+	ledgertest.SetCategory(t, c.led, txns[0].ID, "Food", "weekly", "cash")
 	v, err := c.WalletDetail("a")
 	if err != nil {
 		t.Fatal(err)
@@ -690,16 +700,6 @@ func TestWalletDetailEmptyAccount(t *testing.T) {
 	}
 	if v.Statements == nil || len(v.Statements) != 0 || v.State != "nothing new" {
 		t.Errorf("WalletDetail = %#v, want empty non-nil Statements and state nothing new", v)
-	}
-}
-
-func TestWalletDetailRefusesBadID(t *testing.T) {
-	c, _ := newTestCore(t)
-	detailTwo(t, c)
-	for _, id := range []string{"", "  ", "nobody"} {
-		if v, err := c.WalletDetail(id); err == nil {
-			t.Errorf("WalletDetail(%q) = %+v, want an error", id, v)
-		}
 	}
 }
 

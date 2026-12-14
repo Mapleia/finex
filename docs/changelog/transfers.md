@@ -36,7 +36,7 @@ Pairing never reads a description to decide whether a row is a transfer. Candida
 
 *Where:* `internal/pairing`, `internal/ledger/pairs.go`, `mirror.go` · *Updated:* 2026-12-03
 
-Id pairing, amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized, already `Transfer`, or categorized by a rule (`Txn.RuleID` set). `ledger.Txn.Movable` is the check, used by pairing and `export.MaybeTransfers`; the ledger repeats it in `setTransfer`'s SQL and `pairRow.movable` for mirrors, which work on other shapes. A row pairing takes becomes `Transfer` with no rule id, since pairing is now its category's source.
+Id pairing, amount pairing, auto mirroring and mirror offers only consider rows that are uncategorized, already `Transfer`, or categorized by a rule (`Txn.RuleID` set). `ledger.Txn.Movable` is the check, used by pairing and `export.MaybeTransfers`; pairing and `categorize.ApplyRules` also skip `ledger.Txn.Exported` rows (in a batch or held). The ledger repeats it in `setTransfer`'s SQL and `pairRow.movable` for mirrors, which work on other shapes. A row pairing takes becomes `Transfer` with no rule id, since pairing is now its category's source.
 
 **Why:** a category set by hand is the user's call, and this keeps e-wallet top-ups and refunds, which often match another row's amount, from being paired. A rule's category is not: rules run before pairing at each commit, so a broad rule such as `contains PAYMENT` would otherwise categorize a card payment and hide it from pairing, at that commit and when its other side arrives later.
 

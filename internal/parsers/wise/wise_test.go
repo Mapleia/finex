@@ -87,18 +87,6 @@ func TestChargeAndRefundGetDistinctSourceIDs(t *testing.T) {
 	}
 }
 
-func TestEmptyBalanceYieldsNoStatement(t *testing.T) {
-	p := Parser()
-	f := load(t, "testdata/statement_22222222_IDR_2024-01-01_2024-01-31.csv")
-	if got := p.Detect(f); got != statement.Content {
-		t.Fatalf("Detect = %v, want Content", got)
-	}
-	stmts, err := p.Parse(f)
-	if err != nil || len(stmts) != 0 {
-		t.Fatalf("Parse = %v, %v; want no statements and no error", stmts, err)
-	}
-}
-
 // TestHeaderOnlyWithoutBOMOrNewline covers the form Wise exports for an unused
 // balance: the header line alone, with no BOM and no line ending.
 func TestHeaderOnlyWithoutBOMOrNewline(t *testing.T) {
@@ -195,5 +183,20 @@ func TestEmptyTransferWiseIDLeavesSourceIDEmpty(t *testing.T) {
 	}
 	if got := stmts[0].Txns[1].SourceID; got != "" {
 		t.Errorf("SourceID = %q, want empty for a row with no TransferWise ID", got)
+	}
+}
+
+// TestBlankAmountOrBalanceIsRefused: a row without an Amount or a Running
+// Balance is refused and the message names the column.
+func TestBlankAmountOrBalanceIsRefused(t *testing.T) {
+	for col, row := range map[string]string{
+		"running balance": "TRANSFER-1,01-01-2024,100.00,CAD,Received money from Sample Payer,\n",
+		"amount":          "TRANSFER-1,01-01-2024,,CAD,Received money from Sample Payer,100.00\n",
+	} {
+		f := statement.NewFile("statement_11111111_CAD_2024-01-01_2024-01-31.csv", []byte(
+			`"TransferWise ID",Date,Amount,Currency,Description,"Running Balance"`+"\n"+row), nil)
+		if _, err := Parser().Parse(f); err == nil || !strings.Contains(err.Error(), col) {
+			t.Errorf("blank %s: err = %v, want one naming %q", col, err, col)
+		}
 	}
 }

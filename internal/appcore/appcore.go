@@ -60,7 +60,6 @@ type BootState struct {
 	Error     string // the ledger couldn't open; every screen is disabled
 	PDFReader bool   // false: PDFs will fail; the page says how to fix it
 	DebugLog  bool
-	LogDir    string
 	// HideCommitted drops a file from the Files list once it is committed.
 	HideCommitted bool
 }
@@ -76,11 +75,9 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 		cfg.Now = time.Now
 	}
 	var shared []string // the formats whose rows pair by a shared id
-	if reg != nil {
-		for _, p := range reg.All() {
-			if p.SharedIDs {
-				shared = append(shared, p.ID)
-			}
+	for _, p := range reg.All() {
+		if p.SharedIDs {
+			shared = append(shared, p.ID)
 		}
 	}
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
@@ -123,7 +120,7 @@ func (c *Core) Boot() BootState {
 
 // firstBoot opens the ledger and applies the debug-log setting. The caller holds c.mu.
 func (c *Core) firstBoot() BootState {
-	s := BootState{PDFReader: c.cfg.PDF != nil, LogDir: c.Log.Dir()}
+	s := BootState{PDFReader: c.cfg.PDF != nil}
 	c.boot = &s
 	if err := c.open(); err != nil {
 		s.Error = c.fail("boot", err).Error()
@@ -221,8 +218,9 @@ func (c *Core) fail(step string, err error) error {
 
 // call runs fn under c.mu once the app is ready. An error from fn is logged
 // under step and returned as the page's sentence, with fn's value dropped.
-// Methods with their own error wording or several steps lock and check ready
-// themselves.
+// Methods that wrap the error with their own text (notSaved), need a different
+// log step per failure, or run outside the lock do it themselves; a refusal
+// that is already a sentence passes through unchanged.
 func call[T any](c *Core, step string, fn func() (T, error)) (T, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
