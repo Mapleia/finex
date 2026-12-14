@@ -66,7 +66,8 @@ function suggestions(input: HTMLInputElement, listID: string, rank: () => string
   };
 }
 
-// clearButton is the × that empties a field in one click. CSS shows it only
+// clearButton is the × that empties a field in one click; the field then
+// reopens its suggestions, since focus never left it. CSS shows the × only
 // while the field holds something (see .chip-clear in styles.css).
 function clearButton(what: string, onClear: () => void): HTMLButtonElement {
   const b = el("button", { type: "button", className: "chip-clear", text: "×" });
@@ -88,7 +89,7 @@ export interface PickOptions {
 // chip field. Focus or a click opens the list; picking fills the input.
 export function pickField({ id, label, rank, onChange }: PickOptions) {
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: `Pick a ${label}` });
-  const clear = clearButton(label, () => { input.value = ""; onChange(); input.focus(); });
+  const clear = clearButton(label, () => { input.value = ""; onChange(); input.focus(); s.refresh(); });
   const box = el("div", { className: "chip-box" }, input, clear);
   const pick = (o: string) => { input.value = o; s.close(); onChange(); };
   const s = suggestions(input, `${id}-list`, () => rank(input.value), pick);
@@ -116,7 +117,7 @@ export function chipField({ id, known, onChange }: ChipOptions) {
   let chips: string[] = [];
   const input = el("input", { type: "text", id, autocomplete: "off", placeholder: "Type a label, then Enter or a comma" });
   const list = el("ul", { className: "chip-chips" });
-  const clear = clearButton("labels", () => { reset(); onChange(); input.focus(); });
+  const clear = clearButton("labels", () => { reset(); onChange(); input.focus(); s.refresh(); });
   const box = el("div", { className: "chip-box" }, list, input, clear);
   const s = suggestions(input, `${id}-list`, () => suggest(input.value, known(), chips, recent("labels")), (o) => commit(o));
   const close = s.close;

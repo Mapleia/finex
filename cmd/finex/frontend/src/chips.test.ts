@@ -24,3 +24,20 @@ test("the labels field's × removes every chip and any typed text in one click",
   assert.equal(f.input.value, "");
   assert.equal(changes, 1);
 });
+
+test("clearing with × opens the suggestions straight away, without refocusing", () => {
+  install();
+  const cat = pickField({ id: "cat", label: "category", rank: () => ["Food", "Rent"], onChange: () => {} });
+  cat.input.value = "Food";
+  (cat.root as unknown as FakeEl).find("Clear category").dispatch("click");
+  const catList = (cat.root as unknown as FakeEl).children[1] as FakeEl;
+  assert.equal(catList.hidden, false);
+  assert.equal(catList.children.length, 2);
+
+  const lab = chipField({ id: "lab", known: () => ["Home", "Weekly"], onChange: () => {} });
+  lab.set(["Home"]);
+  (lab.root as unknown as FakeEl).find("Clear labels").dispatch("click");
+  const labList = (lab.root as unknown as FakeEl).children[1] as FakeEl;
+  assert.equal(labList.hidden, false);
+  assert.equal(labList.children.length, 2);
+});
