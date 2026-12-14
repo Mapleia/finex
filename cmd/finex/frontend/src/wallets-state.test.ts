@@ -1,25 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
-
-const wallet = (over) => ({ Blockers: [], Unexported: 3, Uncategorized: 0, ...over });
-
-test("walletState", () => {
-  assert.equal(walletState(wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
-  assert.equal(walletState(wallet({ Incomplete: true, Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] })), "red");
-  assert.equal(walletState(wallet({ Incomplete: true, Uncategorized: 2 })), "incomplete");
-  assert.equal(walletState(wallet({ Uncategorized: 2 })), "uncategorized");
-  assert.equal(walletState(wallet({ Unexported: 0 })), "nothing new");
-  assert.equal(walletState(wallet({})), "ready");
-  assert.equal(walletState(wallet({ Blockers: null })), "ready");
-});
-
-test("canExport only when ready", () => {
-  assert.equal(canExport(wallet({})), true);
-  assert.equal(canExport(wallet({ Uncategorized: 1 })), false);
-  assert.equal(canExport(wallet({ Unexported: 0 })), false);
-  assert.equal(canExport(wallet({ Incomplete: true })), false);
-});
+import { hasBackfill, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 
 test("canAccept needs a non-blank note", () => {
   assert.equal(canAccept("  "), false);
@@ -54,21 +35,6 @@ test("exportSteps with new categories", () => {
   assert.equal(steps.length, 7);
   assert.match(steps[5], /Create a new Category/);
   assert.match(steps[6], /I imported it into Spendee/);
-});
-
-test("stateLabel gives plain words for every state walletState returns", () => {
-  const got = [
-    wallet({ Blockers: [{ StatementID: 1, Period: "2024-01-01 to 2024-01-31" }] }),
-    wallet({ Incomplete: true }),
-    wallet({ Uncategorized: 2 }),
-    wallet({ Unexported: 0 }),
-    wallet({}),
-  ].map((w) => stateLabel(walletState(w)));
-  assert.deepEqual(got, ["Doesn't add up", "Missing statements", "Uncategorized", "Nothing new", "Ready"]);
-});
-
-test("stateLabel has no label for an unknown state", () => {
-  assert.equal(stateLabel("bogus"), undefined);
 });
 
 const txn = (over) => ({ ID: 1, Date: "2026-01-02", Description: "x", Amount: "-1.00", Category: "Food", Labels: [], Exported: "2026-03-05", ...over });

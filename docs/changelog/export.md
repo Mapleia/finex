@@ -12,7 +12,7 @@
 
 *Where:* `internal/export/export.go` · *Updated:* 2026-11-28
 
-`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note (the blocker is on the later statement), then the final-balance check on the latest statement with a closing balance (`reconciliation.md`). Each reason names the statement's period. Accepting a statement removes its blocker.
+`export.Blockers` returns one `Blocker` (statement ID and reason) for each statement with reconciliation problems and no accept note, then one for each break `reconcile.Chain` finds where the later statement has no accept note (the blocker is on the later statement), then the final-balance check on the latest statement with a closing balance (`reconciliation.md`). Each reason names the statement's period. `Blockers` and `MaybeTransfers` take the `ledger.Account` the caller already loaded and refused blank for. Accepting a statement removes its blocker.
 
 **Why:** the wallets overview must name each red statement so the user can open and accept it, and `Build` refuses on the same list. One function serves both, so they can't disagree.
 

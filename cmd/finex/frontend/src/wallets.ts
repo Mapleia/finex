@@ -11,8 +11,8 @@ import { errorText, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, walletState, stateLabel, canExport, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
-import type { RowFilter, WalletState } from "./wallets-state.ts";
+import { hasBackfill, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { AccountForm, AccountView, BackfillView, FileView, SetupOptions, StatementBlock, TxnRow, WalletDetailView, WalletView } from "./models.d.ts";
@@ -24,9 +24,17 @@ let files: FileView[] = [];
 let newWallet: NewWallet;
 let draft: AccountForm | undefined; // editDraft ran: the next show opens the form filled with it
 
-// statePill is the coloured tag for a wallet's state.
-function statePill(state: WalletState) {
-  return el("span", { className: `pill wallets-${state.replace(" ", "-")}`, text: stateLabel(state) });
+const STATE_LABELS: Record<string, string> = {
+  red: "Doesn't add up",
+  incomplete: "Missing statements",
+  ready: "Ready",
+  uncategorized: "Uncategorized",
+  "nothing new": "Nothing new",
+};
+
+// statePill is the coloured tag for a wallet's state, as Go sets it.
+function statePill(state: string) {
+  return el("span", { className: `pill wallets-${state.replace(" ", "-")}`, text: STATE_LABELS[state] });
 }
 
 function fail(err: unknown) {
@@ -135,8 +143,7 @@ export async function show() {
 }
 
 function walletRows(w: WalletView) {
-  const state = walletState(w);
-  const exportBtn = el("button", { type: "button", text: "Export", disabled: !canExport(w) });
+  const exportBtn = el("button", { type: "button", text: "Export", disabled: w.State !== "ready" });
   exportBtn.addEventListener("click", () => openExport(w));
   const editBtn = el("button", { type: "button", text: "Edit" });
   editBtn.setAttribute("aria-label", `Edit wallet ${w.Wallet}`);
@@ -151,7 +158,7 @@ function walletRows(w: WalletView) {
   const rows = [el("tr", {},
     el("td", {}, nameBtn, ...nextLine(w)),
     el("td", { text: covers }),
-    el("td", {}, statePill(state)),
+    el("td", {}, statePill(w.State)),
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
     el("td", { className: "wallets-row-actions" }, editBtn, exportBtn))];
@@ -213,8 +220,7 @@ async function openExport(w: WalletView) {
       el("label", {}, ok, " These names are right"));
   }
   save.addEventListener("click", async () => {
-    const res = await call(() => App.SaveExport(v.AccountID, ok.checked));
-    if (res?.Saved) confirm.hidden = false;
+    if (await call(() => App.SaveExport(v.AccountID, ok.checked))) confirm.hidden = false;
   });
   confirm.addEventListener("click", () => done(() => App.ConfirmExport(v.AccountID)));
   if (v.MaybeTransfers) kids.push(el("p", { className: "wallets-hint", text: v.MaybeTransfers }));
@@ -256,7 +262,7 @@ async function openWallet(id: string) {
     const next = await call(() => App.WalletDetail(id));
     if (!next) return;
     d = next;
-    pill.replaceWith(pill = statePill(d.State as WalletState));
+    pill.replaceWith(pill = statePill(d.State));
     drawGuide();
     drawBlocks();
     (target() ?? heading).focus();
@@ -273,7 +279,7 @@ async function openWallet(id: string) {
     tick("notInSpendee", "Only not in Spendee"), tick("uncategorized", "Only uncategorized"));
   filters.setAttribute("role", "group");
   filters.setAttribute("aria-label", "Filters");
-  let pill = statePill(d.State as WalletState);
+  let pill = statePill(d.State);
   const span = coverage(d.Statements);
   const editSlot = el("div", { className: "wallets-form" });
   const edit = el("button", { type: "button", text: "Edit wallet" });
@@ -314,8 +320,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
         button("No, keep going back", dismiss)));
   }
   const offers: HTMLElement[] = [];
-  if (b.OfferNoOlder) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
-  if (b.CanResume) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
+  if (b.Next) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
+  if (b.Marked) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
   if (offers.length > 0) out.push(el("div", { className: "wallets-actions" }, ...offers));
   if (b.Missing.length > 0) {
     out.push(el("table", { className: "wallet-gaps" },
@@ -372,7 +378,9 @@ function categoryText(r: TxnRow): HTMLElement {
 async function editRow(r: TxnRow, cell: HTMLElement, reload: () => Promise<void>) {
   let categories: string[], labels: string[];
   try {
-    [categories, labels] = await Promise.all([App.Categories(), App.Labels()]);
+    const [cats, usage] = await Promise.all([App.Categories(), App.LabelUsage()]);
+    categories = cats;
+    labels = usage.map((u) => u.Name);
   } catch (err) {
     toastError(err);
     return;

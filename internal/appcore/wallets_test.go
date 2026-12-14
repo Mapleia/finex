@@ -198,9 +198,9 @@ func TestExportRoundTrip(t *testing.T) {
 
 	path := filepath.Join(t.TempDir(), "out.csv")
 	var offered string
-	res, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
-	if err != nil || res != (SaveExportResult{Saved: true}) {
-		t.Fatalf("SaveExport = %+v, %v", res, err)
+	saved, err := c.SaveExport("a", false, func(name string) string { offered = name; return path })
+	if err != nil || !saved {
+		t.Fatalf("SaveExport = %v, %v", saved, err)
 	}
 	if offered != v.Name {
 		t.Errorf("pick got %q, want %q", offered, v.Name)
@@ -337,8 +337,8 @@ func TestSaveExportNeedsNewCategoryOK(t *testing.T) {
 	if _, err := c.SaveExport("a", false, pick); err == nil {
 		t.Error("SaveExport without newCategoriesOK: no error")
 	}
-	if res, err := c.SaveExport("a", true, pick); err != nil || !res.Saved {
-		t.Fatalf("SaveExport(true) = %+v, %v", res, err)
+	if saved, err := c.SaveExport("a", true, pick); err != nil || !saved {
+		t.Fatalf("SaveExport(true) = %v, %v", saved, err)
 	}
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
@@ -359,6 +359,9 @@ func TestBuildExportUnknownAccount(t *testing.T) {
 		if _, err := c.StatementDetail(id, 1); err == nil {
 			t.Errorf("StatementDetail(%q): no error", id)
 		}
+		if _, err := c.WalletDetail(id); err == nil {
+			t.Errorf("WalletDetail(%q): no error", id)
+		}
 	}
 }
 
@@ -378,15 +381,54 @@ func TestSaveExportCancelled(t *testing.T) {
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
 	}
-	res, err := c.SaveExport("a", false, func(string) string { return "" })
-	if res != (SaveExportResult{}) || err != nil {
-		t.Errorf("SaveExport cancelled = %+v, %v; want nothing saved, nil", res, err)
+	saved, err := c.SaveExport("a", false, func(string) string { return "" })
+	if saved || err != nil {
+		t.Errorf("SaveExport cancelled = %v, %v; want false, nil", saved, err)
 	}
 	if err := c.ConfirmExport("a"); err == nil {
 		t.Error("ConfirmExport with nothing saved: no error")
 	}
 	if has, _ := c.led.HasBatch("a"); has {
 		t.Error("a batch was recorded")
+	}
+}
+
+// TestWalletsSetsState: each row of Wallets() carries the state the page
+// shows, one wallet per state.
+func TestWalletsSetsState(t *testing.T) {
+	for _, tc := range []struct {
+		state string
+		core  func(t *testing.T) *Core
+	}{
+		{"red", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			walletsIngestRed(t, c)
+			return c
+		}},
+		{"incomplete", func(t *testing.T) *Core { return gapCore(t, nil) }},
+		{"uncategorized", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			ingestFixture(t, c, walletsFixture(walletsJan))
+			return c
+		}},
+		{"nothing new", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			return c
+		}},
+		{"ready", func(t *testing.T) *Core {
+			c, _ := newTestCore(t)
+			walletsReady(t, c)
+			return c
+		}},
+	} {
+		t.Run(tc.state, func(t *testing.T) {
+			if got := walletByID(t, tc.core(t), "a").State; got != tc.state {
+				t.Errorf("State = %q, want %q", got, tc.state)
+			}
+		})
 	}
 }
 

@@ -143,12 +143,13 @@ func (c Change) clean(categories []string) (Change, error) {
 	var labels []string
 	for _, l := range c.Labels {
 		l = strings.TrimSpace(l)
-		if strings.Contains(l, ",") {
-			return c, fmt.Errorf("label %q contains ','", l)
+		if l == "" {
+			continue
 		}
-		if l != "" {
-			labels = addLabels(labels, []string{l})
+		if err := ledger.CheckLabel(l); err != nil {
+			return c, err
 		}
+		labels = addLabels(labels, []string{l})
 	}
 	c.Labels = labels
 	if c.Category != "" && !slices.Contains(categories, c.Category) {
@@ -180,7 +181,7 @@ func Apply(led *ledger.Ledger, q Query, ids []int64, c Change, remember bool) (R
 	if c.Category == "" && len(c.Labels) == 0 {
 		return res, errors.New("change sets no category and no labels")
 	}
-	spell, err := Spellings(led)
+	spell, err := spellings(led)
 	if err != nil {
 		return res, err
 	}
@@ -263,7 +264,7 @@ func Edit(led *ledger.Ledger, id int64, category string, labels []string) error 
 	if err != nil {
 		return err
 	}
-	spell, err := Spellings(led)
+	spell, err := spellings(led)
 	if err != nil {
 		return err
 	}
@@ -277,7 +278,7 @@ func Edit(led *ledger.Ledger, id int64, category string, labels []string) error 
 // ledger.Rules' priority order whose category is in the list, and the row
 // records that rule's ID; with none, a rule-set row goes back to the queue.
 // Labels come from every matching rule, in their canonical spelling (see
-// Spellings), and are only added: a label an earlier rule gave stays.
+// spellings), and are only added: a label an earlier rule gave stays.
 // ponytail: rows x rules substring checks on every call; fine for a personal
 // ledger, index patterns or check only changed rows if it ever lags.
 func ApplyRules(led *ledger.Ledger) ([]int64, error) {
@@ -290,12 +291,12 @@ func ApplyRules(led *ledger.Ledger) ([]int64, error) {
 		return nil, err
 	}
 	open, err := rows(led, func(x ledger.Txn) bool {
-		return x.BatchID == 0 && !x.Held && (x.Category == "" || x.RuleID != 0)
+		return !x.Exported() && (x.Category == "" || x.RuleID != 0)
 	})
 	if err != nil {
 		return nil, err
 	}
-	spell, err := Spellings(led)
+	spell, err := spellings(led)
 	if err != nil {
 		return nil, err
 	}

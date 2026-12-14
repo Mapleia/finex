@@ -5,7 +5,7 @@
 // so after its error the page reloads what it shows.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportView, FileView, LabelChange,
-  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SaveExportResult, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
+  LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
@@ -24,7 +24,6 @@ export interface GoApp {
   Rules(): Promise<RuleView[]>;
   RemoveRule(id: number): Promise<void>;
   AddCategory(name: string): Promise<void>;
-  Labels(): Promise<string[]>;
   LabelUsage(): Promise<LabelView[]>;
   RemoveLabel(name: string): Promise<LabelChange>;
 
@@ -54,7 +53,7 @@ export interface GoApp {
   MarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
   UnmarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
-  SaveExport(accountID: string, newCategoriesOK: boolean): Promise<SaveExportResult>;
+  SaveExport(accountID: string, newCategoriesOK: boolean): Promise<boolean>;
   ConfirmExport(accountID: string): Promise<void>;
 
   Transfers(): Promise<TransfersView>;

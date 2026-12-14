@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"finex/internal/ledger"
 	"finex/internal/money"
 )
 
@@ -40,8 +41,8 @@ func Write(w io.Writer, rows []Row, decimals int) error {
 	}
 	for _, r := range rows {
 		for _, l := range r.Labels {
-			if strings.Contains(l, ",") {
-				return fmt.Errorf("spendee: label %q contains a comma", l)
+			if err := ledger.CheckLabel(l); err != nil {
+				return fmt.Errorf("spendee: %w", err)
 			}
 		}
 		kind := "Expense"

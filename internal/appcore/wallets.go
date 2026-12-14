@@ -35,6 +35,7 @@ type WalletView struct {
 	MaybeTransfers                           string // "" or how many rows could still be transfers to a wallet not imported yet; information only
 	Next                                     string // the backfill prompt (BackfillView.Next); "" when the guide doesn't ask
 	Missing                                  int    // missing periods not marked unavailable
+	State                                    string // red, incomplete, uncategorized, nothing new or ready; the page's pill
 }
 
 // StatementDetail is one statement with the rows stored under it.
@@ -45,7 +46,7 @@ type StatementDetail struct {
 	Problems                            []string
 	Blockers                            []string // why this statement stops its wallet's export, from export.Blockers; empty when it doesn't
 	AcceptNote                          string
-	Rows                                []TxnRow
+	Rows                                []TxnRow // Exported and Held are set only in WalletDetail's rows
 }
 
 // WalletDetailView is one wallet with every statement it holds, newest first.
@@ -85,12 +86,6 @@ type ExportView struct {
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
-}
-
-// SaveExportResult is what SaveExport returns. Saved is false when the user
-// cancelled.
-type SaveExportResult struct {
-	Saved bool
 }
 
 // walletsExport is the last build for one account, and whether it was saved.
@@ -168,7 +163,7 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 			gaps = append(gaps, m.To)
 		}
 	}
-	bs, err := export.Blockers(c.led, a.ID)
+	bs, err := export.Blockers(c.led, a)
 	if err != nil {
 		return w, b, err
 	}
@@ -179,8 +174,9 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 			w.Blockers = append(w.Blockers, BlockerView{x.StatementID, x.Period})
 		}
 	}
-	n, err := export.MaybeTransfers(c.led, a.ID)
+	n, err := export.MaybeTransfers(c.led, a)
 	w.MaybeTransfers = maybeTransfersText(n)
+	w.State = walletState(w)
 	return w, b, err
 }
 
@@ -246,7 +242,7 @@ func (c *Core) StatementDetail(accountID string, id int64) (StatementDetail, err
 func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDetail, error) {
 	d := StatementDetail{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
 		Problems: append([]string{}, s.Problems...), Blockers: []string{}, AcceptNote: s.AcceptNote}
-	bs, err := export.Blockers(c.led, a.ID)
+	bs, err := export.Blockers(c.led, a)
 	if err != nil {
 		return d, err
 	}
@@ -324,7 +320,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
-	v.State, v.Backfill = walletState(w), guide
+	v.State, v.Backfill = w.State, guide
 	red := map[int64]bool{}
 	for _, b := range w.Blockers {
 		red[b.StatementID] = true
@@ -386,8 +382,7 @@ func blockStatus(blocker, accepted, off bool) string {
 	return "balanced"
 }
 
-// walletState is the wallets list's state for a wallet; the page's
-// walletState (wallets-state.ts) reads the same fields.
+// walletState is the state of a wallet's row: WalletView.State.
 func walletState(w WalletView) string {
 	switch {
 	case len(w.Blockers) > 0:
@@ -413,7 +408,7 @@ func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
 		if err != nil {
 			return err
 		}
-		bs, err := export.Blockers(c.led, a.ID)
+		bs, err := export.Blockers(c.led, a)
 		if err != nil {
 			return err
 		}
@@ -479,28 +474,28 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 // a fresh build still matches it. New categories need newCategoriesOK. pick
 // runs without c.mu, so other calls go on while the dialog is open; the
 // checks run again once it returns. pick returning "" means the user
-// cancelled: Saved is false. Writing the file, holding its rows and pairing
+// cancelled: it returns false. Writing the file, holding its rows and pairing
 // are one unit (see writeExport); an error means none of them happened.
-func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (SaveExportResult, error) {
+func (c *Core) SaveExport(accountID string, newCategoriesOK bool, pick func(defaultName string) string) (bool, error) {
 	c.mu.Lock()
 	kept, err := c.savable(accountID, newCategoriesOK)
 	c.mu.Unlock()
 	if err != nil {
-		return SaveExportResult{}, err
+		return false, err
 	}
 	path := pick(kept.file.Name)
 	if path == "" {
-		return SaveExportResult{}, nil
+		return false, nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if kept, err = c.savable(accountID, newCategoriesOK); err != nil {
-		return SaveExportResult{}, err
+		return false, err
 	}
 	if err := c.writeExport(kept, path); err != nil {
-		return SaveExportResult{}, c.fail("save export", err)
+		return false, c.fail("save export", err)
 	}
-	return SaveExportResult{Saved: true}, nil
+	return true, nil
 }
 
 // savable returns the account's kept build once a fresh build still matches

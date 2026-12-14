@@ -127,6 +127,7 @@ export interface WalletView {
   MaybeTransfers: string;
   Next: string;
   Missing: number;
+  State: string;
 }
 
 export interface StatementDetail {
@@ -167,10 +168,6 @@ export interface ExportView {
   Mapping: string[];
   NewCategories: string[];
   MaybeTransfers: string;
-  Saved: boolean;
-}
-
-export interface SaveExportResult {
   Saved: boolean;
 }
 
@@ -262,8 +259,6 @@ export interface BackfillView {
   Marked: string;
   StatementID: number;
   OfferFirst: boolean;
-  OfferNoOlder: boolean;
-  CanResume: boolean;
   Missing: MissingView[];
 }
 

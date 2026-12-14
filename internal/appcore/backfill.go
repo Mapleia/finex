@@ -11,13 +11,11 @@ import (
 
 // BackfillView is a wallet's backfill guide as the wallet view shows it.
 type BackfillView struct {
-	Next         string // the prompt for the statement before the earliest; "" when the guide doesn't ask (no Start date, stopped, mirrored)
-	Marked       string // why the guide stopped when the user's mark did; else ""
-	StatementID  int64  // the earliest statement, 0 when none
-	OfferFirst   bool   // show "Yes, this is the start" / "No, keep going back"
-	OfferNoOlder bool   // show "The bank has nothing older"; true whenever Next is a prompt
-	CanResume    bool   // stopped by a first/no-older mark: show "Keep going back"
-	Missing      []MissingView
+	Next        string // the prompt for the statement before the earliest; "" when the guide doesn't ask (no Start date, stopped, mirrored). The page also offers "The bank has nothing older" then.
+	Marked      string // why the guide stopped when the user's mark did; else "". The page also offers "Keep going back" then.
+	StatementID int64  // the earliest statement, 0 when none
+	OfferFirst  bool   // show "Yes, this is the start" / "No, keep going back"
+	Missing     []MissingView
 }
 
 // MissingView is a period no stored statement covers.
@@ -36,9 +34,8 @@ func (c *Core) backfillView(a ledger.Account) (BackfillView, error) {
 	v.Next, v.Marked = backfillText(g)
 	v.StatementID = g.First.ID
 	if g.Next != nil {
-		v.OfferFirst, v.OfferNoOlder = g.Next.OfferFirst, true
+		v.OfferFirst = g.Next.OfferFirst
 	}
-	v.CanResume = stoppedByMark(g)
 	for _, m := range g.Missing {
 		v.Missing = append(v.Missing, MissingView{day(m.From), day(m.To), m.Unavailable, m.Markable})
 	}

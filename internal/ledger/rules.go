@@ -57,6 +57,15 @@ type Rule struct {
 // It keeps AmountIn's bound*scale far inside int64.
 const maxBound = 1e15
 
+// CheckLabel refuses a label that is blank or contains ",", which Spendee's
+// Labels column uses as its separator.
+func CheckLabel(l string) error {
+	if strings.TrimSpace(l) == "" || strings.Contains(l, ",") {
+		return fmt.Errorf("label %q is blank or contains ','", l)
+	}
+	return nil
+}
+
 // CheckRange refuses a negative bound, one above maxBound, or a Min above Max.
 func CheckRange(min, max *int64) error {
 	if (min != nil && *min < 0) || (max != nil && *max < 0) {
@@ -111,8 +120,8 @@ func (l *Ledger) AddRule(r Rule) (int64, error) {
 		return 0, fmt.Errorf("%s is set by pairing, not by rules.", TransferCategory)
 	}
 	for _, lb := range r.Labels {
-		if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {
-			return 0, fmt.Errorf("rule Labels: %q is blank or contains ','", lb)
+		if err := CheckLabel(lb); err != nil {
+			return 0, fmt.Errorf("rule Labels: %w", err)
 		}
 	}
 	if err := CheckRange(r.Min, r.Max); err != nil {
@@ -183,8 +192,8 @@ func (l *Ledger) SetLabelsEach(txns, rules []LabelEdit, drop []int64) error {
 	}
 	for _, e := range append(slices.Clone(txns), rules...) {
 		for _, lb := range e.Labels {
-			if strings.TrimSpace(lb) == "" || strings.Contains(lb, ",") {
-				return fmt.Errorf("label %q is blank or contains ','", lb)
+			if err := CheckLabel(lb); err != nil {
+				return err
 			}
 		}
 	}

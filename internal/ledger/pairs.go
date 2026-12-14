@@ -21,6 +21,10 @@ func (x Txn) Movable() bool {
 	return x.Category == "" || x.Category == TransferCategory || x.RuleID != 0
 }
 
+// Exported reports whether x is in Spendee, or in a saved export the user
+// hasn't confirmed yet (Held).
+func (x Txn) Exported() bool { return x.BatchID != 0 || x.Held }
+
 // BareSourceID returns id without the direction suffix ("/in" or "/out") a
 // parser adds, so both sides of one transfer share it. "" stays "".
 func BareSourceID(id string) string {

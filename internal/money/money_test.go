@@ -43,7 +43,7 @@ func TestFormat(t *testing.T) {
 }
 
 func TestDecimalsOf(t *testing.T) {
-	for code, want := range map[string]int{"CAD": 2, "JPY": 0} {
+	for code, want := range map[string]int{"CAD": 2, "JPY": 0, "KRW": 0} {
 		if d, err := DecimalsOf(code); err != nil || d != want {
 			t.Errorf("DecimalsOf(%s) = %d, %v want %d", code, d, err, want)
 		}

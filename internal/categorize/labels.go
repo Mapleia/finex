@@ -2,7 +2,6 @@ package categorize
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -10,9 +9,9 @@ import (
 	"finex/internal/ledger"
 )
 
-// Spellings maps each label in use, lower-cased, to its canonical spelling:
+// spellings maps each label in use, lower-cased, to its canonical spelling:
 // the one used most on rows and rules, and on a tie the one that sorts first.
-func Spellings(led *ledger.Ledger) (map[string]string, error) {
+func spellings(led *ledger.Ledger) (map[string]string, error) {
 	uses, err := led.Labels()
 	if err != nil {
 		return nil, err
@@ -45,7 +44,7 @@ type LabelUse struct {
 
 // Usage lists every label in use, sorted ignoring case. It is never nil.
 func Usage(led *ledger.Ledger) ([]LabelUse, error) {
-	spell, err := Spellings(led)
+	spell, err := spellings(led)
 	if err != nil {
 		return nil, err
 	}
@@ -111,11 +110,8 @@ func without(labels []string, name string) ([]string, bool) {
 func RemoveLabel(led *ledger.Ledger, name string) (LabelChange, error) {
 	var res LabelChange
 	name = strings.TrimSpace(name)
-	if name == "" {
-		return res, errors.New("label name is empty")
-	}
-	if strings.Contains(name, ",") {
-		return res, fmt.Errorf("label %q contains ','", name)
+	if err := ledger.CheckLabel(name); err != nil {
+		return res, err
 	}
 	all, err := rows(led, func(ledger.Txn) bool { return true })
 	if err != nil {
