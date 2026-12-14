@@ -73,7 +73,7 @@ const openingLabel = "Opening balance"
 // the file. The ledger is not changed; Confirm records the export once the user
 // has imported it.
 func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, error) {
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	if err != nil {
 		return File{}, err
 	}
@@ -188,23 +188,16 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time) (File, erro
 // statement of each break), then the latest statements with a closing balance
 // that the stored rows don't add up to, unless accepted. A statement can be
 // listed more than once, once per reason.
-func Blockers(led *ledger.Ledger, accountID string) ([]Blocker, error) {
-	acct, ok, err := led.Account(accountID)
-	if err != nil {
-		return nil, err
-	}
-	if !ok {
-		return nil, fmt.Errorf("export: no account %q", accountID)
-	}
+func Blockers(led *ledger.Ledger, acct ledger.Account) ([]Blocker, error) {
 	decimals, err := money.DecimalsOf(acct.Currency)
 	if err != nil {
 		return nil, fmt.Errorf("export %s: %w", acct.ID, err)
 	}
-	sts, err := led.Statements(accountID)
+	sts, err := led.Statements(acct.ID)
 	if err != nil {
 		return nil, err
 	}
-	all, err := led.Txns(accountID)
+	all, err := led.Txns(acct.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -363,24 +356,13 @@ func Confirm(led *ledger.Ledger, f File, now time.Time) error {
 
 // MaybeTransfers counts the account's rows that could still be transfers to a
 // wallet not imported yet: unexported, in no unrefused pair, and movable
-// (ledger.Txn.Movable). It is information only. A blank or unknown account ID
-// is an error.
-func MaybeTransfers(led *ledger.Ledger, accountID string) (int, error) {
-	if accountID == "" {
-		return 0, errors.New("export: account ID is empty")
-	}
-	_, ok, err := led.Account(accountID)
+// (ledger.Txn.Movable). It is information only.
+func MaybeTransfers(led *ledger.Ledger, acct ledger.Account) (int, error) {
+	all, err := led.Txns(acct.ID)
 	if err != nil {
 		return 0, err
 	}
-	if !ok {
-		return 0, fmt.Errorf("export: no account %q", accountID)
-	}
-	all, err := led.Txns(accountID)
-	if err != nil {
-		return 0, err
-	}
-	partners, err := led.PairPartners(accountID)
+	partners, err := led.PairPartners(acct.ID)
 	if err != nil {
 		return 0, err
 	}

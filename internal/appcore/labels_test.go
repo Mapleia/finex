@@ -30,14 +30,7 @@ func TestCoreSearchSpan(t *testing.T) {
 	}
 }
 
-func TestCoreLabelsEmpty(t *testing.T) {
-	c, _ := newTestCore(t)
-	if got, err := c.Labels(); err != nil || got == nil || len(got) != 0 {
-		t.Errorf("Labels() on an empty ledger = %#v, %v; want []string{}", got, err)
-	}
-}
-
-func TestCoreLabels(t *testing.T) {
+func TestCoreLabelUsageFoldsCase(t *testing.T) {
 	c := categorizeCore(t)
 	m := onlyMatch(t, c, "Sample Cafe")
 	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "contains", IDs: []int64{m.ID}, Labels: []string{"Cafe", "zeta", "Alpha"}}); err != nil {
@@ -52,9 +45,13 @@ func TestCoreLabels(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := c.Labels()
+	u, err := c.LabelUsage()
+	var got []string
+	for _, l := range u {
+		got = append(got, l.Name)
+	}
 	if want := []string{"Alpha", "beta", "cafe", "zeta"}; err != nil || !slices.Equal(got, want) {
-		t.Errorf("Labels() = %v, %v; want %v (txn and rule labels, case-folded, sorted)", got, err, want)
+		t.Errorf("LabelUsage names = %v, %v; want %v (txn and rule labels, case-folded, sorted)", got, err, want)
 	}
 }
 
@@ -65,7 +62,7 @@ func TestCoreLabelUsageEmpty(t *testing.T) {
 	}
 }
 
-func TestCoreRemoveLabelLeavesSuggestions(t *testing.T) {
+func TestCoreRemoveLabelLeavesUsage(t *testing.T) {
 	c := categorizeCore(t)
 	m := onlyMatch(t, c, "Sample Cafe")
 	if _, err := c.Apply(ApplyRequest{Text: "Sample Cafe", Mode: "contains", IDs: []int64{m.ID}, Labels: []string{"Oops", "Keep"}, Remember: true}); err != nil {
@@ -82,8 +79,8 @@ func TestCoreRemoveLabelLeavesSuggestions(t *testing.T) {
 	if want := (LabelChange{Rows: 1, InSpendee: 1, Rules: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
-	if got, err := c.Labels(); err != nil || !slices.Equal(got, []string{"Keep"}) {
-		t.Errorf("Labels() after remove = %v, %v; want [Keep]", got, err)
+	if u, err := c.LabelUsage(); err != nil || !slices.Equal(u, []LabelView{{Name: "Keep", Rows: 1, Rules: 1, Exported: 1}}) {
+		t.Errorf("LabelUsage() after remove = %+v, %v; want [Keep]", u, err)
 	}
 	if _, err := c.RemoveLabel(" "); err == nil {
 		t.Error("RemoveLabel of a blank name succeeded")

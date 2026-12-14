@@ -119,6 +119,14 @@ func TestEachFixtureHasOneParser(t *testing.T) {
 			got, _, err := reg.Detect(f)
 			if err != nil || got.ID != id {
 				t.Errorf("%s: registry gave %q, %v; want %q", label, got.ID, err, id)
+				continue
+			}
+			// AccountDraft takes a statement's Kind as is, so it must be one the parser declares.
+			sts, _ := got.Parse(f) // some fixtures are refusals; they have no statements to check
+			for _, st := range sts {
+				if !slices.Contains(got.Kinds, st.Kind) {
+					t.Errorf("%s: statement kind %v is not in %s's Kinds %v", label, st.Kind, id, got.Kinds)
+				}
 			}
 		}
 	}

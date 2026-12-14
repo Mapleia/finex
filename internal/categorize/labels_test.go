@@ -146,8 +146,8 @@ func TestRemoveLabel(t *testing.T) {
 		rules[1].Pattern != "z" || rules[1].Category != "Food" || len(rules[1].Labels) != 0 {
 		t.Errorf("rules = %+v, %v; want x [Trip] and z Food with no labels", rules, err)
 	}
-	if spell, err := Spellings(led); err != nil || spell["home"] != "" {
-		t.Errorf("Spellings after remove = %v, %v; want no home", spell, err)
+	if spell, err := spellings(led); err != nil || spell["home"] != "" {
+		t.Errorf("spellings after remove = %v, %v; want no home", spell, err)
 	}
 	for _, name := range []string{"", "  ", "home", "a,b"} {
 		if _, err := RemoveLabel(led, name); err == nil {

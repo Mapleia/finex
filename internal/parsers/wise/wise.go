@@ -115,11 +115,11 @@ func parseRow(rec []string, col map[string]int, currency string) (statement.Txn,
 	}
 	amount, err := money.Parse(rec[col["Amount"]], decimals)
 	if err != nil {
-		return statement.Txn{}, err
+		return statement.Txn{}, fmt.Errorf("amount: %w", err)
 	}
 	balance, err := money.Parse(rec[col["Running Balance"]], decimals)
 	if err != nil {
-		return statement.Txn{}, err
+		return statement.Txn{}, fmt.Errorf("running balance: %w", err)
 	}
 	// Wise reuses one TransferWise ID for a card charge and its refund, so the
 	// direction is part of the SourceID. Transfer pairing strips it again. A

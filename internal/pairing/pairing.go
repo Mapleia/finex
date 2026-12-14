@@ -129,7 +129,7 @@ func load(led *ledger.Ledger) (*state, error) {
 		}
 		o, i := s.rows[p.OutID], s.rows[p.InID]
 		o.open, i.open = false, false
-		if p.How == ledger.ByAmount && !exported(o.Txn) && !exported(i.Txn) {
+		if p.How == ledger.ByAmount && !o.Txn.Exported() && !i.Txn.Exported() {
 			o.autoPair, i.autoPair = p.ID, p.ID
 		}
 		if p.How == ledger.ByMirror {
@@ -137,7 +137,7 @@ func load(led *ledger.Ledger) (*state, error) {
 			if o.mirrored {
 				gen, src = o, i
 			}
-			if !exported(gen.Txn) {
+			if !gen.Txn.Exported() {
 				src.mirrorPair, src.mirrorWallet = p.ID, gen.Wallet
 			}
 		}
@@ -155,10 +155,6 @@ func load(led *ledger.Ledger) (*state, error) {
 	s.graph()
 	return s, nil
 }
-
-// exported reports whether x is in Spendee, or in a saved export the user
-// hasn't confirmed yet (ledger.Hold); pairing changes neither.
-func exported(x ledger.Txn) bool { return x.BatchID != 0 || x.Held }
 
 // matching returns the rules that match n on its own account.
 func (s *state) matching(n *node) []ledger.PairRule {
@@ -196,7 +192,7 @@ func (s *state) graph() {
 		for _, i := range ins[key{o.Currency, -o.Txn.Amount}] {
 			switch {
 			case o.Txn.AccountID == i.Txn.AccountID, !ledger.Near(o.Txn, i.Txn), s.refused[[2]int64{o.Txn.ID, i.Txn.ID}],
-				exported(o.Txn) && exported(i.Txn), o.mirrorPair != 0 && i.mirrorPair != 0:
+				o.Txn.Exported() && i.Txn.Exported(), o.mirrorPair != 0 && i.mirrorPair != 0:
 				continue
 			}
 			raw[o.Txn.ID] = append(raw[o.Txn.ID], i)
@@ -255,7 +251,7 @@ func (s *state) graph() {
 	}
 
 	for _, n := range s.order {
-		if !n.open || exported(n.Txn) || !n.Txn.Movable() || n.Txn.Amount == 0 {
+		if !n.open || n.Txn.Exported() || !n.Txn.Movable() || n.Txn.Amount == 0 {
 			continue
 		}
 		var others []string
@@ -321,7 +317,7 @@ func (s *state) unpaired(qs []Question, os []Offer) []Unpaired {
 	}
 	var out []Unpaired
 	for _, n := range s.order {
-		if n.open && !exported(n.Txn) && n.Txn.Category == ledger.TransferCategory && !listed[n.Txn.ID] {
+		if n.open && !n.Txn.Exported() && n.Txn.Category == ledger.TransferCategory && !listed[n.Txn.ID] {
 			out = append(out, Unpaired{n.Side, candidates(s.cands[n.Txn.ID])})
 		}
 	}
@@ -343,7 +339,7 @@ func (s *state) offers(qs []Question) []Offer {
 	}
 	var out []Offer
 	for _, n := range s.order {
-		if !n.open || exported(n.Txn) || !n.Txn.Movable() || n.Txn.Amount == 0 || asked[n.Txn.ID] {
+		if !n.open || n.Txn.Exported() || !n.Txn.Movable() || n.Txn.Amount == 0 || asked[n.Txn.ID] {
 			continue
 		}
 		o := Offer{Row: n.Side}
@@ -525,7 +521,7 @@ func (s *state) idPairs(shared []string) (ps []ledger.NewPair, drop []int64) {
 		}
 		o, i := g.outs[0], g.ins[0]
 		if o.Txn.AccountID == i.Txn.AccountID || !ledger.Near(o.Txn, i.Txn) || s.refused[[2]int64{o.Txn.ID, i.Txn.ID}] ||
-			(exported(o.Txn) && exported(i.Txn)) {
+			(o.Txn.Exported() && i.Txn.Exported()) {
 			continue
 		}
 		ps = append(ps, ledger.NewPair{OutID: o.Txn.ID, InID: i.Txn.ID, How: ledger.ByID})

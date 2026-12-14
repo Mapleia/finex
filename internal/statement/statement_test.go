@@ -22,7 +22,7 @@ func TestIsPDF(t *testing.T) {
 	if !(File{Data: []byte("%PDF-1.7\n")}).IsPDF() {
 		t.Error("PDF header not seen")
 	}
-	for _, data := range []string{"x%PDF-1.7"} {
+	for _, data := range []string{"%PDF", "x%PDF-1.7"} { // the dash is part of the header
 		if (File{Data: []byte(data)}).IsPDF() {
 			t.Errorf("IsPDF(%q) = true", data)
 		}

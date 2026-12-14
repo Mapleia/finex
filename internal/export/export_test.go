@@ -179,7 +179,7 @@ func TestBlockersNameStatement(t *testing.T) {
 	ingest(t, led, acct, janCSV, []byte(bad))
 	sts, _ := led.Statements(acct.ID)
 
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	want := Blocker{sts[0].ID, "2024-01-01 to 2024-01-31", "problems not accepted", KindProblems}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
@@ -187,7 +187,7 @@ func TestBlockersNameStatement(t *testing.T) {
 	if err := led.Accept(sts[0].ID, "checked by hand"); err != nil {
 		t.Fatal(err)
 	}
-	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+	if bs, err := Blockers(led, acct); err != nil || len(bs) != 0 {
 		t.Fatalf("after Accept: Blockers = %+v, %v; want none", bs, err)
 	}
 }
@@ -198,7 +198,7 @@ func TestBlockersChainBreak(t *testing.T) {
 	ingest(t, led, acct, febCSV, ledgertest.WiseFixture(t, febCSV))
 	sts, _ := led.Statements(acct.ID)
 
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	want := Blocker{sts[1].ID, "2024-02-01 to 2024-02-29", "opens away from the previous closing", KindChain}
 	if err != nil || !slices.Contains(bs, want) {
 		t.Fatalf("Blockers = %+v, %v; want %+v among them", bs, err, want)
@@ -419,14 +419,14 @@ func TestBlockersFinalBalanceMatches(t *testing.T) {
 	if txns, _ := led.Txns(acct.ID); len(txns) != 2 {
 		t.Fatalf("stored %d rows, want 2 (a1 once, b2)", len(txns))
 	}
-	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+	if bs, err := Blockers(led, acct); err != nil || len(bs) != 0 {
 		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
 	}
 }
 
 func TestBlockersFinalBalanceDoubleCount(t *testing.T) {
 	led, acct, bID := finalBalanceSetup(t, "x1")
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	want := "2024-01-01 to 2024-02-29: rows add up to 250.00, statement closes at 150.00"
 	if err != nil || len(bs) != 1 || bs[0].StatementID != bID || bs[0].String() != want {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, bID, want)
@@ -438,7 +438,7 @@ func TestBlockersFinalBalanceAccepted(t *testing.T) {
 	if err := led.Accept(bID, "note"); err != nil {
 		t.Fatal(err)
 	}
-	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+	if bs, err := Blockers(led, acct); err != nil || len(bs) != 0 {
 		t.Fatalf("after Accept: Blockers = %+v, %v; want none", bs, err)
 	}
 }
@@ -467,7 +467,7 @@ func TestBlockersFinalBalanceBesideProblems(t *testing.T) {
 		}
 	}
 
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	want := []Blocker{
 		{bID, "2024-01-01 to 2024-02-29", "problems not accepted", KindProblems},
 		{bID, "2024-01-01 to 2024-02-29", "rows add up to 250.00, statement closes at 150.00", KindFinal},
@@ -554,7 +554,7 @@ func gapSetup(t *testing.T, extra ...statement.Txn) (*ledger.Ledger, ledger.Acco
 // is checked from March's closing, so it isn't blocked.
 func TestBlockersAcceptedGapResetsBaseline(t *testing.T) {
 	led, acct, _ := gapSetup(t)
-	if bs, err := Blockers(led, acct.ID); err != nil || len(bs) != 0 {
+	if bs, err := Blockers(led, acct); err != nil || len(bs) != 0 {
 		t.Fatalf("Blockers = %+v, %v; want none", bs, err)
 	}
 }
@@ -563,7 +563,7 @@ func TestBlockersAcceptedGapResetsBaseline(t *testing.T) {
 // after the accepted gap.
 func TestBlockersAcceptedGapDoubleCount(t *testing.T) {
 	led, acct, aprID := gapSetup(t, statement.Txn{Date: day(2024, 4, 10), Amount: 10000, Description: "Received money from Sample Payer", SourceID: "x1"})
-	bs, err := Blockers(led, acct.ID)
+	bs, err := Blockers(led, acct)
 	want := "2024-04-01 to 2024-04-30: rows add up to 800.00, statement closes at 700.00"
 	if err != nil || aprID == 0 || len(bs) != 1 || bs[0].StatementID != aprID || bs[0].String() != want {
 		t.Fatalf("Blockers = %+v, %v; want one on statement %d: %q", bs, err, aprID, want)
@@ -736,17 +736,16 @@ func TestMaybeTransfers(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if n, err := MaybeTransfers(led, "chq"); n != 3 || err != nil {
+	chq, ok, err := led.Account("chq")
+	if err != nil || !ok {
+		t.Fatalf("Account chq: %v, %v", ok, err)
+	}
+	if n, err := MaybeTransfers(led, chq); n != 3 || err != nil {
 		t.Fatalf("MaybeTransfers = %d, %v; want 3", n, err)
 	}
 	ledgertest.SetCategory(t, led, open, "Rent")
 	if f := xferBuild(t, led, "chq"); f.MaybeTransfers != 2 {
 		t.Fatalf("File.MaybeTransfers = %d, want 2", f.MaybeTransfers)
-	}
-	for id, want := range map[string]string{"": "export: account ID is empty", "nope": `export: no account "nope"`} {
-		if _, err := MaybeTransfers(led, id); err == nil || err.Error() != want {
-			t.Errorf("MaybeTransfers(%q) err = %v, want %q", id, err, want)
-		}
 	}
 }
 

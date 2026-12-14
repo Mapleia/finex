@@ -173,10 +173,9 @@ async function loadCategories() {
   renderControls();
 }
 
-// loadLabels fetches the labels used before, for suggestions. An app without
-// App.Labels gives none.
+// loadLabels fetches the labels used before, for suggestions.
 async function loadLabels() {
-  knownLabels = typeof app.Labels === "function" ? await app.Labels() : [];
+  knownLabels = (await app.LabelUsage()).map((u) => u.Name);
 }
 
 async function loadQueue() {
