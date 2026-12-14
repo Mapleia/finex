@@ -6,7 +6,7 @@ import (
 )
 
 // TestDismissals: a dismissal is stored trimmed with an uppercase pattern,
-// once; a blank pattern or category is refused; Undismiss removes it.
+// once; a blank pattern or category is refused by both; Undismiss removes it.
 func TestDismissals(t *testing.T) {
 	l := openTemp(t)
 	list := func() []Dismissal {
@@ -32,6 +32,9 @@ func TestDismissals(t *testing.T) {
 	for _, bad := range []Dismissal{{" ", "Food & Drinks"}, {"COFFEE", " "}} {
 		if err := l.Dismiss(bad); err == nil {
 			t.Errorf("Dismiss(%+v) = nil, want an error", bad)
+		}
+		if err := l.Undismiss(bad); err == nil {
+			t.Errorf("Undismiss(%+v) = nil, want an error", bad)
 		}
 	}
 	if err := l.Undismiss(d); err != nil {
