@@ -1,12 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, canAccept, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
-
-test("canAccept needs a non-blank note", () => {
-  assert.equal(canAccept("  "), false);
-  assert.equal(canAccept(""), false);
-  assert.equal(canAccept(" checked "), true);
-});
+import { hasBackfill, exportSteps, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });

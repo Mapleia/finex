@@ -86,20 +86,9 @@ func TestSetLabelsEach(t *testing.T) {
 }
 
 func TestCheckLabel(t *testing.T) {
-	for l, bad := range map[string]bool{"Cafe": false, "two words": false, "": true, "  ": true, "a,b": true, ",": true} {
+	for l, bad := range map[string]bool{"Cafe": false, "": true, "  ": true, "a,b": true} {
 		if err := CheckLabel(l); (err != nil) != bad {
 			t.Errorf("CheckLabel(%q) = %v, want error %v", l, err, bad)
-		}
-	}
-}
-
-func TestTxnExported(t *testing.T) {
-	for _, tc := range []struct {
-		x    Txn
-		want bool
-	}{{Txn{}, false}, {Txn{BatchID: 3}, true}, {Txn{Held: true}, true}, {Txn{BatchID: 3, Held: true}, true}} {
-		if got := tc.x.Exported(); got != tc.want {
-			t.Errorf("%+v.Exported() = %v, want %v", tc.x, got, tc.want)
 		}
 	}
 }

@@ -32,8 +32,8 @@ var Mapping = []string{
 }
 
 // Write writes the header and rows, amounts with the given decimals. Labels
-// are joined with ",", so a label containing "," is an error; w may then hold
-// a partial file.
+// are joined with ",", so a blank label or one containing "," is an error; w
+// may then hold a partial file.
 func Write(w io.Writer, rows []Row, decimals int) error {
 	cw := csv.NewWriter(w)
 	if err := cw.Write([]string{"Date", "Type", "Category", "Amount", "Labels", "Note"}); err != nil {

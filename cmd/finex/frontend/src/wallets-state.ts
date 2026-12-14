@@ -14,8 +14,6 @@ const STATUS_LABELS: Record<string, string> = {
 // statusLabel is the tag text for a StatementBlock.Status.
 export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? "Doesn't add up";
 
-export const canAccept = (note: string): boolean => note.trim() !== "";
-
 // exportSteps is what to do in Spendee with the built file, in order.
 export function exportSteps(view: ExportView): string[] {
   const steps = [

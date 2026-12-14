@@ -267,7 +267,7 @@ func (c *Core) walletsDetail(a ledger.Account, s ledger.Statement) (StatementDet
 }
 
 // statementFigures formats a statement's printed balances with its row sum
-// and OffBy; each is "" when it doesn't apply (see rowsSumOffBy).
+// and OffBy; each is "" when it doesn't apply.
 func statementFigures(opening, closing *money.Minor, rows money.Minor, text func(money.Minor) string) (openingText, closingText, rowsSum, offBy string) {
 	show := func(m *money.Minor) string {
 		if m == nil {
@@ -382,7 +382,8 @@ func blockStatus(blocker, accepted, off bool) string {
 	return "balanced"
 }
 
-// walletState is the state of a wallet's row: WalletView.State.
+// walletState is the state of a wallet's row: WalletView.State. The page maps
+// these five strings to labels in wallets.ts STATE_LABELS; rename both together.
 func walletState(w WalletView) string {
 	switch {
 	case len(w.Blockers) > 0:
