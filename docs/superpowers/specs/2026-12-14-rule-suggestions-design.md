@@ -1,6 +1,6 @@
 # Rule suggestions — design
 
-**Status:** draft for approval, 2026-12-14. Short design (a small feature).
+**Status:** approved in chat, 2026-12-14. Short design (a small feature).
 
 ## Why
 
