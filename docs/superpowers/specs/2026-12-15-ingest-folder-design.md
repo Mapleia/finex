@@ -1,6 +1,6 @@
 # Ingest folder, known-row check and Open statement
 
-Status: draft for approval, 2026-12-15.
+Status: approved 2026-12-15.
 
 ## Intent
 
@@ -102,7 +102,7 @@ Otherwise the file waits, and its card says why: `Waiting for you: its dates ove
 
 ### Telling the user
 
-- One toast per look: `3 statements committed from your folder. 1 is waiting for you.`
+- One toast per look: `3 files committed from your folder. 1 is waiting for you.`
 - The card, and the statement in its wallet, say `Added automatically`.
 - Remove undoes it until its rows are exported.
 
