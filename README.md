@@ -35,7 +35,7 @@ Open an issue on [GitHub Issues](https://github.com/Mapleia/finex/issues). **Nev
 
 ## Your bank or budgeting app isn't supported?
 
-[Open an issue](https://github.com/Mapleia/finex/issues) naming it, or add it yourself: [CONTRIBUTING.md](CONTRIBUTING.md) explains how. Until then, the spreadsheet file holds everything you need to build an import file by hand.
+[Open an issue](https://github.com/Mapleia/finex/issues) naming it, or add it yourself: [CONTRIBUTING.md](CONTRIBUTING.md) explains how. Until a missing app is added, you can rework the spreadsheet file into the layout it needs.
 
 ## Building from source
 
