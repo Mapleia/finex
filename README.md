@@ -4,11 +4,7 @@ Turns bank statements into Spendee import files. Drop in the statements you down
 
 Everything runs on your machine. finex never touches the network, and it never talks to Spendee.
 
-## Status
-
-Plans 1–4 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app, the parsers for every bank listed below, and transfer pairing between your own wallets, including mirrored wallets that have no statements. Settings has the debug-log switch and Start over, which saves a backup copy and then empties finex. Build it as below and run `dist\finex.exe`; its data is in `%LOCALAPPDATA%\finex`.
-
-Supported formats today:
+## Supported statements
 
 - RBC Visa statements (PDF)
 - RBC chequing downloads (QBO)
@@ -20,8 +16,6 @@ Supported formats today:
 - Wealthsimple activities exports (CSV), for the TFSA and RRSP wallets
 
 A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
-
-Later plans add more banks and a backfill guide for missing statements.
 
 ## Install
 
