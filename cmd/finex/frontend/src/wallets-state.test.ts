@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
@@ -110,4 +110,14 @@ test("defaultYear: a remembered year wins, else the newest red year, else the ne
   const clean = groupByYear([stmt("2025-01-01"), stmt("2026-01-01")] as any);
   assert.equal(defaultYear(clean, undefined), "2026");
   assert.equal(defaultYear([], undefined), "");
+});
+
+test("nextProblem walks the red statements newest year first and wraps", () => {
+  const red = (ID: number, From: string) => ({ ID, From, Status: "red" });
+  const groups = groupByYear([red(1, "2025-03-01"), { ID: 2, From: "2026-01-01", Status: "balanced" }, red(3, "2026-02-01"), red(4, "2025-05-01")] as any);
+  assert.deepEqual(nextProblem(groups, undefined), { year: "2026", id: 3 });
+  assert.deepEqual(nextProblem(groups, 3), { year: "2025", id: 1 });
+  assert.deepEqual(nextProblem(groups, 1), { year: "2025", id: 4 });
+  assert.deepEqual(nextProblem(groups, 4), { year: "2026", id: 3 });
+  assert.equal(nextProblem(groupByYear([{ ID: 2, From: "2026-01-01", Status: "balanced" }] as any), undefined), undefined);
 });

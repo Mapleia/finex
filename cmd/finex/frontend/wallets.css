@@ -44,7 +44,7 @@
   column-gap: var(--space-3);
   align-items: start;
 }
-.wallet-head h1 { margin-bottom: 0; overflow-wrap: anywhere; justify-self: start; }
+#wallets .wallet-head h1 { margin-bottom: 0; overflow-wrap: anywhere; justify-self: start; }
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
 .wallet-sub { grid-column: 1 / -1; margin: 0; }
@@ -57,6 +57,10 @@
   align-items: baseline;
 }
 .wallet-block h2 { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
+/* Every other statement sits on the ground colour, so each statement reads as its own band. */
+#wallets .wallet-block { padding: var(--space-3); }
+#wallets .wallet-block:nth-of-type(even) { background: var(--ground); }
+.wallet-jump { margin-top: var(--space-3); }
 .wallet-file { font-weight: 400; font-family: var(--body); }
 .wallet-note { margin: var(--space-2) var(--edit-col) 0 auto; width: min(100%, 360px); overflow-wrap: anywhere; }
 #wallets .wallet-rows { margin-bottom: var(--space-1); table-layout: fixed; } /* one column grid for every block, so the figures line up down the sheet */

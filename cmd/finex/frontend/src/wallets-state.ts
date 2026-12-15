@@ -94,6 +94,14 @@ export function defaultYear(groups: YearGroup[], remembered: string | undefined)
   return (groups.find((g) => g.year === remembered) ?? groups.find((g) => g.red) ?? groups[0])?.year ?? "";
 }
 
+// nextProblem is the red statement after the one with ID current, newest year
+// first and in each year's order, wrapping round; the first when current is
+// undefined or not red; undefined when none is red.
+export function nextProblem(groups: YearGroup[], current: number | undefined): { year: string; id: number } | undefined {
+  const red = groups.flatMap((g) => g.blocks.filter((b) => b.Status === "red").map((b) => ({ year: g.year, id: b.ID })));
+  return red[(red.findIndex((p) => p.id === current) + 1) % red.length];
+}
+
 // editLock is why a row's category and labels can't be edited here, or "" when
 // they can. Go refuses the same rows.
 export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {

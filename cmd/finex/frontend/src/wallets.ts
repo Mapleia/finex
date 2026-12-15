@@ -12,7 +12,7 @@ import { errorText, toast, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem } from "./wallets-state.ts";
 import { lastTab, sideTabs } from "./side-tabs.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
@@ -279,11 +279,25 @@ async function openWallet(id: string) {
     const draw = (bs: StatementBlock[]) => bs.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
       () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))));
     const years = groupByYear(d.Statements);
-    if (years.length < 2) return blocks.replaceChildren(...(years.length === 0 ? [el("p", { className: "hint", text: "No statements yet." })] : draw(years[0].blocks)));
+    const problems = d.Statements.filter((b) => b.Status === "red").length;
+    let shown: number | undefined; // the statement Next problem last went to
+    let tabbed: ReturnType<typeof sideTabs> | undefined;
+    const jump = el("button", { type: "button", className: "wallet-jump", text: `Next problem (${problems})` });
+    jump.addEventListener("click", () => {
+      const p = nextProblem(years, shown);
+      if (!p) return;
+      shown = p.id;
+      tabbed?.select(p.year);
+      const h2 = blocks.querySelector<HTMLElement>(`[data-statement="${p.id}"] h2`);
+      h2?.scrollIntoView({ block: "start" });
+      h2?.focus();
+    });
+    const lead = problems > 0 ? [jump] : [];
+    if (years.length < 2) return blocks.replaceChildren(...(years.length === 0 ? [el("p", { className: "hint", text: "No statements yet." })] : [...lead, ...draw(years[0].blocks)]));
     const key = `wallet-years-${id}`;
     const drawn = new Set<string>();
     const tabs = years.map((g) => ({ id: g.year, label: `${g.year} (${g.blocks.length})`, panel: el("div"), ...(g.red ? { mark: "has problems" } : {}) }));
-    blocks.replaceChildren(sideTabs(key, "Statement years", tabs, {
+    tabbed = sideTabs(key, "Statement years", tabs, {
       horizontal: true,
       initial: defaultYear(years, lastTab(key)),
       onPick: (year) => {
@@ -291,7 +305,8 @@ async function openWallet(id: string) {
         drawn.add(year);
         tabs.find((t) => t.id === year)!.panel.replaceChildren(...draw(years.find((g) => g.year === year)!.blocks));
       },
-    }).root);
+    });
+    blocks.replaceChildren(...lead, tabbed.root);
   };
   // reload fetches the wallet again after an edit, keeping the filters, then
   // focuses what target finds, or the heading when it is gone.
@@ -400,10 +415,12 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
     : el("p", { className: "hint", text: b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement." });
   const tag = el("span", { className: "pill", text: statusLabel(b.Status) });
   tag.dataset.status = b.Status;
-  return el("section", { className: "group wallet-block" },
-    el("header", {}, tag, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` }))),
+  const section = el("section", { className: "group wallet-block" },
+    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` }))),
     table, sumsTable(sumLines(b)),
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
+  section.dataset.statement = String(b.ID);
+  return section;
 }
 
 // categoryText is a row's category and labels, or "Uncategorized".
