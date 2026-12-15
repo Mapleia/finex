@@ -20,10 +20,7 @@ func Sheet(led *ledger.Ledger, w io.Writer) (rows int, err error) {
 	if err != nil {
 		return 0, err
 	}
-	names, err := wallets(led)
-	if err != nil {
-		return 0, err
-	}
+	names := wallets(accts)
 	type line struct {
 		x   ledger.Txn
 		rec []string
@@ -55,8 +52,10 @@ func Sheet(led *ledger.Ledger, w io.Writer) (rows int, err error) {
 			if err != nil {
 				return 0, fmt.Errorf("export %s: %w", a.ID, err)
 			}
-			lines = append(lines, line{x, []string{r.Date.Format("2006-01-02"), a.ID, a.Wallet, r.Payee, r.Category,
-				strings.Join(r.Labels, ", "), money.Format(r.Amount, decimals), a.Currency, other, checked, r.Note}})
+			// Amount is not plainText: a minus sign there is a number.
+			lines = append(lines, line{x, []string{r.Date.Format("2006-01-02"), plainText(a.ID), plainText(a.Wallet),
+				plainText(r.Payee), plainText(r.Category), plainText(strings.Join(r.Labels, ", ")), money.Format(r.Amount, decimals),
+				plainText(a.Currency), plainText(other), checked, plainText(r.Note)}})
 		}
 	}
 	slices.SortFunc(lines, func(p, q line) int {
@@ -71,11 +70,6 @@ func Sheet(led *ledger.Ledger, w io.Writer) (rows int, err error) {
 		return 0, err
 	}
 	for _, l := range lines {
-		for i, c := range l.rec {
-			if i != 6 { // Amount: a minus sign there is a number
-				l.rec[i] = plainText(c)
-			}
-		}
 		if err := cw.Write(l.rec); err != nil {
 			return 0, err
 		}

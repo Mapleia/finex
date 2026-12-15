@@ -291,7 +291,7 @@ func removePairs(tx *txn, id string) error {
 		JOIN accounts a ON a.id = g.account_id AND a.kind = ?
 		WHERE p.how = ? AND (g.batch_id IS NOT NULL OR g.held = 1) LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
 	if err == nil {
-		return fmt.Errorf("its rows are mirrored into wallet %q, which is already exported or a saved export", wallet)
+		return fmt.Errorf("its rows are mirrored into wallet %q, which is already exported or in a saved export", wallet)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err

@@ -131,10 +131,11 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time, f Format) (
 		return File{}, err
 	}
 	file.MaybeTransfers = countMaybeTransfers(all, partners)
-	names, err := wallets(led)
+	accts, err := led.Accounts()
 	if err != nil {
 		return File{}, err
 	}
+	names := wallets(accts)
 	for _, x := range picked {
 		r, _, err := toRow(x, partners, names)
 		if err != nil {
