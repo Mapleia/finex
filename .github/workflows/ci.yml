@@ -1,0 +1,66 @@
+# Builds and tests the page, vets and tests the Go code, and writes a per-package
+# test summary to the run page. Runs on pushes to main and pull requests; the
+# release workflow calls it before building.
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build and test the page
+        working-directory: cmd/finex/frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npm run build
+          # Keep going after a failing npm test so its counts still reach the summary.
+          $PSNativeCommandUseErrorActionPreference = $false
+          npm test | Tee-Object -Variable log
+          $code = $LASTEXITCODE
+          # node prints "ℹ pass N" and "ℹ fail N"; \S{1,6} also matches the glyph if the console mangles it
+          $text = $log -join "`n"
+          $pass = [regex]::Match($text, '(?m)^\S{1,6} pass (\d+)\s*$').Groups[1].Value
+          $fail = [regex]::Match($text, '(?m)^\S{1,6} fail (\d+)\s*$').Groups[1].Value
+          if (-not $pass -or -not $fail) { throw "npm test printed no pass/fail counts" }
+          "Page tests: $pass passed, $fail failed" >> $env:GITHUB_STEP_SUMMARY
+          if ($code) { exit 1 }
+
+      - name: Vet
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          go vet ./...
+
+      - name: Go tests
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $false
+          # The summary is written even when tests fail; the step fails if either does.
+          go test -json -cover -count=1 ./... > gotest.json
+          $code = $LASTEXITCODE
+          go run ./build/testsummary gotest.json
+          if ($code -or $LASTEXITCODE) { exit 1 }

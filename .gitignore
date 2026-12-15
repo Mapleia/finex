@@ -4,3 +4,5 @@ dist/
 cmd/finex/frontend/js/
 node_modules/
 bin/
+
+gotest.json

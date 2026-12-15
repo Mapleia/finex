@@ -9,7 +9,8 @@ One Go module, `finex`. It follows go.dev/doc/modules/layout's server-project sh
 ```
 go.mod
 deps.json                  pins the external tool (xpdf pdftotext): URL, zip entry, sha256
-release.ps1                interactive release: build, MSI, checksums, gh release
+.github/workflows/ci.yml        tests on pushes to main and pull requests; release.yml calls it
+.github/workflows/release.yml   a pushed vA.B.C tag runs ci.yml, then builds the exe and MSI and drafts a release
 LICENSE                    GPL-3.0 text; THIRD-PARTY-NOTICES.txt lists what ships with it
 cmd/finex/                 desktop app: Wails main, bound App struct, paths
   frontend/                the page: index.html and CSS here; tsc turns src/ into js/
@@ -18,6 +19,7 @@ cmd/finex/                 desktop app: Wails main, bound App struct, paths
       api.d.ts             the bound App methods and runtime functions, by hand
       dev/                 contrast check and its test; tsc skips it, so js/ never holds it
     js/                    tsc output (generated, ignored); the app embeds it
+build/testsummary/         CI: turns `go test -json -cover` output into the run summary and annotations (stdlib)
 build/fetchtools/          release-time: fetches the pinned pdftotext into bin/ (stdlib; tests use a local TLS server)
 installer/                 finex.wxs (WiX 6 MSI) and license.rtf (the licence dialog's notice)
 third_party/xpdf/          xpdf's README, COPYING, COPYING3 and pdftotext help, shipped beside pdftotext.exe
@@ -242,4 +244,4 @@ Errors returned from `internal/` packages are wrapped with `%w` and say which fi
 
 `npm ci` and `npm run build` in `cmd/finex/frontend`, then `go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif (full commands in `docs/building.md`). The `wails` CLI isn't needed: the page's only build step is `tsc`. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.
 
-Releases are built by `release.ps1`: it fetches the pinned `pdftotext` (`build/fetchtools`), builds the exe and the MSI (`installer/`) and publishes with `gh`. See "Releasing" in `docs/building.md`.
+Releases are built by `.github/workflows/release.yml` on a pushed `vA.B.C` tag: it calls `ci.yml` (tests), fetches the pinned `pdftotext` (`build/fetchtools`), builds the exe and the MSI (`installer/`) and creates a draft GitHub release. See "Release" in `docs/building.md`.

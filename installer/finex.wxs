@@ -1,8 +1,8 @@
 <!--
   finex MSI. Build (from the repo root):
   wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
-  ToolsDir holds pdftotext.exe at the pin in deps.json (release.ps1 fills it
-  with build\fetchtools). LICENSE and THIRD-PARTY-NOTICES.txt come from the
+  ToolsDir holds pdftotext.exe at the pin in deps.json (the release workflow
+  fills it with build\fetchtools). LICENSE and THIRD-PARTY-NOTICES.txt come from the
   repo root; license.rtf is the short licence notice the licence dialog shows.
   xpdf's own README, COPYING, COPYING3 and help text come from
   third_party\xpdf and are installed beside pdftotext.exe, as xpdf's licence
