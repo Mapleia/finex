@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"finex/internal/categorize"
 	"finex/internal/ledger"
@@ -400,25 +401,27 @@ func (c *Core) AddCategory(name string) error {
 	})
 }
 
-// LabelView is one label in use and how much: Name is its canonical
-// spelling, and Exported counts the rows in Rows already exported.
-type LabelView struct {
+// UsageView is one label or category in use and how much: for a label, Name is
+// its canonical spelling and Exported counts the rows in Rows already exported.
+type UsageView struct {
 	Name                  string
 	Rows, Rules, Exported int
 }
 
+// usageViews converts uses for the page (never nil).
+func usageViews(uses []categorize.Use) []UsageView {
+	out := make([]UsageView, len(uses))
+	for i, u := range uses {
+		out[i] = UsageView(u)
+	}
+	return out
+}
+
 // LabelUsage lists every label in use, sorted ignoring case.
-func (c *Core) LabelUsage() ([]LabelView, error) {
-	return call(c, "label usage", func() ([]LabelView, error) {
+func (c *Core) LabelUsage() ([]UsageView, error) {
+	return call(c, "label usage", func() ([]UsageView, error) {
 		uses, err := categorize.Usage(c.led)
-		if err != nil {
-			return nil, err
-		}
-		out := make([]LabelView, 0, len(uses))
-		for _, u := range uses {
-			out = append(out, LabelView(u))
-		}
-		return out, nil
+		return usageViews(uses), err
 	})
 }
 
@@ -434,5 +437,58 @@ func (c *Core) RemoveLabel(name string) (LabelChange, error) {
 	return call(c, "remove label", func() (LabelChange, error) {
 		res, err := categorize.RemoveLabel(c.led, name)
 		return LabelChange(res), err
+	})
+}
+
+// CategoryUsage lists every category in the list, in list order, with its
+// counts; Exported counts the rows deleting the category leaves alone (exported or held).
+func (c *Core) CategoryUsage() ([]UsageView, error) {
+	return call(c, "category usage", func() ([]UsageView, error) {
+		uses, err := categorize.CategoryUsage(c.led)
+		return usageViews(uses), err
+	})
+}
+
+// UsageRow is a row listed under a category or label. Exported is its export
+// batch's date, or "" when it is not exported.
+type UsageRow struct {
+	Date, Wallet, Description, Amount, Category string
+	Labels                                      []string
+	Exported                                    string
+}
+
+// RowsWith lists the rows of a category (kind "category") or a label (kind
+// "label", any case), newest first. An unknown kind or a blank name is refused.
+func (c *Core) RowsWith(kind, name string) ([]UsageRow, error) {
+	return call(c, "rows with "+kind, func() ([]UsageRow, error) {
+		ms, err := categorize.RowsWith(c.led, kind, name)
+		if err != nil {
+			return nil, err
+		}
+		dates := map[string]map[int64]time.Time{} // batch dates by account
+		out := make([]UsageRow, len(ms))
+		for i, m := range ms {
+			x := m.Txn
+			amount, err := amountText(x.Amount, m.Currency)
+			if err != nil {
+				return nil, err
+			}
+			out[i] = UsageRow{Date: x.Date.Format(time.DateOnly), Wallet: m.Wallet, Description: x.Description,
+				Amount: amount, Category: x.Category, Labels: append([]string{}, x.Labels...)}
+			if x.BatchID == 0 {
+				continue
+			}
+			if dates[x.AccountID] == nil {
+				if dates[x.AccountID], err = c.led.BatchDates(x.AccountID); err != nil {
+					return nil, err
+				}
+			}
+			at, ok := dates[x.AccountID][x.BatchID]
+			if !ok {
+				return nil, fmt.Errorf("transaction %d is in unknown batch %d", x.ID, x.BatchID)
+			}
+			out[i].Exported = at.Format(time.DateOnly)
+		}
+		return out, nil
 	})
 }

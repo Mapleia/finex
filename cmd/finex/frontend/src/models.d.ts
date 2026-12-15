@@ -65,11 +65,21 @@ export interface DismissalView {
   Category: string;
 }
 
-export interface LabelView {
+export interface UsageView {
   Name: string;
   Rows: number;
   Rules: number;
   Exported: number;
+}
+
+export interface UsageRow {
+  Date: string;
+  Wallet: string;
+  Description: string;
+  Amount: string;
+  Category: string;
+  Labels: string[];
+  Exported: string;
 }
 
 export interface LabelChange {
@@ -173,6 +183,12 @@ export interface WalletDetailView {
   StartingAmount: string;
   Statements: StatementBlock[];
   Backfill: BackfillView;
+}
+
+export interface RemovedFile {
+  Name: string;
+  Statements: number;
+  Rows: number;
 }
 
 export interface ExportView {
@@ -280,6 +296,9 @@ export interface StatementBlock {
   OffBy: string;
   AcceptNote: string;
   Rows: TxnRow[];
+  FileSHA: string;
+  FileStatements: number;
+  FileRows: number;
 }
 
 export interface BackfillView {

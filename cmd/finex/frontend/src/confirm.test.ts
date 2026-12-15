@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confirmBox } from "./confirm.ts";
-import { FakeEl, install } from "./dev/fakedom.ts";
+import { confirmBox, confirmDialog, infoDialog } from "./confirm.ts";
+import { FakeDialog, FakeEl, install } from "./dev/fakedom.ts";
 
 function setup(over: Record<string, unknown> = {}) {
   install();
@@ -75,4 +75,71 @@ test("a host is shown and hidden in place of the box", () => {
 test("cancel renames the dismissing button", () => {
   const { box } = setup({ cancel: "Keep" });
   assert.ok(box.find("Keep"));
+});
+
+function dialogSetup() {
+  install();
+  const opener = new FakeEl("button");
+  const ran: string[] = [];
+  const d = confirmDialog({ label: "Start over", opener: opener as any, body: ["Sure?"], action: "Start over", onConfirm: () => ran.push("go") });
+  const dialog = d.dialog as unknown as FakeDialog;
+  return { d, opener, dialog, ran, active: () => (globalThis as any).document.activeElement };
+}
+
+test("a dialog opens modally, titled, with focus on Cancel and a red confirm button", () => {
+  const { d, dialog, active } = dialogSetup();
+  assert.equal(dialog.open, false);
+  d.open();
+  assert.equal(dialog.open, true);
+  assert.equal(active(), dialog.find("Cancel"));
+  assert.equal((dialog.find("Start over") as any).className, "danger");
+  const title = dialog.children[0] as FakeEl;
+  assert.equal(title.textContent, "Start over");
+  assert.equal(dialog.attrs["aria-labelledby"], (title as any).id);
+});
+
+test("the dialog's confirm button runs the action and leaves closing to it", () => {
+  const { d, dialog, ran } = dialogSetup();
+  d.open();
+  dialog.find("Start over").dispatch("click");
+  assert.deepEqual(ran, ["go"]);
+  assert.equal(dialog.open, true);
+});
+
+test("Cancel closes the dialog without the action and focus returns to the opener; so does Escape", () => {
+  const { d, dialog, opener, ran, active } = dialogSetup();
+  d.open();
+  dialog.find("Cancel").dispatch("click");
+  assert.equal(dialog.open, false);
+  assert.equal(active(), opener);
+  d.open();
+  dialog.close(); // what the browser does for Escape
+  assert.equal(active(), opener);
+  assert.deepEqual(ran, []);
+});
+
+test("close(false) closes the dialog and leaves focus alone", () => {
+  const { d, dialog, active } = dialogSetup();
+  d.open();
+  const before = active();
+  d.close(false);
+  assert.equal(dialog.open, false);
+  assert.equal(active(), before);
+});
+
+test("an info dialog is titled, wide, scrolls its body, and has only Close, focused first; Close returns focus to the opener", () => {
+  install();
+  const opener = new FakeEl("button");
+  const d = infoDialog({ label: "Food: 3 rows", opener: opener as any, body: ["rows"] });
+  const dialog = d.dialog as unknown as FakeDialog;
+  d.open();
+  assert.equal(dialog.open, true);
+  assert.equal((dialog as any).className, "dialog wide");
+  assert.equal((dialog.children[0] as FakeEl).textContent, "Food: 3 rows");
+  assert.equal((dialog.children[1] as any).className, "dialog-scroll");
+  assert.equal((globalThis as any).document.activeElement, dialog.find("Close"));
+  assert.equal(dialog.find("Cancel"), undefined);
+  dialog.find("Close").dispatch("click");
+  assert.equal(dialog.open, false);
+  assert.equal((globalThis as any).document.activeElement, opener);
 });

@@ -564,8 +564,7 @@ func TestConfirmBatchSweepsRowsBeforeAnchor(t *testing.T) {
 
 func TestStatementFilesAndBatchDates(t *testing.T) {
 	l := ledgerWithAccounts(t)
-	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()), record("other-visa", threeTxns()))
 	sts, err := l.Statements("stub-visa")
 	if err != nil || len(sts) != 1 {
 		t.Fatalf("Statements = %d, %v", len(sts), err)
@@ -574,7 +573,7 @@ func TestStatementFilesAndBatchDates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[int64]string{sts[0].ID: "f1.pdf"}; !reflect.DeepEqual(files, want) {
+	if want := map[int64]StatementFile{sts[0].ID: {SHA: "f1", Name: "f1.pdf", Statements: 2, Rows: 6}}; !reflect.DeepEqual(files, want) {
 		t.Errorf("StatementFiles = %v, want %v", files, want)
 	}
 	if none, err := l.StatementFiles("nobody"); err != nil || len(none) != 0 {
@@ -713,5 +712,147 @@ func TestResetExports(t *testing.T) {
 func TestResetExportsEmpty(t *testing.T) {
 	if err := pairLedger(t).ResetExports(); err != nil {
 		t.Errorf("ResetExports with no batches = %v, want nil", err)
+	}
+}
+
+// twoStatementFile ingests file "two" into pairLedger's l: a chq statement
+// with a payment, a GIC purchase and a plain row, and a visa statement with a
+// refund. It returns the rows in that order.
+func twoStatementFile(t *testing.T, l *Ledger) (payment, gic, plain, refund int64) {
+	t.Helper()
+	d := day(2024, 6, 3)
+	chq := StatementRecord{AccountID: "chq", IDMethod: "content", St: statement.Statement{Currency: "CAD", Kind: statement.Chequing, From: d, To: d,
+		Txns: []statement.Txn{
+			{Date: d, Amount: -35000, Description: "PAYMENT SAMPLE VISA"},
+			{Date: d, Amount: -50000, Description: "SAMPLE GIC PURCHASE"},
+			{Date: d, Amount: -100, Description: "SAMPLE SHOP"},
+		}}}
+	visa := StatementRecord{AccountID: "visa", IDMethod: "content", St: statement.Statement{Currency: "CAD", Kind: statement.Credit, From: d, To: d,
+		Txns: []statement.Txn{{Date: d, Amount: 100, Description: "SAMPLE REFUND"}}}}
+	mustIngest(t, l, FileRecord{SHA: "two", Name: "two.csv", ParserID: "sample-csv", IngestedAt: d}, chq, visa)
+	c, v := mustTxns(t, l, "chq"), mustTxns(t, l, "visa")
+	return c[0].ID, c[1].ID, c[2].ID, v[0].ID
+}
+
+// RemoveFile deletes the file's statements, rows, notes, marks, pairs,
+// mirror rows and refusals, and leaves every other file, rule and category.
+func TestRemoveFile(t *testing.T) {
+	l := pairLedger(t)
+	payment, gic, plain, refund := twoStatementFile(t, l)
+	other := addRow(t, l, "visa", day(2024, 6, 4), 35000, "SAMPLE PAYMENT RECEIVED", "")
+	keep := addRow(t, l, "chq", day(2024, 6, 9), -700, "SAMPLE GROCER", "")
+	if err := l.AddPairs([]NewPair{{OutID: payment, InID: other, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.AddMirrorRows("gic", []int64{gic}, &PairRule{AccountID: "chq", Mode: Contains, Pattern: "SAMPLE GIC", OtherAccountID: "gic"}, at); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := l.db.Exec(`INSERT INTO mirror_refusals (txn_id, account_id) VALUES (?, 'gic')`, plain); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	setCat(t, l, refund, "Food")
+	setCat(t, l, keep, "Food", "weekly")
+	sts, _ := l.Statements("chq")
+	if err := l.AddBackfillMark("chq", BackfillMark{Kind: MarkFirst, StatementID: sts[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	vsts, _ := l.Statements("visa")
+	if err := l.Accept(vsts[0].ID, "sample note"); err != nil {
+		t.Fatal(err)
+	}
+	cats, rules := mustCategories(t, l), mustPairRules(t, l)
+
+	got, err := l.RemoveFile("two")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (RemovedFile{Name: "two.csv", Statements: 2, Rows: 4}); got != want {
+		t.Errorf("RemoveFile = %+v, want %+v", got, want)
+	}
+	if _, ok, _ := l.FileBySHA("two"); ok {
+		t.Error("file record kept")
+	}
+	for acct, want := range map[string]int{"chq": 1, "visa": 1, "gic": 0} {
+		if sts, _ := l.Statements(acct); len(sts) != want {
+			t.Errorf("%s has %d statements, want %d", acct, len(sts), want)
+		}
+	}
+	if x := row(t, l, other); x.Category != "" {
+		t.Errorf("the other side keeps Category %q", x.Category)
+	}
+	if x := row(t, l, keep); x.Category != "Food" || !slices.Equal(x.Labels, []string{"weekly"}) {
+		t.Errorf("an untouched row became %q %v", x.Category, x.Labels)
+	}
+	if ps := mustPairs(t, l); len(ps) != 0 {
+		t.Errorf("Pairs = %+v", ps)
+	}
+	if refs := mustRefusals(t, l); len(refs) != 0 {
+		t.Errorf("MirrorRefusals = %+v", refs)
+	}
+	if marks, _ := l.BackfillMarks("chq"); len(marks) != 0 {
+		t.Errorf("BackfillMarks = %+v", marks)
+	}
+	if c, r := mustCategories(t, l), mustPairRules(t, l); !slices.Equal(c, cats) || !reflect.DeepEqual(r, rules) {
+		t.Errorf("categories %v and pair rules %+v changed", c, r)
+	}
+	// The file can be imported again.
+	twoStatementFile(t, l)
+}
+
+func mustPairRules(t *testing.T, l *Ledger) []PairRule {
+	t.Helper()
+	r, err := l.PairRules()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// RemoveFile refuses, writing nothing, an empty or unknown SHA, a mirrored
+// wallet's generated file, and a file with an exported or held row or one
+// mirrored into an exported or held row.
+func TestRemoveFileRefuses(t *testing.T) {
+	for _, tc := range []struct {
+		name, want string
+		setup      func(l *Ledger, gic, gen int64) string // returns the SHA to remove
+	}{
+		{"empty", "no file", func(*Ledger, int64, int64) string { return "" }},
+		{"unknown", "not imported", func(*Ledger, int64, int64) string { return "nope" }},
+		{"mirror file", "Transfers", func(l *Ledger, _, gen int64) string {
+			var sha string
+			if err := l.db.QueryRow(`SELECT s.file_sha FROM txns t JOIN statements s ON s.id = t.statement_id WHERE t.id=?`, gen).Scan(&sha); err != nil {
+				t.Fatal(err)
+			}
+			return sha
+		}},
+		{"exported row", "Reset export history", func(l *Ledger, _, _ int64) string { export(t, l, mustTxns(t, l, "visa")[0].ID); return "two" }},
+		{"held row", "Reset export history", func(l *Ledger, gic, _ int64) string {
+			if err := l.Hold([]int64{gic}); err != nil {
+				t.Fatal(err)
+			}
+			return "two"
+		}},
+		{"exported mirror", `"Wallet gic"`, func(l *Ledger, _, gen int64) string { export(t, l, gen); return "two" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := pairLedger(t)
+			_, gic, _, _ := twoStatementFile(t, l)
+			if _, err := l.AddMirrorRows("gic", []int64{gic}, nil, at); err != nil {
+				t.Fatal(err)
+			}
+			sha := tc.setup(l, gic, mustTxns(t, l, "gic")[0].ID)
+			if _, err := l.RemoveFile(sha); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("RemoveFile(%q) error = %v, want one containing %q", sha, err, tc.want)
+			}
+			if n := len(mustTxns(t, l, "chq")) + len(mustTxns(t, l, "visa")) + len(mustTxns(t, l, "gic")); n != 5 {
+				t.Errorf("%d rows left, want all 5", n)
+			}
+			if ps := mustPairs(t, l); len(ps) != 1 {
+				t.Errorf("Pairs = %+v, want the mirror pair kept", ps)
+			}
+		})
 	}
 }

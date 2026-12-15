@@ -18,10 +18,10 @@ var modelsPath = filepath.Join("..", "..", "cmd", "finex", "frontend", "src", "m
 // FileView, which the file:prepared event carries. Nested structs follow.
 var pageTypes = []any{
 	BootState{},
-	MatchView{}, ApplyRequest{}, ApplyView{}, RuleView{}, SuggestionView{}, DismissalView{}, LabelView{}, LabelChange{},
+	MatchView{}, ApplyRequest{}, ApplyView{}, RuleView{}, SuggestionView{}, DismissalView{}, UsageView{}, UsageRow{}, LabelChange{},
 	FileView{}, StatementEdit{},
 	SetupOptions{}, AccountForm{}, AccountView{}, CategoryEdit{},
-	WalletView{}, StatementDetail{}, EditRowRequest{}, WalletDetailView{}, ExportView{},
+	WalletView{}, StatementDetail{}, EditRowRequest{}, WalletDetailView{}, RemovedFile{}, ExportView{},
 	TransfersView{}, PairRequest{}, MirrorRequest{},
 	StartOverResult{}, ExportSettingsView{},
 }

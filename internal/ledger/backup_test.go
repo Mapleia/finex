@@ -76,13 +76,18 @@ func TestCheckReadableCatchesCorruptTable(t *testing.T) {
 	}
 }
 
-func TestBackupExportReset(t *testing.T) {
+func TestBackupsBeforeAnAction(t *testing.T) {
 	l := openTemp(t)
-	path, err := l.BackupExportReset(t.TempDir(), time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, want := filepath.Base(path), "finex-before-export-reset-20260102-030405.db"; got != want {
-		t.Fatalf("backup name = %s, want %s", got, want)
+	for want, backup := range map[string]func(string, time.Time) (string, error){
+		"finex-before-export-reset-20260102-030405.db": l.BackupExportReset,
+		"finex-before-remove-file-20260102-030405.db":  l.BackupRemoveFile,
+	} {
+		path, err := backup(t.TempDir(), time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := filepath.Base(path); got != want {
+			t.Errorf("backup name = %s, want %s", got, want)
+		}
 	}
 }

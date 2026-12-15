@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -66,6 +67,14 @@ type StatementBlock struct {
 	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
 	AcceptNote                       string // the user's note when accepted, else ""
 	Rows                             []TxnRow
+	FileSHA                          string // what RemoveFile takes; "" for a mirrored wallet's generated rows
+	FileStatements, FileRows         int    // all the file holds, in any wallet
+}
+
+// RemovedFile is what RemoveFile deleted, for the toast.
+type RemovedFile struct {
+	Name             string
+	Statements, Rows int
 }
 
 // TxnRow is one stored transaction. Exported is its export batch's date, or ""
@@ -361,7 +370,10 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	for i := len(sts) - 1; i >= 0; i-- { // Statements sorts oldest first
 		s := sts[i]
 		b := StatementBlock{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-			File: files[s.ID], Rows: []TxnRow{}}
+			File: files[s.ID].Name, FileStatements: files[s.ID].Statements, FileRows: files[s.ID].Rows, Rows: []TxnRow{}}
+		if !files[s.ID].Generated {
+			b.FileSHA = files[s.ID].SHA
+		}
 		b.AcceptNote = s.AcceptNote
 		xs := byStatement[s.ID]
 		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
@@ -737,5 +749,32 @@ func (c *Core) ResetExports() (string, error) {
 		}
 		c.exports = map[string]*walletsExport{}
 		return backup, nil
+	})
+}
+
+// RemoveFile deletes the ingested file sha with its statements and rows (see
+// ledger.RemoveFile), then runs the rules and pairing in the same transaction.
+// It backs the ledger up to backups\finex-before-remove-file-* first and
+// changes nothing if that fails. Every unsaved build is dropped, since the
+// removal can change any wallet's next file. Saved ones stay, so an export
+// already imported can still be confirmed: the ledger refuses to remove their
+// rows.
+func (c *Core) RemoveFile(sha string) (RemovedFile, error) {
+	return call(c, "remove file", func() (RemovedFile, error) {
+		if _, err := c.led.BackupRemoveFile(c.BackupDir(), c.cfg.Now()); err != nil {
+			return RemovedFile{}, fmt.Errorf("backup before removing: %w", err)
+		}
+		var res ledger.RemovedFile
+		if err := c.atomic(func() (err error) {
+			if res, err = c.led.RemoveFile(sha); err != nil {
+				return err
+			}
+			_, _, err = c.pairAll()
+			return err
+		}); err != nil {
+			return RemovedFile{}, err
+		}
+		maps.DeleteFunc(c.exports, func(_ string, e *walletsExport) bool { return !e.saved })
+		return RemovedFile(res), nil
 	})
 }

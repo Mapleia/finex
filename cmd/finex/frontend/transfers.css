@@ -19,7 +19,8 @@
 }
 #transfers .tf-cols { margin-top: var(--space-3); padding: 0 0 var(--space-1); border-bottom: 1.5px solid var(--ink); font: 600 var(--text-body) var(--head); }
 #transfers .tf-cols span:nth-child(2) { text-align: center; }
-#transfers .tf-group > h2 {
+/* A group's heading row: the title, then its hint or tip on the right. */
+#transfers .tf-group > :is(h2, .tf-head) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-3);
@@ -29,7 +30,8 @@
   border-bottom: 1px solid var(--ink);
 }
 /* The first group sits right under the column header. */
-#transfers .tf-group:first-child > h2 { margin-top: var(--space-2); }
+#transfers .tf-group:first-child > :is(h2, .tf-head) { margin-top: var(--space-2); }
+#transfers .tf-head > h2 { margin: 0; }
 #transfers .tf-group > h2 .hint { font: 400 var(--text-sm) var(--body); }
 #transfers .tf-line { padding: var(--space-2) 0; border-bottom: 1px solid var(--line); }
 #transfers .tf-gutter { justify-self: center; }

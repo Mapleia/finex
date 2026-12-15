@@ -15,6 +15,7 @@
   --mark: #f3e2a9;
   --proof: #0b5d4b;
   --error: #b00020;
+  --error-hover: #8a001a;
   --warn: #7a4a00;
   --radius: 2px;
   --text-h1: 22px;
@@ -146,18 +147,21 @@ table { border-collapse: collapse; }
 /* Shared classes the screens reuse, so a screen's own sheet holds layout only.
    .hint muted text; .small small text; .empty-line an empty list's line;
    .check a label beside its checkbox or switch; .spaced room above a block;
-   .group a new group on a sheet; .link-button and .row-button a button drawn as a
+   .group a new group on a sheet; .sr-only text for screen readers only; .link-button and .row-button a button drawn as a
    link or as a plain row. */
 .hint { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .small { font-size: var(--text-sm); }
 .empty-line { margin: 0; padding: var(--space-2) 0; color: var(--muted); }
 .check { display: inline-flex; gap: var(--space-2); align-items: center; }
 .spaced { margin-top: var(--space-3); }
 .group { margin-top: var(--space-section); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+/* .rule-section: a top-level section of a screen, under the thick rule Settings' sections use. */
+.rule-section { margin-top: var(--space-section); padding-top: var(--space-3); border-top: var(--rule); }
 summary { font: 600 var(--text-h2) var(--head); cursor: pointer; }
 
 /* Buttons side by side, in forms and in the confirm box (confirm.ts). */
-.buttons { display: flex; gap: var(--space-2); }
+.buttons { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
 #settings .confirm-box, .wallet-head .confirm-box { padding: var(--space-2) var(--space-3); border: 1.5px solid var(--ink); }
 #settings .confirm-box p, .wallet-head .confirm-box p { margin: 0 0 var(--space-2); }
 
@@ -183,6 +187,11 @@ summary { font: 600 var(--text-h2) var(--head); cursor: pointer; }
 :where(button, select, textarea, input):disabled { opacity: 0.45; }
 :where(input, textarea)::placeholder { color: var(--muted); }
 
+/* The action that destroys data: solid error colour. */
+button.danger { background: var(--error); border-color: var(--error); color: var(--on-ink); }
+button.danger:not(:disabled):hover { background: var(--error-hover); border-color: var(--error-hover); }
+button.danger:not(:disabled):active { background: var(--error); border-color: var(--error); }
+
 /* The one primary action in a panel: solid ink. */
 button.primary { background: var(--ink); color: var(--on-ink); }
 button.primary:not(:disabled):hover { background: var(--ink-hover); }
@@ -194,6 +203,65 @@ button.primary:not(:disabled):active { background: var(--ink); }
 .link-button { padding: 0; text-decoration: underline; text-underline-offset: 2px; }
 .link-button:not(:disabled):hover { background: none; }
 .row-button { border-radius: 0; font-weight: 400; }
+
+/* Modal dialog (confirmDialog in confirm.ts): a native <dialog> opened with showModal. */
+.dialog { max-width: min(36em, calc(100vw - 2 * var(--space-4))); padding: var(--space-4); border: 1.5px solid var(--ink); background: var(--sheet); color: var(--ink); box-shadow: var(--shadow); }
+.dialog::backdrop { background: rgba(17, 17, 17, 0.45); }
+.dialog h2 { margin-top: 0; }
+.dialog .buttons { margin-top: var(--space-4); }
+/* infoDialog: a read-only list; the body scrolls so Close stays in view. */
+.dialog.wide { width: min(64em, calc(100vw - 2 * var(--space-4))); max-width: none; }
+.dialog-scroll { max-height: 60vh; overflow: auto; }
+.dialog-scroll table { width: 100%; }
+
+/* Tabs (side-tabs.ts): a column of tabs beside the panel; a row above it when narrow or horizontal. */
+.side-tabs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-section); align-items: start; }
+.side-tabs-list { display: flex; flex-direction: column; gap: var(--space-1); }
+.side-tabs-list button {
+  min-height: 0;
+  padding: var(--space-2) var(--space-4) var(--space-2) var(--space-3);
+  border: 0;
+  border-left: 3px solid transparent;
+  border-radius: 0;
+  background: none;
+  color: var(--muted);
+  font: 500 var(--text-h2) var(--head);
+  text-align: left;
+}
+.side-tabs-list button:not(:disabled):hover { color: var(--ink); background: var(--hover); }
+.side-tabs-list button[aria-selected="true"] { color: var(--ink); border-left-color: var(--ink); background: var(--hover); }
+.side-tab-mark { margin-left: var(--space-1); color: var(--error); font-weight: 700; }
+/* Horizontal sets (side-tabs-row) always lay out as the narrow row. */
+.side-tabs-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.side-tabs-row .side-tabs-list { flex-direction: row; flex-wrap: wrap; }
+.side-tabs-row .side-tabs-list button { padding: var(--space-2) var(--space-3); border-left: 0; border-bottom: 3px solid transparent; }
+.side-tabs-row .side-tabs-list button[aria-selected="true"] { border-bottom-color: var(--ink); }
+@media (max-width: 640px) {
+  .side-tabs { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+  .side-tabs-list { flex-direction: row; flex-wrap: wrap; }
+  .side-tabs-list button { padding: var(--space-2) var(--space-3); border-left: 0; border-bottom: 3px solid transparent; }
+  .side-tabs-list button[aria-selected="true"] { border-bottom-color: var(--ink); }
+}
+
+/* Tips (tips.ts): a boxed note with Got it until dismissed, then a short label and a (?) that opens
+   the text in a native popover. Without anchor positioning the popover opens at its place in the text. */
+.tip-note { display: flex; width: fit-content; max-width: 28em; font-size: var(--text-sm); flex-wrap: wrap; gap: var(--space-2); align-items: center; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); background: var(--hover); }
+.tip-note p { flex: 1 1 16em; margin: 0; }
+.tip-note button { min-height: 0; padding: 0 var(--space-3); }
+.tip-help { min-height: 0; padding: 0 var(--space-1); border: 0; background: none; color: var(--muted); font-weight: 400; text-decoration: underline; text-underline-offset: 2px; }
+.tip-pop {
+  font: 400 var(--text-sm)/1.45 var(--body); /* not the heading's, when the (?) sits in one */
+  inset: auto;
+  position-area: bottom span-right;
+  position-try-fallbacks: flip-block, flip-inline;
+  max-width: 28em;
+  margin: var(--space-1) 0 0;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ink);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--shadow);
+}
 
 /* Toasts (toast.js): stacked bottom-right. */
 .toasts {

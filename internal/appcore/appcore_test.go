@@ -5,10 +5,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -51,7 +53,10 @@ func (r *recorder) all() []event {
 // testConfig is newTestCore's default Config: a temp DataDir, a fixed clock,
 // and a PDF fake that returns the rbcvisa apr.txt fixture for data starting
 // with "%PDF" and fails on anything else, as pdftotext does. (Answering every
-// input would let rbcvisa claim CSV files too.)
+// input would let rbcvisa claim CSV files too.) Data "%PDF-fake-N" with N > 1
+// reads as the fixture N-1 years later with its own reference numbers, so
+// distinct files are distinct statements; ingest refuses the same statement
+// from a second file.
 func testConfig(t *testing.T) Config {
 	t.Helper()
 	text, err := os.ReadFile(filepath.Join("..", "parsers", "rbcvisa", "testdata", "apr.txt"))
@@ -64,10 +69,27 @@ func testConfig(t *testing.T) Config {
 			if !bytes.HasPrefix(data, []byte("%PDF")) {
 				return "", errors.New("not a PDF")
 			}
-			return string(text), nil
+			return fakeStatement(string(text), data), nil
 		},
 		Now: func() time.Time { return time.Date(2026, 11, 27, 12, 0, 0, 0, time.UTC) },
 	}
+}
+
+// fakeStatement is text (the apr.txt fixture) as file data "%PDF-fake-N"
+// reads: unchanged for N <= 1 or no N, else N-1 years later with reference
+// numbers of its own.
+func fakeStatement(text string, data []byte) string {
+	digits, _ := bytes.CutPrefix(data, []byte("%PDF-fake-"))
+	end := bytes.IndexFunc(digits, func(r rune) bool { return r < '0' || r > '9' })
+	if end < 0 {
+		end = len(digits)
+	}
+	n, err := strconv.Atoi(string(digits[:end]))
+	if err != nil || n <= 1 {
+		return text
+	}
+	text = strings.ReplaceAll(text, "2021", strconv.Itoa(2020+n))
+	return strings.ReplaceAll(text, "55134220034000000000", fmt.Sprintf("55134220034%09d", n))
 }
 
 // newTestCore returns a booted Core; opts may change the Config before New.

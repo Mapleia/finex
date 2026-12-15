@@ -9,6 +9,7 @@ import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { recent, remember } from "./recent.ts";
 import { el } from "./dom.ts";
+import { tip } from "./tips.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { ApplyRequest, ApplyView, MatchView, SuggestionView } from "./models.d.ts";
@@ -84,7 +85,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.addCategory = el("button", { type: "button", hidden: true, text: "Add to list" });
   ui.labels = chipField({ id: "cz-labels", known: () => knownLabels, onChange: () => renderControls() });
   ui.similar = el("input", { type: "text", id: "cz-similar" });
-  ui.similar.setAttribute("aria-describedby", "cz-similar-hint");
+  ui.similar.setAttribute("aria-describedby", "tip-categorize-matching");
   ui.mode = el("select", {}, el("option", { value: "contains", text: "contains" }), el("option", { value: "exact", text: "is exactly" }));
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.op = el("select", { id: "cz-op" }, ...[["", "any amount"], ["=", "="], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"], ["between", "between"]]
@@ -127,8 +128,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
           ...formRow("Amount", ui.op, el("span"), el("div", { className: "cz-match" }, ui.op, ui.amount, ui.and, ui.to,
             el("span", { className: "hint small", text: "either sign" }))),
           el("span"),
-          el("p", { id: "cz-similar-hint", className: "hint small",
-            text: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
+          tip("categorize-matching", "How rows are found", "Finds the rows to update. With Remember as rule, future imports that match get the same category."),
           el("span")),
         el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),

@@ -40,6 +40,16 @@ The same transaction removes the account's transfers: rows generated in mirrored
 
 **Why:** setup mistakes (wrong currency or match) should be fixable by removing and re-adding the account, and freeing the file records lets the same files be dropped again. Once rows are in Spendee, deleting them here would let a re-ingest export them twice. The other side of a removed pair keeps its category when it already has one, since it may have come from another pair or the user.
 
+## Removing one file
+
+*Where:* `internal/ledger/records.go` (`RemoveFile`) · *Updated:* 2026-12-15
+
+`RemoveFile(sha)` deletes one ingested file in one SQL transaction: its statements in every account (with their accept notes and backfill marks), their rows, every pair and mirror refusal touching those rows, the rows generated from them in mirrored wallets, and the file record. The other side of a live pair goes from `Transfer` back to uncategorized when unexported. Rules, pair rules and categories stay. It returns the file's name and the statements and rows deleted.
+
+It refuses, deleting nothing: an empty or unknown SHA, a mirrored wallet's generated file, and a file with a row that is exported or held, or mirrored into one that is. `RemoveAccount` shares `removePairs`, which takes the query that selects the rows being removed.
+
+**Why:** a wrong or duplicate file should be fixable without removing the whole wallet. The key is the SHA because two copies of a statement can share a name and a period. An exported row can't go, since importing the file again would export it twice. A row that a later file repeats is stored only under the first file, so removing the first file takes it from both; importing the first file again brings it back.
+
 ## Rules
 
 *Where:* `internal/ledger/rules.go` · *Updated:* 2026-12-03
@@ -88,7 +98,7 @@ Migration 8 rebuilds `rules` with `INTEGER PRIMARY KEY AUTOINCREMENT`, keeping t
 
 *Where:* `internal/ledger/backup.go` · *Updated:* 2026-12-15
 
-`Backup(dir, now)` writes a consistent copy with `VACUUM INTO` to `dir/finex-YYYYMMDD-HHMMSS.db` (UTC), then deletes all but the newest 20. A second backup in the same second gets a suffix one higher than any already in the folder. A failed copy's partial file is removed. Pruning matches on the file name only, so a folder name containing `[` or `*` is still pruned. `BackupReset` makes the copy Start over needs, named `finex-reset-<timestamp>.db`, and `BackupExportReset` the one before Reset export history, named `finex-before-export-reset-<timestamp>.db`. Both run the same readability check and are never pruned; see the Start over entry in `app.md`.
+`Backup(dir, now)` writes a consistent copy with `VACUUM INTO` to `dir/finex-YYYYMMDD-HHMMSS.db` (UTC), then deletes all but the newest 20. A second backup in the same second gets a suffix one higher than any already in the folder. A failed copy's partial file is removed. Pruning matches on the file name only, so a folder name containing `[` or `*` is still pruned. `BackupReset` makes the copy Start over needs, named `finex-reset-<timestamp>.db`, and `BackupExportReset` the one before Reset export history, named `finex-before-export-reset-<timestamp>.db`, and `BackupRemoveFile` the one before a statement file is removed, named `finex-before-remove-file-<timestamp>.db`. All three run the same readability check and are never pruned; see the Start over entry in `app.md`.
 
 **Why:** `VACUUM INTO` copies a live WAL database with no separate checkpoint and gives a file `Open` accepts. UTC keeps name order equal to time order across daylight-saving changes. The suffix is one above the highest, not the first free number: pruning may have deleted the plain name, and reusing it would give a new backup the oldest-looking name and get it pruned first.
 

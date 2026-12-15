@@ -5,6 +5,7 @@ import type { GoApp, On, Runtime } from "./api.d.ts";
 import type { FileView } from "./models.d.ts";
 import { el } from "./dom.ts";
 import { toastError } from "./toast.ts";
+import { initTips } from "./tips.ts";
 import * as files from "./files.ts";
 import * as wallets from "./wallets.ts";
 import * as categorize from "./categorize.ts";
@@ -73,6 +74,7 @@ const tabs = document.querySelectorAll<HTMLButtonElement>("[data-screen]");
 if (state.Error) {
   for (const b of tabs) b.disabled = true;
 } else {
+  await initTips(App); // before the screens, which build their tips in mount
   for (const [n, mod] of Object.entries(screens)) mod.mount($(n), App, runtime.EventsOn, newWallet);
   // Installs Wails' window drop listeners; without this no drop reaches Go's OnFileDrop.
   // The paths go to Go's handler, so the page callback is empty.

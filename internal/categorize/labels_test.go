@@ -100,7 +100,7 @@ func TestUsageCountsAcrossCase(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := Usage(led)
-	want := []LabelUse{
+	want := []Use{
 		{Name: "Alpha", Rules: 1},
 		{Name: "Home", Rows: 3, Rules: 1, Exported: 1},
 		{Name: "zeta", Rows: 1},

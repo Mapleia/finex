@@ -5,7 +5,7 @@
 // so after its error the page reloads what it shows.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportSettingsView, ExportView, FileView, LabelChange,
-  DismissalView, LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit,
+  DismissalView, UsageRow, UsageView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit, RemovedFile,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
@@ -23,6 +23,10 @@ export interface GoApp {
   SetExportFormat(id: string): Promise<void>;
   /** ResetExports resolves to the path of the backup it took first. */
   ResetExports(): Promise<string>;
+  DismissedTips(): Promise<string[]>;
+  /** DismissTip is refused for an ID Go has no tip for. */
+  DismissTip(id: string): Promise<void>;
+  ResetTips(): Promise<void>;
 
   Queue(): Promise<MatchView[]>;
   Search(text: string, mode: string, op: string, amount: string, to: string): Promise<MatchView[]>;
@@ -35,7 +39,9 @@ export interface GoApp {
   DismissSuggestion(pattern: string, category: string): Promise<void>;
   RestoreSuggestion(pattern: string, category: string): Promise<void>;
   RemoveRedundant(ruleID: number, ids: number[]): Promise<void>;
-  LabelUsage(): Promise<LabelView[]>;
+  LabelUsage(): Promise<UsageView[]>;
+  CategoryUsage(): Promise<UsageView[]>;
+  RowsWith(kind: string, name: string): Promise<UsageRow[]>;
   RemoveLabel(name: string): Promise<LabelChange>;
 
   PickFiles(): Promise<FileView[]>;
@@ -54,6 +60,8 @@ export interface GoApp {
   SaveCategories(edits: CategoryEdit[]): Promise<string>;
 
   Wallets(): Promise<WalletView[]>;
+  /** RemoveFile takes a StatementBlock.FileSHA. */
+  RemoveFile(sha: string): Promise<RemovedFile>;
   WalletDetail(accountID: string): Promise<WalletDetailView>;
   EditRow(r: EditRowRequest): Promise<void>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;

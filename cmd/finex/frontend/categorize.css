@@ -40,6 +40,7 @@
 .cz-match { display: flex; gap: var(--space-2); }
 .cz-match input { flex: 1; min-width: 0; }
 .cz-form .hint { margin: 0; }
+.cz-form .tip { font-size: var(--text-sm); }
 
 .cz-counts {
   display: flex;
@@ -74,4 +75,3 @@
 .cz-dismissed { margin-top: var(--space-2); }
 .cz-dismissed summary { font-size: var(--text-sm); }
 .cz-rules + .cz-rules { margin-top: 0; }
-

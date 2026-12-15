@@ -1,5 +1,6 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { BackfillView, ExportView, StatementBlock, TxnRow } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { BackfillView, ExportView, RemovedFile, StatementBlock, TxnRow } from "./models.d.ts";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
@@ -66,6 +67,52 @@ export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
   const to = sts.map((s) => s.To).reduce((a, b) => (b > a ? b : a));
   return `${from} to ${to}`;
 }
+
+/** YearGroup is the statements that start in one year, and whether any is red. */
+export interface YearGroup {
+  year: string;
+  blocks: StatementBlock[];
+  red: boolean;
+}
+
+// groupByYear groups statements by the year of their From date, newest year
+// first; each group keeps the input order.
+export function groupByYear(blocks: StatementBlock[]): YearGroup[] {
+  const groups = new Map<string, YearGroup>();
+  for (const b of blocks) {
+    const year = b.From.slice(0, 4);
+    const g = groups.get(year) ?? { year, blocks: [], red: false };
+    g.blocks.push(b);
+    g.red ||= b.Status === "red";
+    groups.set(year, g);
+  }
+  return [...groups.values()].sort((a, b) => (a.year < b.year ? 1 : -1));
+}
+
+// defaultYear is the year tab to open: the remembered one if it still exists,
+// else the newest year with a red statement, else the newest. "" for no years.
+export function defaultYear(groups: YearGroup[], remembered: string | undefined): string {
+  return (groups.find((g) => g.year === remembered) ?? groups.find((g) => g.red) ?? groups[0])?.year ?? "";
+}
+
+// nextProblem is the red statement after the one with ID current, newest year
+// first and in each year's order, wrapping round; the first when current is
+// undefined or not red; undefined when none is red.
+export function nextProblem(groups: YearGroup[], current: number | undefined): { year: string; id: number } | undefined {
+  const red = groups.flatMap((g) => g.blocks.filter((b) => b.Status === "red").map((b) => ({ year: g.year, id: b.ID })));
+  return red[(red.findIndex((p) => p.id === current) + 1) % red.length];
+}
+
+// fileCounts is "2 statements, 5 rows".
+const fileCounts = (statements: number, rows: number): string =>
+  `${count(statements, "statement", "statements")}, ${count(rows, "row", "rows")}`;
+
+/** The Remove confirm for a band's file. The counts are that file's own: two copies can share a name and period. */
+export const removeFileText = (b: Pick<StatementBlock, "File" | "FileStatements" | "FileRows">): string =>
+  `Remove ${b.File}: ${fileCounts(b.FileStatements, b.FileRows)}. A backup is saved first. Categories you set by hand on these rows are lost; rules apply again when you import the file.`;
+
+/** The toast after Remove, from what Go deleted. */
+export const removedFile = (r: RemovedFile): string => `Removed ${r.Name}: ${fileCounts(r.Statements, r.Rows)}.`;
 
 // editLock is why a row's category and labels can't be edited here, or "" when
 // they can. Go refuses the same rows.
