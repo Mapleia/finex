@@ -48,20 +48,32 @@ type intake struct {
 // intake reads the path; a .zip is opened in memory and gives one item per
 // file in it, in entry order.
 func (c *Core) intake(p string) []intake {
-	base := filepath.Base(p)
-	isZip := strings.EqualFold(filepath.Ext(p), ".zip")
+	data, msg := c.readSource(p)
+	if msg != "" {
+		return []intake{{src: source{path: p}, err: msg}}
+	}
+	return c.unpack(p, data)
+}
+
+// readSource reads the file at p, or says why it can't.
+func (c *Core) readSource(p string) ([]byte, string) {
 	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
-	if info, err := os.Stat(p); isZip && err == nil && info.Size() > maxZipBytes {
-		return []intake{{src: source{path: p}, err: msgZipTooLarge}}
+	if info, err := os.Stat(p); hasExt(p, ".zip") && err == nil && info.Size() > maxZipBytes {
+		return nil, msgZipTooLarge
 	}
 	data, err := c.readFile(p)
 	if err != nil {
-		return []intake{{src: source{path: p}, err: err.Error()}}
+		return nil, err.Error()
 	}
-	if !isZip {
-		return []intake{{file: base, data: data, src: source{path: p}}}
+	return data, ""
+}
+
+// unpack returns the items in the file at p, whose bytes are data.
+func (c *Core) unpack(p string, data []byte) []intake {
+	if hasExt(p, ".zip") {
+		return c.unzip(p, data)
 	}
-	return c.unzip(p, data)
+	return []intake{{file: filepath.Base(p), data: data, src: source{path: p}}}
 }
 
 // unzip lists the files of the zip at p, whose bytes are data. Folders are flattened; folders,

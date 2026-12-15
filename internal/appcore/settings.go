@@ -114,6 +114,7 @@ func (c *Core) StartOver() (StartOverResult, error) {
 	}
 	// The lists describe the old ledger, whatever happens next.
 	c.files = nil
+	c.folder = &folderState{}
 	c.exports = map[string]*walletsExport{}
 	// The sidecar files belong to the removed database; a stale one would be
 	// replayed into the new file.

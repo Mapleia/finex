@@ -1,0 +1,576 @@
+package appcore
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"finex/internal/ledger"
+	"finex/internal/money"
+	"finex/internal/pairing"
+	"finex/internal/parsers"
+	"finex/internal/statement"
+)
+
+// No test waits for the ticker: each calls lookFolder itself.
+func init() { lookEvery = time.Hour }
+
+const (
+	overlapsStored  = "its dates overlap a statement already in this wallet"
+	overlapsWaiting = "its dates overlap another file waiting in the list"
+)
+
+// folderCore returns a Core with rbcAccount whose statement folder is a new
+// folder holding the files in present, by name.
+func folderCore(t *testing.T, present map[string]string, opts ...func(*Config)) (*Core, *recorder, string) {
+	t.Helper()
+	c, rec := newTestCore(t, append(opts, shiftedPDF)...)
+	addTestAccount(t, c, rbcAccount)
+	dir := t.TempDir()
+	for name, data := range present {
+		writeFile(t, dir, name, data)
+	}
+	if v, err := c.SetStatementFolder(dir); err != nil || v.Path != dir || !v.Commit || v.Missing || v.Unrecognised == nil {
+		t.Fatalf("SetStatementFolder = %+v, %v", v, err)
+	}
+	return c, rec, dir
+}
+
+// lookTwice looks at the folder twice, which picks up every file that is there.
+func lookTwice(c *Core) {
+	c.lookFolder()
+	c.lookFolder()
+}
+
+// looks returns the folder:looked events so far.
+func looks(rec *recorder) []FolderLook {
+	var out []FolderLook
+	for _, e := range rec.all() {
+		if e.name == "folder:looked" {
+			out = append(out, e.data.(FolderLook))
+		}
+	}
+	return out
+}
+
+// wantCounts checks the events' Committed and Waiting, as "committed/waiting".
+func wantCounts(t *testing.T, rec *recorder, want ...string) {
+	t.Helper()
+	var got []string
+	for _, l := range looks(rec) {
+		got = append(got, fmt.Sprintf("%d/%d", l.Committed, l.Waiting))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("folder:looked events = %v, want %v", got, want)
+	}
+}
+
+// wantWaits checks that the list holds exactly one uncommitted file, held back
+// by reason, and that the wallet holds stored statements. It returns the file.
+func wantWaits(t *testing.T, c *Core, reason string, stored int) FileView {
+	t.Helper()
+	var waiting []FileView
+	for _, v := range c.PendingFiles() {
+		if v.Status != "committed" {
+			waiting = append(waiting, v)
+		}
+	}
+	wantStored(t, c, stored)
+	if len(waiting) != 1 || waiting[0].Waiting != reason || waiting[0].Auto {
+		t.Fatalf("waiting = %+v, want one file with reason %q", waiting, reason)
+	}
+	return waiting[0]
+}
+
+func wantStored(t *testing.T, c *Core, n int) {
+	t.Helper()
+	if sts, err := c.led.Statements(rbcAccount.ID); err != nil || len(sts) != n {
+		t.Errorf("wallet holds %d statements, %v; want %d", len(sts), err, n)
+	}
+}
+
+// snapshot describes every file in dir: name, modified time and bytes.
+func snapshot(t *testing.T, dir string) (out []string) {
+	t.Helper()
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
+		info, ierr := e.Info()
+		if err != nil || ierr != nil {
+			t.Fatal(err, ierr)
+		}
+		out = append(out, fmt.Sprint(e.Name(), info.ModTime(), data))
+	}
+	return out
+}
+
+func TestFolderCommitsCleanArrival(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	pdf := writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	z := writeFile(t, dir, "b.ZIP", string(zipBytes(t, []zipEntry{pdfEntry("in/b.pdf", 2), {name: "note.txt", data: []byte("hello")}})))
+	before := snapshot(t, dir)
+	c.lookFolder()
+	if got := c.PendingFiles(); len(got) != 0 || len(rec.all()) != 0 {
+		t.Fatalf("after one look: %+v, events %+v; want nothing", got, rec.all())
+	}
+	c.lookFolder()
+	c.lookFolder()
+	wantCounts(t, rec, "2/0")
+	for data, want := range map[string]ledger.FileSource{
+		"%PDF-fake-1": {Path: pdf, Auto: true}, "%PDF-fake-2": {Path: z, Entry: "in/b.pdf", Auto: true}} {
+		if f, ok, err := c.led.FileBySHA(ledger.FileSHA([]byte(data))); !ok || err != nil || f.FileSource != want {
+			t.Errorf("stored source = %+v, %v; want %+v", f.FileSource, err, want)
+		}
+	}
+	list := c.PendingFiles()
+	if len(list) != 2 || list[0].Status != "committed" || !list[0].Auto || !list[1].Auto {
+		t.Errorf("list = %+v, want two files committed by finex", list)
+	}
+	if d, err := c.WalletDetail(rbcAccount.ID); err != nil || len(d.Statements) != 2 || !d.Statements[0].Auto {
+		t.Errorf("WalletDetail = %+v, %v; want two statements added by finex", d.Statements, err)
+	}
+	if after := snapshot(t, dir); !slices.Equal(after, before) {
+		t.Errorf("the folder's files changed:\n%v\n%v", before, after)
+	}
+}
+
+// TestFolderHideCommitted: with committed files hidden, no event brings the
+// card back.
+func TestFolderHideCommitted(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	if err := c.SetHideCommitted(true); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0")
+	if got := c.PendingFiles(); len(got) != 0 || len(rec.all()) != 1 {
+		t.Errorf("list %+v, events %+v; want no card and one event", got, rec.all())
+	}
+}
+
+func TestFolderSwitchOff(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	if err := c.SetFolderCommit(false); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.StatementFolder(); err != nil || v.Commit {
+		t.Fatalf("StatementFolder = %+v, %v; want Commit off", v, err)
+	}
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	wantCounts(t, rec, "0/1")
+	wantWaits(t, c, "", 0)
+
+	// Waiting files stay the user's, whatever the switch says later.
+	if err := c.SetFolderCommit(true); err != nil {
+		t.Fatal(err)
+	}
+	lookTwice(c)
+	wantWaits(t, c, "", 0)
+	c = restart(t, c)
+	lookTwice(c)
+	wantWaits(t, c, "", 0)
+}
+
+// TestFolderPresentFilesWait also renames the file in letter case only, which
+// Windows treats as the same name.
+func TestFolderPresentFilesWait(t *testing.T) {
+	c, rec, dir := folderCore(t, map[string]string{"Été.pdf": "%PDF-fake-1"})
+	if err := os.Rename(filepath.Join(dir, "Été.pdf"), filepath.Join(dir, "éTÉ.PDF")); err != nil {
+		t.Fatal(err)
+	}
+	lookTwice(c)
+	wantCounts(t, rec, "0/1")
+	if v := wantWaits(t, c, "", 0); v.Name != "éTÉ.PDF" || v.Status != "balanced" {
+		t.Errorf("card = %+v, want éTÉ.PDF balanced", v)
+	}
+}
+
+func TestFolderPresentFilesWaitAfterRestart(t *testing.T) {
+	c, _, _ := folderCore(t, map[string]string{"a.pdf": "%PDF-fake-1"})
+	c = restart(t, c)
+	lookTwice(c)
+	wantWaits(t, c, "", 0)
+}
+
+// TestFolderPresentUnknown: while finex can't tell which files were there,
+// it takes none, and a later look still knows them.
+func TestFolderPresentUnknown(t *testing.T) {
+	c, rec, _ := folderCore(t, map[string]string{"a.pdf": "%PDF-fake-1"})
+	execSQL(t, c, "ALTER TABLE folder_present RENAME TO away")
+	lookTwice(c)
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("list = %+v, want nothing taken", got)
+	}
+	wantStored(t, c, 0)
+	execSQL(t, c, "ALTER TABLE away RENAME TO folder_present")
+	lookTwice(c)
+	wantCounts(t, rec, "0/1")
+	wantWaits(t, c, "", 0)
+}
+
+// TestFolderHoldsShiftedCopy is the original bug: the same rows in another
+// file, with the period a day longer.
+func TestFolderHoldsShiftedCopy(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	writeFile(t, dir, "a (1).pdf", "%PDF-shifted")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0", "0/1")
+	if v := wantWaits(t, c, overlapsStored, 1); v.Statements[0].Known != 4 {
+		t.Errorf("Known = %d, want 4", v.Statements[0].Known)
+	}
+}
+
+func TestFolderHoldsBothCopies(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	writeFile(t, dir, "b.pdf", "%PDF-shifted")
+	lookTwice(c)
+	wantCounts(t, rec, "0/2")
+	wantStored(t, c, 0)
+	for _, v := range c.PendingFiles() {
+		if v.Waiting != overlapsWaiting {
+			t.Errorf("%s: Waiting = %q, want %q", v.Name, v.Waiting, overlapsWaiting)
+		}
+	}
+}
+
+// TestFolderTakesAFileOnce: a removed or discarded file doesn't come back,
+// and one finex already has gets no card, under any name.
+func TestFolderTakesAFileOnce(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	byHand := c.AddFiles(writePDFs(t, 4)[2:])
+	if _, err := c.CommitFile(byHand[0].SHA); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "committed by hand.pdf", "%PDF-fake-3")
+	writeFile(t, dir, "waiting by hand.pdf", "%PDF-fake-4")
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	writeFile(t, dir, "same as a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0")
+	if err := c.SetFolderCommit(false); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "b.pdf", "%PDF-fake-2")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0", "0/1")
+
+	for _, v := range c.PendingFiles() {
+		if v.Status == "committed" {
+			if _, err := c.RemoveFile(v.SHA); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := c.DiscardFile(v.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := c.SetFolderCommit(true); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "a (1).pdf", "%PDF-fake-1")
+	writeFile(t, dir, "b (1).pdf", "%PDF-fake-2")
+	writeFile(t, dir, "zipped.zip", string(zipBytes(t, []zipEntry{pdfEntry("a.pdf", 1)})))
+	lookTwice(c)
+	wantCounts(t, rec, "1/0", "0/1")
+	c = restart(t, c)
+	lookTwice(c)
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("after a restart: %+v, want an empty list", got)
+	}
+	wantStored(t, c, 0)
+}
+
+func TestFolderGrowingFile(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	writeFile(t, dir, "a.csv", "hel")
+	c.lookFolder()
+	writeFile(t, dir, "a.csv", "hello")
+	c.lookFolder()
+	if n := len(looks(rec)); n != 0 {
+		t.Errorf("%d events while the file grew, want none", n)
+	}
+	c.lookFolder()
+	if n := len(looks(rec)); n != 1 {
+		t.Errorf("%d events once the file stayed the same, want 1", n)
+	}
+}
+
+// addNote registers a parser that reads note.csv as a clean statement of a
+// wallet of its own, which Hold lets through.
+func addNote(t *testing.T, c *Core) {
+	t.Helper()
+	day := time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC)
+	opening, closing := money.Minor(0), money.Minor(100)
+	c.reg.Add(statement.Parser{ID: "test-note", Institution: "Test", Format: "Note",
+		Kinds: []statement.Kind{statement.Chequing}, Proof: statement.ProofStatement,
+		Detect: func(f statement.File) statement.Confidence {
+			if f.Name == "note.csv" {
+				return statement.Content
+			}
+			return statement.None
+		},
+		Parse: func(statement.File) ([]statement.Statement, error) {
+			return []statement.Statement{{Account: "0007", Currency: "CAD", Kind: statement.Chequing, IDMethod: "content",
+				From: day, To: day, Opening: &opening, Closing: &closing,
+				Txns: []statement.Txn{{Date: day, Amount: 100, Description: "Sample", SourceID: "n1"}}}}, nil
+		},
+	})
+	addTestAccount(t, c, ledger.Account{ID: "note", Institution: "Test", Kind: statement.Chequing,
+		Formats: []string{"test-note"}, Currency: "CAD", Wallet: "Note", Match: "0007"})
+}
+
+func TestFolderUnrecognised(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	writeFile(t, dir, "note.csv", "hello")
+	broken := writeFile(t, dir, "broken.zip", "hello zip")
+	writeFile(t, dir, "ignored.txt", "hello text")
+	if err := os.Mkdir(filepath.Join(dir, "folder.pdf"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	lookTwice(c)
+	c.lookFolder()
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("list = %+v, want no card", got)
+	}
+	names := []string{"broken.zip", "note.csv"}
+	if got := looks(rec); len(got) != 1 || !slices.Equal(got[0].Folder.Unrecognised, names) || got[0].Waiting != 0 {
+		t.Errorf("events = %+v, want one naming %v", got, names)
+	}
+	if err := os.Remove(broken); err != nil {
+		t.Fatal(err)
+	}
+	c.lookFolder()
+	if v, err := c.StatementFolder(); err != nil || !slices.Equal(v.Unrecognised, names[1:]) || len(looks(rec)) != 2 {
+		t.Errorf("StatementFolder = %+v, %v; want only note.csv and one more event", v, err)
+	}
+
+	// A version that reads it lists it, and it waits although it is clean.
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, rec = bootTestCore(t, parsers.Registry(), c.cfg)
+	addNote(t, c)
+	lookTwice(c)
+	wantCounts(t, rec, "0/1")
+	wantWaits(t, c, "", 0)
+
+	// The same file arriving after that version does commit.
+	other, rec, dir := folderCore(t, nil)
+	addNote(t, other)
+	writeFile(t, dir, "note.csv", "hello")
+	lookTwice(other)
+	wantCounts(t, rec, "1/0")
+}
+
+// TestFolderErrorCard: a file of a known format that can't be read gets a card.
+func TestFolderErrorCard(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	c.reg.Add(statement.Parser{ID: "test-bad", Institution: "Test", Format: "Bad",
+		Detect: func(f statement.File) statement.Confidence {
+			if f.Name == "bad.csv" {
+				return statement.Content
+			}
+			return statement.None
+		},
+		Parse: func(statement.File) ([]statement.Statement, error) { return nil, errors.New("line 2 has no date") },
+	})
+	writeFile(t, dir, "bad.csv", "hello")
+	lookTwice(c)
+	c.lookFolder()
+	wantCounts(t, rec, "0/1")
+	if got := c.PendingFiles(); len(got) != 1 || got[0].Status != "error" || got[0].Message == "" {
+		t.Errorf("list = %+v, want one error card", got)
+	}
+}
+
+func TestFolderMissing(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	if err := os.Rename(dir, dir+"-away"); err != nil {
+		t.Fatal(err)
+	}
+	lookTwice(c)
+	if got := looks(rec); len(got) != 1 || !got[0].Folder.Missing {
+		t.Errorf("events = %+v, want one with Missing", got)
+	}
+	if v, err := c.StatementFolder(); err != nil || !v.Missing || v.Path != dir {
+		t.Errorf("StatementFolder = %+v, %v; want it missing", v, err)
+	}
+	if err := os.Rename(dir+"-away", dir); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	wantCounts(t, rec, "0/0", "0/0", "1/0")
+	if got := looks(rec); got[len(got)-1].Folder.Missing {
+		t.Error("the folder is back but still reported missing")
+	}
+}
+
+func TestFolderCommitFails(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	auto, failed := c.auto, false
+	c.auto = func(l *ledger.Ledger, now time.Time) (pairing.Result, error) {
+		if !failed {
+			failed = true
+			return failingAuto(l, now)
+		}
+		return auto(l, now)
+	}
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	writeFile(t, dir, "b.pdf", "%PDF-fake-2")
+	lookTwice(c)
+	lookTwice(c)
+	wantCounts(t, rec, "1/1")
+	v := wantWaits(t, c, "", 1)
+	if v.Name != "a.pdf" || v.Status != "balanced" || !strings.HasPrefix(v.Message, "Not saved: pairing couldn't finish: boom") {
+		t.Errorf("card = %+v, want a.pdf with the error", v)
+	}
+	if got, err := c.CommitFile(v.SHA); err != nil || got.Message != "" || got.Auto {
+		t.Errorf("CommitFile = %+v, %v; want it committed by the user", got, err)
+	}
+}
+
+// TestFolderSaveFails: a list that can't be stored takes no file, so none is
+// remembered without being stored, and says so once.
+func TestFolderSaveFails(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	execSQL(t, c, "CREATE TRIGGER broken BEFORE INSERT ON pending_files BEGIN SELECT RAISE(ABORT, 'boom'); END")
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	c.lookFolder()
+	evs := rec.all()
+	if len(evs) != 1 || evs[0].name != "file:notsaved" || !strings.HasPrefix(evs[0].data.(string), "Not saved: ") {
+		t.Errorf("events = %+v, want one file:notsaved", evs)
+	}
+	if got := c.PendingFiles(); len(got) != 0 {
+		t.Errorf("list = %+v, want it empty", got)
+	}
+	if m, err := c.led.FolderFiles(); err != nil || len(m) != 0 {
+		t.Errorf("remembered = %v, %v; want nothing", m, err)
+	}
+	execSQL(t, c, "DROP TRIGGER broken")
+	c.lookFolder()
+	wantCounts(t, rec, "1/0")
+}
+
+// TestFolderLookDropped ends a look whose files are read but not listed yet
+// in each way, and checks that nothing is listed, stored or remembered.
+func TestFolderLookDropped(t *testing.T) {
+	for name, interrupt := range map[string]func(*testing.T, *Core, string){
+		"start over": func(t *testing.T, c *Core, _ string) {
+			if _, err := c.StartOver(); err != nil {
+				t.Fatal(err)
+			}
+			if v, err := c.StatementFolder(); err != nil || v.Path != "" {
+				t.Errorf("StatementFolder after Start over = %+v, %v; want it off", v, err)
+			}
+		},
+		"same folder chosen again": func(t *testing.T, c *Core, dir string) {
+			if _, err := c.SetStatementFolder(dir); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"folder stopped": func(t *testing.T, c *Core, _ string) {
+			if v, err := c.SetStatementFolder(""); err != nil || v.Path != "" {
+				t.Fatalf("SetStatementFolder(\"\") = %+v, %v", v, err)
+			}
+		},
+		"a file is being read": func(t *testing.T, c *Core, _ string) {
+			c.mu.Lock()
+			c.files = append(c.files, &fileEntry{view: readingView("f99", "x.pdf")})
+			c.mu.Unlock()
+			t.Cleanup(func() { c.files = nil })
+		},
+		"close": func(t *testing.T, c *Core, _ string) {
+			if err := c.Close(); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			started, release := make(chan struct{}, 10), make(chan struct{})
+			c, rec, dir := folderCore(t, nil, gatePDF(started, release))
+			writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+			c.lookFolder()
+			done := make(chan struct{})
+			go func() { c.lookFolder(); close(done) }()
+			waitStarted(t, started, 1)
+			interrupt(t, c, dir)
+			close(release)
+			<-done
+			if evs := rec.all(); len(evs) != 0 {
+				t.Errorf("events = %+v, want none", evs)
+			}
+			led := c.led
+			if led == nil {
+				var err error
+				if led, err = ledger.Open(filepath.Join(c.cfg.DataDir, "finex.db")); err != nil {
+					t.Fatal(err)
+				}
+				defer led.Close()
+			}
+			pending, err1 := led.PendingFiles()
+			seen, err2 := led.FolderFiles()
+			_, stored, err3 := led.FileBySHA(ledger.FileSHA([]byte("%PDF-fake-1")))
+			if len(pending) != 0 || len(seen) != 0 || stored || err1 != nil || err2 != nil || err3 != nil {
+				t.Errorf("stored list %+v, remembered %v, committed %v (%v, %v, %v); want nothing", pending, seen, stored, err1, err2, err3)
+			}
+		})
+	}
+}
+
+func TestFolderWaitingReason(t *testing.T) {
+	c, rec := newTestCore(t)
+	dir := t.TempDir()
+	if _, err := c.SetStatementFolder(dir); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	wantCounts(t, rec, "0/1")
+	const reason = "finex can't tell which wallet it belongs to"
+	if evs := rec.all(); evs[0].name != "file:prepared" || evs[0].data.(FileView).Waiting != reason {
+		t.Errorf("first event = %+v, want the card with its reason", evs[0])
+	}
+	c = restart(t, c)
+	wantWaits(t, c, reason, 0)
+	addTestAccount(t, c, rbcAccount)
+	wantWaits(t, c, "", 0)
+	lookTwice(c)
+	v := wantWaits(t, c, "", 0)
+	if got := c.AddFiles(writePDFs(t, 2)[1:])[0]; got.Waiting != "" {
+		t.Errorf("a dropped file has Waiting %q, want none", got.Waiting)
+	}
+	if _, err := c.CommitFile(v.SHA); err != nil {
+		t.Errorf("committing it by hand: %v", err)
+	}
+}
+
+func TestSetStatementFolderRefuses(t *testing.T) {
+	c, _, dir := folderCore(t, nil)
+	before, err := c.StatementFolder()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{writeFile(t, dir, "a.pdf", "x"), filepath.Join(dir, "missing"), " "} {
+		if _, err := c.SetStatementFolder(bad); err == nil || !strings.HasPrefix(err.Error(), "This folder can't be read: ") {
+			t.Errorf("SetStatementFolder(%q) = %v, want it refused", bad, err)
+		}
+	}
+	if after, err := c.StatementFolder(); err != nil || !reflect.DeepEqual(after, before) {
+		t.Errorf("StatementFolder = %+v, %v; want %+v", after, err, before)
+	}
+}
