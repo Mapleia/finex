@@ -147,9 +147,10 @@ table { border-collapse: collapse; }
 /* Shared classes the screens reuse, so a screen's own sheet holds layout only.
    .hint muted text; .small small text; .empty-line an empty list's line;
    .check a label beside its checkbox or switch; .spaced room above a block;
-   .group a new group on a sheet; .link-button and .row-button a button drawn as a
+   .group a new group on a sheet; .sr-only text for screen readers only; .link-button and .row-button a button drawn as a
    link or as a plain row. */
 .hint { color: var(--muted); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .small { font-size: var(--text-sm); }
 .empty-line { margin: 0; padding: var(--space-2) 0; color: var(--muted); }
 .check { display: inline-flex; gap: var(--space-2); align-items: center; }
@@ -206,6 +207,10 @@ button.primary:not(:disabled):active { background: var(--ink); }
 .dialog::backdrop { background: rgba(17, 17, 17, 0.45); }
 .dialog h2 { margin-top: 0; }
 .dialog .buttons { margin-top: var(--space-4); }
+/* infoDialog: a read-only list; the body scrolls so Close stays in view. */
+.dialog.wide { width: min(64em, calc(100vw - 2 * var(--space-4))); max-width: none; }
+.dialog-scroll { max-height: 60vh; overflow: auto; }
+.dialog-scroll table { width: 100%; }
 
 /* Tabs (side-tabs.ts): a column of tabs beside the panel; a row above it when narrow or horizontal. */
 .side-tabs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-section); align-items: start; }

@@ -36,6 +36,14 @@ Two labels that differ only in case are one label. A label's canonical spelling 
 
 **Why:** a mistyped label must be removable and must stop being suggested, so it goes from every row. Labels on an exported row are finex's own record and play no part in batching, so the row keeps its batch; finex can't change Spendee, so `InSpendee` tells the user how many rows to fix there. A rule with nothing left to set would match rows and do nothing.
 
+## Usage of a category, and the rows behind a category or label
+
+*Where:* `internal/categorize/usage.go`, `labels.go`, `internal/appcore/categorize.go` · *Updated:* 2026-12-15
+
+`CategoryUsage` (`Core.CategoryUsage`) lists every category in the stored list order with the rows and rules that name it, using the same `Use` (`UsageView`) as labels. A category with no rows is listed; a category that rows hold but the list lacks is not. `Exported` counts rows in an export batch and held rows, the rows `EditCategories` leaves alone, so "Rows - Exported" is how many a delete uncategorizes. `RowsWith(kind, name)` (`Core.RowsWith`) returns the rows of a category (exact name) or label (any case, like `Usage`), newest first, never nil. It trims the name and refuses a blank one and any kind but "category" or "label". `UsageRow` is the page's row: it carries the wallet and the export batch's date (`BatchDates`, as the wallet view does) that `MatchView` lacks.
+
+**Why:** the page is untrusted, so Go owns the kind and name checks. The Categories tab needs counts from Go to tell the user what a delete will do.
+
 ## Apply refuses stale or empty requests
 
 *Where:* `internal/categorize/categorize.go` · *Updated:* 2026-12-03
