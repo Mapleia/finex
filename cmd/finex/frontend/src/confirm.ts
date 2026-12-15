@@ -56,3 +56,45 @@ export function confirmBox(o: ConfirmOptions): Confirm {
   box.addEventListener("keydown", (e) => { if ((e as KeyboardEvent).key === "Escape") close(); });
   return { box, open, close };
 }
+
+let dialogs = 0;
+
+export interface ConfirmDialog {
+  /** dialog is the modal window; put it in the page. */
+  dialog: HTMLDialogElement;
+  /** open shows the dialog modally with focus on Cancel. */
+  open(): void;
+  /** close shuts the dialog and, unless refocus is false, focuses the opener. */
+  close(refocus?: boolean): void;
+}
+
+/** confirmDialog builds a modal for a destructive action: label is its title, the confirm
+ *  button is red, and Cancel has focus first. Escape and Cancel close it and focus returns
+ *  to the opener. host and hideOpener don't apply. */
+export function confirmDialog(o: Omit<ConfirmOptions, "host" | "hideOpener">): ConfirmDialog {
+  const title = el("h2", { id: `confirm-dialog-${++dialogs}`, text: o.label });
+  const go = el("button", { type: "button", className: "danger", text: o.action });
+  const cancel = el("button", { type: "button", text: o.cancel ?? "Cancel" });
+  const dialog = el("dialog", { className: "dialog", "aria-labelledby": title.id },
+    title, ...o.body, el("div", { className: "buttons" }, go, cancel));
+  let refocus = true;
+  // The browser fires close for Escape and for close(), so focus returns here for both.
+  dialog.addEventListener("close", () => {
+    if (refocus) o.opener.focus();
+    refocus = true;
+  });
+  go.addEventListener("click", o.onConfirm);
+  cancel.addEventListener("click", () => dialog.close());
+  return {
+    dialog,
+    open() {
+      refocus = true; // a close(false) on a closed dialog fires no close event to reset it
+      dialog.showModal();
+      cancel.focus();
+    },
+    close(r = true) {
+      refocus = r;
+      dialog.close();
+    },
+  };
+}

@@ -27,7 +27,15 @@ export class FakeEl {
   }
 }
 
-/** install sets globalThis.document to a fake whose createElement makes FakeEls. */
+/** FakeDialog stands in for a <dialog>: showModal and close flip open, and close fires "close" as the browser does, also for Escape. */
+export class FakeDialog extends FakeEl {
+  open = false;
+  constructor() { super("dialog"); }
+  showModal() { this.open = true; }
+  close() { if (this.open) { this.open = false; this.dispatch("close"); } }
+}
+
+/** install sets globalThis.document to a fake whose createElement makes FakeEls (FakeDialogs for dialog). */
 export function install() {
-  (globalThis as any).document = { createElement: (tag: string) => new FakeEl(tag), activeElement: null };
+  (globalThis as any).document = { createElement: (tag: string) => (tag === "dialog" ? new FakeDialog() : new FakeEl(tag)), activeElement: null };
 }

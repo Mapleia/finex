@@ -1,6 +1,8 @@
 /* The settings screen: groups, each a heading with its content, ruled apart. */
 #settings section { max-width: 640px; padding: var(--space-3) 0; border-top: var(--rule); }
 #settings h1 { margin-bottom: var(--space-3); }
+/* A panel's first group sits at its top, with no rule above it. */
+#settings [role="tabpanel"] > section:first-child { padding-top: 0; border-top: 0; }
 #settings h2 { margin: 0 0 var(--space-2); }
 #settings .hint { margin: var(--space-2) 0; }
 #settings .confirm-box { margin-top: var(--space-3); }
