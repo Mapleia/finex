@@ -8,16 +8,18 @@
   third_party\xpdf and are installed beside pdftotext.exe, as xpdf's licence
   requires.
 
-  Per-machine only (needs admin): C:\Program Files\finex, with pdftotext.exe in
-  its bin folder, where the app looks for it. Nothing is installed under
-  LocalAppData, but uninstalling deletes the uninstalling user's data folder
-  (%LOCALAPPDATA%\finex); an upgrade keeps it.
+  Per-user only (no admin): the install folder defaults to
+  %LOCALAPPDATA%\Programs\finex, with pdftotext.exe in its bin folder, where
+  the app looks for it. The data folder (default <install folder>\data\) has
+  its own dialog. Both folders are written to HKCU\Software\finex (InstallDir,
+  DataDir), which the app reads. An upgrade reads them back and skips both
+  folder dialogs. A real uninstall deletes the data folder and the key.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
      xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="finex" Manufacturer="Mapleia" Version="$(Version)"
-           UpgradeCode="BD412DC7-1086-4674-9253-7BBAF1541A06" Scope="perMachine">
+           UpgradeCode="BD412DC7-1086-4674-9253-7BBAF1541A06" Scope="perUser">
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of finex is already installed." />
     <MediaTemplate EmbedCab="yes" />
 
@@ -25,49 +27,166 @@
     <Icon Id="AppIcon.ico" SourceFile="$(AppIcon)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
 
-    <!-- The data folder to delete, set only on a real uninstall: an upgrade
-         uninstalls the old version with UPGRADINGPRODUCTCODE set, and an empty
-         property makes RemoveFolderEx delete nothing. -->
-    <SetProperty Id="FINEXDATA" Value="[LocalAppDataFolder]finex\" After="AppSearch" Sequence="execute"
-                 Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    <!-- The folders chosen at the first install, read back before the dialogs
+         and before costing, so an upgrade or uninstall finds them. -->
+    <Property Id="INSTALLFOLDER" Secure="yes">
+      <RegistrySearch Id="InstallDirSearch" Root="HKCU" Key="Software\finex" Name="InstallDir" Type="raw" />
+    </Property>
+    <Property Id="DATAFOLDER" Secure="yes">
+      <RegistrySearch Id="DataDirSearch" Root="HKCU" Key="Software\finex" Name="DataDir" Type="raw" />
+    </Property>
 
-    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <!-- The data folder to delete, set only on a real uninstall, from the
+         registry value (an unset property makes RemoveFolderEx delete
+         nothing): an upgrade uninstalls the old version with
+         UPGRADINGPRODUCTCODE set. -->
+    <Property Id="FINEXDATADIR" Secure="yes">
+      <RegistrySearch Id="RemoveDataDirSearch" Root="HKCU" Key="Software\finex" Name="DataDir" Type="raw" />
+    </Property>
+    <SetProperty Id="FINEXDATA" Value="[FINEXDATADIR]" After="AppSearch" Sequence="execute"
+                 Condition='FINEXDATADIR AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)license.rtf" />
 
-    <StandardDirectory Id="ProgramFiles64Folder">
-      <Directory Id="INSTALLFOLDER" Name="finex">
-        <Directory Id="BINFOLDER" Name="bin" />
+    <!-- WixUI_InstallDir's dialog set, with a data-folder dialog after the
+         install folder. A major upgrade (WIX_UPGRADE_DETECTED) skips both
+         folder dialogs: the folders are fixed after the first install. -->
+    <UI Id="FinexUI">
+      <TextStyle Id="WixUI_Font_Normal" FaceName="Tahoma" Size="8" />
+      <TextStyle Id="WixUI_Font_Bigger" FaceName="Tahoma" Size="12" />
+      <TextStyle Id="WixUI_Font_Title" FaceName="Tahoma" Size="9" Bold="yes" />
+      <Property Id="DefaultUIFont" Value="WixUI_Font_Normal" />
+      <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+      <Property Id="ARPNOMODIFY" Value="1" />
+
+      <DialogRef Id="BrowseDlg" />
+      <DialogRef Id="DiskCostDlg" />
+      <DialogRef Id="ErrorDlg" />
+      <DialogRef Id="FatalError" />
+      <DialogRef Id="FilesInUse" />
+      <DialogRef Id="MsiRMFilesInUse" />
+      <DialogRef Id="PrepareDlg" />
+      <DialogRef Id="ProgressDlg" />
+      <DialogRef Id="ResumeDlg" />
+      <DialogRef Id="UserExit" />
+      <DialogRef Id="ExitDialog" />
+      <DialogRef Id="WelcomeDlg" />
+      <DialogRef Id="LicenseAgreementDlg" />
+      <DialogRef Id="InstallDirDlg" />
+      <DialogRef Id="VerifyReadyDlg" />
+      <DialogRef Id="MaintenanceWelcomeDlg" />
+      <DialogRef Id="MaintenanceTypeDlg" />
+
+      <Dialog Id="DataDirDlg" Width="370" Height="270" Title="[ProductName] Setup">
+        <Control Id="Next" Type="PushButton" X="236" Y="243" Width="56" Height="17" Default="yes" Text="&amp;Next">
+          <Publish Event="CheckTargetPath" Value="DATAFOLDER" Order="1" />
+          <Publish Event="SetTargetPath" Value="DATAFOLDER" Order="3" />
+          <Publish Event="NewDialog" Value="VerifyReadyDlg" Order="4" />
+        </Control>
+        <Control Id="Back" Type="PushButton" X="180" Y="243" Width="56" Height="17" Text="&amp;Back">
+          <Publish Event="NewDialog" Value="InstallDirDlg" />
+        </Control>
+        <Control Id="Cancel" Type="PushButton" X="304" Y="243" Width="56" Height="17" Cancel="yes" Text="Cancel">
+          <Publish Event="SpawnDialog" Value="CancelDlg" />
+        </Control>
+        <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="Click Next to use the default folder or click Change to choose another. It can't be changed after installing." />
+        <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
+                 Text="{\WixUI_Font_Title}Data Folder" />
+        <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
+        <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
+        <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
+        <Control Id="FolderLabel" Type="Text" X="20" Y="60" Width="290" Height="30" NoPrefix="yes"
+                 Text="Keep finex's data (ledger, backups, logs) in:" />
+        <Control Id="Folder" Type="PathEdit" X="20" Y="100" Width="320" Height="18" Property="DATAFOLDER" Sunken="yes" />
+        <Control Id="ChangeFolder" Type="PushButton" X="20" Y="120" Width="56" Height="17" Text="&amp;Change...">
+          <Publish Property="_BrowseProperty" Value="DATAFOLDER" Order="1" />
+          <Publish Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+        </Control>
+      </Dialog>
+
+      <Publish Dialog="BrowseDlg" Control="OK" Event="CheckTargetPath" Value="[_BrowseProperty]" Order="1" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="SetTargetPath" Value="[_BrowseProperty]" Order="3" />
+      <Publish Dialog="BrowseDlg" Control="OK" Event="EndDialog" Value="Return" Order="4" />
+
+      <Publish Dialog="ExitDialog" Control="Finish" Event="EndDialog" Value="Return" Order="999" />
+
+      <Publish Dialog="WelcomeDlg" Control="Next" Event="NewDialog" Value="LicenseAgreementDlg" Condition="NOT Installed" />
+
+      <Publish Dialog="LicenseAgreementDlg" Control="Back" Event="NewDialog" Value="WelcomeDlg" />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="InstallDirDlg"
+               Condition='LicenseAccepted = "1" AND NOT WIX_UPGRADE_DETECTED' />
+      <Publish Dialog="LicenseAgreementDlg" Control="Next" Event="NewDialog" Value="VerifyReadyDlg"
+               Condition='LicenseAccepted = "1" AND WIX_UPGRADE_DETECTED' />
+
+      <Publish Dialog="InstallDirDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="CheckTargetPath" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="SetTargetPath" Value="[WIXUI_INSTALLDIR]" Order="3" />
+      <Publish Dialog="InstallDirDlg" Control="Next" Event="NewDialog" Value="DataDirDlg" Order="4" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Property="_BrowseProperty" Value="[WIXUI_INSTALLDIR]" Order="1" />
+      <Publish Dialog="InstallDirDlg" Control="ChangeFolder" Event="SpawnDialog" Value="BrowseDlg" Order="2" />
+
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="DataDirDlg"
+               Order="1" Condition="NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="LicenseAgreementDlg"
+               Order="2" Condition="NOT Installed AND WIX_UPGRADE_DETECTED" />
+      <Publish Dialog="VerifyReadyDlg" Control="Back" Event="NewDialog" Value="MaintenanceTypeDlg"
+               Order="2" Condition="Installed AND NOT PATCH" />
+
+      <Publish Dialog="MaintenanceWelcomeDlg" Control="Next" Event="NewDialog" Value="MaintenanceTypeDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RepairButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="RemoveButton" Event="NewDialog" Value="VerifyReadyDlg" />
+      <Publish Dialog="MaintenanceTypeDlg" Control="Back" Event="NewDialog" Value="MaintenanceWelcomeDlg" />
+    </UI>
+    <UIRef Id="WixUI_Common" />
+
+    <!-- Per-user: Local\Programs\finex, the same as other per-user apps. The
+         data folder follows the install folder until its dialog changes it. -->
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="LocalProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="finex">
+          <Directory Id="BINFOLDER" Name="bin" />
+          <Directory Id="DATAFOLDER" Name="data" />
+        </Directory>
       </Directory>
     </StandardDirectory>
     <StandardDirectory Id="ProgramMenuFolder" />
 
     <Feature Id="Main" Title="finex" AllowAbsent="no">
-      <Component Directory="INSTALLFOLDER">
-        <File Id="AppExe" Source="$(AppExe)" Name="finex.exe" KeyPath="yes">
+
+      <!-- The per-user ICE rules want an HKCU key path in every component and
+           a RemoveFolder for each profile folder the package creates (it
+           removes a folder only when empty). App and Tools hold files with a
+           registry key path, so their GUIDs are fixed and must never change.
+           Settings holds the keys the app reads, the data folder and the
+           clean-up of both. -->
+      <Component Id="Settings" Directory="DATAFOLDER">
+        <RegistryKey Root="HKCU" Key="Software\finex" ForceDeleteOnUninstall="yes">
+          <RegistryValue Name="InstallDir" Type="string" Value="[INSTALLFOLDER]" KeyPath="yes" />
+          <RegistryValue Name="DataDir" Type="string" Value="[DATAFOLDER]" />
+        </RegistryKey>
+        <CreateFolder />
+        <RemoveFolder Id="RemoveDataFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveBinFolder" Directory="BINFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
+        <util:RemoveFolderEx Property="FINEXDATA" On="uninstall" />
+      </Component>
+      <Component Id="App" Guid="8EFAE31F-0AA1-4CEA-B81C-F3C1A3CFCF89" Directory="INSTALLFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\finex\Components" Name="App" Type="integer" Value="1" KeyPath="yes" />
+        <File Id="AppExe" Source="$(AppExe)" Name="finex.exe">
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="finex"
                     WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         </File>
-        <util:RemoveFolderEx Property="FINEXDATA" On="uninstall" />
-      </Component>
-      <Component Directory="INSTALLFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\LICENSE" Name="LICENSE" />
-      </Component>
-      <Component Directory="INSTALLFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\THIRD-PARTY-NOTICES.txt" Name="THIRD-PARTY-NOTICES.txt" />
       </Component>
-      <Component Directory="BINFOLDER">
+      <Component Id="Tools" Guid="274CCADC-04B0-4860-B8A8-FAD385E35C4C" Directory="BINFOLDER">
+        <RegistryValue Root="HKCU" Key="Software\finex\Components" Name="Tools" Type="integer" Value="1" KeyPath="yes" />
         <File Source="$(ToolsDir)\pdftotext.exe" Name="pdftotext.exe" />
-      </Component>
-      <Component Directory="BINFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\README" Name="xpdf-README.txt" />
-      </Component>
-      <Component Directory="BINFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\COPYING" Name="xpdf-COPYING.txt" />
-      </Component>
-      <Component Directory="BINFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\COPYING3" Name="xpdf-COPYING3.txt" />
-      </Component>
-      <Component Directory="BINFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\third_party\xpdf\pdftotext.txt" Name="xpdf-pdftotext.txt" />
       </Component>
     </Feature>
