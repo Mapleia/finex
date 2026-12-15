@@ -42,7 +42,7 @@ export function mount(section: HTMLElement, app: GoApp) {
     labelsSection,
     el("section", {},
       el("h2", { text: "Budgeting app" }),
-      el("label", { htmlFor: "export-format" }, "Export files for "), formatSelect,
+      el("label", {}, "Export files for", formatSelect),
       el("p", { className: "hint", text: "Forget that rows were exported, for example when you move to another app." }),
       resetBtn, resetHost),
     el("section", {}, el("h2", { text: "Files" }), hide.label),
