@@ -13,7 +13,7 @@ import { errorText, toast, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
+import { balanceText, hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
 import { lastTab, sideTabs } from "./side-tabs.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
@@ -360,6 +360,7 @@ async function openWallet(id: string) {
   filters.setAttribute("aria-label", "Filters");
   let pill = statePill(d.State);
   const span = coverage(d.Statements);
+  const balance = balanceText(d.Balance, d.Currency);
   const editSlot = el("div", { className: "wallets-form" });
   const edit = el("button", { type: "button", text: "Edit wallet" });
   edit.addEventListener("click", () => openForm(editSlot, formFromAccount(account), account, edit, () => openWallet(id)));
@@ -368,6 +369,8 @@ async function openWallet(id: string) {
     el("header", { className: "wallet-head" }, heading,
       pill,
       el("div", { className: "buttons wallet-tools" }, edit, remove),
+      ...(balance ? [el("p", { className: "wallet-sub wallet-balance" }, `${balance.label}: `, el("strong", { text: balance.amount }),
+        el("span", { className: balance.off ? "off" : "hint", text: ` ${balance.detail}` }))] : []),
       el("p", { className: "wallet-sub hint", text: span ? `${d.Currency} · ${span}` : d.Currency }),
       d.StartingAmount ? el("p", { className: "wallet-sub hint", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),

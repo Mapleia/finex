@@ -48,6 +48,7 @@
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
 .wallet-sub { grid-column: 1 / -1; margin: 0; }
+.wallet-balance .off { color: var(--error); }
 .wallet-filters { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 /* The statement list's toolbar: filters left, Next problem right, one centred line. */
 .wallet-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }

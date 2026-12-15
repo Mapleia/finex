@@ -15,6 +15,7 @@ import (
 	"finex/internal/export"
 	"finex/internal/ledger"
 	"finex/internal/money"
+	"finex/internal/statement"
 )
 
 // BlockerView is a statement that stops its wallet's export. Its reasons are
@@ -55,8 +56,19 @@ type WalletDetailView struct {
 	AccountID, Wallet, Currency string
 	State                       string // red, incomplete, uncategorized, nothing new or ready, as in the wallets list
 	StartingAmount              string // export.StartingAmount; "" when no opening balance is known
+	Balance                     WalletBalance
 	Statements                  []StatementBlock
 	Backfill                    BackfillView
+}
+
+// WalletBalance is the wallet's balance as finex works it out: its starting
+// amount plus every stored row. Every text is "" when no starting amount is known.
+type WalletBalance struct {
+	Amount        string
+	Date          string // the newest statement's To
+	Bank          string // the closing the newest statement gives; "" when it gives none
+	OffBy         string // how far Amount is from Bank; "" when they agree or Bank is ""
+	Contributions bool   // an investment or mirrored wallet: money put in, not its value
 }
 
 // StatementBlock is one statement of a wallet with its rows in statement order.
@@ -363,6 +375,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
+	v.Balance = walletBalance(a, start, sts, txns, text)
 	byStatement := map[int64][]ledger.Txn{}
 	for _, x := range txns {
 		byStatement[x.StatementID] = append(byStatement[x.StatementID], x)
@@ -393,6 +406,22 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		v.Statements = append(v.Statements, b)
 	}
 	return v, nil
+}
+
+// walletBalance works out a's balance from its starting amount and rows, and
+// compares it with the statement whose period ends last.
+func walletBalance(a ledger.Account, start *money.Minor, sts []ledger.Statement, txns []ledger.Txn, text func(money.Minor) string) WalletBalance {
+	if start == nil || len(sts) == 0 {
+		return WalletBalance{}
+	}
+	newest := slices.MaxFunc(sts, func(p, q ledger.Statement) int { return p.To.Compare(q.To) })
+	var sum money.Minor
+	for _, x := range txns {
+		sum += x.Amount
+	}
+	b := WalletBalance{Date: newest.To.Format(time.DateOnly), Contributions: a.Kind == statement.Investment || a.Kind == statement.Mirrored}
+	_, b.Bank, b.Amount, b.OffBy = statementFigures(start, newest.Closing, sum, text)
+	return b
 }
 
 // blockStatus is a statement's tag: "red" for a blocker, or for a row sum that
