@@ -1,9 +1,73 @@
 package appcore
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+
+	"finex/internal/export"
 )
+
+// FormatView is one import format the page can offer.
+type FormatView struct{ ID, Name string }
+
+// ExportSettingsView is the stored export format and the ones to choose from.
+type ExportSettingsView struct {
+	Format  string // the stored format's ID; may be one no format has
+	Formats []FormatView
+}
+
+// storedFormatID returns the stored export format ID, Spendee's when none is
+// stored. The caller holds c.mu.
+func (c *Core) storedFormatID() (string, error) {
+	id, err := c.led.Setting(exportFormatKey)
+	if id == "" {
+		id = export.Spendee.ID
+	}
+	return id, err
+}
+
+// exportFormat returns the chosen format: Spendee when none is stored, an
+// error naming a stored ID that no format has. The caller holds c.mu.
+func (c *Core) exportFormat() (export.Format, error) {
+	id, err := c.storedFormatID()
+	if err != nil {
+		return export.Format{}, err
+	}
+	f, ok := export.FormatByID(id)
+	if !ok {
+		return f, fmt.Errorf("the export format %q isn't known", id)
+	}
+	return f, nil
+}
+
+// ExportSettings returns the stored export format ID and every format. A
+// stored ID no format has is returned as it is, not an error, so the page can
+// show it and let the user pick a known one; builds still refuse it.
+func (c *Core) ExportSettings() (ExportSettingsView, error) {
+	return call(c, "export settings", func() (ExportSettingsView, error) {
+		id, err := c.storedFormatID()
+		if err != nil {
+			return ExportSettingsView{}, err
+		}
+		v := ExportSettingsView{Format: id, Formats: []FormatView{}}
+		for _, x := range export.Formats {
+			v.Formats = append(v.Formats, FormatView{x.ID, x.Name})
+		}
+		return v, nil
+	})
+}
+
+// SetExportFormat stores the format with the given ID. An ID no format has is
+// refused.
+func (c *Core) SetExportFormat(id string) error {
+	return callErr(c, "set export format", func() error {
+		if _, ok := export.FormatByID(id); !ok {
+			return fmt.Errorf("the export format %q isn't known", id)
+		}
+		return c.led.SetSetting(exportFormatKey, id)
+	})
+}
 
 // BackupDir is the folder that holds the database backups, for the page's
 // confirm text.

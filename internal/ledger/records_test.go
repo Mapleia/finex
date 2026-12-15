@@ -3,6 +3,7 @@ package ledger
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -632,5 +633,85 @@ func TestFileSHA(t *testing.T) {
 	const want = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
 	if got := FileSHA([]byte("abc")); got != want {
 		t.Errorf("FileSHA = %q, want %q", got, want)
+	}
+}
+
+func TestResetExports(t *testing.T) {
+	l := pairLedger(t)
+	a := addRow(t, l, "chq", day(2024, 6, 3), -1000, "SAMPLE ONE", "")
+	b := addRow(t, l, "chq", day(2024, 6, 10), -2000, "SAMPLE TWO", "")
+	held := addRow(t, l, "chq", day(2024, 6, 20), -3000, "SAMPLE THREE", "")
+	out, in := visaPayment(t, l)
+	if err := l.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	setCat(t, l, a, "Food", "tag")
+	if _, err := l.AddRule(Rule{Mode: Contains, Pattern: "SAMPLE", Category: "Food"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.AddPairs([]NewPair{{OutID: out, InID: in, How: ByAmount}}, nil, at); err != nil {
+		t.Fatal(err)
+	}
+	opening := money.Minor(5000)
+	if _, err := l.ConfirmBatch("chq", []int64{a}, &opening, day(2024, 6, 1), day(2024, 7, 1)); err != nil {
+		t.Fatal(err)
+	}
+	export(t, l, b)
+	if err := l.Hold([]int64{held}); err != nil {
+		t.Fatal(err)
+	}
+	// unexported strips the export state from txns, the only thing a reset may change.
+	unexported := func(xs []Txn) []Txn {
+		xs = slices.Clone(xs)
+		for i := range xs {
+			xs[i].BatchID, xs[i].Held = 0, false
+		}
+		return xs
+	}
+	snap := func() (txns []Txn, rest []any) {
+		for _, read := range []func() (any, error){
+			func() (any, error) { return l.Rules() },
+			func() (any, error) { return l.Pairs() },
+			func() (any, error) { return l.Categories() },
+			func() (any, error) { return l.Labels() },
+			func() (any, error) { return l.Statements("chq") },
+		} {
+			v, err := read()
+			if err != nil {
+				t.Fatal(err)
+			}
+			rest = append(rest, v)
+		}
+		return mustTxns(t, l, "chq"), rest
+	}
+	wantTxns, wantRest := snap()
+
+	if err := l.ResetExports(); err != nil {
+		t.Fatal(err)
+	}
+
+	if has, err := l.HasBatch("chq"); err != nil || has {
+		t.Errorf("HasBatch = %v, %v; want false", has, err)
+	}
+	if _, found, err := l.ExportAnchor("chq"); err != nil || found {
+		t.Errorf("ExportAnchor found = %v, %v; want not found", found, err)
+	}
+	gotTxns, gotRest := snap()
+	for _, x := range gotTxns {
+		if x.BatchID != 0 || x.Held {
+			t.Errorf("txn %d still has batch %d, held %v", x.ID, x.BatchID, x.Held)
+		}
+	}
+	if !reflect.DeepEqual(gotTxns, unexported(wantTxns)) {
+		t.Errorf("txns changed beyond export state:\n got %+v\nwant %+v", gotTxns, unexported(wantTxns))
+	}
+	if !reflect.DeepEqual(gotRest, wantRest) {
+		t.Errorf("rules, pairs, categories, labels or statements changed:\n got %v\nwant %v", gotRest, wantRest)
+	}
+}
+
+func TestResetExportsEmpty(t *testing.T) {
+	if err := pairLedger(t).ResetExports(); err != nil {
+		t.Errorf("ResetExports with no batches = %v, want nil", err)
 	}
 }

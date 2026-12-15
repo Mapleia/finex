@@ -4,7 +4,7 @@
 // Wails drops any value returned with it. A write that fails stores nothing,
 // so after its error the page reloads what it shows.
 import type {
-  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportView, FileView, LabelChange,
+  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportSettingsView, ExportView, FileView, LabelChange,
   DismissalView, LabelView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
@@ -19,6 +19,10 @@ export interface GoApp {
   OpenDataFolder(): Promise<void>;
   BackupDir(): Promise<string>;
   StartOver(): Promise<StartOverResult>;
+  ExportSettings(): Promise<ExportSettingsView>;
+  SetExportFormat(id: string): Promise<void>;
+  /** ResetExports resolves to the path of the backup it took first. */
+  ResetExports(): Promise<string>;
 
   Queue(): Promise<MatchView[]>;
   Search(text: string, mode: string, op: string, amount: string, to: string): Promise<MatchView[]>;
@@ -61,6 +65,8 @@ export interface GoApp {
   UnmarkUnavailable(accountID: string, from: string, to: string): Promise<void>;
   BuildExport(accountID: string): Promise<ExportView>;
   SaveExport(accountID: string, newCategoriesOK: boolean): Promise<boolean>;
+  /** SaveSheet resolves to false when the user cancelled the dialog. */
+  SaveSheet(): Promise<boolean>;
   ConfirmExport(accountID: string): Promise<void>;
 
   Transfers(): Promise<TransfersView>;

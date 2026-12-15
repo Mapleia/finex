@@ -76,7 +76,7 @@ func TestCoreRemoveLabelLeavesUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := c.RemoveLabel("oops")
-	if want := (LabelChange{Rows: 1, InSpendee: 1, Rules: 1}); err != nil || res != want {
+	if want := (LabelChange{Rows: 1, Exported: 1, Rules: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
 	if u, err := c.LabelUsage(); err != nil || !slices.Equal(u, []LabelView{{Name: "Keep", Rows: 1, Rules: 1, Exported: 1}}) {

@@ -191,7 +191,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Wallet != "Wise a" || v.Rows == 0 || len(v.Mapping) == 0 || v.Saved {
+	if v.Wallet != "Wise a" || v.Rows == 0 || len(v.Steps) == 0 || v.Saved {
 		t.Errorf("ExportView = %+v", v)
 	}
 	built := slices.Clone(c.exports["a"].file.CSV)
@@ -229,14 +229,8 @@ func TestExportRoundTrip(t *testing.T) {
 func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	if _, err := c.BuildExport("a"); err != nil {
-		t.Fatal(err)
-	}
+	savedExport(t, c)
 	saved := slices.Clone(c.exports["a"].file.TxnIDs)
-	path := filepath.Join(t.TempDir(), "out.csv")
-	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
-		t.Fatal(err)
-	}
 	txns, _ := c.led.Txns("a")
 	ledgertest.SetCategory(t, c.led, txns[0].ID, "Groceries")
 	if err := c.ConfirmExport("a"); err != nil {
@@ -409,6 +403,15 @@ func TestWalletsSetsState(t *testing.T) {
 			ingestFixture(t, c, walletsFixture(walletsJan))
 			return c
 		}},
+		{"ready", func(t *testing.T) *Core { // YNAB imports no categories
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			ingestFixture(t, c, walletsFixture(walletsJan))
+			if err := c.SetExportFormat("ynab"); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}},
 		{"nothing new", func(t *testing.T) *Core {
 			c, _ := newTestCore(t)
 			addTestAccount(t, c, walletsAccount("a", "11111111"))
@@ -459,12 +462,7 @@ func walletsWiseCSV(t *testing.T, from, to, id, date, amount, balance string) st
 func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	if _, err := c.BuildExport("a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
-		t.Fatal(err)
-	}
+	savedExport(t, c)
 	first := c.exports["a"].file
 	// December opens at 20.00 and closes at 0.00, where January opens.
 	ingestFixture(t, c, walletsWiseCSV(t, "2023-12-01", "2023-12-31", "DEC-1", "15-12-2023", "-20.00", "0.00"))
@@ -969,5 +967,202 @@ func TestEditRowRefusesClearingWhatIsSetAgain(t *testing.T) {
 				t.Errorf("row after the refusal = %+v, want unchanged %+v", got, x)
 			}
 		})
+	}
+}
+
+func TestSaveSheet(t *testing.T) {
+	c, _ := newTestCore(t)
+	var asked int
+	if saved, err := c.SaveSheet(func(string) string { asked++; return "" }); saved || err == nil || err.Error() != "Nothing to export." || asked != 0 {
+		t.Fatalf("empty ledger: %v, %v, asked %d; want Nothing to export. and no dialog", saved, err, asked)
+	}
+
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	kept := slices.Clone(c.exports["a"].file.CSV)
+	path := filepath.Join(t.TempDir(), "sheet.csv")
+	var offered string
+	saved, err := c.SaveSheet(func(name string) string { offered = name; return path })
+	if err != nil || !saved || offered != "finex 2026-11-27.csv" {
+		t.Fatalf("SaveSheet = %v, %v, offered %q", saved, err, offered)
+	}
+	disk, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(disk), "\xef\xbb\xbfDate,Account,Wallet,") {
+		t.Fatalf("file starts %.40q, err %v", disk, err)
+	}
+	if left, _ := filepath.Glob(path + "*.tmp"); len(left) != 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+	if e := c.exports["a"]; e == nil || e.saved || !bytes.Equal(e.file.CSV, kept) {
+		t.Errorf("kept build changed: %+v", e)
+	}
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("SaveSheet recorded a batch")
+	}
+
+	// Cancelling has no path to write to; the dialog must still have been asked.
+	var picked bool
+	if saved, err := c.SaveSheet(func(string) string { picked = true; return "" }); saved || err != nil || !picked {
+		t.Errorf("cancelled SaveSheet = %v, %v, asked %v", saved, err, picked)
+	}
+}
+
+// TestSaveSheetFailureKeepsFile: when the final rename fails, the file
+// already at the path keeps its bytes and no temp file is left.
+// TestSaveSheetEmptiedWhileOpen: a ledger emptied while the dialog is open
+// saves no header-only file.
+func TestSaveSheetEmptiedWhileOpen(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	path := filepath.Join(t.TempDir(), "sheet.csv")
+	saved, err := c.SaveSheet(func(string) string {
+		if _, err := c.StartOver(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	})
+	if saved || err == nil || err.Error() != "Nothing to export." {
+		t.Errorf("SaveSheet = %v, %v; want Nothing to export.", saved, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a file was written: %v", err)
+	}
+}
+
+func TestSaveSheetFailureKeepsFile(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sheet.csv")
+	// A folder at path makes the rename fail; its content must survive.
+	keep := filepath.Join(path, "keep.txt")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := c.SaveSheet(func(string) string { return path }); saved || err == nil {
+		t.Fatalf("SaveSheet over a folder = %v, %v; want an error", saved, err)
+	}
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "old" {
+		t.Errorf("existing content = %q, %v", b, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// savedExport builds and saves account "a" and returns the build.
+func savedExport(t *testing.T, c *Core) ExportView {
+	t.Helper()
+	v, err := c.BuildExport("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// confirmedExport builds, saves and confirms account "a" and returns the build.
+func confirmedExport(t *testing.T, c *Core) ExportView {
+	t.Helper()
+	v := savedExport(t, c)
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+func TestResetExports(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	first := confirmedExport(t, c)
+	if _, err := c.BuildExport("a"); err == nil {
+		t.Fatal("BuildExport after confirm: no error, want nothing new")
+	}
+	path, err := c.ResetExports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, name := filepath.Dir(path), filepath.Base(path); dir != c.BackupDir() || !strings.HasPrefix(name, "finex-before-export-reset-") {
+		t.Errorf("backup path %q", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error(err)
+	}
+	if v, err := c.BuildExport("a"); err != nil || v.StartingAmount == "" || v.Rows != first.Rows {
+		t.Errorf("BuildExport after reset = %+v, %v; want a starting amount and %d rows", v, err, first.Rows)
+	}
+}
+
+// TestResetExportsRunsRules: a rule removed after a row's export no longer
+// sets its category once the reset reopens the row.
+func TestResetExportsRunsRules(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	ingestFixture(t, c, walletsFixture(walletsJan))
+	if err := c.led.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := c.led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "Sample Cafe", Category: "Food"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.pairAll(); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range ledgertest.Txns(t, c.led, "a") {
+		if x.Category == "" {
+			ledgertest.SetCategory(t, c.led, x.ID, "Food")
+		}
+	}
+	confirmedExport(t, c)
+	if err := c.led.RemoveRule(rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResetExports(); err != nil {
+		t.Fatal(err)
+	}
+	if v := walletByID(t, c, "a"); v.Uncategorized != 1 {
+		t.Errorf("Uncategorized after reset = %d, want 1 (the rule's row back in the queue)", v.Uncategorized)
+	}
+}
+
+func TestResetExportsDropsKept(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	savedExport(t, c)
+	if _, err := c.ResetExports(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport after reset: no error")
+	}
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("a batch exists")
+	}
+}
+
+func TestResetExportsBackupFails(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	confirmedExport(t, c)
+	if err := os.RemoveAll(c.BackupDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.BackupDir(), []byte("not a folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResetExports(); err == nil {
+		t.Fatal("ResetExports without a backup: no error")
+	}
+	if has, _ := c.led.HasBatch("a"); !has {
+		t.Error("a failed backup still reset the batches")
 	}
 }

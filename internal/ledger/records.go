@@ -433,6 +433,25 @@ func (l *Ledger) Hold(ids []int64) error {
 	return tx.Commit()
 }
 
+// ResetExports forgets all export history in one transaction: every row loses
+// its batch and hold, and the batches (with their openings and anchors) are
+// deleted. Statements, rows, categories, labels, rules and pairs stay. Take
+// BackupExportReset first.
+func (l *Ledger) ResetExports() error {
+	tx, err := l.begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE txns SET batch_id=NULL, held=0`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM batches`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 // mustAffect returns an error with text msg when res changed no row.
 func mustAffect(res sql.Result, msg string) error {
 	n, err := res.RowsAffected()

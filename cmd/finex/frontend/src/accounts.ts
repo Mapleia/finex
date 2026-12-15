@@ -63,7 +63,7 @@ export function accountForm(o: AccountFormOptions): HTMLFormElement {
       ` ${f.Format}`));
     root.replaceChildren(
       el("h2", { text: form.ID ? "Edit wallet" : "Add wallet" }),
-      field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
+      field("Wallet (the wallet or account name in your budgeting app)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
       el("label", { className: "check" },
         el("input", {
           type: "checkbox", name: "Mirrored", checked: mirrored,

@@ -72,7 +72,7 @@ func (l *Ledger) AddMirrorRows(accountID string, sourceIDs []int64, rule *PairRu
 		case r.amount == 0:
 			return 0, fmt.Errorf("transaction %d has no amount", id)
 		case r.exported:
-			return 0, fmt.Errorf("transaction %d is already in Spendee", id)
+			return 0, fmt.Errorf("transaction %d is already exported", id)
 		case !r.movable():
 			return 0, fmt.Errorf("transaction %d is categorized %q", id, r.cat)
 		case r.paired:
@@ -169,7 +169,7 @@ func (l *Ledger) ReplaceMirror(mirrorPairID int64, p NewPair, rule *PairRule, at
 	}
 	gen, src := mirrorSides(out, in)
 	if gen.exported {
-		return fmt.Errorf("the mirrored row in wallet %q is already in Spendee, so it can't be replaced", gen.wallet)
+		return fmt.Errorf("the mirrored row in wallet %q is already exported, so it can't be replaced", gen.wallet)
 	}
 	if p.OutID != src.id && p.InID != src.id {
 		return fmt.Errorf("pair %d/%d doesn't include transaction %d, the mirrored row's source", p.OutID, p.InID, src.id)

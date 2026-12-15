@@ -6,12 +6,13 @@ import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
-import { startOverQuestion, startedOver } from "./settings-state.ts";
+import { startOverQuestion, startedOver, resetExportsText, exportsReset } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
 type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
 let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
-let current: Confirm | undefined;
+let formatSelect: HTMLSelectElement, resetBtn: HTMLButtonElement, resetHost: HTMLElement;
+let current: Confirm | undefined, resetConfirm: Confirm | undefined;
 let busy = false;
 
 /** mount builds the sheet. */
@@ -27,6 +28,11 @@ export function mount(section: HTMLElement, app: GoApp) {
   startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
   startBtn.addEventListener("click", askStartOver);
   confirmHost = el("div");
+  formatSelect = el("select", { id: "export-format" });
+  formatSelect.addEventListener("change", saveFormat);
+  resetBtn = el("button", { type: "button", text: "Reset export history" });
+  resetBtn.addEventListener("click", askReset);
+  resetHost = el("div");
   const categoriesSection = el("section", { className: "categories" });
   const labelsSection = el("section", { className: "labels" });
   lists.mount(categoriesSection, labelsSection, app);
@@ -34,6 +40,11 @@ export function mount(section: HTMLElement, app: GoApp) {
     el("h1", { text: "Settings" }),
     categoriesSection,
     labelsSection,
+    el("section", {},
+      el("h2", { text: "Budgeting app" }),
+      el("label", {}, "Export files for", formatSelect),
+      el("p", { className: "hint", text: "Forget that rows were exported, for example when you move to another app." }),
+      resetBtn, resetHost),
     el("section", {}, el("h2", { text: "Files" }), hide.label),
     el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
     el("section", {}, el("h2", { text: "Debug log" }),
@@ -46,6 +57,7 @@ export function mount(section: HTMLElement, app: GoApp) {
 export async function show() {
   closeConfirm();
   void lists.show();
+  void loadFormats().catch(toastError);
   try {
     const boot = await App.Boot();
     debug.input.checked = boot.DebugLog;
@@ -78,11 +90,70 @@ function toggle(text: string, save: (on: boolean) => Promise<void>): Switch {
   return { input, label: el("label", {}, input, text, state), show };
 }
 
-// closeConfirm drops the open confirm and shows Start over again, leaving focus where it is.
+// closeConfirm drops the open confirms and shows their buttons again, leaving focus where it is.
 function closeConfirm() {
   current?.close(false);
   current = undefined;
   confirmHost.replaceChildren();
+  resetConfirm?.close(false);
+  resetConfirm = undefined;
+  resetHost.replaceChildren();
+}
+
+// loadFormats fills the budgeting app select from Go and picks the saved format.
+async function loadFormats() {
+  const s = await App.ExportSettings();
+  const options = s.Formats.map((f) => el("option", { value: f.ID, text: f.Name }));
+  // A stored ID no format has gets its own disabled option, so the select shows it and any real choice repairs it.
+  if (!s.Formats.some((f) => f.ID === s.Format)) {
+    options.unshift(el("option", { value: s.Format, text: `Unknown format: ${s.Format}`, disabled: true }));
+  }
+  formatSelect.replaceChildren(...options);
+  formatSelect.value = s.Format;
+}
+
+// saveFormat saves the picked format; a failure puts the saved one back and shows Go's text.
+async function saveFormat() {
+  try {
+    await App.SetExportFormat(formatSelect.value);
+  } catch (err) {
+    toastError(err);
+    await loadFormats().catch(toastError);
+  }
+}
+
+// askReset opens the reset confirm in place of the button; Cancel has focus first.
+async function askReset() {
+  let dir: string;
+  try {
+    dir = await App.BackupDir();
+  } catch (err) {
+    toastError(err);
+    return;
+  }
+  closeConfirm();
+  const t = resetExportsText(dir);
+  resetConfirm = confirmBox({
+    label: "Reset export history", opener: resetBtn, hideOpener: true, action: "Reset export history",
+    body: [el("p", { text: t.question }), el("ul", {}, ...t.effects.map((e) => el("li", { text: e })))],
+    onConfirm: resetExports,
+  });
+  resetHost.replaceChildren(resetConfirm.box);
+  resetConfirm.open();
+}
+
+async function resetExports() {
+  if (busy) return;
+  busy = true;
+  try {
+    toast(exportsReset(await App.ResetExports()));
+    closeConfirm();
+    void lists.show(); // the label table counts exported rows; other screens reload when opened
+  } catch (err) {
+    toastError(err);
+  } finally {
+    busy = false;
+  }
 }
 
 // askStartOver opens the confirm in place of the button; Cancel has focus first.

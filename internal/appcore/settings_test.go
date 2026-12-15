@@ -152,3 +152,65 @@ func TestStartOverSettingFailsWarns(t *testing.T) {
 		t.Errorf("StartOver = %+v, %v; want the backup path and a warning", res, err)
 	}
 }
+
+func TestExportFormatSetting(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	s, err := c.ExportSettings()
+	if err != nil || s.Format != "spendee" || len(s.Formats) != 2 || s.Formats[1] != (FormatView{ID: "ynab", Name: "YNAB"}) {
+		t.Fatalf("default ExportSettings = %+v, %v", s, err)
+	}
+	v, err := c.BuildExport("a")
+	if err != nil || v.App != "Spendee" || !v.Categories {
+		t.Fatalf("default BuildExport = %+v, %v", v, err)
+	}
+	if steps := strings.Join(v.Steps, "\n"); !strings.Contains(steps, `Pick the wallet "Wise a"`) || !strings.Contains(steps, "Include first row") || strings.Contains(steps, "{wallet}") {
+		t.Errorf("Spendee steps = %q", v.Steps)
+	}
+
+	if err := c.SetExportFormat("ynab"); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := c.ExportSettings(); err != nil || s.Format != "ynab" {
+		t.Errorf("after set, ExportSettings = %+v, %v", s, err)
+	}
+	v, err = c.BuildExport("a")
+	if err != nil || v.App != "YNAB" || v.Categories || !strings.HasPrefix(string(c.exports["a"].file.CSV), "Date,Payee,") {
+		t.Errorf("YNAB BuildExport = %+v, %v", v, err)
+	}
+	if steps := strings.Join(v.Steps, "\n"); strings.Contains(steps, "Include first row") || strings.Contains(steps, "Spendee") || strings.Contains(steps, "{wallet}") || !strings.Contains(steps, "Outflow → Outflow") {
+		t.Errorf("YNAB steps = %q", v.Steps)
+	}
+
+	for _, id := range []string{"x", ""} {
+		if err := c.SetExportFormat(id); err == nil {
+			t.Errorf("SetExportFormat(%q): no error", id)
+		}
+	}
+	if got, _ := c.led.Setting("export_format"); got != "ynab" {
+		t.Errorf("stored format = %q after refused sets, want ynab", got)
+	}
+
+	if err := c.led.SetSetting("export_format", "x"); err != nil {
+		t.Fatal(err)
+	}
+	// Settings must still list the formats, so the page can repair the value.
+	if s, err := c.ExportSettings(); err != nil || s.Format != "x" || len(s.Formats) != 2 {
+		t.Errorf("ExportSettings with stored x = %+v, %v; want Format x, both formats, no error", s, err)
+	}
+	if _, err := c.BuildExport("a"); err == nil || !strings.Contains(err.Error(), `"x"`) {
+		t.Errorf("BuildExport with stored x: %v, want an error naming x", err)
+	}
+}
+
+func TestBuildExportYNABUncategorized(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	ingestFixture(t, c, walletsFixture(walletsJan))
+	if err := c.SetExportFormat("ynab"); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.BuildExport("a"); err != nil || v.Rows == 0 || len(v.NewCategories) != 0 {
+		t.Errorf("YNAB BuildExport = %+v, %v", v, err)
+	}
+}

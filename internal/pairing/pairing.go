@@ -668,8 +668,8 @@ func MirrorTo(led *ledger.Ledger, txnID int64, accountID string, remember bool, 
 	return err
 }
 
-// Pending returns the live pairs with a side not in Spendee, newest first. A
-// held side counts as not in Spendee here.
+// Pending returns the live pairs with a side not exported, newest first. A
+// held side counts as not exported here.
 func Pending(led *ledger.Ledger) ([]Pairing, error) {
 	s, err := load(led)
 	if err != nil {

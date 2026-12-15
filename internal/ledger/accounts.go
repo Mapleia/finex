@@ -14,20 +14,20 @@ import (
 )
 
 // Account is one set-up account: where its statements come from and which
-// Spendee wallet its rows are exported to.
+// wallet its rows are exported to.
 type Account struct {
 	ID          string // stable slug, e.g. "rbc-visa"
 	Institution string
 	Kind        statement.Kind
 	Formats     []string // parser IDs
 	Currency    string
-	Wallet      string    // Spendee wallet name
+	Wallet      string    // the wallet or account name in the budgeting app
 	Match       string    // identifier suffixes, comma-separated, e.g. "4321, 8765" or a Wise balance id
 	Start       time.Time // backfill hint, zero = none; never decides what is exported
 }
 
 // trimmed returns a with surrounding spaces removed from its text fields, so
-// " rbc-visa" and "rbc-visa" are one account and a wallet name matches Spendee's.
+// " rbc-visa" and "rbc-visa" are one account and a wallet name matches the app's.
 // Match becomes its items joined with ", ".
 func (a Account) trimmed() Account {
 	a.ID = strings.TrimSpace(a.ID)
@@ -291,7 +291,7 @@ func removePairs(tx *txn, id string) error {
 		JOIN accounts a ON a.id = g.account_id AND a.kind = ?
 		WHERE p.how = ? AND (g.batch_id IS NOT NULL OR g.held = 1) LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
 	if err == nil {
-		return fmt.Errorf("its rows are mirrored into wallet %q, which is already in Spendee or a saved export", wallet)
+		return fmt.Errorf("its rows are mirrored into wallet %q, which is already exported or in a saved export", wallet)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -431,7 +431,7 @@ type RemovedCategory struct {
 
 // EditCategories makes edits the category list, in their order, in one SQL
 // transaction. A rename reaches every unexported, unheld row and every rule;
-// exported and held rows keep the name Spendee has. A category no entry
+// exported and held rows keep the name the export has. A category no entry
 // names as Was is removed: its unexported, unheld rows become uncategorized
 // (labels stay) and its rules are deleted. Names are trimmed. It refuses a
 // Was that isn't a category or is listed twice, a blank Name, a Name listed

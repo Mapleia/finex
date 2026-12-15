@@ -67,6 +67,7 @@ type BootState struct {
 const (
 	debugLogKey      = "debug_log"
 	hideCommittedKey = "hide_committed"
+	exportFormatKey  = "export_format" // an export.Format ID; missing means Spendee
 )
 
 // New returns a Core; call Boot before anything else.

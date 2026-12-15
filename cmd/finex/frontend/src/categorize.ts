@@ -442,7 +442,7 @@ function renderMatches() {
       el("td", {}, tick), el("td", { text: m.Date }), el("td", { text: m.Wallet }),
       el("td", {}, ...described(m)), el("td", { className: "num", text: m.Amount }),
       el("td", { text: current || "—" }));
-    if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "In Spendee" }));
+    if (m.Exported) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "Exported" }));
     if (m.Paired) row.lastElementChild!.append(el("span", { className: "cz-exported", text: "Paired" }));
     return row;
   })));

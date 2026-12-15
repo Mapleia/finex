@@ -74,7 +74,7 @@ export interface LabelView {
 
 export interface LabelChange {
   Rows: number;
-  InSpendee: number;
+  Exported: number;
   Rules: number;
   RulesDeleted: number;
 }
@@ -179,9 +179,11 @@ export interface ExportView {
   AccountID: string;
   Wallet: string;
   Name: string;
+  App: string;
+  Categories: boolean;
   Rows: number;
   StartingAmount: string;
-  Mapping: string[];
+  Steps: string[];
   NewCategories: string[];
   MaybeTransfers: string;
   Saved: boolean;
@@ -212,6 +214,11 @@ export interface MirrorRequest {
 export interface StartOverResult {
   Backup: string;
   Warning: string;
+}
+
+export interface ExportSettingsView {
+  Format: string;
+  Formats: FormatView[];
 }
 
 export interface KeptView {
@@ -315,6 +322,11 @@ export interface PairRuleView {
   Mode: string;
   Pattern: string;
   OtherWallet: string;
+}
+
+export interface FormatView {
+  ID: string;
+  Name: string;
 }
 
 export interface Choice {

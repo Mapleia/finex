@@ -96,7 +96,7 @@ Apply sends the search text and mode, the IDs of the ticked rows that are visibl
 
 *Where:* `internal/appcore/categorize.go` · *Updated:* 2026-11-27
 
-`Apply` returns `Rows changed: N.` and, when some changed rows were already exported, adds ` M of them are already in Spendee; change them there too.` The ledger changes either way. The wording avoids plurals ("1 rows").
+`Apply` returns `Rows changed: N.` and, when some changed rows were already exported, adds ` M of them are already exported; change them in your budgeting app too.` The ledger changes either way. The wording avoids plurals ("1 rows").
 
 **Why:** Spendee has no import update, so an exported row's new category has to be edited there by hand.
 

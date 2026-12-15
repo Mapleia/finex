@@ -89,8 +89,8 @@ func TestCoreApplyMessageWarnsExported(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(got.Message, "1 of them are already in Spendee") {
-		t.Errorf("exported Apply = %+v, want the Spendee warning", got)
+	if !strings.Contains(got.Message, "1 of them are already exported") {
+		t.Errorf("exported Apply = %+v, want the exported warning", got)
 	}
 }
 

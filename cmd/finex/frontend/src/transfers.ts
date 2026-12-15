@@ -28,7 +28,7 @@ function column(node: HTMLElement, out: boolean) {
 // side is one row in its column: Out for the side money leaves, else In. It
 // reads date and wallet over the description, with the amount on the right.
 function side(s: TransferSide) {
-  const where = [s.Date, s.Wallet, ...(s.Exported ? ["In Spendee"] : []), ...(s.Held ? ["Saved export"] : [])].join(" · ");
+  const where = [s.Date, s.Wallet, ...(s.Exported ? ["Exported"] : []), ...(s.Held ? ["Saved export"] : [])].join(" · ");
   return column(el("div", { className: "tf-side" },
     el("span", { className: "tf-meta", text: where }), el("span", { className: "tf-desc", text: s.Description }),
     el("span", { className: "num", text: s.Amount })), s.Out);
@@ -156,7 +156,7 @@ function pairLine(p: PairView) {
     const confirm = confirmBox({
       label: `Unpair ${p.Out.Description}`, opener: open, action: "Unpair",
       body: [el("p", {}, el("strong", { text: `Unpair ${p.Out.Description} and ${p.In.Description}?` })),
-        el("p", { className: "tf-muted tf-small", text: `${effect} Rows already in a Spendee export are not changed.` })],
+        el("p", { className: "tf-muted tf-small", text: `${effect} Rows already exported are not changed.` })],
       onConfirm: () => run(() => app.Unpair(p.ID)),
     });
     confirm.box.classList.add("tf-confirm");
@@ -186,7 +186,7 @@ function render(v: TransfersView) {
       ...(v.Offers.length ? v.Offers.map(offer) : [empty("Nothing is waiting for its other side.")]))] : []),
     ...(v.Unpaired.length > 0 ? [group(`Unpaired transfers (${v.Unpaired.length})`, "Marked as transfers, with no other side yet",
       ...v.Unpaired.map(unpairedLine))] : []),
-    group("Paired", "Pairs with at least one side not yet in Spendee",
+    group("Paired", "Pairs with at least one side not yet exported",
       ...(v.Pairs.length ? v.Pairs.flatMap(pairLine) : [empty("No pairs waiting for export.")])));
   rules.replaceChildren(el("summary", { text: `Pair rules (${v.Rules.length})` }),
     v.Rules.length === 0 ? empty("No pair rules yet.") : el("table", {},
