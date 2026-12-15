@@ -53,9 +53,7 @@ export function mount(section: HTMLElement, app: GoApp) {
       el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
       el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
       el("section", {}, el("h2", { text: "Debug log" }), debug.label, el("p", { className: "hint" }, logs))) },
-    { id: "start-over", label: "Start over", panel: panel(el("section", {},
-      el("h2", { text: "Start over" }),
-      el("div", { className: "buttons" }, startBtn, tip("settings-start-over", "Backup copy", "Empties finex after saving a backup copy.")))) },
+    { id: "start-over", label: "Start over", panel: panel(startOverSection()) },
   ]);
   section.append(el("h1", { text: "Settings" }), tabs.root, dialogHost);
 }
@@ -198,4 +196,11 @@ function exportHistory(resetBtn: HTMLElement) {
   const h2 = el("h2", { text: "Export history" });
   return el("section", {}, h2, el("div", { className: "buttons" }, resetBtn,
     tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.", h2)));
+}
+
+// startOverSection is the Start over section, its tip's (?) in the heading like Export history's.
+function startOverSection() {
+  const h2 = el("h2", { text: "Start over" });
+  return el("section", {}, h2, el("div", { className: "buttons" }, startBtn,
+    tip("settings-start-over", "Start over", "Empties finex after saving a backup copy.", h2)));
 }
