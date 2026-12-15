@@ -9,7 +9,7 @@ import { confirmDialog } from "./confirm.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
 import { paintWaiting, type NewWallet } from "./waiting.ts";
-import { errorText, toast, toastError } from "./toast.ts";
+import { errorText, toast, toastError, whileDisabled } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
@@ -44,8 +44,8 @@ function fail(err: unknown) {
   error.textContent = errorText(err);
 }
 
-async function call<T>(fn: () => Promise<T>): Promise<T | undefined> {
-  error.textContent = "";
+async function call<T>(fn: () => Promise<T>, clear = true): Promise<T | undefined> {
+  if (clear) error.textContent = "";
   try {
     return await fn();
   } catch (err) {
@@ -77,7 +77,8 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
     paintWaiting(waitingBox, files, newWallet);
   });
   on("folder:looked", (look) => {
-    if (look.Committed > 0 && view.hidden) show(); // the folder committed statements; an open wallet reloads when closed
+    // The folder committed statements. An open wallet reloads when closed; a form, a panel or a focused button isn't disturbed.
+    if (look.Committed > 0 && view.hidden && !formSlot.hasChildNodes() && !panel.hasChildNodes() && !list.contains(document.activeElement)) show(true);
   });
   addButton = el("button", { type: "button", className: "primary", text: "Add wallet", onclick: () => openForm(formSlot, blankForm(), undefined, addButton, show) });
   formSlot = el("div", { className: "wallets-form" });
@@ -138,14 +139,15 @@ function setView(open: boolean) {
   view.hidden = !open;
 }
 
-export async function show() {
+// show reads the list again; background is a reload nobody asked for, which leaves the error line alone.
+export async function show(background = false) {
   setView(false);
   if (draft) {
     const d = draft;
     draft = undefined;
     await openForm(formSlot, d, undefined, addButton, show);
   }
-  const loaded = await call(() => Promise.all([App.Wallets(), App.PendingFiles()]));
+  const loaded = await call(() => Promise.all([App.Wallets(), App.PendingFiles()]), !background);
   if (!loaded) return;
   const [ws] = loaded;
   files = loaded[1];
@@ -452,7 +454,7 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   const removeBtn = el("button", { type: "button", text: "Remove", "aria-label": `Remove ${b.File}, ${b.From} to ${b.To}` });
   removeBtn.addEventListener("click", () => remove(b, removeBtn));
   const openBtn = el("button", { type: "button", text: "Open statement", "aria-label": `Open statement ${b.File}, ${b.From} to ${b.To}` });
-  openBtn.addEventListener("click", () => App.OpenStored(b.FileSHA).catch(toastError));
+  openBtn.addEventListener("click", () => whileDisabled(openBtn, () => App.OpenStored(b.FileSHA)));
   const section = el("section", { className: "group wallet-block" },
     el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}${b.Auto ? " · Added automatically" : ""}` })),
       ...(b.FileSHA ? [el("div", { className: "buttons" }, ...(b.CanOpen ? [openBtn] : []), removeBtn)] : [])),
