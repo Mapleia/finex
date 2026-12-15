@@ -63,3 +63,16 @@ test("Show tips again clears the dismissals in Go and puts every tip back inline
   assert.ok(t.find("Got it"));
   assert.equal(t.find("About Mirrored"), undefined);
 });
+
+test("a tip given a title puts its (?) in the title once dismissed, and its note back under it on reset", async () => {
+  await setup(["settings-reset-exports"]);
+  const { el } = await import("./dom.ts");
+  const h2 = el("h2", { text: "Export history" }) as unknown as FakeEl;
+  const t = tip("settings-reset-exports", "Export history", "Forget exports.", h2 as any) as unknown as FakeEl;
+  assert.ok(h2.find("About Export history"));
+  assert.equal(t.find("About Export history"), undefined);
+  assert.ok(!texts(t).includes("Export history"));
+  await resetTips();
+  assert.equal(h2.find("About Export history"), undefined);
+  assert.ok(t.find("Got it"));
+});

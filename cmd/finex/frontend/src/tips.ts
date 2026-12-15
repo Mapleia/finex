@@ -33,11 +33,17 @@ export async function resetTips() {
   }
 }
 
-/** tip is the explanation text for topic short, kept apart from other tips by id (one of Go's tipIDs). */
-export function tip(id: string, short: string, text: string): HTMLElement {
+/**
+ * tip is the explanation text for topic short, kept apart from other tips by id (one of Go's tipIDs).
+ * Given a title (a section heading), a dismissed tip puts its (?) in the title instead of a short label.
+ */
+export function tip(id: string, short: string, text: string, title?: HTMLElement): HTMLElement {
   const popId = `tip-${id}`;
   const root = el("div", { className: "tip hint" });
+  const slot = el("span"); // the (?) in the title, empty while the note shows
+  title?.append(slot);
   const draw = (focusHelp = false) => {
+    slot.replaceChildren();
     if (!dismissed.has(id)) {
       const gotIt = el("button", { type: "button", text: "Got it" });
       gotIt.addEventListener("click", async () => {
@@ -61,7 +67,12 @@ export function tip(id: string, short: string, text: string): HTMLElement {
     help.addEventListener("focus", () => {
       if (help.matches(":focus-visible") && !pop.matches(":popover-open")) pop.showPopover();
     });
-    root.replaceChildren(el("span", { text: short }), " ", help, pop);
+    if (title) {
+      slot.replaceChildren(" ", help, pop);
+      root.replaceChildren();
+    } else {
+      root.replaceChildren(el("span", { text: short }), " ", help, pop);
+    }
     if (focusHelp) help.focus();
   };
   live.add({ root, draw: () => draw() });

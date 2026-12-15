@@ -47,9 +47,7 @@ export function mount(section: HTMLElement, app: GoApp) {
     { id: "export", label: "Export", panel: panel(
       el("section", {}, el("h2", { text: "Budgeting app" }),
         el("label", { className: "check" }, "Export files for", formatSelect)),
-      el("section", {}, el("h2", { text: "Export history" }),
-        el("div", { className: "buttons" }, resetBtn,
-          tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.")))) },
+      exportHistory(resetBtn)) },
     { id: "app", label: "App", panel: panel(
       el("section", {}, el("h2", { text: "Files" }), hide.label),
       el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
@@ -193,4 +191,11 @@ async function startOver() {
   } finally {
     busy = false;
   }
+}
+
+// exportHistory is the Export history section: its tip's (?) sits in the heading once dismissed.
+function exportHistory(resetBtn: HTMLElement) {
+  const h2 = el("h2", { text: "Export history" });
+  return el("section", {}, h2, el("div", { className: "buttons" }, resetBtn,
+    tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.", h2)));
 }
