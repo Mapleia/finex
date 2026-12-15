@@ -3,6 +3,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -25,44 +26,56 @@ func localDataDir() string {
 // is found=false; any other failure is an error.
 func registryDataDir() (dir string, found bool, err error) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, "Software\\finex", registry.QUERY_VALUE)
-	if err == registry.ErrNotExist {
-		return "", false, nil
+	if err == nil {
+		defer k.Close()
+		dir, _, err = k.GetStringValue("DataDir")
 	}
-	if err != nil {
-		return "", false, err
-	}
-	defer k.Close()
-	dir, _, err = k.GetStringValue("DataDir")
 	if err == registry.ErrNotExist {
 		return "", false, nil
 	}
 	return dir, err == nil, err
 }
 
+// writeProbe fails when dir can't take a new file. Tests replace it.
+var writeProbe = func(dir string) error {
+	f, err := os.CreateTemp(dir, ".finex-write-check-*")
+	if err != nil {
+		return err
+	}
+	f.Close()
+	return os.Remove(f.Name())
+}
+
 // chooseDataDir picks the folder holding finex.db, backups, logs and webview:
-// the installer's DataDir when lookup finds a non-empty one, else fallback().
-// A recorded folder must be absolute, an existing directory and writable;
-// otherwise it is an error and never replaced by the fallback.
-func chooseDataDir(lookup func() (string, bool, error), fallback func() string) (string, error) {
+// the installer's DataDir when lookup finds one, else localDataDir(). Only a
+// missing key or value falls back. A recorded folder must be non-empty,
+// absolute, an existing directory and writable; otherwise it is an error and
+// never replaced by the fallback.
+func chooseDataDir(lookup func() (string, bool, error)) (string, error) {
 	dir, found, err := lookup()
 	if err != nil {
 		return "", fmt.Errorf("cannot read the data folder setting: %w", err)
 	}
-	if !found || dir == "" {
-		return fallback(), nil
+	if !found {
+		return localDataDir(), nil
+	}
+	if dir == "" {
+		return "", errors.New("the data folder setting is empty")
 	}
 	if !filepath.IsAbs(dir) {
 		return "", fmt.Errorf("the data folder %s is not an absolute path", dir)
 	}
-	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
-		return "", fmt.Errorf("the data folder %s does not exist", dir)
-	}
-	f, err := os.CreateTemp(dir, ".finex-write-check-*")
+	dir = filepath.Clean(dir)
+	fi, err := os.Stat(dir)
 	if err != nil {
+		return "", fmt.Errorf("the data folder %s can't be opened: %w", dir, err)
+	}
+	if !fi.IsDir() {
+		return "", fmt.Errorf("the data folder %s is not a folder", dir)
+	}
+	if err := writeProbe(dir); err != nil {
 		return "", fmt.Errorf("the data folder %s is not writable: %w", dir, err)
 	}
-	f.Close()
-	os.Remove(f.Name())
 	return dir, nil
 }
 
