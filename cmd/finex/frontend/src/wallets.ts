@@ -146,7 +146,7 @@ export async function show() {
   paintWaiting(waitingBox, files, newWallet);
   if (ws.length === 0) {
     // One muted line, never a bare header.
-    list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 6, className: "wallets-hint", text: "No wallets yet." }))));
+    list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 6, className: "hint", text: "No wallets yet." }))));
     return;
   }
   list.replaceChildren(headRow(["Wallet", "Covers", "State", "Not exported", "Uncategorized", ""]));
@@ -164,7 +164,7 @@ function walletRows(w: WalletView) {
     const account = (await call(() => App.Accounts()))?.find((a) => a.ID === w.AccountID);
     if (account) await openForm(formSlot, formFromAccount(account), account, editBtn, show);
   });
-  const nameBtn = el("button", { type: "button", className: "wallets-name", text: w.Wallet });
+  const nameBtn = el("button", { type: "button", className: "link-button wallets-name", text: w.Wallet });
   nameBtn.dataset.account = w.AccountID;
   nameBtn.addEventListener("click", () => openWallet(w.AccountID));
   const covers = w.From ? `${w.From} to ${w.To} (${w.Statements})` : "No statements";
@@ -176,7 +176,7 @@ function walletRows(w: WalletView) {
     el("td", { text: String(w.Uncategorized) }),
     el("td", { className: "wallets-row-actions" }, editBtn, exportBtn))];
   for (const b of w.Blockers) {
-    const link = el("button", { type: "button", className: "wallets-reason", text: b.Period });
+    const link = el("button", { type: "button", className: "link-button wallets-reason", text: b.Period });
     link.addEventListener("click", () => openDetail(w, b.StatementID));
     rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 6 }, link)));
   }
@@ -187,7 +187,7 @@ function walletRows(w: WalletView) {
 function nextLine(w: WalletView): HTMLElement[] {
   const pill = w.Missing > 0 ? `${w.Missing} missing` : "";
   if (!w.Next && !pill) return [];
-  return [el("div", { className: "wallets-next" }, w.Next, ...(pill ? [" ", el("span", { className: "pill wallets-missing", text: pill })] : []))];
+  return [el("div", { className: "wallets-next hint small" }, w.Next, ...(pill ? [" ", el("span", { className: "pill wallets-missing", text: pill })] : []))];
 }
 
 async function openDetail(w: WalletView, id: number) {
@@ -206,9 +206,9 @@ async function openDetail(w: WalletView, id: number) {
     el("h2", { text: `${w.Wallet}: statement ${d.From} to ${d.To}` }),
     el("ul", { className: "wallets-problems" }, ...d.Blockers.map((r) => el("li", { text: r }))),
     sumsTable(sumLines(d)),
-    d.RowsSum ? "" : el("p", { className: "wallets-hint", text: "No printed opening to add the rows to." }),
+    d.RowsSum ? "" : el("p", { className: "hint", text: "No printed opening to add the rows to." }),
     el("ul", { className: "wallets-problems" }, ...d.Problems.map((p) => el("li", { text: p }))),
-    el("p", { className: "wallets-hint", text: "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above." }),
+    el("p", { className: "hint", text: "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above." }),
     rows,
     el("label", {}, "Note ", note),
     accept);
@@ -238,8 +238,8 @@ async function openExport(w: WalletView) {
     if (await call(() => App.SaveExport(v.AccountID, ok.checked))) confirm.hidden = false;
   });
   confirm.addEventListener("click", () => done(() => App.ConfirmExport(v.AccountID)));
-  if (v.MaybeTransfers) kids.push(el("p", { className: "wallets-hint", text: v.MaybeTransfers }));
-  kids.push(el("div", { className: "wallets-actions" }, save, confirm));
+  if (v.MaybeTransfers) kids.push(el("p", { className: "hint", text: v.MaybeTransfers }));
+  kids.push(el("div", { className: "buttons spaced" }, save, confirm));
   panel.replaceChildren(...kids);
 }
 
@@ -260,7 +260,7 @@ async function openWallet(id: string) {
   view.dataset.account = d.AccountID;
   const filter: RowFilter = { notExported: false, uncategorized: false };
   const blocks = el("div", { className: "wallet-blocks" });
-  const guide = el("section", { className: "wallet-backfill" });
+  const guide = el("section", { className: "group wallet-backfill" });
   let askedNo = false; // "No, keep going back" only hides the question
   const drawGuide = () => {
     guide.replaceChildren(...backfillSection(id, d.Backfill, askedNo, () => { askedNo = true; drawGuide(); },
@@ -268,7 +268,7 @@ async function openWallet(id: string) {
     guide.hidden = !hasBackfill(d.Backfill);
   };
   const drawBlocks = () => blocks.replaceChildren(...(d.Statements.length === 0
-    ? [el("p", { className: "wallets-hint", text: "No statements yet." })]
+    ? [el("p", { className: "hint", text: "No statements yet." })]
     : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
       () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))))));
   // reload fetches the wallet again after an edit, keeping the filters, then
@@ -285,7 +285,7 @@ async function openWallet(id: string) {
   const tick = (key: keyof RowFilter, text: string) => {
     const box = el("input", { type: "checkbox" });
     box.addEventListener("change", () => { filter[key] = box.checked; drawBlocks(); });
-    return el("label", {}, box, text);
+    return el("label", { className: "check" }, box, text);
   };
   const back = el("button", { type: "button", className: "wallet-back", text: "← Wallets" });
   back.addEventListener("click", closeView);
@@ -303,9 +303,9 @@ async function openWallet(id: string) {
   view.replaceChildren(back,
     el("header", { className: "wallet-head" }, heading,
       pill,
-      el("div", { className: "wallet-tools" }, edit, remove),
-      el("p", { className: "wallet-sub", text: span ? `${d.Currency} · ${span}` : d.Currency }),
-      d.StartingAmount ? el("p", { className: "wallet-sub", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
+      el("div", { className: "buttons wallet-tools" }, edit, remove),
+      el("p", { className: "wallet-sub hint", text: span ? `${d.Currency} · ${span}` : d.Currency }),
+      d.StartingAmount ? el("p", { className: "wallet-sub hint", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),
     editSlot, guide, filters, blocks);
   drawGuide();
@@ -331,14 +331,14 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
   for (const text of [b.Next, b.Marked]) if (text) out.push(el("p", { className: "wallet-next", text }));
   if (b.OfferFirst && !askedNo) {
     out.push(el("p", { text: "Opening balance is $0.00. Is this the first statement since the account opened?" }),
-      el("div", { className: "wallets-actions" },
+      el("div", { className: "buttons spaced" },
         button("Yes, this is the start", () => write(() => App.MarkFirstStatement(accountID, b.StatementID))),
         button("No, keep going back", dismiss)));
   }
   const offers: HTMLElement[] = [];
   if (b.Next) offers.push(button("The bank has nothing older", () => write(() => App.MarkNothingOlder(accountID, b.StatementID))));
   if (b.Marked) offers.push(button("Keep going back", () => write(() => App.ResumeBackfill(accountID))));
-  if (offers.length > 0) out.push(el("div", { className: "wallets-actions" }, ...offers));
+  if (offers.length > 0) out.push(el("div", { className: "buttons spaced" }, ...offers));
   if (b.Missing.length > 0) {
     out.push(el("table", { className: "wallet-gaps" },
       headRow(["From", "To", "State", ""]),
@@ -364,24 +364,24 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
       el("tbody", {}, ...rows.map((r) => {
         const cell = el("td", {}, categoryText(r));
         const lock = editLock(r);
-        const action = lock ? el("span", { className: "wallet-not-yet", text: lock })
+        const action = lock ? el("span", { className: "wallet-not-yet hint", text: lock })
           : el("button", { type: "button", className: "wallet-edit", text: "Edit", "aria-label": `Edit ${r.Date} ${r.Description}`, onclick: () => edit(r, cell) });
         if (!lock) action.dataset.row = String(r.ID);
         return el("tr", {},
           el("td", { className: "wallet-date", text: r.Date }),
           el("td", { text: r.Description }),
           cell,
-          el("td", { className: r.Exported ? "wallet-date" : "wallet-not-yet", text: r.Exported || "Not yet" }),
+          el("td", { className: r.Exported ? "wallet-date" : "wallet-not-yet hint", text: r.Exported || "Not yet" }),
           el("td", { className: "num", text: r.Amount }),
           el("td", {}, action));
       })))
-    : el("p", { className: "wallets-hint", text: b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement." });
+    : el("p", { className: "hint", text: b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement." });
   const tag = el("span", { className: "pill", text: statusLabel(b.Status) });
   tag.dataset.status = b.Status;
-  return el("section", { className: "wallet-block" },
-    el("header", {}, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file", text: ` · ${b.File}` })), tag),
+  return el("section", { className: "group wallet-block" },
+    el("header", {}, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` })), tag),
     table, sumsTable(sumLines(b)),
-    ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note", text: b.AcceptNote })] : []));
+    ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
 }
 
 // categoryText is a row's category and labels, or "Uncategorized".

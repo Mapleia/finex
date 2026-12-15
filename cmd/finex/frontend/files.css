@@ -9,17 +9,17 @@
   color: var(--muted);
 }
 #files .dropzone.wails-drop-target-active { border: 1.5px solid var(--ink); color: var(--ink); }
-#files .dropzone p { margin: 0 0 10px; font: 500 17px var(--head); }
+#files .dropzone p { margin: 0 0 var(--space-2); font: 500 var(--text-h2) var(--head); }
 
 #files .file-cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
-  gap: 16px;
+  gap: var(--space-4);
   align-items: start;
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 
-#files .file-card { padding: 14px 16px 16px; background: var(--sheet); border-top: var(--rule); }
+#files .file-card { padding: var(--space-4); background: var(--sheet); border-top: var(--rule); }
 /* Selected: the selection fill plus a 4px ink bar, so the state isn't colour alone. */
 #files .file-card[aria-selected="true"] { background: var(--selection); box-shadow: inset 4px 0 0 var(--ink); }
 #files .file-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
@@ -28,10 +28,10 @@
 #files .bulk {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   align-items: center;
-  margin-bottom: 16px;
-  padding: 10px 16px;
+  margin-bottom: var(--space-4);
+  padding: var(--space-3) var(--space-4);
   background: var(--sheet);
   border-top: var(--rule);
 }
@@ -41,20 +41,19 @@
 #files .file-card header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: 12px;
+  column-gap: var(--space-3);
   align-items: start;
 }
-#files .name { font: 600 15px/1.3 var(--head); overflow-wrap: anywhere; }
-#files .parser { grid-column: 1; color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+#files .name { font: 600 var(--text-h2)/1.3 var(--head); overflow-wrap: anywhere; }
+#files .parser { grid-column: 1; overflow-wrap: anywhere; }
 #files .file-card .pill { grid-column: 2; grid-row: 1 / span 2; }
 
-#files .message { margin: 8px 0 0; }
-#files .statement { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
-#files .statement p { margin: 2px 0; }
-#files .statement label { display: inline-flex; gap: 6px; align-items: center; margin: 2px 8px 2px 0; }
-#files .sums { margin-top: 8px; }
-#files .problems, #files .refused { color: var(--error); margin: 8px 0 0; padding-left: 18px; }
+#files .message { margin: var(--space-2) 0 0; }
+#files .statement { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+#files .statement p { margin: var(--space-1) 0; }
+#files .statement label { margin: 0 var(--space-2) 0 0; }
+#files .sums { margin-top: var(--space-2); }
+#files .problems, #files .refused { color: var(--error); margin: var(--space-2) 0 0; padding-left: var(--space-4); }
 /* The reading line: no UA margin, so the drop zone only moves by its own height. */
 #files > .hint { margin: 0 0 var(--space-3); }
-#files .actions { display: flex; gap: 8px; margin-top: 14px; }
-#files .actions + .error:not(:empty) { margin: 8px 0 0; }
+#files .buttons + .error:not(:empty) { margin: var(--space-2) 0 0; }

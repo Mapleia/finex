@@ -17,7 +17,7 @@ const SEARCH_DELAY_MS = 200;
 
 // check is a checkbox with its label text after it.
 function check(text: string, input: HTMLInputElement) {
-  return el("label", { className: "cz-check" }, input, " " + text);
+  return el("label", { className: "check" }, input, " " + text);
 }
 
 // formRow is one row of the form grid: label, field, then an optional extra.
@@ -35,7 +35,7 @@ function described(m: MatchView): (Node | string)[] {
 
 // emptyRow is a muted one-line row spanning the table.
 function emptyRow(cols: number, text: string) {
-  return el("tr", {}, el("td", { className: "cz-empty", colSpan: cols, text: text }));
+  return el("tr", {}, el("td", { className: "empty-line", colSpan: cols, text: text }));
 }
 
 /** The screen's controls, made once by mount. */
@@ -89,7 +89,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.op = el("select", { id: "cz-op" }, ...[["", "any amount"], ["=", "="], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"], ["between", "between"]]
     .map(([value, text]) => el("option", { value, text })));
-  ui.amount = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
+  ui.amount = el("input", { type: "number", min: "0", step: "0.01", disabled: true });
   ui.to = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
   ui.and = el("span", { text: "and", hidden: true });
   ui.amount.setAttribute("aria-label", "Amount");
@@ -125,18 +125,18 @@ export function mount(sec: HTMLElement, App: GoApp) {
           ...formRow("Labels", ui.labels.input, el("span"), ui.labels.root),
           ...formRow("Description", ui.similar, el("span"), el("div", { className: "cz-match" }, ui.mode, ui.similar)),
           ...formRow("Amount", ui.op, el("span"), el("div", { className: "cz-match" }, ui.op, ui.amount, ui.and, ui.to,
-            el("span", { className: "cz-hint", text: "either sign" }))),
+            el("span", { className: "hint small", text: "either sign" }))),
           el("span"),
-          el("p", { id: "cz-similar-hint", className: "cz-hint",
+          el("p", { id: "cz-similar-hint", className: "hint small",
             text: "Finds the rows to update. With Remember as rule, future imports that match get the same category." }),
           el("span")),
         el("div", { className: "cz-counts" }, ui.summary, check("only uncategorized", ui.only)),
         el("div", { className: "cz-scroll" }, table),
         el("div", { className: "cz-apply" }, check("Remember as rule for future imports", ui.remember), ui.apply),
         ui.status, ui.offer)),
-    el("details", { className: "cz-rules" }, ui.suggestedCount, ui.suggested,
+    el("details", { className: "group cz-rules" }, ui.suggestedCount, ui.suggested,
       el("details", { className: "cz-dismissed" }, ui.dismissedCount, ui.dismissed)),
-    el("details", { className: "cz-rules" }, ui.rulesCount,
+    el("details", { className: "group cz-rules" }, ui.rulesCount,
       el("table", {}, el("thead", {}, el("tr", {},
         el("th", { text: "Match" }), el("th", { text: "Text" }), el("th", { text: "Amount" }), el("th", { text: "Category" }),
         el("th", { text: "Labels" }), el("th"))), ui.rules)));
@@ -159,9 +159,10 @@ export function mount(sec: HTMLElement, App: GoApp) {
   renderMatches();
 }
 
-// showAmounts shows the amount fields the chosen condition needs.
+// showAmounts enables the amount field for any condition and shows the upper
+// one only for "between".
 function showAmounts() {
-  ui.amount.hidden = ui.op.value === "";
+  ui.amount.disabled = ui.op.value === "";
   ui.and.hidden = ui.to.hidden = ui.op.value !== "between";
 }
 
@@ -210,7 +211,7 @@ async function loadQueue() {
   queue = await app.Queue();
   ui.queueCount.textContent = `Review queue · ${queue.length} left`;
   if (queue.length === 0) {
-    ui.queueList.replaceChildren(el("li", { className: "cz-empty", text: "Nothing to review: every row has a category." }));
+    ui.queueList.replaceChildren(el("li", { className: "empty-line", text: "Nothing to review: every row has a category." }));
     return;
   }
   ui.queueList.replaceChildren(...groupByWallet(queue).map(({ wallet, rows }) => {
@@ -227,7 +228,7 @@ async function loadQueue() {
 
 // queueRow is one pickable queue row; picking it fills the search and clears the form.
 function queueRow(m: MatchView) {
-  const pick = el("button", { type: "button", className: "cz-pick" },
+  const pick = el("button", { type: "button", className: "row-button cz-pick" },
     el("span", { text: m.Date }), " ", el("span", { className: "cz-desc", text: m.Description }), " ",
     el("span", { className: "num", text: m.Amount }));
   pick.setAttribute("aria-current", String(m.ID === picked));
@@ -272,8 +273,8 @@ async function loadSuggestions() {
   const { catching, more } = splitSuggestions(suggestions);
   ui.suggestedCount.textContent = `Suggested rules · ${catching.length}`;
   const lines: HTMLElement[] = suggestions.length === 0
-    ? [el("li", { className: "cz-empty", text: "No suggestions yet. They appear once 3 or more categorized rows share a word." })]
-    : catching.length === 0 ? [el("li", { className: "cz-empty", text: "None would catch an uncategorized row right now." })] : [];
+    ? [el("li", { className: "empty-line", text: "No suggestions yet. They appear once 3 or more categorized rows share a word." })]
+    : catching.length === 0 ? [el("li", { className: "empty-line", text: "None would catch an uncategorized row right now." })] : [];
   lines.push(...catching.map(suggestionRow), ...(showAllSuggestions ? more.map(suggestionRow) : []));
   if (more.length) {
     const toggle = el("button", { type: "button", className: "cz-more",
@@ -284,7 +285,7 @@ async function loadSuggestions() {
   ui.suggested.replaceChildren(...lines);
   ui.dismissedCount.textContent = `Dismissed · ${hidden.length}`;
   ui.dismissed.replaceChildren(...(hidden.length === 0
-    ? [el("li", { className: "cz-empty", text: "Nothing dismissed." })]
+    ? [el("li", { className: "empty-line", text: "Nothing dismissed." })]
     : hidden.map((d) => {
       const restore = el("button", { type: "button", text: "Restore", "aria-label": `Restore suggestion ${d.Pattern}` });
       restore.addEventListener("click", () => runToasting(async () => {
@@ -297,7 +298,7 @@ async function loadSuggestions() {
 
 // suggestionRow is one suggestion: click to fill the form, × to dismiss.
 function suggestionRow(s: SuggestionView) {
-  const use = el("button", { type: "button", className: "cz-use", text: suggestionLine(s) });
+  const use = el("button", { type: "button", className: "row-button cz-use", text: suggestionLine(s) });
   use.addEventListener("click", () => {
     picked = null;
     for (const b of ui.queueList.querySelectorAll(".cz-pick")) b.setAttribute("aria-current", "false");
@@ -438,7 +439,7 @@ function renderMatches() {
       renderMatches();
     });
     const current = [m.Category, ...m.Labels].filter(Boolean).join(" · ");
-    const row = el("tr", { className: m.Category ? "cz-done" : "" },
+    const row = el("tr", { className: m.Category ? "hint" : "" },
       el("td", {}, tick), el("td", { text: m.Date }), el("td", { text: m.Wallet }),
       el("td", {}, ...described(m)), el("td", { className: "num", text: m.Amount }),
       el("td", { text: current || "—" }));

@@ -141,7 +141,7 @@ function deleteConfirm(u: LabelView, opener: HTMLElement) {
   const host = el("tr", { className: "label-confirm" });
   const confirm = confirmBox({
     label: `Delete label ${u.Name}`, opener, host, action: "Delete", onConfirm: () => doDelete(u.Name),
-    body: [el("p", { text: deleteLabelText(u) }), ...(note ? [el("p", { className: "note", text: note })] : [])],
+    body: [el("p", { text: deleteLabelText(u) }), ...(note ? [el("p", { className: "hint", text: note })] : [])],
   });
   host.append(el("td", { colSpan: 5 }, confirm.box));
   opener.addEventListener("click", confirm.open);

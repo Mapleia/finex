@@ -15,7 +15,7 @@ let app: GoApp, groups: HTMLDivElement, counts: HTMLParagraphElement, rules: HTM
 // run calls a write, then reloads the view; a failed write reloads before its error shows.
 const run = (write: () => Promise<void>) => runWrite(write, show);
 
-const empty = (text: string) => el("p", { className: "tf-empty", text });
+const empty = (text: string) => el("p", { className: "empty-line", text });
 const tag = (className: string, text: string) => el("span", { className: `tf-gutter pill ${className}`, text });
 
 // column marks an element as the Out or In column; the narrow layout shows the label.
@@ -30,7 +30,7 @@ function column(node: HTMLElement, out: boolean) {
 function side(s: TransferSide) {
   const where = [s.Date, s.Wallet, ...(s.Exported ? ["Exported"] : []), ...(s.Held ? ["Saved export"] : [])].join(" · ");
   return column(el("div", { className: "tf-side" },
-    el("span", { className: "tf-meta", text: where }), el("span", { className: "tf-desc", text: s.Description }),
+    el("span", { className: "tf-meta hint small", text: where }), el("span", { className: "tf-desc", text: s.Description }),
     el("span", { className: "num", text: s.Amount })), s.Out);
 }
 
@@ -43,7 +43,7 @@ function line(row: TransferSide, gutter: HTMLElement, other: HTMLElement) {
 
 function group(title: string, hint: string, ...body: Node[]) {
   return el("div", { className: "tf-group" },
-    el("h2", {}, el("span", { text: title }), el("span", { className: "tf-muted", text: hint })), ...body);
+    el("h2", {}, el("span", { text: title }), el("span", { className: "hint", text: hint })), ...body);
 }
 
 // pickRow is a radio row for one candidate or the Send choice.
@@ -51,7 +51,7 @@ function pickRow(name: string, meta: string, desc: string, amount: string, onPic
   const input = el("input", { type: "radio", name });
   input.addEventListener("change", onPick);
   return el("label", { className: "tf-side tf-pick" }, input,
-    el("span", { className: "tf-meta", text: meta }), el("span", { className: "tf-desc", text: desc }),
+    el("span", { className: "tf-meta hint small", text: meta }), el("span", { className: "tf-desc", text: desc }),
     el("span", { className: "num", text: amount }));
 }
 
@@ -80,12 +80,12 @@ function question(q: TransferQuestion) {
   none.addEventListener("click", () => run(() => app.NoneOfThese(q.Row.TxnID)));
   return el("div", { className: "tf-question" },
     line(q.Row, tag("tag-question", count(q.Candidates.length, "candidate", "candidates")), stack),
-    ...(q.Note ? [el("p", { className: "tf-muted tf-small", text: q.Note })] : []),
+    ...(q.Note ? [el("p", { className: "hint small", text: q.Note })] : []),
     el("div", { className: "tf-foot" },
       el("div", { className: "tf-remember" },
-        el("label", { className: "tf-check" }, remember, " Remember:"), pattern,
+        el("label", { className: "check" }, remember, " Remember:"), pattern,
         el("span", {}, "in ", el("span", { className: "tf-wallet", text: q.Row.Wallet }), " goes to the wallet I pair it with")),
-      el("span", { className: "tf-buttons" }, none, pairBtn)));
+      el("span", { className: "buttons" }, none, pairBtn)));
 }
 
 // offer is a row with a dashed slot for the Send form. Ticked, Remember saves
@@ -102,8 +102,8 @@ function offer(o: MirrorOffer) {
     el("div", { className: "tf-slot-form" },
       el("label", { htmlFor: select.id, text: "Send to" }), select,
       el("label", { htmlFor: pattern.id, text: "Contains" }), pattern,
-      el("label", { className: "tf-check" }, remember, " Remember as a rule"), send),
-    el("p", { className: "tf-muted tf-small", text: `Ticked, Remember saves a rule for ${o.Row.Wallet} rows that contain this text.` }));
+      el("label", { className: "check" }, remember, " Remember as a rule"), send),
+    el("p", { className: "hint small", text: `Ticked, Remember saves a rule for ${o.Row.Wallet} rows that contain this text.` }));
   return line(o.Row, tag("tag-send", "Send"), slot);
 }
 
@@ -114,7 +114,7 @@ const NO_CANDIDATE = "No matching row in another wallet. Import the other side, 
 function unpairedLine(u: UnpairedTransfer) {
   const notBtn = el("button", { type: "button", text: "Not a transfer", "aria-label": `${u.Row.Description} is not a transfer` });
   notBtn.addEventListener("click", () => run(() => app.EditRow(notTransferRequest(u))));
-  const buttons = el("span", { className: "tf-buttons" }, notBtn);
+  const buttons = el("span", { className: "buttons" }, notBtn);
   const extra: HTMLElement[] = [];
   if (u.Candidates.length > 0) {
     let pick: Pick = null;
@@ -137,7 +137,7 @@ function unpairedLine(u: UnpairedTransfer) {
   }
   const note = u.Candidates.length > 0 ? count(u.Candidates.length, "possible match", "possible matches") : NO_CANDIDATE;
   return el("div", { className: "tf-question" },
-    line(u.Row, tag("tag-unpaired", "Unpaired"), el("span", { className: "tf-muted tf-small", text: note })),
+    line(u.Row, tag("tag-unpaired", "Unpaired"), el("span", { className: "hint small", text: note })),
     el("div", { className: "tf-foot" }, el("span"), buttons), ...extra);
 }
 
@@ -147,7 +147,7 @@ function pairLine(p: PairView) {
   let act: HTMLElement;
   const extra: HTMLElement[] = [];
   if (p.Refusal) {
-    act = el("span", { className: "tf-act tf-refused", text: p.Refusal });
+    act = el("span", { className: "tf-act tf-refused small", text: p.Refusal });
   } else {
     const open = el("button", { type: "button", text: "Unpair", "aria-label": `Unpair ${p.Out.Description}` });
     const effect = p.How === "mirror"
@@ -156,7 +156,7 @@ function pairLine(p: PairView) {
     const confirm = confirmBox({
       label: `Unpair ${p.Out.Description}`, opener: open, action: "Unpair",
       body: [el("p", {}, el("strong", { text: `Unpair ${p.Out.Description} and ${p.In.Description}?` })),
-        el("p", { className: "tf-muted tf-small", text: `${effect} Rows already exported are not changed.` })],
+        el("p", { className: "hint small", text: `${effect} Rows already exported are not changed.` })],
       onConfirm: () => run(() => app.Unpair(p.ID)),
     });
     confirm.box.classList.add("tf-confirm");
@@ -196,9 +196,9 @@ function render(v: TransfersView) {
 
 export function mount(section: HTMLElement, goApp: GoApp) {
   app = goApp;
-  counts = el("p", { className: "tf-counts" });
+  counts = el("p", { className: "tf-counts hint" });
   groups = el("div");
-  rules = el("details", { className: "tf-rules" });
+  rules = el("details", { className: "tf-rules group" });
   const cols = el("div", { className: "tf-cols" }, ...["Out", "How", "In", ""].map((t) => el("span", { text: t })));
   cols.setAttribute("aria-hidden", "true");
   section.append(el("h1", { text: "Transfers" }), counts, cols, groups, rules);
