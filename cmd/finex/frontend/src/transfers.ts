@@ -51,7 +51,7 @@ function group(title: string, hint: string, ...body: Node[]) {
 // makeTip builds the tip for the heading, so each tip's ID stays a literal the Go test can read.
 function tipGroup(title: string, makeTip: (h2: HTMLElement) => HTMLElement, ...body: Node[]) {
   const h2 = el("h2", {}, el("span", { text: title }));
-  return el("div", { className: "tf-group" }, h2, makeTip(h2), ...body);
+  return el("div", { className: "tf-group" }, el("div", { className: "tf-head" }, h2, makeTip(h2)), ...body);
 }
 
 // pickRow is a radio row for one candidate or the Send choice.
