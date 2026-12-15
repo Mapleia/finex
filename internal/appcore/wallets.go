@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"finex/internal/export"
-	"finex/internal/export/spendee"
 	"finex/internal/ledger"
 	"finex/internal/money"
 )
@@ -83,7 +82,7 @@ type ExportView struct {
 	AccountID, Wallet, Name string
 	Rows                    int
 	StartingAmount          string   // the wallet's starting amount for Spendee; first export only, else ""
-	Mapping                 []string // spendee.Mapping
+	Mapping                 []string // export.Spendee.Mapping
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
@@ -434,7 +433,7 @@ func (c *Core) walletsBuild(accountID string) (ledger.Account, export.File, erro
 	if err != nil {
 		return a, export.File{}, c.fail("build export", err)
 	}
-	f, err := export.Build(c.led, a, c.cfg.Now())
+	f, err := export.Build(c.led, a, c.cfg.Now(), export.Spendee)
 	var blocked *export.BlockedError
 	if errors.As(err, &blocked) || errors.Is(err, export.ErrUncategorized) || errors.Is(err, export.ErrNothing) {
 		return a, f, sentence(errors.New(strings.TrimPrefix(err.Error(), "export: ")))
@@ -467,7 +466,7 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
-		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
+		Mapping: slices.Clone(export.Spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
 		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
 	if !f.Anchor.IsZero() { // first export
 		var m money.Minor
