@@ -97,6 +97,8 @@ export interface FileView {
   Status: string;
   Message: string;
   Statements: StatementView[];
+  CanOpen: boolean;
+  Auto: boolean;
   AlreadyKnown: number;
   Categorized: number;
   Paired: number;
@@ -261,6 +263,7 @@ export interface StatementView {
   Problems: string[];
   Refused: string;
   NeedsPeriod: boolean;
+  Known: number;
 }
 
 export interface InstitutionChoice {
@@ -299,6 +302,8 @@ export interface StatementBlock {
   FileSHA: string;
   FileStatements: number;
   FileRows: number;
+  CanOpen: boolean;
+  Auto: boolean;
 }
 
 export interface BackfillView {

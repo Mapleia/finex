@@ -50,6 +50,7 @@ type StatementView struct {
 	Problems       []string
 	Refused        string
 	NeedsPeriod    bool
+	Known          int // rows AccountID's wallet already has
 }
 
 // FileView is one file in the files list. ID names the list entry for as long
@@ -65,6 +66,9 @@ type FileView struct {
 	Status     string
 	Message    string
 	Statements []StatementView
+	// CanOpen is whether ListedTarget has a file to look for; false while reading.
+	CanOpen bool
+	Auto    bool // committed by finex, from the statement folder
 	// Set when committed, which has no Message. Categorized and Paired count
 	// rows across the whole ledger.
 	AlreadyKnown, Categorized, Paired int
@@ -361,6 +365,7 @@ func (c *Core) settle(j job, p ingest.Preview, msg string) *fileEntry {
 		msg = c.fail("read file", err).Error()
 	}
 	if msg == "" {
+		p.Source = ledger.FileSource{Path: j.it.src.path, Entry: j.it.src.entry}
 		msg = c.guard("check file", func() { p = ingest.Check(c.reg, c.led, p) })
 	}
 	v := errView(name, msg)
@@ -415,7 +420,7 @@ func (c *Core) readFile(path string) ([]byte, error) {
 
 // fileView builds the page's view of p; accounts give the candidates' wallets.
 func (c *Core) fileView(p ingest.Preview, accounts []ledger.Account) FileView {
-	v := FileView{SHA: p.SHA, Name: p.Name, Statements: []StatementView{}}
+	v := FileView{SHA: p.SHA, Name: p.Name, Statements: []StatementView{}, CanOpen: p.SHA != "" && p.Source.Path != ""}
 	if parser, ok := c.reg.ByID(p.ParserID); ok {
 		v.Parser = parser.Institution + " " + parser.Format
 	}
@@ -437,7 +442,7 @@ func (c *Core) fileView(p ingest.Preview, accounts []ledger.Account) FileView {
 	for i, pl := range p.Statements {
 		sv := StatementView{Index: i, Account: pl.St.Account, AccountID: pl.AccountID, Candidates: []Choice{},
 			From: day(pl.St.From), To: day(pl.St.To), Rows: len(pl.St.Txns),
-			Problems: append([]string{}, pl.Problems...), Refused: pl.Refused, NeedsPeriod: pl.NeedsPeriod}
+			Problems: append([]string{}, pl.Problems...), Refused: pl.Refused, NeedsPeriod: pl.NeedsPeriod, Known: pl.Known}
 		for _, id := range pl.Candidates {
 			if w, ok := wallets[id]; ok {
 				sv.Candidates = append(sv.Candidates, Choice{id, w})
@@ -609,29 +614,37 @@ func (c *Core) CommitFile(sha string) (FileView, error) {
 		if s := e.view.Status; s != "red" && s != "balanced" {
 			return FileView{}, errors.New("Only a balanced or red file can be committed.")
 		}
-		var res ledger.IngestResult
-		var n, paired int
-		err := c.atomic(func() error {
-			var err error
-			if res, err = ingest.Commit(c.reg, c.led, e.preview, c.cfg.Now()); err != nil {
-				return err
-			}
-			if err := c.led.DeletePendingFile(e.view.ID); err != nil {
-				return err
-			}
-			paired, n, err = c.pairAll()
-			return err
-		})
-		if err != nil {
-			return FileView{}, err
-		}
-		v := &e.view
-		v.Status, v.Message = "committed", ""
-		v.AlreadyKnown, v.Categorized, v.Paired = res.AlreadyKnown, n, paired
-		out := *v
-		c.dropCommitted()
-		return out, nil
+		return c.commit(e, false)
 	})
+}
+
+// commit is CommitFile's write for e; auto marks the file as committed by
+// finex. It returns e's view, which leaves the list when HideCommitted is on.
+// On an error e is unchanged. The caller holds c.mu and has checked e.
+func (c *Core) commit(e *fileEntry, auto bool) (FileView, error) {
+	p := e.preview
+	p.Source.Auto = auto
+	var res ledger.IngestResult
+	var n, paired int
+	err := c.atomic(func() error {
+		var err error
+		if res, err = ingest.Commit(c.reg, c.led, p, c.cfg.Now()); err != nil {
+			return err
+		}
+		if err := c.led.DeletePendingFile(e.view.ID); err != nil {
+			return err
+		}
+		paired, n, err = c.pairAll()
+		return err
+	})
+	if err != nil {
+		return FileView{}, err
+	}
+	v := &e.view
+	v.Status, v.Message, v.Auto = "committed", "", auto
+	v.AlreadyKnown, v.Categorized, v.Paired = res.AlreadyKnown, n, paired
+	c.dropCommitted()
+	return *v, nil
 }
 
 // SetHideCommitted stores the setting; turning it on drops the files already

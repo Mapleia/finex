@@ -50,6 +50,10 @@ export interface GoApp {
   DiscardFile(id: string): Promise<void>;
   RetryFile(id: string): Promise<FileView>;
   PendingFiles(): Promise<FileView[]>;
+  /** OpenListed takes a FileView.ID whose CanOpen is set. A zip is shown selected in Explorer. */
+  OpenListed(id: string): Promise<void>;
+  /** OpenStored takes a StatementBlock.FileSHA whose CanOpen is set. */
+  OpenStored(sha: string): Promise<void>;
 
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;

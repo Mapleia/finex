@@ -3,6 +3,9 @@
 package main
 
 import (
+	"slices"
+	"strings"
+
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"finex/internal/appcore"
@@ -10,9 +13,10 @@ import (
 
 // PickFiles lets the user choose statement files and adds them to the list.
 func (a *App) PickFiles() []appcore.FileView {
+	exts := append(slices.Clone(appcore.StatementExts), ".zip")
 	paths, err := runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{
 		Title:   "Add statements",
-		Filters: []runtime.FileFilter{{DisplayName: "Statements (*.pdf, *.csv, *.qbo, *.xlsx, *.zip)", Pattern: "*.pdf;*.csv;*.qbo;*.xlsx;*.zip"}},
+		Filters: []runtime.FileFilter{{DisplayName: "Statements (*" + strings.Join(exts, ", *") + ")", Pattern: "*" + strings.Join(exts, ";*")}},
 	})
 	if err != nil || len(paths) == 0 {
 		return []appcore.FileView{}
@@ -36,3 +40,22 @@ func (a *App) RetryFile(id string) (appcore.FileView, error) { return a.core.Ret
 
 // PendingFiles returns the files list.
 func (a *App) PendingFiles() []appcore.FileView { return a.core.PendingFiles() }
+
+// OpenListed opens the file of an entry in the files list.
+func (a *App) OpenListed(id string) error { return open(a.core.ListedTarget(id)) }
+
+// OpenStored opens the ingested file with that SHA.
+func (a *App) OpenStored(sha string) error { return open(a.core.StoredTarget(sha)) }
+
+// open shows t in the user's own viewer, or a zip selected in Explorer.
+func open(t appcore.OpenTarget, err error) error {
+	switch {
+	case err != nil:
+		return err
+	case t.Select:
+		explorer(`/select,"` + t.Path + `"`)
+	default:
+		explorer(`"` + t.Path + `"`)
+	}
+	return nil
+}

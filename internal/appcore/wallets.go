@@ -69,6 +69,8 @@ type StatementBlock struct {
 	Rows                             []TxnRow
 	FileSHA                          string // what RemoveFile takes; "" for a mirrored wallet's generated rows
 	FileStatements, FileRows         int    // all the file holds, in any wallet
+	CanOpen                          bool   // finex kept where the file was, for StoredTarget
+	Auto                             bool   // committed by finex, from the statement folder
 }
 
 // RemovedFile is what RemoveFile deleted, for the toast.
@@ -373,6 +375,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			File: files[s.ID].Name, FileStatements: files[s.ID].Statements, FileRows: files[s.ID].Rows, Rows: []TxnRow{}}
 		if !files[s.ID].Generated {
 			b.FileSHA = files[s.ID].SHA
+			b.CanOpen, b.Auto = files[s.ID].Path != "", files[s.ID].Auto
 		}
 		b.AcceptNote = s.AcceptNote
 		xs := byStatement[s.ID]

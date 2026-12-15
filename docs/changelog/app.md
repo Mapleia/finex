@@ -284,6 +284,16 @@ The page shows Retry on those two statuses (`canRetry`). While Go works, the but
 
 **Why:** the usual cause of a failed parse is outside the app (a file still being written, a missing PDF reader, a wrong zip), and dropping the file again would lose its place in the list.
 
+## Opening a statement's file
+
+*Where:* `internal/appcore/open.go`, `cmd/finex/files.go` · *Updated:* 2026-12-15
+
+`OpenListed(id)` and `OpenStored(sha)` open the file a card or a stored statement was read from. `appcore` finds the path (`ListedTarget`, `StoredTarget`) and returns an `OpenTarget`; `cmd/finex` passes it to Explorer, which starts the user's own viewer. A file from a zip opens Explorer with the zip selected. Before that Go checks that the extension is in `StatementExts` (`.zip` for a zip entry) and that the bytes still have the SHA finex read. A file that is missing, changed or of another type is an error naming the path or the reason. `CanOpen` on `FileView` and `StatementBlock` says whether a path was kept: files committed before finex stored paths, and entries never read, have none.
+
+Every commit stores the path, the zip entry name and whether finex committed the file by itself (`ledger.FileSource`), set from the entry's source in `settle` and `commit`.
+
+**Why:** the page is untrusted, so it sends an ID or SHA, never a path. The extension and SHA checks keep a stored path from starting a program, or showing a different file than the one whose rows are stored. The file is read outside the Core's lock, so a slow drive doesn't hold up other calls.
+
 ## The account sits beside the format
 
 *Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`headerAccount`) · *Updated:* 2026-12-02
