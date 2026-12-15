@@ -173,7 +173,7 @@ function walletRows(w: WalletView) {
     el("td", {}, nameBtn, ...nextLine(w)),
     el("td", { text: covers }),
     el("td", { text: String(w.Statements) }),
-    el("td", {}, statePill(w.State)),
+    el("td", {}, statePill(w.State), ...missingPill(w)),
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
     el("td", { className: "wallets-row-actions" }, editBtn, exportBtn))];
@@ -187,9 +187,12 @@ function walletRows(w: WalletView) {
 
 // nextLine is the muted backfill line under a wallet's name, with its missing-count pill.
 function nextLine(w: WalletView): HTMLElement[] {
-  const pill = w.Missing > 0 ? `${w.Missing} missing` : "";
-  if (!w.Next && !pill) return [];
-  return [el("div", { className: "wallets-next hint small" }, w.Next, ...(pill ? [" ", el("span", { className: "pill wallets-missing", text: pill })] : []))];
+  return w.Next ? [el("div", { className: "wallets-next hint small", text: w.Next })] : [];
+}
+
+// missingPill is the "N missing" pill shown beside the state, or nothing.
+function missingPill(w: WalletView): (string | HTMLElement)[] {
+  return w.Missing > 0 ? [" ", el("span", { className: "pill wallets-missing", text: `${w.Missing} missing` })] : [];
 }
 
 async function openDetail(w: WalletView, id: number) {
