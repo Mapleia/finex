@@ -2,7 +2,7 @@
 // the page sends account picks and dates only. Cards select like Explorer's
 // files, and with two or more selected a bar commits or discards them one by
 // one through the same calls as the cards' buttons.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, knownText, allKnown, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, commitNow, sameFile, bulkNote, bulkResult, needsNewWallet, knownText, allKnown, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { waitingStatement, type NewWallet } from "./waiting.ts";
@@ -90,7 +90,7 @@ async function reload(): Promise<void> {
 }
 
 function replace(old: FileView, view: FileView) {
-  const i = list.indexOf(old);
+  const i = list.findIndex((v) => sameFile(v, old));
   if (i < 0) return;
   list = list.map((v, j) => (j === i ? view : v));
   swap(i);
@@ -211,18 +211,25 @@ function paint() {
   bar.replaceChildren(el("strong", { text: `${n} selected` }), el("span", { className: "hint", text: bulkNote(plan) }), commit, discard);
 }
 
-// bulk commits or discards each file in turn through the card's own Go call. A
-// file that fails doesn't stop the rest. One toast sums the batch up, one
-// more the ledger counts; then the list is read again and the selection ends.
+// bulk commits or discards each file in turn through the card's own Go call. It
+// reads Go's list again before each commit, since the one before may have stored
+// the file's rows. A file that fails doesn't stop the rest. One toast sums the
+// batch up, one more the ledger counts; then the list is shown again and the
+// selection ends.
 async function bulk(commit: boolean, targets: FileView[]) {
   busy = true;
   paint();
   const errors: string[] = [];
-  let ok = 0, categorized = 0, paired = 0;
+  let ok = 0, left = 0, categorized = 0, paired = 0;
   for (const v of targets) {
     try {
       if (commit) {
-        const done = await App.CommitFile(v.SHA);
+        const now = commitNow(await App.PendingFiles(), v.ID);
+        if (!now) {
+          left++;
+          continue;
+        }
+        const done = await App.CommitFile(now.SHA);
         categorized += done.Categorized;
         paired += done.Paired;
       } else {
@@ -235,7 +242,7 @@ async function bulk(commit: boolean, targets: FileView[]) {
   }
   busy = false;
   sel = none;
-  toast(bulkResult(commit ? "Committed" : "Discarded", ok, errors), { error: errors.length > 0 });
+  toast(bulkResult(commit ? "Committed" : "Discarded", ok, errors, left), { error: errors.length > 0 });
   const { ledger } = commitText({ AlreadyKnown: 0, Categorized: categorized, Paired: paired });
   if (ledger) toast(ledger);
   try {
@@ -293,12 +300,13 @@ function card(view: FileView) {
       const done = await App.CommitFile(view.SHA);
       const { stored, ledger } = commitText(done);
       if (hideCommitted) { // Go has dropped it; the card's counts go in a toast
-        sync(list.filter((v) => v !== view));
+        sync(list.filter((v) => !sameFile(v, view)));
         toast([`Committed ${done.Name}.`, stored].filter(Boolean).join(" "));
       } else {
         replace(view, done);
       }
       if (ledger) toast(ledger);
+      reload().catch(toastError); // the other cards' Known, Refused and Waiting may have changed
     } catch (err) {
       commit.disabled = false;
       fail(err);
@@ -324,7 +332,7 @@ function card(view: FileView) {
   discard.addEventListener("click", async () => {
     try {
       if (view.ID) await App.DiscardFile(view.ID);
-      sync(list.filter((v) => v !== view));
+      sync(list.filter((v) => !sameFile(v, view)));
     } catch (err) {
       fail(err);
     }

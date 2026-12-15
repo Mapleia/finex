@@ -116,6 +116,10 @@ func (c *Core) StartOver() (StartOverResult, error) {
 	c.files = nil
 	c.folder = &folderState{}
 	c.exports = map[string]*walletsExport{}
+	if c.watching == nil { // the stored list that couldn't be read is gone
+		c.unwatched = false
+		c.watch()
+	}
 	// The sidecar files belong to the removed database; a stale one would be
 	// replayed into the new file.
 	for _, ext := range []string{"-wal", "-shm"} {

@@ -1,6 +1,8 @@
 package appcore
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -54,13 +56,18 @@ type folderFile struct {
 	unrecognised bool
 }
 
+// matches reports whether info gives the size and modified time f has.
+func (f folderFile) matches(info os.FileInfo) bool {
+	return f.size == info.Size() && f.mod.Equal(info.ModTime())
+}
+
 // arrival is a file of the folder after reading it.
 type arrival struct {
 	name, sha    string
-	unread       bool // it couldn't be read; the next look tries again
+	unread       bool // it couldn't be read, or changed since the look; the next look tries again
 	old          bool // already remembered, with nothing to add
 	unrecognised bool
-	items        []arrivedItem // the recognised files in it
+	items        []arrivedItem // the files in it that get a card; nil when unrecognised
 }
 
 // arrivedItem is one parsed file: an arrival itself, or an entry of a zip.
@@ -144,9 +151,16 @@ func (c *Core) SetFolderCommit(on bool) error {
 	})
 }
 
+// watch starts the looks at the statement folder. The caller holds c.mu.
+func (c *Core) watch() {
+	c.watching = make(chan struct{})
+	go c.watchFolder(lookEvery)
+}
+
 // watchFolder looks at the statement folder at every tick until the app
-// closes, and then closes c.watching. Close doesn't wait for it: a look touches the ledger only under
-// c.mu, after checking that the app isn't closing.
+// closes, and then closes c.watching. Close doesn't wait for it: a look
+// touches the ledger only under c.mu, after checking that the app isn't
+// closing.
 func (c *Core) watchFolder(every time.Duration) {
 	defer close(c.watching)
 	t := time.NewTicker(every)
@@ -278,7 +292,7 @@ func scanFolder(dir string, last map[string]folderFile) (seen map[string]folderF
 			continue // gone since the listing, or locked
 		}
 		f, ok := last[name]
-		if ok && f.size == info.Size() && f.mod.Equal(info.ModTime()) {
+		if ok && f.matches(info) {
 			if !f.handled {
 				names = append(names, name)
 			}
@@ -306,7 +320,7 @@ func (c *Core) readFolder(dir string, names []string, known map[string]bool, st 
 		wg.Go(func() {
 			defer func() { <-slots }()
 			if c.ctx.Err() == nil { // closing: the results are dropped anyway
-				out[i] = c.readArrival(filepath.Join(dir, name), known, st.tried, st.seen[name].unread)
+				out[i] = c.readArrival(filepath.Join(dir, name), st.seen[name], known, st.tried)
 			}
 			out[i].name = name
 		})
@@ -316,16 +330,24 @@ func (c *Core) readFolder(dir string, names []string, known map[string]bool, st 
 }
 
 // readArrival reads the file at p and parses it, or the files in it, unless
-// its SHA is remembered. known is ledger.FolderFiles. A file found
-// unrecognised earlier is parsed again once per start, which tried records.
-// quiet keeps a failed read out of the log.
-func (c *Core) readArrival(p string, known, tried map[string]bool, quiet bool) arrival {
-	data, msg := c.readSource(p, quiet)
+// its SHA is remembered. saw is what the look saw of it: a file that has
+// changed since is still being written, so it counts as unread. known is
+// ledger.FolderFiles. A file found unrecognised earlier is parsed again once
+// per start, which tried records. A failed read is logged once per size and
+// modified time.
+func (c *Core) readArrival(p string, saw folderFile, known, tried map[string]bool) arrival {
+	data, msg := readSource(p)
 	switch msg {
 	case "":
 	case msgZipTooLarge:
 		return arrival{unrecognised: true}
 	default:
+		if !saw.unread {
+			c.fail("read file", errors.New(msg))
+		}
+		return arrival{unread: true}
+	}
+	if info, err := os.Stat(p); err != nil || !saw.matches(info) || int64(len(data)) != saw.size {
 		return arrival{unread: true}
 	}
 	a := arrival{sha: ledger.FileSHA(data)}
@@ -334,21 +356,23 @@ func (c *Core) readArrival(p string, known, tried map[string]bool, quiet bool) a
 		a.old, a.unrecognised = true, !recognised
 		return a
 	}
+	a.unrecognised = true
 	for _, it := range c.unpack(p, data) {
 		x := arrivedItem{src: it.src}
-		if it.err != "" {
-			if !hasExt(it.src.entry, StatementExts...) {
-				continue // a corrupt zip, or a zip inside a zip
-			}
-		} else {
+		if it.err == "" {
 			x.sha = ledger.FileSHA(it.data)
 		}
-		if x.p, x.msg = c.read(job{it: it}); x.msg == "" && x.p.Unsupported != "" {
-			continue
+		x.p, x.msg = c.read(job{it: it})
+		unsupported := x.msg == "" && x.p.Unsupported != ""
+		if (it.err != "" || unsupported) && !hasExt(it.file, StatementExts...) {
+			continue // a corrupt zip, a zip inside a zip, or no statement
 		}
+		a.unrecognised = a.unrecognised && unsupported
 		a.items = append(a.items, x)
 	}
-	a.unrecognised = len(a.items) == 0
+	if a.unrecognised {
+		a.items = nil // the file itself is named instead
+	}
 	return a
 }
 
@@ -365,12 +389,12 @@ type remembered struct {
 	recognised bool
 }
 
-// takeFolder lists the recognised files in found and, with commit, commits
-// the ones nothing holds back. A file waits when it, or a file with the same
-// bytes, was in the folder when that was chosen, or when it was unrecognised
-// before. The new list and the remembered SHAs are stored
-// in one transaction before any commit, so a file is never remembered without
-// being kept; if that fails nothing is listed. The caller holds c.mu.
+// takeFolder lists the items in found and, with commit, commits the ones
+// nothing holds back. A file waits when it, or a file with the same bytes, was
+// in the folder when that was chosen, or when it was unrecognised before. The
+// new list and the remembered SHAs are stored in one transaction before any
+// commit, so a file is never remembered without being kept; if that fails
+// nothing is listed. The caller holds c.mu.
 func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 	fail := func(err error) (FolderLook, error) { return FolderLook{}, c.fail("statement folder", err) }
 	present, err := c.led.FolderPresent()
@@ -381,7 +405,16 @@ func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 	if err != nil {
 		return fail(err)
 	}
-	wasThere := presentBefore(present, found)
+	wasThere := map[string]bool{} // SHAs of the files, and of the entries, whose name was there at the choice
+	for _, f := range found {
+		if present[foldName(f.name)] {
+			wasThere[f.sha] = true
+			for _, x := range f.items {
+				wasThere[x.sha] = true
+			}
+		}
+	}
+	delete(wasThere, "") // an unread file or entry matches nothing
 
 	var listed []listedFile
 	remember := map[string]remembered{} // by SHA
@@ -409,7 +442,7 @@ func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 			id := c.newID()
 			c.files = append(c.files, &fileEntry{view: readingView(id, x.src.name()), src: x.src, folder: true})
 			e := c.settle(job{id, intake{src: x.src}}, x.p, x.msg)
-			listed = append(listed, listedFile{e, before || was || wasThere(f, x)})
+			listed = append(listed, listedFile{e, before || was || wasThere[f.sha] || wasThere[x.sha]})
 		}
 		remember[f.sha] = remembered{f.name, !f.unrecognised}
 		known[f.sha] = !f.unrecognised
@@ -451,26 +484,6 @@ func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 		return FolderLook{}, nil
 	}
 	return c.commitListed(listed, commit), nil
-}
-
-// presentBefore returns whether item x of f was in the folder when that was
-// chosen: under f's name, or with its bytes in another file whose name was
-// there.
-func presentBefore(present map[string]bool, found []arrival) func(f arrival, x arrivedItem) bool {
-	there := func(name string) bool { return present[foldName(name)] }
-	shas := map[string]bool{}
-	for _, f := range found {
-		if there(f.name) {
-			shas[f.sha] = true
-			for _, x := range f.items {
-				shas[x.sha] = true
-			}
-		}
-	}
-	delete(shas, "") // an unread file or entry matches nothing
-	return func(f arrival, x arrivedItem) bool {
-		return there(f.name) || shas[f.sha] || shas[x.sha]
-	}
 }
 
 // commitListed commits the listed files nothing holds back, when commit is
@@ -544,6 +557,9 @@ func (c *Core) hold(e *fileEntry) (string, error) {
 	return reason, err
 }
 
+// msgPasses is Waiting for a file nothing holds back that finex didn't commit.
+const msgPasses = "every check passed, so commit it when you're ready"
+
 // setWaiting works out e's Waiting again. The caller holds c.mu.
 func (c *Core) setWaiting(e *fileEntry) {
 	e.view.Waiting = ""
@@ -554,5 +570,5 @@ func (c *Core) setWaiting(e *fileEntry) {
 	if err != nil {
 		reason = "finex couldn't check it"
 	}
-	e.view.Waiting = reason
+	e.view.Waiting = cmp.Or(reason, msgPasses)
 }

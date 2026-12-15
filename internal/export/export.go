@@ -316,6 +316,23 @@ func StartingAmount(led *ledger.Ledger, acct ledger.Account) (*money.Minor, erro
 	if err != nil {
 		return nil, err
 	}
+	return BalanceStart(led, acct, sts, all)
+}
+
+// BalanceStart is the amount that gives the wallet's balance once every row in
+// all is added. sts and all are the account's statements and rows. It is the
+// starting amount, except that once the wallet is exported it is worked out
+// again from the statements since the first export's anchor: the amount stored
+// then already counts an older row stored after that export was built. It is
+// nil when no opening balance is known.
+func BalanceStart(led *ledger.Ledger, acct ledger.Account, sts []ledger.Statement, all []ledger.Txn) (*money.Minor, error) {
+	anchor, exported, err := led.ExportAnchor(acct.ID)
+	if err != nil {
+		return nil, err
+	}
+	if exported {
+		sts = slices.DeleteFunc(slices.Clone(sts), func(s ledger.Statement) bool { return s.From.Before(anchor) })
+	}
 	m, _, err := startingAmount(acct, sts, all)
 	if err != nil {
 		return nil, nil // the only error: no statement prints an opening
@@ -336,10 +353,10 @@ func startingAmount(acct ledger.Account, sts []ledger.Statement, all []ledger.Tx
 
 // openingBalance is the balance before the first stored row: the Opening of
 // the earliest statement that prints one, less the stored rows posted (or, with
-// no posting date, dated) before its From. It also returns that From. Periods are in posting dates, so a
-// card row bought before From but posted after it is inside. Stored rows are
-// summed, not later openings, because a row in overlapping statements is
-// stored once.
+// no posting date, dated) before its From. It also returns that From. Periods
+// are in posting dates, so a card row bought before From but posted after it is
+// inside. Stored rows are summed, not later openings, because a row in
+// overlapping statements is stored once.
 func openingBalance(sts []ledger.Statement, all []ledger.Txn) (money.Minor, time.Time, error) {
 	for _, s := range sts { // sorted by From
 		if s.Opening == nil {

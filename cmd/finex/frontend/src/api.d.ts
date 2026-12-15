@@ -98,7 +98,7 @@ export interface GoApp {
 /** The events Go emits, with their data. */
 export interface Events {
   "file:prepared": FileView;
-  // A failed save of the files list, as Go's "Not saved: …" text.
+  // A failed save of the files list ("Not saved: …"), or that the statement folder isn't watched, as Go's text.
   "file:notsaved": string;
   // A look at the statement folder that listed or committed a file, or changed Missing or Unrecognised.
   "folder:looked": FolderLook;
