@@ -1,6 +1,6 @@
 # Data folder chosen at install — design
 
-**Status:** awaiting the user's approval, 2026-12-14.
+**Status:** approved in chat, 2026-12-14.
 
 ## Why
 
