@@ -78,11 +78,15 @@ export async function show() {
   await reload();
 }
 
-// reload reads Go's list and shows it. An answer that lands after a newer call's is dropped.
-async function reload() {
+// reload reads Go's list and shows it. An answer that lands after a newer call's is dropped,
+// and one the list changed under is read again, so it can't undo that change.
+async function reload(): Promise<void> {
   const mine = ++loads;
+  const before = list;
   const fresh = await App.PendingFiles(); // Go keeps every view that has an ID
-  if (mine === loads) sync([...fresh, ...list.filter((v) => !v.ID)]);
+  if (mine !== loads) return;
+  if (list !== before) return reload();
+  sync([...fresh, ...list.filter((v) => !v.ID)]);
 }
 
 function replace(old: FileView, view: FileView) {
