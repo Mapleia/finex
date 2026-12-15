@@ -22,6 +22,8 @@ var version = "dev"
 type App struct {
 	ctx  context.Context
 	core *appcore.Core
+	// dataDir is the folder main chose; the page shows it and opens it.
+	dataDir string
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -48,6 +50,12 @@ func (a *App) OpenLogs() {
 	_ = os.MkdirAll(d, 0o755) // logs appear only after the first line
 	explorer(`"` + d + `"`)
 }
+
+// DataFolder is the folder holding finex.db, backups and logs.
+func (a *App) DataFolder() string { return a.dataDir }
+
+// OpenDataFolder opens the data folder in Explorer.
+func (a *App) OpenDataFolder() { explorer(`"` + a.dataDir + `"`) }
 
 // explorer passes args verbatim: Go's quoting breaks Explorer's arguments
 // with spaces. Windows paths cannot contain '"'.

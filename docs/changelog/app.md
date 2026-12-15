@@ -18,11 +18,11 @@ Every `Core` method holds one mutex for its whole run, except while a file is re
 
 ## Data folder
 
-*Where:* `cmd/finex/paths.go` · *Updated:* 2026-11-27
+*Where:* `cmd/finex/paths.go` (`chooseDataDir`), `main.go`, `app.go` (`DataFolder`, `OpenDataFolder`), `cmd/finex/frontend/src/settings.ts` · *Updated:* 2026-12-14
 
-Everything lives in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` (the debug log, off by default) and `webview\`. The debug-log switch is stored in the ledger's `settings` table, so it survives a restart.
+The data folder holds `finex.db`, `backups\`, `logs\` (the debug log, off by default) and `webview\`; the WebView2 user data path follows it. At startup `chooseDataDir` reads `HKCU\Software\finex\DataDir`. A missing key or an empty value means `%LOCALAPPDATA%\finex`. A non-empty value must be an absolute path to an existing, writable directory (checked by creating and removing a temp file). If it isn't, or the registry can't be read, `main` shows a native error box naming the folder and exits; it never falls back to `%LOCALAPPDATA%`. Settings shows the path and has an "Open data folder" button that opens it in Explorer. The debug-log switch is stored in the ledger's `settings` table, so it survives a restart.
 
-**Why:** one per-user folder means uninstalling or moving the data is one folder, the same layout vid-to-gif uses.
+**Why:** the installer lets the user pick where the data lives. Falling back after a bad value would start a second, empty ledger and look like data loss, so the app stops and says which folder is wrong. An empty value carries no choice, so it counts as unset.
 
 ## The category list starts empty
 

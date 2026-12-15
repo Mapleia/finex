@@ -15,6 +15,8 @@ export interface GoApp {
   SetDebugLog(on: boolean): Promise<void>;
   SetHideCommitted(on: boolean): Promise<void>;
   OpenLogs(): Promise<void>;
+  DataFolder(): Promise<string>;
+  OpenDataFolder(): Promise<void>;
   BackupDir(): Promise<string>;
   StartOver(): Promise<StartOverResult>;
 
