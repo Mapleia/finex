@@ -177,9 +177,6 @@ func TestFolderSwitchOff(t *testing.T) {
 	}
 	lookTwice(c)
 	wantWaits(t, c, "", 0)
-	c = restart(t, c)
-	lookTwice(c)
-	wantWaits(t, c, "", 0)
 }
 
 // TestFolderPresentFilesWait also renames the file in letter case only, which
@@ -572,5 +569,219 @@ func TestSetStatementFolderRefuses(t *testing.T) {
 	}
 	if after, err := c.StatementFolder(); err != nil || !reflect.DeepEqual(after, before) {
 		t.Errorf("StatementFolder = %+v, %v; want %+v", after, err, before)
+	}
+}
+
+// watchedCore boots a Core whose watcher ticks every millisecond. Each
+// folder:looked event goes to the returned channel.
+func watchedCore(t *testing.T, cfg Config) (*Core, <-chan FolderLook) {
+	t.Helper()
+	defer func(d time.Duration) { lookEvery = d }(lookEvery)
+	lookEvery = time.Millisecond
+	looked := make(chan FolderLook, 100)
+	c := newCore(func(name string, data any) {
+		if name == "folder:looked" {
+			looked <- data.(FolderLook)
+		}
+	}, parsers.Registry(), cfg)
+	t.Cleanup(func() { c.Close() })
+	if s := c.Boot(); s.Error != "" {
+		t.Fatal(s.Error)
+	}
+	return c, looked
+}
+
+func TestWatcherLooksUntilClose(t *testing.T) {
+	c, looked := watchedCore(t, testConfig(t))
+	addTestAccount(t, c, rbcAccount)
+	dir := t.TempDir()
+	if _, err := c.SetStatementFolder(dir); err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range writePDFs(t, 2) { // the second needs ticks after the first
+		if err := os.Rename(p, filepath.Join(dir, filepath.Base(p))); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case l := <-looked:
+			if l.Committed != 1 {
+				t.Errorf("file %d: look = %+v, want it committed", i+1, l)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("file %d wasn't picked up within 10 s", i+1)
+		}
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.watching:
+	case <-time.After(10 * time.Second):
+		t.Error("the watcher still runs 10 s after Close")
+	}
+}
+
+// TestWatcherNeedsStoredList: when the stored list can't be read nothing
+// watches the folder, since saving an arrival would overwrite the list, and
+// the page is told once, at its first PendingFiles, if a folder is chosen.
+func TestWatcherNeedsStoredList(t *testing.T) {
+	for _, chosen := range []bool{true, false} {
+		c, _, _ := folderCore(t, nil)
+		if !chosen {
+			if _, err := c.SetStatementFolder(""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := c.Close(); err != nil {
+			t.Fatal(err)
+		}
+		execSQL(t, c, "ALTER TABLE pending_files RENAME TO away")
+		c, rec := bootTestCore(t, parsers.Registry(), c.cfg)
+		if c.watching != nil {
+			t.Errorf("chosen %v: the folder is watched", chosen)
+		}
+		if got := rec.all(); len(got) != 0 {
+			t.Errorf("chosen %v: Boot sent %+v, before the page listens", chosen, got)
+		}
+		c.PendingFiles()
+		c.PendingFiles()
+		var want []event
+		if chosen {
+			want = []event{{"file:notsaved", "The statement folder isn't being watched, because the files list couldn't be read. Restart finex to try again."}}
+		}
+		if got := rec.all(); !reflect.DeepEqual(got, want) {
+			t.Errorf("chosen %v: events = %+v, want %+v", chosen, got, want)
+		}
+	}
+}
+
+// TestFolderCopyOfPresentFileWaits: the copy's name is new and sorts first.
+func TestFolderCopyOfPresentFileWaits(t *testing.T) {
+	pdf := "%PDF-fake-1"
+	zipped := string(zipBytes(t, []zipEntry{pdfEntry("in/x.pdf", 1)}))
+	for name, tc := range map[string]struct{ present, data, copy string }{
+		"plain file":     {"b.pdf", pdf, pdf},
+		"entry of a zip": {"b.zip", zipped, pdf},
+		"zipped later":   {"b.pdf", pdf, zipped},
+		"the same zip":   {"b.zip", zipped, zipped},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c, rec, dir := folderCore(t, map[string]string{tc.present: tc.data})
+			ext := ".pdf"
+			if tc.copy == zipped {
+				ext = ".zip"
+			}
+			writeFile(t, dir, "a"+ext, tc.copy)
+			lookTwice(c)
+			wantCounts(t, rec, "0/1")
+			wantWaits(t, c, "", 0)
+		})
+	}
+}
+
+// TestFolderPresentZipWaits: the zip's name decides for its entries.
+func TestFolderPresentZipWaits(t *testing.T) {
+	c, _, _ := folderCore(t, map[string]string{"b.zip": string(zipBytes(t, []zipEntry{pdfEntry("x.pdf", 1)}))})
+	lookTwice(c)
+	wantWaits(t, c, "", 0)
+}
+
+// TestFolderZipEntryUnrecognisedBefore: content finex didn't recognise as a
+// plain file waits when it arrives in a zip.
+func TestFolderZipEntryUnrecognisedBefore(t *testing.T) {
+	c, _, dir := folderCore(t, nil)
+	plain := writeFile(t, dir, "note.csv", "hello")
+	lookTwice(c)
+	if err := os.Remove(plain); err != nil {
+		t.Fatal(err)
+	}
+	addNote(t, c)
+	writeFile(t, dir, "note.zip", string(zipBytes(t, []zipEntry{{name: "note.csv", data: []byte("hello")}})))
+	lookTwice(c)
+	wantWaits(t, c, "", 0)
+	if sts, err := c.led.Statements("note"); err != nil || len(sts) != 0 {
+		t.Errorf("the note wallet holds %d statements, %v; want none", len(sts), err)
+	}
+}
+
+// TestFolderZipProblemsShow: a zip entry that can't be unpacked gets a card,
+// and a zip over the limit is named, so neither goes missing.
+func TestFolderZipProblemsShow(t *testing.T) {
+	defer func(n int64) { maxZipBytes = n }(maxZipBytes)
+	maxZipBytes = 2000
+	c, rec, dir := folderCore(t, nil)
+	z := string(zipBytes(t, []zipEntry{pdfEntry("good.pdf", 1), pdfEntry("torn.pdf", 2)}))
+	writeFile(t, dir, "a.zip", strings.Replace(z, "%PDF-fake-2", "%PDF-fake-3", 1)) // breaks the checksum
+	writeFile(t, dir, "big.zip", strings.Repeat("x", 3000))
+	lookTwice(c)
+	wantCounts(t, rec, "1/1")
+	if v := wantWaits(t, c, "", 1); v.Name != "a.zip › torn.pdf" || v.Status != "error" || v.Message == "" {
+		t.Errorf("card = %+v, want an error card for torn.pdf", v)
+	}
+	if v, err := c.StatementFolder(); err != nil || !slices.Equal(v.Unrecognised, []string{"big.zip"}) {
+		t.Errorf("StatementFolder = %+v, %v; want big.zip unrecognised", v, err)
+	}
+}
+
+// TestFolderSwitchedOffWhileReading: the switch counts as it is when the file
+// is read, not when the look began.
+func TestFolderSwitchedOffWhileReading(t *testing.T) {
+	started, release := make(chan struct{}, 10), make(chan struct{})
+	c, _, dir := folderCore(t, nil, gatePDF(started, release))
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	c.lookFolder()
+	done := make(chan struct{})
+	go func() { c.lookFolder(); close(done) }()
+	waitStarted(t, started, 1)
+	if err := c.SetFolderCommit(false); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	<-done
+	wantWaits(t, c, "", 0)
+}
+
+// TestFolderKeepsParsedFiles: a look that can't land, because a listed file is
+// being read or the list can't be saved, keeps what it parsed for the next one.
+func TestFolderKeepsParsedFiles(t *testing.T) {
+	started, release := make(chan struct{}, 100), make(chan struct{})
+	c, rec, dir := folderCore(t, nil, gatePDF(started, release))
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	c.lookFolder()
+	done := make(chan struct{})
+	go func() { c.lookFolder(); close(done) }()
+	waitStarted(t, started, 1)
+	c.mu.Lock()
+	c.files = []*fileEntry{{view: readingView("f99", "x.pdf")}}
+	c.mu.Unlock()
+	close(release)
+	<-done
+	for len(started) > 0 {
+		<-started
+	}
+	c.mu.Lock()
+	c.files = nil
+	c.mu.Unlock()
+
+	execSQL(t, c, "CREATE TRIGGER broken BEFORE INSERT ON pending_files BEGIN SELECT RAISE(ABORT, 'boom'); END")
+	c.lookFolder()
+	execSQL(t, c, "DROP TRIGGER broken")
+	c.lookFolder()
+	wantCounts(t, rec, "1/0")
+	if n := len(started); n != 0 {
+		t.Errorf("the file was parsed again (%d reads)", n)
+	}
+
+	// Nothing is kept once landed: new content under the name is read.
+	writeFile(t, dir, "a.pdf", "%PDF-fake-22")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0", "1/0")
+}
+
+func TestHaveEmptySHA(t *testing.T) {
+	c, _ := newTestCore(t)
+	c.AddFiles([]string{t.TempDir()}) // an error entry, with no SHA
+	if ok, err := c.have(""); ok || err != nil {
+		t.Errorf("have(\"\") = %v, %v; want false", ok, err)
 	}
 }

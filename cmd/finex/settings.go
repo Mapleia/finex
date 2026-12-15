@@ -36,11 +36,13 @@ func (a *App) ResetTips() error { return a.core.ResetTips() }
 // StatementFolder returns the folder finex picks statements up from.
 func (a *App) StatementFolder() (appcore.FolderView, error) { return a.core.StatementFolder() }
 
-// ChooseStatementFolder asks for that folder. Cancelling changes nothing; a
-// dialog failure counts as a cancel.
+// ChooseStatementFolder asks for that folder. Cancelling changes nothing.
 func (a *App) ChooseStatementFolder() (appcore.FolderView, error) {
 	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose the statement folder"})
-	if err != nil || path == "" {
+	if err != nil {
+		return appcore.FolderView{}, err
+	}
+	if path == "" { // cancelled
 		return a.core.StatementFolder()
 	}
 	return a.core.SetStatementFolder(path)

@@ -49,13 +49,11 @@ func (a *App) OpenStored(sha string) error { return open(a.core.StoredTarget(sha
 
 // open shows t in the user's own viewer, or a zip selected in Explorer.
 func open(t appcore.OpenTarget, err error) error {
-	switch {
-	case err != nil:
+	if err != nil {
 		return err
-	case t.Select:
-		explorer(`/select,"` + t.Path + `"`)
-	default:
-		explorer(`"` + t.Path + `"`)
 	}
-	return nil
+	if t.Select {
+		return explorer(`/select,"` + t.Path + `"`)
+	}
+	return explorer(`"` + t.Path + `"`)
 }

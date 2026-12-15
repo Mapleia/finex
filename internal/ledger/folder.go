@@ -12,9 +12,11 @@ const FolderSetting = "statement_folder"
 
 // SetFolder makes path the statement folder, in one transaction. present
 // names the files in it now, which wait for the user however clean they are;
-// it replaces the earlier names. Files remembered as unrecognised are
-// forgotten, so they can be tried again. An empty path with no names turns
-// the folder off; a blank path otherwise, or a blank name, is refused.
+// it replaces the earlier names. Names are stored as given, so the caller
+// folds their letter case, here and when it looks one up in FolderPresent.
+// Files remembered as unrecognised are forgotten, so they can be tried again.
+// An empty path with no names turns the folder off; a blank path otherwise, or
+// a blank name, is refused.
 func (l *Ledger) SetFolder(path string, present []string) error {
 	if strings.TrimSpace(path) == "" && (path != "" || len(present) > 0) {
 		return errors.New("statement folder has no path")
@@ -40,7 +42,7 @@ func (l *Ledger) SetFolder(path string, present []string) error {
 }
 
 // FolderPresent returns the names of the files that were in the statement
-// folder when it was chosen.
+// folder when it was chosen, as SetFolder was given them.
 func (l *Ledger) FolderPresent() (map[string]bool, error) {
 	return queryMap(l.q(), `SELECT name FROM folder_present`, func(s scanner) (name string, _ bool, err error) {
 		err = s.Scan(&name)

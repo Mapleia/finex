@@ -413,14 +413,17 @@ func errView(name, msg string) FileView {
 }
 
 // readFile reads a dropped path; a folder is refused. A read error gives the
-// system's cause without the path, which the card already names.
-func (c *Core) readFile(path string) ([]byte, error) {
+// system's cause without the path, which the card already names. It is logged
+// unless quiet is set.
+func (c *Core) readFile(path string, quiet bool) ([]byte, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return nil, errors.New("This is a folder. Drop the files inside it instead.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		c.fail("read file", err)
+		if !quiet {
+			c.fail("read file", err)
+		}
 		var pe *os.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
@@ -713,6 +716,7 @@ func (c *Core) PendingFiles() []FileView {
 	defer c.mu.Unlock()
 	if c.ready() == nil {
 		c.reviseFiles()
+		c.tellUnwatched()
 	}
 	out := make([]FileView, 0, len(c.files))
 	for _, e := range c.files {
