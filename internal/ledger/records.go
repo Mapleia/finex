@@ -452,6 +452,75 @@ func (l *Ledger) ResetExports() error {
 	return tx.Commit()
 }
 
+// RemovedFile is what RemoveFile deleted: the file's name and how many
+// statements and rows it held.
+type RemovedFile struct {
+	Name             string
+	Statements, Rows int
+}
+
+// fileRows selects the ids of the rows of file ?1, for removePairs.
+const fileRows = `SELECT t.id FROM txns t JOIN statements s ON s.id = t.statement_id WHERE s.file_sha=?1`
+
+// RemoveFile deletes ingested file sha in one SQL transaction: its statements
+// with their accept notes and backfill marks, their rows, the pairs touching
+// those rows and the rows generated from them in mirrored wallets (see
+// removePairs), and the file record. Rules, pair rules and categories stay.
+// It refuses an empty or unknown sha, a mirrored wallet's generated rows, and
+// a file with a row that is exported or held, or mirrored into a row that
+// is; then nothing is written.
+func (l *Ledger) RemoveFile(sha string) (RemovedFile, error) {
+	var res RemovedFile
+	if sha == "" {
+		return res, errors.New("no file given")
+	}
+	tx, err := l.begin()
+	if err != nil {
+		return res, err
+	}
+	defer tx.Rollback()
+	var parser string
+	var exported bool
+	err = tx.QueryRow(`SELECT name, parser_id, EXISTS (SELECT 1 FROM txns WHERE id IN (`+fileRows+`) AND (batch_id IS NOT NULL OR held = 1))
+		FROM files WHERE sha=?1`, sha).Scan(&res.Name, &parser, &exported)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return res, errors.New("this file is not imported any more; reload the wallet")
+	case err != nil:
+		return res, err
+	case parser == string(ByMirror):
+		return res, errors.New("a mirrored wallet's rows come from its tracked rows; undo them on the Transfers tab")
+	case exported:
+		return res, fmt.Errorf("%q has rows already exported or in a saved export; use Reset export history for a fresh start", res.Name)
+	}
+	if err := removePairs(tx, fileRows, sha); err != nil {
+		return res, err
+	}
+	stmts := `SELECT id FROM statements WHERE file_sha=?1`
+	for _, q := range []struct {
+		sql string
+		n   *int
+	}{
+		{`DELETE FROM backfill_marks WHERE statement_id IN (` + stmts + `)`, nil},
+		{`DELETE FROM txns WHERE statement_id IN (` + stmts + `)`, &res.Rows},
+		{`DELETE FROM statements WHERE file_sha=?1`, &res.Statements},
+		{`DELETE FROM files WHERE sha=?1`, nil},
+	} {
+		r, err := tx.Exec(q.sql, sha)
+		if err != nil {
+			return res, err
+		}
+		if q.n != nil {
+			n, err := r.RowsAffected()
+			if err != nil {
+				return res, err
+			}
+			*q.n = int(n)
+		}
+	}
+	return res, tx.Commit()
+}
+
 // mustAffect returns an error with text msg when res changed no row.
 func mustAffect(res sql.Result, msg string) error {
 	n, err := res.RowsAffected()
