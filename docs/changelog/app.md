@@ -155,11 +155,15 @@ The page's modules are strict TypeScript with no `any`. `models.d.ts` holds one 
 
 ## Wallet view: every statement of one wallet
 
-*Where:* `internal/appcore/wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-11-28
+*Where:* `internal/appcore/wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts`, `wallets-state.ts` · *Updated:* 2026-12-15
 
 Clicking a wallet's name opens `WalletDetail`, read-only: the wallet, its currency, its `StartingAmount` (`export.StartingAmount`; "" when unknown), its `State` (the same `WalletView.State` the list shows, set by Go's `walletState`; the page only maps it to a label) and a `StatementBlock` per statement, newest first. A block has the file name, period, figures (as in `StatementDetail`), rows in statement order, `AcceptNote`, and a `Status`: "red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note, whether it was off or a chain break; else "balanced". A `TxnRow`'s `Exported` is the batch's date or "" when not exported; a row whose batch is missing is an error, not a blank. A blank or unknown account ID is refused like the other wallet methods.
 
 The page's two row filters ("Only not exported", "Only uncategorized") hide rows through `filterRows` and never change a figure. `AcceptStatement` re-checks in Go that the statement is one of the account's current blockers and refuses any other, so only a blocker carries a note. An accepted statement isn't a blocker; its tag is Accepted (warn colour, not proof green), its stack keeps any Off by total, and its note shows under the stack.
+
+With statements in more than one year, the blocks sit under year tabs (`sideTabs`, horizontal), newest year first, each labelled "2026 (12)". A statement belongs to the year of its From date, so one that runs over New Year is in the year it starts (`groupByYear`). A year holding any red statement gets a "!" and the accessible name "has problems". The tab to open is the remembered year of that wallet (module state, while the app runs) if it still exists, else the newest year with a red statement, else the newest (`defaultYear`); an edit's reload keeps it. Only the picked year's blocks are drawn, on first pick. The row filters apply within the year, and a year with no matching rows keeps each block's "No rows match the filters." With one year there are no tabs.
+
+**Why:** about seven years of monthly statements is too long a scroll, and the year a problem sits in shouldn't be hidden: red years are marked and the first open goes to the newest one. A statement counts in the year it starts.
 
 ## Transfers API; pairing runs after every change that can create a candidate
 
@@ -208,7 +212,7 @@ Start over is a red button (`.danger`) that asks in a modal `confirmDialog` (nev
 
 *Where:* `cmd/finex/frontend/src/side-tabs.ts`, `confirm.ts`, `styles.css` · *Updated:* 2026-12-15
 
-`sideTabs(key, label, tabs)` builds a tab set from `{id, label, panel}` entries: `.side-tabs`, a `role="tablist"` column (`aria-orientation="vertical"`) of `role="tab"` buttons and the panels (`role="tabpanel"`, `aria-labelledby`), of which only the selected one is shown. It follows the ARIA tab pattern: roving tabindex, Up/Down (also Left/Right, for the narrow row) and Home/End move the selection and focus, wrapping at the ends, and click, Enter and Space select. A module map keeps each `key`'s last tab, so a tab set made again opens on it.
+`sideTabs(key, label, tabs)` builds a tab set from `{id, label, panel}` entries: `.side-tabs`, a `role="tablist"` column (`aria-orientation="vertical"`) of `role="tab"` buttons and the panels (`role="tabpanel"`, `aria-labelledby`), of which only the selected one is shown. It follows the ARIA tab pattern: roving tabindex, Up/Down (also Left/Right, for the narrow row) and Home/End move the selection and focus, wrapping at the ends, and click, Enter and Space select. A module map keeps each `key`'s last tab, so a tab set made again opens on it. Options: `horizontal` makes a row (`.side-tabs-row`, `aria-orientation="horizontal"`) moved by Left/Right only, so Up/Down keep scrolling; `initial` opens on a given tab instead of the remembered one; `onPick(id)` runs on every pick, the first included, so a caller can draw a panel lazily. A tab's `mark` adds a red "!" (hidden from screen readers) and puts the mark text in the button's `aria-label`; `lastTab(key)` reads the remembered tab.
 
 `confirmDialog(options)` (in `confirm.ts`, same options as `confirmBox` minus `host` and `hideOpener`) builds a native `<dialog class="dialog">` opened with `showModal()`: `label` is its titled `h2`, the confirm button is red (`button.danger`, `--on-ink` on `--error`, hover `--error-hover`) and Cancel has focus. The browser's `close` event, from Escape, Cancel or `close()`, returns focus to the opener; `close(false)` skips that. `confirmBox` stays for confirms that belong to a row.
 
