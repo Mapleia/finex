@@ -44,11 +44,12 @@ export function mount(section: HTMLElement, app: GoApp) {
   const tabs = sideTabs("settings", "Settings", [
     { id: "categories", label: "Categories", panel: panel(categoriesSection) },
     { id: "labels", label: "Labels", panel: panel(labelsSection) },
-    { id: "export", label: "Export", panel: panel(el("section", {},
-      el("h2", { text: "Budgeting app" }),
-      el("label", { className: "check" }, "Export files for", formatSelect),
-      el("div", { className: "buttons group" }, resetBtn,
-        tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.")))) },
+    { id: "export", label: "Export", panel: panel(
+      el("section", {}, el("h2", { text: "Budgeting app" }),
+        el("label", { className: "check" }, "Export files for", formatSelect)),
+      el("section", {}, el("h2", { text: "Export history" }),
+        el("div", { className: "buttons" }, resetBtn,
+          tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.")))) },
     { id: "app", label: "App", panel: panel(
       el("section", {}, el("h2", { text: "Files" }), hide.label),
       el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
