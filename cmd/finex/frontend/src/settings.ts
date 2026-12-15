@@ -47,7 +47,7 @@ export function mount(section: HTMLElement, app: GoApp) {
     { id: "export", label: "Export", panel: panel(el("section", {},
       el("h2", { text: "Budgeting app" }),
       el("label", { className: "check" }, "Export files for", formatSelect),
-      resetBtn,
+      el("div", { className: "buttons spaced" }, resetBtn),
       tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app."))) },
     { id: "app", label: "App", panel: panel(
       el("section", {}, el("h2", { text: "Files" }), hide.label),
