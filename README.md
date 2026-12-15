@@ -1,126 +1,45 @@
 # finex
 
-Turns bank statements into Spendee import files. Drop in the statements you download from your banks. finex reads them, checks each one adds up against the bank's own balances, and writes one Spendee CSV per wallet. Every wallet then matches the bank to the cent, with no hand entry to drift.
+finex brings the statements you download from your banks together in one place, checks them, and exports them to your budgeting app or a spreadsheet. It compares each statement with the balances the bank printed and flags any that don't add up.
 
-Everything runs on your machine. finex never touches the network, and it never talks to Spendee.
+It exports:
 
-## Status
+- **Import files for a budgeting app**, one CSV per wallet: [Spendee](https://www.spendee.com/) or [YNAB](https://www.ynab.com/).
+- **One spreadsheet file** (CSV) with every transaction from every account, to use in Excel or Google Sheets.
 
-Plans 1–4 are done: the core engine (money, parsers, the ledger, ingest, reconciliation, the Spendee export), the desktop app, the parsers for every bank listed below, and transfer pairing between your own wallets, including mirrored wallets that have no statements. Settings has the debug-log switch and Start over, which saves a backup copy and then empties finex. Build it as below and run `dist\finex.exe`; its data is in `%LOCALAPPDATA%\finex`.
+finex is a Windows desktop app. It supports several Canadian banks, plus Wise and Wealthsimple. Everything runs on your machine: finex never goes online and never connects to your bank or budgeting app.
 
-Supported formats today:
-
-- RBC Visa statements (PDF)
-- RBC chequing downloads (QBO)
-- Wise balance statements (CSV)
-- Simplii chequing and savings statements (PDF)
-- Simplii Visa statements (PDF)
-- American Express card statements (PDF)
-- Wealthsimple Cash monthly statements (PDF)
-- Wealthsimple activities exports (CSV), for the TFSA and RRSP wallets
-
-A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
-
-Later plans add more banks and a backfill guide for missing statements.
+finex is an independent project, not affiliated with Spendee, YNAB or any bank.
 
 ## Install
 
-Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) page and run it. It includes `pdftotext`, so PDF statements work out of the box.
+Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) page and run it. **Uninstalling deletes finex's ledger**, so export what you need first.
 
-The MSI is not code-signed, so Windows SmartScreen says "Windows protected your PC" with an "unknown publisher". Choose "More info", then "Run anyway".
+## Documentation
 
-The installer is per user: no administrator prompt, and the Start-menu shortcut is yours alone. It asks for two folders: where to install finex (default `%LOCALAPPDATA%\Programs\finex`) and where to keep its data, the ledger, backups and logs (default a `data` folder inside the install folder). Both are fixed once chosen: an upgrade reuses them without asking, and there is no setting to move them later. **Uninstalling deletes finex's ledger, backups, logs and WebView data in the data folder**, and the folder itself if it is then empty, so export to Spendee first. Other files you keep there stay. Installing a new version keeps it all.
+The [wiki](https://github.com/Mapleia/finex/wiki) has the user guide:
 
-If you have a ledger from a local build, close finex, then copy `finex.db` (and `finex.db-wal` if it exists) from `%LOCALAPPDATA%\finex` into the new data folder before starting the installed finex.
-
-## Building from source
-
-To build from source you need:
-
-- Windows
-- [Go](https://go.dev/dl/) 1.26 or newer
-- [Node.js](https://nodejs.org/) 24 or newer, to compile and test the page
-- xpdf `pdftotext` 4.06, from [xpdfreader.com](https://www.xpdfreader.com/download.html), for PDF statements
-
-finex looks for `pdftotext` in this order:
-
-1. the path in the `FINEX_PDFTOTEXT` environment variable
-2. `bin\pdftotext.exe` next to the app
-3. your `PATH`
-
-### Build
-
-```powershell
-cd cmd/finex/frontend
-npm ci
-npm run build
-cd ../../..
-go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o dist/finex.exe ./cmd/finex
-```
-
-`npm run build` compiles the page's TypeScript into `cmd/finex/frontend/js/`, which the Go build embeds. See [docs/building.md](docs/building.md).
-
-## Tests
-
-```powershell
-cd cmd/finex/frontend
-npm test
-cd ../../..
-go test ./...
-```
-
-Run `npm run build` at least once before `go test ./...`, because the Go tests also compile the app, which embeds the compiled page.
-
-## Testing against your own statements
-
-Some tests read your real statements, to catch layouts the made-up fixtures don't cover. They are skipped unless `FINEX_PRIVATE_SAMPLES` points at a folder of statements.
-
-1. Make a folder **outside the repo**, with one subfolder per parser package:
-
-   ```
-   D:\statements\
-     rbcvisa\       RBC Visa PDFs (*.pdf)
-     rbcqbo\        RBC chequing downloads (*.qbo)
-     wise\          Wise balance statement CSVs (*.csv)
-     simplii\       Simplii chequing and savings PDFs (*.pdf)
-     simpliivisa\   Simplii Visa PDFs (*.pdf)
-     amexpdf\       American Express PDFs (*.pdf)
-     wscash\        Wealthsimple Cash PDFs (*.pdf)
-     wsactivities\  Wealthsimple activities exports (*.csv)
-   ```
-
-   Each new parser package reads its own subfolder, named after the package under `internal/parsers/`.
-
-2. Set the variable once for your user account, then open a new terminal:
-
-   ```powershell
-   [Environment]::SetEnvironmentVariable("FINEX_PRIVATE_SAMPLES", "D:\statements", "User")
-   ```
-
-   For one session only, use `$env:FINEX_PRIVATE_SAMPLES = "D:\statements"`.
-
-3. PDF tests also need `pdftotext` (see Building from source). Set `FINEX_PDFTOTEXT` if it isn't next to the app or on your `PATH`.
-
-4. Run `go test ./internal/parsers/...`. Each parser checks that every sample parses and adds up against its printed balances; RBC Visa also checks that each statement continues the previous one. Wealthsimple activities prints no balances, so it only checks that each file parses. A missing or empty subfolder is skipped.
-
-These tests print file names only, never amounts, names, descriptions or account numbers. Real statements never go in the repo; fixtures, tests and docs use made-up values.
+- [Install and uninstall](https://github.com/Mapleia/finex/wiki/Install-and-uninstall)
+- [Getting started](https://github.com/Mapleia/finex/wiki/Getting-started)
+- [Exporting](https://github.com/Mapleia/finex/wiki/Exporting)
+- [Supported statements](https://github.com/Mapleia/finex/wiki/Supported-statements)
+- [Troubleshooting](https://github.com/Mapleia/finex/wiki/Troubleshooting)
 
 ## Privacy
 
-No network access at runtime. Your data stays in the data folder you chose at install (`%LOCALAPPDATA%\finex` for a local build). The only internet involved is you downloading your own statements.
+finex makes no network connections. Your data stays in the data folder you chose at install. The only internet involved is you downloading your own statements from your bank.
 
-## Adding a bank
+## Reporting problems
 
-A bank or format is one parser package under `internal/parsers/` plus one line in `internal/parsers/parsers.go`. The contract is the `Parser` type in `internal/statement`. Nothing else in the app names a bank.
+Open an issue on [GitHub Issues](https://github.com/Mapleia/finex/issues). **Never attach real statements or screenshots of them**; see [Troubleshooting](https://github.com/Mapleia/finex/wiki/Troubleshooting#reporting-a-problem) for what to include instead.
 
-## Docs
+## Your bank or budgeting app isn't supported?
 
-- [Design spec](docs/superpowers/specs/2026-11-26-spendee-consolidator-design.md): what finex does and why
-- [Architecture](docs/architecture.md): layout, import rules and diagrams
-- [Plans](docs/superpowers/plans/): the build plans, one per stage
-- [Changelog](docs/changelog/README.md): the current state of each area, and why
-- [Debugging](docs/debugging/README.md): diagnosed problems by area
-- [CLAUDE.md](CLAUDE.md): working rules for agent sessions
+[Open an issue](https://github.com/Mapleia/finex/issues) naming it, or add it yourself: [CONTRIBUTING.md](CONTRIBUTING.md) explains how. Until a missing app is added, you can rework the spreadsheet file into the layout it needs.
+
+## Building from source
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for building and testing.
 
 ## Licence
 
