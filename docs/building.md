@@ -36,7 +36,7 @@ go test ./...
 
 On a dev machine, point `FINEX_PDFTOTEXT` at a `pdftotext.exe` (xpdf 4.06) before starting the app. Without it, and with no `bin\pdftotext.exe` next to the exe or on `PATH`, the app runs but can't read PDF statements.
 
-The app keeps its data in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` and `webview\`.
+A local build (no `HKCU\Software\finex\DataDir`) keeps its data in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` and `webview\`. The installed app keeps them in the folder chosen at install.
 
 ## CI
 

@@ -13,7 +13,8 @@
   the app looks for it. The data folder (default <install folder>\data\) has
   its own dialog. Both folders are written to HKCU\Software\finex (InstallDir,
   DataDir), which the app reads. An upgrade reads them back and skips both
-  folder dialogs. A real uninstall deletes the data folder and the key.
+  folder dialogs. A real uninstall deletes finex's files and subfolders in
+  the data folder, the data folder if it is then empty, and the key.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
@@ -36,15 +37,24 @@
       <RegistrySearch Id="DataDirSearch" Root="HKCU" Key="Software\finex" Name="DataDir" Type="raw" />
     </Property>
 
-    <!-- The data folder to delete, set only on a real uninstall, from the
-         registry value (an unset property makes RemoveFolderEx delete
-         nothing): an upgrade uninstalls the old version with
-         UPGRADINGPRODUCTCODE set. -->
+    <!-- What a real uninstall deletes, as properties set from the registry
+         value only then: an upgrade uninstalls the old version with
+         UPGRADINGPRODUCTCODE set, and an unset property deletes nothing. The
+         user may have picked a folder holding other things (D:\, Documents),
+         so only finex's own files and subfolders go; the folder itself goes
+         only if it is then empty. The value must end in a backslash, so
+         "[FINEXDATADIR]logs\" can't name a sibling folder. -->
     <Property Id="FINEXDATADIR" Secure="yes">
       <RegistrySearch Id="RemoveDataDirSearch" Root="HKCU" Key="Software\finex" Name="DataDir" Type="raw" />
     </Property>
     <SetProperty Id="FINEXDATA" Value="[FINEXDATADIR]" After="AppSearch" Sequence="execute"
-                 Condition='FINEXDATADIR AND REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+                 Condition='FINEXDATADIR &gt;&gt; "\" AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    <SetProperty Id="FINEXBACKUPS" Value="[FINEXDATADIR]backups\" After="AppSearch" Sequence="execute"
+                 Condition='FINEXDATADIR &gt;&gt; "\" AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    <SetProperty Id="FINEXLOGS" Value="[FINEXDATADIR]logs\" After="AppSearch" Sequence="execute"
+                 Condition='FINEXDATADIR &gt;&gt; "\" AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' />
+    <SetProperty Id="FINEXWEBVIEW" Value="[FINEXDATADIR]webview\" After="AppSearch" Sequence="execute"
+                 Condition='FINEXDATADIR &gt;&gt; "\" AND REMOVE~="ALL" AND NOT UPGRADINGPRODUCTCODE' />
 
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)license.rtf" />
 
@@ -90,14 +100,14 @@
           <Publish Event="SpawnDialog" Value="CancelDlg" />
         </Control>
         <Control Id="Description" Type="Text" X="25" Y="23" Width="280" Height="15" Transparent="yes" NoPrefix="yes"
-                 Text="Click Next to use the default folder or click Change to choose another. It can't be changed after installing." />
+                 Text="Click Next to use the default folder or click Change to choose another." />
         <Control Id="Title" Type="Text" X="15" Y="6" Width="200" Height="15" Transparent="yes" NoPrefix="yes"
                  Text="{\WixUI_Font_Title}Data Folder" />
         <Control Id="BannerBitmap" Type="Bitmap" X="0" Y="0" Width="370" Height="44" TabSkip="no" Text="WixUI_Bmp_Banner" />
         <Control Id="BannerLine" Type="Line" X="0" Y="44" Width="370" Height="0" />
         <Control Id="BottomLine" Type="Line" X="0" Y="234" Width="370" Height="0" />
         <Control Id="FolderLabel" Type="Text" X="20" Y="60" Width="290" Height="30" NoPrefix="yes"
-                 Text="Keep finex's data (ledger, backups, logs) in:" />
+                 Text="Keep finex's data (ledger, backups, logs) in the folder below. It can't be changed after installing." />
         <Control Id="Folder" Type="PathEdit" X="20" Y="100" Width="320" Height="18" Property="DATAFOLDER" Sunken="yes" />
         <Control Id="ChangeFolder" Type="PushButton" X="20" Y="120" Width="56" Height="17" Text="&amp;Change...">
           <Publish Property="_BrowseProperty" Value="DATAFOLDER" Order="1" />
@@ -166,11 +176,18 @@
           <RegistryValue Name="DataDir" Type="string" Value="[DATAFOLDER]" />
         </RegistryKey>
         <CreateFolder />
-        <RemoveFolder Id="RemoveDataFolder" On="uninstall" />
+        <RemoveFile Id="RemoveDb" Property="FINEXDATA" Name="finex.db" On="uninstall" />
+        <RemoveFile Id="RemoveDbWal" Property="FINEXDATA" Name="finex.db-wal" On="uninstall" />
+        <RemoveFile Id="RemoveDbShm" Property="FINEXDATA" Name="finex.db-shm" On="uninstall" />
+        <RemoveFile Id="RemoveDbJournal" Property="FINEXDATA" Name="finex.db-journal" On="uninstall" />
+        <RemoveFile Id="RemoveWriteCheck" Property="FINEXDATA" Name=".finex-write-check-*" On="uninstall" />
+        <util:RemoveFolderEx Id="RemoveBackups" Property="FINEXBACKUPS" On="uninstall" />
+        <util:RemoveFolderEx Id="RemoveLogs" Property="FINEXLOGS" On="uninstall" />
+        <util:RemoveFolderEx Id="RemoveWebview" Property="FINEXWEBVIEW" On="uninstall" />
+        <RemoveFolder Id="RemoveDataFolder" Directory="DATAFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveBinFolder" Directory="BINFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveInstallFolder" Directory="INSTALLFOLDER" On="uninstall" />
         <RemoveFolder Id="RemoveProgramsFolder" Directory="LocalProgramsFolder" On="uninstall" />
-        <util:RemoveFolderEx Property="FINEXDATA" On="uninstall" />
       </Component>
       <Component Id="App" Guid="8EFAE31F-0AA1-4CEA-B81C-F3C1A3CFCF89" Directory="INSTALLFOLDER">
         <RegistryValue Root="HKCU" Key="Software\finex\Components" Name="App" Type="integer" Value="1" KeyPath="yes" />

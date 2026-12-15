@@ -33,9 +33,10 @@ import (
 var assets embed.FS
 
 func main() {
-	root, err := chooseDataDir(registryDataDir, localDataDir)
+	root, err := chooseDataDir(registryDataDir)
 	if err != nil {
-		fatalBox(err.Error() + "\n\nFix the folder or reinstall finex, then start it again.")
+		// The error names the folder. No reinstall advice: uninstalling deletes the ledger.
+		fatalBox(err.Error() + "\n\nfinex keeps your ledger in its data folder. Check that the drive is connected, or restore the folder, then start finex again.")
 		os.Exit(1)
 	}
 	log := debuglog.New(filepath.Join(root, "logs"), false) // Boot applies the stored setting
