@@ -45,7 +45,8 @@ var (
 	accountRe  = regexp.MustCompile(`(?m)^Your account number: (\d+)-(\d+)$`)
 	periodRe   = regexp.MustCompile(`(?m)^From ([A-Z][a-z]+) (\d{1,2}), (\d{4}) to ([A-Z][a-z]+) (\d{1,2}), (\d{4})$`)
 
-	openingRe     = regexp.MustCompile(`(?m)^Your opening balance on .* \$(` + token + `)$`)
+	openingRe     = regexp.MustCompile(`(?m)^Your opening balance(?: on .*)? \$(` + token + `)$`)
+	firstRe       = regexp.MustCompile(`(?m)^Your opening balance \$`) // on an account's first statement
 	depositsRe    = regexp.MustCompile(`(?m)^Total deposits into your account \+ (` + token + `)$`)
 	withdrawalsRe = regexp.MustCompile(`(?m)^Total withdrawals from your account - (` + token + `)$`)
 	closingRe     = regexp.MustCompile(`(?m)^Your closing balance on .* = \$(` + token + `)$`)
@@ -147,8 +148,10 @@ func read(f statement.File) (statement.Statement, error) {
 		return st, fmt.Errorf("statement period: %w", err)
 	}
 	// RBC prints the day the statement before this one closed, whose rows are
-	// in that one.
-	st.From = st.From.AddDate(0, 0, 1)
+	// in that one. A first statement has none before it.
+	if !firstRe.MatchString(text) {
+		st.From = st.From.AddDate(0, 0, 1)
+	}
 	if st.To.Before(st.From) {
 		return st, errors.New("the statement period ends before it starts")
 	}

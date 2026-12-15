@@ -143,6 +143,22 @@ func TestParseSavings(t *testing.T) {
 	}
 }
 
+// TestParseFirst: an account's first statement prints its opening balance
+// without a date, and its period includes the printed From, the day it opened.
+func TestParseFirst(t *testing.T) {
+	first := strings.Replace(onePage("From December 20, 2023 to January 12, 2024", "0.00", "100.00", "0.00", "100.00", "20 Dec Deposit 100.00 100.00"),
+		"Your opening balance on January 12, 2024 $", "Your opening balance $", 1)
+	next := onePage(janToFeb, "100.00", "0.00", "5.00", "95.00", "12 Feb Monthly fee 5.00 95.00")
+	var all []parsertest.Named
+	for _, raw := range []string{first, next} {
+		all = append(all, parsertest.Named{Name: "statement", Statement: parsertest.ParseOne(t, Parser(), parsertest.PDF("s.pdf", map[string]string{"-raw": raw}))})
+	}
+	if got := all[0].Statement.From; !got.Equal(parsertest.Date(2023, 12, 20)) {
+		t.Errorf("From = %v, want the printed day", got)
+	}
+	parsertest.Chain(t, all)
+}
+
 // leaks matches what an error message must not quote.
 var leaks = regexp.MustCompile(`\d\.\d\d|SAMPLE|5551234`)
 

@@ -121,7 +121,7 @@ The summary must add up, the Opening and Closing Balance rows must equal it, and
 
 On each page rows start after the column titles. The legal footer is skipped, because some pages print rows after it, and `Important information about your account` ends the page. Page header or margin text among the rows, and text with no amount, are refused.
 
-`From` is the printed From plus one day. `Account` is the account number without its dash, as in the QBO's `ACCTID`, so one `Match` fits both. Errors name rows by number and date and quote no amount or description.
+`From` is the printed From plus one day. An account's first statement prints `Your opening balance` without a date; its `From` is the printed day, when the account opened and may already have rows. `Account` is the account number without its dash, as in the QBO's `ACCTID`, so one `Match` fits both. Errors name rows by number and date and quote no amount or description.
 
 **Why:** `-table` glues words together, so descriptions can't come from it, and `-raw` loses the columns. Column positions move from page to page, so header offsets can't be trusted. RBC prints the previous statement's closing day as From, with that day's rows in the previous statement; keeping it would make neighbouring statements overlap by a day. A wrong sign on two equal rows passes every balance check, so it is refused, never guessed.
 
