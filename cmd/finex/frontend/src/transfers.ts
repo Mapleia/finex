@@ -48,9 +48,10 @@ function group(title: string, hint: string, ...body: Node[]) {
 }
 
 // tipGroup is a group whose explanation is a tip: a note under the heading, then a (?) in it.
-function tipGroup(title: string, id: string, text: string, ...body: Node[]) {
+// makeTip builds the tip for the heading, so each tip's ID stays a literal the Go test can read.
+function tipGroup(title: string, makeTip: (h2: HTMLElement) => HTMLElement, ...body: Node[]) {
   const h2 = el("h2", {}, el("span", { text: title }));
-  return el("div", { className: "tf-group" }, h2, tip(id, title, text, h2), ...body);
+  return el("div", { className: "tf-group" }, h2, makeTip(h2), ...body);
 }
 
 // pickRow is a radio row for one candidate or the Send choice.
@@ -187,11 +188,12 @@ function render(v: TransfersView) {
   counts.textContent = [count(v.Questions.length, "question", "questions"),
     `${v.Offers.length} waiting for the other side`, `${v.Pairs.length} paired`].join(" · ");
   groups.replaceChildren(
-    tipGroup("Questions", "transfers-questions", "Pick the row each one pairs with.",
+    tipGroup("Questions", (h2) => tip("transfers-questions", "Questions", "Pick the row each one pairs with.", h2),
       ...(v.Questions.length ? v.Questions.map(question) : [empty("No transfers to confirm.")])),
     ...(hasMirror ? [group("Waiting for the other side", "Send to a mirrored wallet; only wallets in the row's currency",
       ...(v.Offers.length ? v.Offers.map(offer) : [empty("Nothing is waiting for its other side.")]))] : []),
-    ...(v.Unpaired.length > 0 ? [group(`Unpaired transfers (${v.Unpaired.length})`, "Marked as transfers, with no other side yet",
+    ...(v.Unpaired.length > 0 ? [tipGroup(`Unpaired transfers (${v.Unpaired.length})`,
+      (h2) => tip("transfers-unpaired", "Unpaired transfers", "Marked as transfers, with no other side yet.", h2),
       ...v.Unpaired.map(unpairedLine))] : []),
     group("Paired", "Pairs with at least one side not yet exported",
       ...(v.Pairs.length ? v.Pairs.flatMap(pairLine) : [empty("No pairs waiting for export.")])));
