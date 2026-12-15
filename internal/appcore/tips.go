@@ -15,6 +15,7 @@ var tipIDs = []string{
 	"categorize-matching",
 	"settings-reset-exports",
 	"settings-start-over",
+	"transfers-questions",
 	"wallets-row-sum",
 }
 
