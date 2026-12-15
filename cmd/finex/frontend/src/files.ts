@@ -36,7 +36,7 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
   unrecognised = el("details", { hidden: true });
   bar = el("div", { className: "bulk", role: "group", "aria-label": "Selected files", hidden: true });
   cards = el("div", { className: "file-cards", role: "listbox", "aria-multiselectable": "true", "aria-label": "Files" });
-  section.append(progress, missing, unrecognised, bar, zone, cards);
+  section.append(progress, missing, unrecognised, zone, bar, cards);
   document.addEventListener("keydown", (e) => {
     if (section.hidden) return;
     if (e.key === "Escape" && sel.ids.size) {
