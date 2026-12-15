@@ -167,6 +167,14 @@ The view is the wallet's header (its state pill beside the name), then Backfill 
 
 **Why:** filters and a jump act on the list, so they sit on it, not between it and the Backfill table; one left edge and one rule style keep the sections readable as sections. A pill far from its name reads as belonging to nothing. About seven years of monthly statements is too long to scroll, and the year a problem sits in shouldn't be hidden: red years are marked and the first open goes to the newest one. A statement counts in the year it starts.
 
+## Wallet view: the wallet's balance
+
+*Where:* `internal/appcore/wallets.go` (`walletBalance`), `cmd/finex/frontend/src/wallets-state.ts` (`balanceText`) · *Updated:* 2026-12-15
+
+Under its name the wallet view shows `Balance`: `export.StartingAmount` plus every stored row, dated by the To of the statement that ends last, and compared with the closing that statement gives. It says how far off it is when they differ. With no known starting amount there is no line; with no closing there is no comparison. Investment and mirrored wallets say "Net contributions".
+
+**Why:** summing the rows gives what the budgeting app will show after every import, and comparing it with the newest statement shows missing or wrong rows anywhere in the wallet, which copying the last closing would hide. Investment wallets have no market value in their statements, so the figure mustn't be read as one.
+
 ## Wallet view: Remove a statement's file
 
 *Where:* `internal/appcore/wallets.go` (`RemoveFile`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-15

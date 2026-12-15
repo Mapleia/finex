@@ -190,6 +190,7 @@ export interface WalletDetailView {
   Currency: string;
   State: string;
   StartingAmount: string;
+  Balance: WalletBalance;
   Statements: StatementBlock[];
   Backfill: BackfillView;
 }
@@ -299,6 +300,14 @@ export interface TxnRow {
   Labels: string[];
   Exported: string;
   Held: boolean;
+}
+
+export interface WalletBalance {
+  Amount: string;
+  Date: string;
+  Bank: string;
+  OffBy: string;
+  Contributions: boolean;
 }
 
 export interface StatementBlock {

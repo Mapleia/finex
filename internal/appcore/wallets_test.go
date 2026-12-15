@@ -601,6 +601,44 @@ func TestWalletDetailNewestFirst(t *testing.T) {
 	}
 }
 
+// The wallet's balance is its starting amount plus every stored row, set
+// against the newest statement's printed closing.
+func TestWalletDetailBalance(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	want := WalletBalance{Amount: "82.00", Date: "2026-02-28", Bank: "99.99", OffBy: "17.99"}
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != want {
+		t.Errorf("Balance = %+v, %v; want %+v", v.Balance, err, want)
+	}
+	// An export stores the starting amount; the balance doesn't change.
+	txns, _ := c.led.Txns("a")
+	opening := money.Minor(10000)
+	if _, err := c.led.ConfirmBatch("a", []int64{txns[0].ID}, &opening, detailDay(1, 1), c.cfg.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != want {
+		t.Errorf("Balance after an export = %+v, %v; want %+v", v.Balance, err, want)
+	}
+}
+
+// Nothing to compare with, or no opening to start from, isn't an agreement.
+func TestWalletDetailBalanceUnknown(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != (WalletBalance{}) {
+		t.Errorf("no statements: Balance = %+v, %v; want empty", v.Balance, err)
+	}
+	st := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7500, nil, -2500)
+	st.St.Opening, st.St.Closing = nil, nil
+	f := ledger.FileRecord{SHA: "sha", Name: "stmt.csv", ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}
+	if _, err := c.led.Ingest(f, []ledger.StatementRecord{st}); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != (WalletBalance{}) {
+		t.Errorf("no printed opening: Balance = %+v, %v; want empty", v.Balance, err)
+	}
+}
+
 func TestWalletDetailExported(t *testing.T) {
 	c, _ := newTestCore(t)
 	detailTwo(t, c)
