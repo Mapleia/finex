@@ -676,21 +676,24 @@ func TestMirroredAccountTakesNoStatement(t *testing.T) {
 	}
 }
 
-// stubBank returns a registry whose "test-bank" parser serves kinds and parses
-// any file to one May 2024 statement of the given kind (possibly empty), and an
-// empty temp ledger.
-func stubBank(t *testing.T, kinds []statement.Kind, kind statement.Kind) (*statement.Registry, *ledger.Ledger) {
-	t.Helper()
+// bankOf returns a registry whose "test-bank" parser serves kinds and parses
+// any file to sts.
+func bankOf(kinds []statement.Kind, proof statement.Proof, sts ...statement.Statement) *statement.Registry {
 	reg := &statement.Registry{}
 	reg.Add(statement.Parser{
-		ID: "test-bank", Institution: "Test", Kinds: kinds, Proof: statement.ProofNone,
+		ID: "test-bank", Institution: "Test", Kinds: kinds, Proof: proof,
 		Detect: func(statement.File) statement.Confidence { return statement.Content },
-		Parse: func(statement.File) ([]statement.Statement, error) {
-			return []statement.Statement{{Currency: "CAD", Kind: kind, IDMethod: "content",
-				From: time.Date(2024, 5, 1, 0, 0, 0, 0, time.UTC), To: time.Date(2024, 5, 31, 0, 0, 0, 0, time.UTC)}}, nil
-		},
+		Parse:  func(statement.File) ([]statement.Statement, error) { return sts, nil },
 	})
-	return reg, ledgertest.Open(t)
+	return reg
+}
+
+// stubBank returns bankOf for one May 2024 statement of the given kind
+// (possibly empty), and an empty temp ledger.
+func stubBank(t *testing.T, kinds []statement.Kind, kind statement.Kind) (*statement.Registry, *ledger.Ledger) {
+	t.Helper()
+	return bankOf(kinds, statement.ProofNone, statement.Statement{Currency: "CAD", Kind: kind, IDMethod: "content",
+		From: ledgertest.Date("2024-05-01"), To: ledgertest.Date("2024-05-31")}), ledgertest.Open(t)
 }
 
 // A statement downloaded again as a file with other bytes: same account, same

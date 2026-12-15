@@ -338,6 +338,24 @@ func TestMigrateV10KeepsRules(t *testing.T) {
 	}
 }
 
+// TestMigration13: a version 12 ledger's files and pending files come through
+// with no source and not marked as the folder's.
+func TestMigration13(t *testing.T) {
+	l, err := Open(fileAt(t, 12, `
+		INSERT INTO files VALUES ('f1', 'sample.csv', 'sample-csv', '2026-07-01T00:00:00Z');
+		INSERT INTO pending_files (id, path, entry, edits) VALUES ('p1', 'C:\in\a.pdf', '', '[]');`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	if f, ok, err := l.FileBySHA("f1"); err != nil || !ok || f.Name != "sample.csv" || f.FileSource != (FileSource{}) {
+		t.Errorf("FileBySHA = %+v, %v, %v; want sample.csv with no source", f, ok, err)
+	}
+	if fs := mustPendingFiles(t, l); len(fs) != 1 || fs[0].ID != "p1" || fs[0].Folder {
+		t.Errorf("PendingFiles = %+v, want p1, not from the folder", fs)
+	}
+}
+
 // TestMigrateV7KeepsPairs: from version 7, a live pair's sides keep Transfer
 // though a Transfer rule matches them, an unpaired row that rule set is
 // cleared, and a row whose category left the list stays manual.

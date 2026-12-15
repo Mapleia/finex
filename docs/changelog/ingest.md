@@ -48,11 +48,29 @@ A statement is refused when the account has a stored statement whose period over
 
 ## Revise re-checks an edited preview
 
-*Where:* `internal/ingest` · *Updated:* 2026-11-27
+*Where:* `internal/ingest` · *Updated:* 2026-12-15
 
-`Revise(registry, ledger, preview)` returns a copy with each statement's `Candidates`, `Problems` and `Refused` recomputed from its `St` and `AccountID`, so the files screen shows the outcome of an account pick or period before Commit. `Refused` is empty while `AccountID` is empty (the needs-account state), `this file doesn't fit account "<id>"` when the account isn't a candidate, and otherwise the refusals above. `AccountID`, `St` and `NeedsPeriod` are kept as given. A preview with `Duplicate`, `Unsupported` or `Err` set comes back unchanged; an unknown parser or ledger error sets `Err`.
+`Revise(registry, ledger, preview)` returns a copy with each statement's `Candidates`, `Problems`, `Refused` and `Known` (next entry) recomputed from its `St` and `AccountID`, so the files screen shows the outcome of an account pick or period before Commit. `Refused` is empty while `AccountID` is empty (the needs-account state), `this file doesn't fit account "<id>"` when the account isn't a candidate, and otherwise the refusals above. `AccountID`, `St` and `NeedsPeriod` are kept as given. A preview with `Duplicate`, `Unsupported` or `Err` set comes back unchanged; an unknown parser or ledger error sets `Err`.
 
 **Why:** an edited preview carries choices that can't be believed, so `Revise` takes only `St` and `AccountID` and re-reads the ledger. `Commit` still re-checks everything, since the ledger can change after the last `Revise` and a forged preview never calls it.
+
+## Each statement counts the rows its wallet already has
+
+*Where:* `internal/ingest` (`knownRows`) · *Updated:* 2026-12-15
+
+`Planned.Known` is how many rows `ledger.Ingest` would count as `AlreadyKnown` for the chosen account: their `SourceID` is stored there with the same date, amount and description. It is 0 with no account. A row without a `SourceID` never counts.
+
+**Why:** a statement whose rows are all known would be stored empty, and its card looks normal otherwise. Using the ledger's own test keeps the count equal to what the commit does.
+
+## Hold decides whether a file may be committed without a click
+
+*Where:* `internal/ingest/hold.go` · *Updated:* 2026-12-15
+
+`Hold(registry, ledger, preview, waiting)` returns the first reason a file must wait for the user, or `""`. Every statement must have rows, be identified by its account number as exactly one wallet's, carry its dates, not be refused, have printed balances that add up, share no day with a stored statement of the wallet, another waiting file or another statement in the file, and have a row that isn't known. A file with no statements waits. It believes the preview's `Problems`, `Refused` and `Known`, so it needs one fresh from `Check` or `Revise`; a duplicate or unreadable preview is an error.
+
+A format with `ProofFinal` or `ProofNone` always waits, with the reason for missing balances. RBC QBO is one: its parser works the opening out from the closing.
+
+**Why:** nobody looks at such a commit, so a rule that can't fail doesn't count as passed. A derived opening always adds up, and `ProofNone` reports no problems because it checks nothing. Overlap compares days, with both ends included, because two downloads that share a day may share rows.
 
 ## The files screen keeps previews in Go
 
