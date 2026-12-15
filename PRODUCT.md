@@ -14,11 +14,11 @@ The builder first. They track their money in Spendee across several banks and wa
 
 ## Product Purpose
 
-finex turns bank statements into Spendee import CSVs, one per wallet, and proves each one is right before it goes in. Success means the Spendee balance equals the bank's balance after every import, no transaction is skipped, merged or imported twice, and the user can tell at a glance which months are still missing.
+finex turns bank statements into import CSVs for Spendee or YNAB, one per wallet, and proves each one is right before it goes in. It also saves one spreadsheet CSV of every wallet. Success means the budgeting app's balance equals the bank's balance after every import, no transaction is skipped, merged or imported twice, and the user can tell at a glance which months are still missing.
 
 ## Positioning
 
-Spendee's own bank sync and plain CSV converters stop at moving rows. finex checks the bank's printed balances: opening + rows = closing for every statement, and each statement continues the last one. It remembers what was already exported, because Spendee doesn't dedupe imports. A wallet that doesn't add up can't be exported.
+The budgeting apps' own bank sync and plain CSV converters stop at moving rows. finex checks the bank's printed balances: opening + rows = closing for every statement, and each statement continues the last one. It remembers what was already exported, because the budgeting apps don't dedupe imports. A wallet that doesn't add up can't be exported.
 
 ## Operating Context
 
@@ -27,8 +27,8 @@ Spendee's own bank sync and plain CSV converters stop at moving rows. finex chec
   2. Drop them on the Files screen and check each card balances.
   3. Commit them.
   4. Categorize the new rows, using rules learned from earlier choices.
-  5. Export each wallet's CSV and import it into Spendee by hand.
-  6. Check that Spendee shows the bank's balance, then Confirm.
+  5. Export each wallet's CSV and import it into the budgeting app by hand.
+  6. Check that the app shows the bank's balance, then Confirm.
 - **The backfill:** a one-time import of years of history. The app guides the user to the statements still missing.
 - **Inputs:**
   - RBC chequing (QBO), and RBC Visa (PDF only)
@@ -37,18 +37,18 @@ Spendee's own bank sync and plain CSV converters stop at moving rows. finex chec
   - Wise multi-currency balance CSVs, one per currency
   - Amex Cobalt (PDF only)
   - File names can hint at the account and period; manual entry covers gibberish names.
-- **Output:** Spendee's CSV import, one wallet at a time, through Spendee's column-mapping screen.
+- **Output:** Spendee's or YNAB's CSV import (the user picks one in Settings), one wallet at a time, through the app's column-mapping screen; plus one spreadsheet CSV of every wallet.
 
 ## Capabilities and Constraints
 
 - **Fully offline:** no network at runtime and no account sign-ins. Data lives in `finex.db` (SQLite) in the data folder chosen at install, with backups taken before every export is confirmed.
 - **Money is exact:** integer minor units, per-currency decimals, and signs where positive means into the wallet.
-- **Setup is the user's own:** accounts, Spendee wallet names, match hints, and a category list that starts empty. No default categories.
+- **Setup is the user's own:** accounts, wallet names in the budgeting app, match hints, and a category list that starts empty. No default categories.
 - **Terms:**
-  - wallet: a Spendee wallet, one per account and currency
+  - wallet: a wallet or account in the budgeting app, one per account and currency
   - statement
   - commit: store a statement in the ledger
-  - export and confirm: record what went into Spendee
+  - export and confirm: record what went into the budgeting app
   - rule: remembered categorization
   - balanced / doesn't add up
 - **Undecided:** packaging and installer (plan 6); the backfill guide UI (plan 5).

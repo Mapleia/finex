@@ -1,6 +1,6 @@
 // The category list and the label table, the two sections at the top of Settings.
 // Text from Go only ever goes in via textContent, never innerHTML.
-import { categoryEdits, deleteLabelText, spendeeNote, deletedText } from "./categories-state.ts";
+import { categoryEdits, deleteLabelText, exportedNote, deletedText } from "./categories-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
@@ -130,14 +130,14 @@ function labelsSection(): HTMLElement[] {
     el("table", {},
       el("thead", {}, el("tr", {},
         el("th", { text: "Label" }), el("th", { className: "num", text: "Rows" }), el("th", { className: "num", text: "Rules" }),
-        el("th", { className: "num", text: "In Spendee" }), el("th"))),
+        el("th", { className: "num", text: "Exported" }), el("th"))),
       el("tbody", {}, ...rows)),
   ];
 }
 
 // deleteConfirm is the confirm row under a label, shown by the Delete button.
 function deleteConfirm(u: LabelView, opener: HTMLElement) {
-  const note = spendeeNote(u.Exported);
+  const note = exportedNote(u.Exported);
   const host = el("tr", { className: "label-confirm" });
   const confirm = confirmBox({
     label: `Delete label ${u.Name}`, opener, host, action: "Delete", onConfirm: () => doDelete(u.Name),
