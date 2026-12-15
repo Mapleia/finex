@@ -1,0 +1,65 @@
+# Installs, upgrades and uninstalls the MSI for real (installer/test.ps1). Runs
+# only when the installer changes, or by hand from the Actions tab.
+name: installer
+
+on:
+  push:
+    branches: [main]
+    paths: ['installer/**', '.github/workflows/installer.yml']
+  pull_request:
+    paths: ['installer/**', '.github/workflows/installer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build the page
+        working-directory: cmd/finex/frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npm run build
+
+      - name: Fetch the pinned pdftotext
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          go run ./build/fetchtools deps.json bin
+
+      - name: Build finex.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          New-Item -ItemType Directory -Force dist | Out-Null
+          go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w" -o dist\finex.exe ./cmd/finex
+
+      - name: Install WiX
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install --global wix --version 6.0.2
+          wix extension add --global WixToolset.UI.wixext/6.0.2 WixToolset.Util.wixext/6.0.2
+
+      - name: Install, upgrade and uninstall
+        run: |
+          $ErrorActionPreference = 'Stop'
+          ./installer/test.ps1

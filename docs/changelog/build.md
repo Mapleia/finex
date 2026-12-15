@@ -98,6 +98,14 @@ The `Settings` component writes `HKCU\Software\finex` values `InstallDir` and `D
 
 **VM check, first install:** the data dialog's default should follow a changed install folder. If it shows a stale `...\Programs\finex\data\`, publish `DATAFOLDER=[INSTALLFOLDER]data\` on InstallDirDlg Next unless the user has changed the data folder.
 
+## The installer is tested by a real install, upgrade and uninstall on CI
+
+*Where:* `installer/test.ps1`, `.github/workflows/installer.yml` · *Updated:* 2026-12-14
+
+The script builds the MSI as 0.0.1 and 0.0.2 (0.0.2 with a different exe), installs 0.0.1 into chosen install and data folders, creates every file and subfolder the app makes in the data folder plus an unrelated file and folder, upgrades to 0.0.2 without naming the folders, and uninstalls. It proves: the registry holds `InstallDir` and `DataDir`; the upgrade finds the folders from the registry, replaces the exe, and leaves every data file byte-identical (so the `RemoveFile` and `RemoveFolderEx` rows are skipped on upgrade); the uninstall removes the install folder, the key and only finex's files and subfolders, keeps the unrelated ones and so keeps the data folder; and in a second round a data folder holding only finex's files is removed. Each check throws on failure, and a failed `msiexec` prints the tail of its log. The script refuses to run if finex is installed or `HKCU\Software\finex` exists. The workflow builds the page and exe, fetches the pinned pdftotext, installs WiX 6.0.2 and runs the script; it has `contents: read` and the same three pinned actions as `release.yml`.
+
+**Why:** the installer deletes user data on uninstall, which `internal/repocheck` can only check as text. A real run is the only proof of the deletion and upgrade behaviour. The user decided it runs only when `installer/**` (or the workflow) changes in a push to `main` or a pull request, or by manual dispatch, not on releases or other pushes, because the installer rarely changes and the run installs software. The installer screens aren't tested; they stay a manual check on a VM.
+
 ## A pushed version tag builds a draft release
 
 *Where:* `.github/workflows/release.yml` · *Updated:* 2026-12-14
