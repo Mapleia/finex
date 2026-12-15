@@ -97,6 +97,9 @@ export interface FileView {
   Status: string;
   Message: string;
   Statements: StatementView[];
+  CanOpen: boolean;
+  Auto: boolean;
+  Waiting: string;
   AlreadyKnown: number;
   Categorized: number;
   Paired: number;
@@ -107,6 +110,12 @@ export interface StatementEdit {
   AccountID: string;
   From: string;
   To: string;
+}
+
+export interface FolderLook {
+  Folder: FolderView;
+  Committed: number;
+  Waiting: number;
 }
 
 export interface SetupOptions {
@@ -261,6 +270,14 @@ export interface StatementView {
   Problems: string[];
   Refused: string;
   NeedsPeriod: boolean;
+  Known: number;
+}
+
+export interface FolderView {
+  Path: string;
+  Commit: boolean;
+  Missing: boolean;
+  Unrecognised: string[];
 }
 
 export interface InstitutionChoice {
@@ -299,6 +316,8 @@ export interface StatementBlock {
   FileSHA: string;
   FileStatements: number;
   FileRows: number;
+  CanOpen: boolean;
+  Auto: boolean;
 }
 
 export interface BackfillView {

@@ -15,11 +15,11 @@ var update = flag.Bool("update", false, "rewrite cmd/finex/frontend/src/models.d
 var modelsPath = filepath.Join("..", "..", "cmd", "finex", "frontend", "src", "models.d.ts")
 
 // pageTypes are the types cmd/finex's bound methods take or return, plus
-// FileView, which the file:prepared event carries. Nested structs follow.
+// FileView and FolderLook, which events carry. Nested structs follow.
 var pageTypes = []any{
 	BootState{},
 	MatchView{}, ApplyRequest{}, ApplyView{}, RuleView{}, SuggestionView{}, DismissalView{}, UsageView{}, UsageRow{}, LabelChange{},
-	FileView{}, StatementEdit{},
+	FileView{}, StatementEdit{}, FolderLook{},
 	SetupOptions{}, AccountForm{}, AccountView{}, CategoryEdit{},
 	WalletView{}, StatementDetail{}, EditRowRequest{}, WalletDetailView{}, RemovedFile{}, ExportView{},
 	TransfersView{}, PairRequest{}, MirrorRequest{},

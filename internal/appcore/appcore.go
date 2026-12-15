@@ -52,6 +52,7 @@ type Core struct {
 	loading sync.WaitGroup            // the reads running outside c.mu; Close waits for them
 	slots   chan struct{}             // one per read running, at most maxExtract
 	lastID  int                       // the last file entry ID handed out
+	folder  *folderState              // the looks at the statement folder; never nil
 	exports map[string]*walletsExport // the last export build per account ID
 }
 
@@ -84,13 +85,13 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
 	ctx, stop := context.WithCancel(context.Background())
 	return &Core{Log: log, ctx: ctx, stop: stop, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
-		slots: make(chan struct{}, maxExtract), exports: map[string]*walletsExport{}}
+		slots: make(chan struct{}, maxExtract), folder: &folderState{}, exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
 // setting. Later calls return the same state; a call after Close opens nothing. Once the ledger is open, the
 // stored files list is listed as reading, and its files are read after Boot
-// returns, as AddFiles reads them.
+// returns, as AddFiles reads them. The looks at the statement folder start too.
 func (c *Core) Boot() BootState {
 	c.mu.Lock()
 	if c.boot != nil {
@@ -108,7 +109,7 @@ func (c *Core) Boot() BootState {
 		c.mu.Unlock()
 		return s
 	}
-	jobs := c.restoreFiles()
+	jobs, ok := c.restoreFiles()
 	c.loading.Add(1)
 	c.mu.Unlock()
 	go func() {
@@ -116,6 +117,9 @@ func (c *Core) Boot() BootState {
 		c.reread(jobs)
 		c.load(jobs, false)
 	}()
+	if ok { // else the folder's first arrival would overwrite the stored list
+		go c.watchFolder(lookEvery)
+	}
 	return s
 }
 

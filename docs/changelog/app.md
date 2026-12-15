@@ -240,9 +240,9 @@ The account form has a "No statements (mirrored)" checkbox. Checked, the form se
 
 ## Start over
 
-*Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-14
+*Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-15
 
-`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs and export history, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns `StartOverResult`: the backup's path, and a `Warning` when the ledger was emptied but the debug-log setting couldn't be written back. It is the only write with a `Warning`: deleting `finex.db` can't be rolled back like the other writes, so the reset stands and the warning says what is missing. The page toasts the path, then any warning. `Core.BackupDir` gives the folder for the confirm text.
+`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs and export history, the statement folder with its switch and remembered files, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns `StartOverResult`: the backup's path, and a `Warning` when the ledger was emptied but the debug-log setting couldn't be written back. It is the only write with a `Warning`: deleting `finex.db` can't be rolled back like the other writes, so the reset stands and the warning says what is missing. The page toasts the path, then any warning. `Core.BackupDir` gives the folder for the confirm text.
 
 The backup comes first. `Ledger.BackupReset` copies the database with `VACUUM INTO` to `backups\finex-reset-YYYYMMDD-HHMMSS.db` (UTC; a second one in the same second gets a `-001` suffix), then opens the copy, runs SQLite's `PRAGMA quick_check` over it and reads its accounts. If the copy can't be made or fails a check, the file is removed, the error is returned and nothing else has happened. Only then does `StartOver` close the ledger, delete `finex.db` (then `-wal` and `-shm` when present) and open a fresh one at the current schema version. If deleting `finex.db` fails, the ledger is reopened with its data intact and the backup stays. Once `finex.db` is deleted, the pending files and built exports are cleared whatever happens next, since they describe accounts that no longer exist. If the ledger can't be reopened after a failure, no database handle is kept and every screen shows that error, as after a failed boot.
 
@@ -284,6 +284,16 @@ The page shows Retry on those two statuses (`canRetry`). While Go works, the but
 
 **Why:** the usual cause of a failed parse is outside the app (a file still being written, a missing PDF reader, a wrong zip), and dropping the file again would lose its place in the list.
 
+## Opening a statement's file
+
+*Where:* `internal/appcore/open.go`, `cmd/finex/files.go` · *Updated:* 2026-12-15
+
+`OpenListed(id)` and `OpenStored(sha)` open the file a card or a stored statement was read from. `appcore` finds the path (`ListedTarget`, `StoredTarget`) and returns an `OpenTarget`; `cmd/finex` passes it to Explorer, which starts the user's own viewer. A file from a zip opens Explorer with the zip selected. Before that Go checks that the extension is in `StatementExts` (`.zip` for a zip entry) and that the bytes still have the SHA finex read. A file that is missing, changed or of another type is an error naming the path or the reason. `CanOpen` on `FileView` and `StatementBlock` says whether a path was kept: files committed before finex stored paths, and entries never read, have none.
+
+Every commit stores the path, the zip entry name and whether finex committed the file by itself (`ledger.FileSource`), set from the entry's source in `settle` and `commit`.
+
+**Why:** the page is untrusted, so it sends an ID or SHA, never a path. The extension and SHA checks keep a stored path from starting a program, or showing a different file than the one whose rows are stored. The file is read outside the Core's lock, so a slow drive doesn't hold up other calls.
+
 ## The account sits beside the format
 
 *Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`headerAccount`) · *Updated:* 2026-12-02
@@ -302,9 +312,9 @@ The newest toast goes at the bottom. When one arrives or closes, the others slid
 
 ## The files list survives a restart
 
-*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-02
+*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-15
 
-Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and each restored entry once read save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name) and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored, unless the Files switch below is on. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
+Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and each restored entry once read save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name), whether it came from the statement folder and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored, unless the Files switch below is on. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
 
 On the first `Boot` that opens the ledger, each stored entry is listed at once as `reading`, under its stored ID with its edits, and `Boot` returns. Its source is then read again through `intake` (a zip once for all its entries) and read as `AddFiles` reads a file, and its edits are applied one by one as `EditFile` would. An edit naming a removed account, or one that no longer applies, is dropped and the entry shows its normal state. A source that is gone becomes an `error` entry that Retry and Discard handle; a failed entry keeps its edits for the retry. Two stored entries whose files now hold the same bytes: the one read second becomes a `duplicate` that keeps its ID. New IDs continue after the highest stored one.
 
@@ -321,6 +331,26 @@ Go refuses Edit, Commit, Retry and Discard on a `reading` entry with "This file 
 A file can't wedge the app. Reading one file is capped at 60 seconds (`extractTimeout`), passed to pdftotext as a context; past it the entry is an `error` reading "Reading this file took too long.". Each parse runs in its own goroutine and the read stops waiting at the deadline or on `Close`, so a parser that ignores the context (a CSV, QBO or XLSX parse) can't hold up `Close`; it runs on detached and its result is dropped. A panic while parsing, or while `ingest.Check` checks the result under the lock, is recovered (`guard`): the entry is an `error` with a plain sentence, and the debug log gets the panic's Go type and up to five frames as `function file:line` (`panicSite`). The panic's value is not logged, since it can quote statement data (a `strconv` error does). Retry and Discard handle both. `Close` cancels the Core's context, which kills any pdftotext in flight, waits for the workers, which stop at once, and drops their results. A `Boot` after `Close` opens nothing and returns "The app is closing.", since no one would close that ledger.
 
 **Why:** a long list held the lock for the whole read, so the first screen's first call waited, and a hung pdftotext or a panicking parser on a stored file blocked or crashed every launch. 4 reads keep pdftotext busy without swamping a laptop, however many drops or retries overlap. Discard is refused while reading so a result never lands on an entry the user removed; the timeout bounds that wait.
+
+## The statement folder
+
+*Where:* `internal/appcore/folder.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-15
+
+finex picks statements up from one folder, chosen with `ChooseStatementFolder` (a Go dialog) and turned off with `StopStatementFolder`. Choosing it stores the names of the files in it, in one folded letter case since Windows ignores case (`foldName`). From the first `Boot`, a goroutine calls `lookFolder` every 5 seconds (`lookEvery`). One look:
+
+- Lists the top level and keeps files whose extension is in `StatementExts`, or `.zip`. A file is read once its size and modified time are the same on two looks in a row. `os.Stat` gives the size, because a folder listing can show an old one for a file still being written.
+- Reads, hashes and parses up to 4 files at a time without the Core's lock, through the same `read` a drop uses.
+- Under the lock, drops everything if the folder was chosen again or stopped, Start over ran, the app is closing, or a file in the list is being read, since its dates could hold an arrival back. Choosing a folder and Start over replace `Core.folder`, which is how a look can tell.
+- Otherwise lists the recognised files, then stores the list and every SHA in one transaction. If that fails nothing is listed or remembered, the page gets one `file:notsaved`, and the next look tries again.
+- Then commits the new files one at a time, each only when the switch (`folder_commit`, on unless stored as `off`) is on and `ingest.Hold` gives no reason to wait. The write is `commit`, the one `CommitFile` uses.
+
+Only a look's own new files are ever committed, so a file that waits stays the user's, also after a restart. A file waits whatever `Hold` says when its name was in the folder when that was chosen, or finex didn't recognise it before. A failed commit leaves the card with the error in `Message` until the user edits or commits it.
+
+A SHA already remembered, in the ledger or in the list gets no card. A zip is remembered by its own SHA and by those of its recognised entries, so an entry removed or discarded doesn't come back as a plain file. Its unrecognised entries aren't listed; a zip with none recognised, a corrupt one or one that is too large counts as unrecognised. An entry with a statement's extension that can't be unpacked gets an error card. Unrecognised files are parsed again once per start. One over the zip size limit is never read, so it has no SHA to remember.
+
+The page gets a `file:prepared` per new card, then `folder:looked` (`FolderLook`) when a file was listed or committed, or `Missing` or `Unrecognised` changed. `FileView.Waiting` is `Hold`'s reason, worked out again whenever the view is.
+
+**Why:** nobody looks at these commits, so every doubt and every error ends in waiting or trying again, never in a commit. Storing the list and the SHAs together means a crash can't leave a statement remembered but nowhere to be seen. Polling needs no dependency, and Windows change notifications can be missed, so they would need a full look as well. `Close` doesn't wait for a look, since a folder on a dead network drive can take long to answer; a look writes only after checking under the lock that the app isn't closing. The looks don't start when the stored files list couldn't be read at `Boot`, since saving the first arrival would overwrite it.
 
 ## Reading progress line
 
