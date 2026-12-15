@@ -18,6 +18,18 @@ export function toastError(err: unknown) {
   toast(errorText(err), { error: true });
 }
 
+// whileDisabled runs run with button disabled, so a click can't start it twice; a rejection is an error toast.
+export async function whileDisabled(button: HTMLButtonElement, run: () => Promise<unknown>) {
+  button.disabled = true;
+  try {
+    await run();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 let region: HTMLDivElement | undefined;
 
 // toast shows text; error toasts are announced at once (role="alert").

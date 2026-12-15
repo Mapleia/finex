@@ -31,7 +31,10 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
   const choose = el("button", { type: "button", text: "Choose folder" });
   choose.addEventListener("click", () => App.ChooseStatementFolder().then(paintFolder).catch(toastError));
   stopBtn = el("button", { type: "button", text: "Stop using this folder" });
-  stopBtn.addEventListener("click", () => App.StopStatementFolder().then(paintFolder).catch(toastError));
+  stopBtn.addEventListener("click", () => App.StopStatementFolder().then((f) => {
+    paintFolder(f);
+    if (stopBtn.hidden) choose.focus(); // Stop hides itself; focus goes to what is left
+  }).catch(toastError));
   commit.label.className = "check spaced";
   on("folder:looked", (look) => paintFolder(look.Folder));
   dataPath = el("p", { className: "hint" });
@@ -94,7 +97,7 @@ export async function show() {
 function paintFolder(f: FolderView) {
   folderPath.textContent = f.Path;
   folderPath.hidden = !f.Path || f.Missing;
-  folderMissing.textContent = f.Path && f.Missing ? missingText(f.Path) : "";
+  folderMissing.textContent = missingText(f);
   folderMissing.hidden = !folderMissing.textContent;
   stopBtn.hidden = commit.label.hidden = !f.Path;
   commit.input.checked = f.Commit;
