@@ -41,7 +41,7 @@ Spendee's own bank sync and plain CSV converters stop at moving rows. finex chec
 
 ## Capabilities and Constraints
 
-- **Fully offline:** no network at runtime and no account sign-ins. Data lives in `%LOCALAPPDATA%\finex\finex.db` (SQLite), with backups taken before every export is confirmed.
+- **Fully offline:** no network at runtime and no account sign-ins. Data lives in `finex.db` (SQLite) in the data folder chosen at install, with backups taken before every export is confirmed.
 - **Money is exact:** integer minor units, per-currency decimals, and signs where positive means into the wallet.
 - **Setup is the user's own:** accounts, Spendee wallet names, match hints, and a category list that starts empty. No default categories.
 - **Terms:**

@@ -1,5 +1,5 @@
 // The settings screen: the category list and label table (categories.ts), the
-// hide-committed and debug log switches, the log folder button and Start over
+// hide-committed and debug log switches, the data and log folder buttons and Start over
 // behind an in-page confirm. Text from Go goes in via textContent only.
 import * as lists from "./categories.ts";
 import { confirmBox } from "./confirm.ts";
@@ -10,7 +10,7 @@ import { startOverQuestion, startedOver } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
 type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
-let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement;
+let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
 let current: Confirm | undefined;
 let busy = false;
 
@@ -19,6 +19,9 @@ export function mount(section: HTMLElement, app: GoApp) {
   App = app;
   debug = toggle(" Write a debug log", (on) => App.SetDebugLog(on));
   hide = toggle(" Remove files from the list once committed", (on) => App.SetHideCommitted(on));
+  dataPath = el("p", { className: "hint" });
+  const data = el("button", { type: "button", text: "Open data folder" });
+  data.addEventListener("click", () => App.OpenDataFolder().catch(toastError));
   const logs = el("button", { type: "button", text: "Open log folder" });
   logs.addEventListener("click", () => App.OpenLogs().catch(toastError));
   startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
@@ -32,6 +35,7 @@ export function mount(section: HTMLElement, app: GoApp) {
     categoriesSection,
     labelsSection,
     el("section", {}, el("h2", { text: "Files" }), hide.label),
+    el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
     el("section", {}, el("h2", { text: "Debug log" }),
       debug.label, el("p", { className: "hint" }, logs)),
     el("section", {}, el("h2", { text: "Start over" }),
@@ -48,6 +52,7 @@ export async function show() {
     hide.input.checked = boot.HideCommitted;
     debug.show();
     hide.show();
+    dataPath.textContent = await App.DataFolder();
   } catch (err) {
     toastError(err);
   }

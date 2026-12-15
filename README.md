@@ -29,7 +29,9 @@ Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) 
 
 The MSI is not code-signed, so Windows SmartScreen says "Windows protected your PC" with an "unknown publisher". Choose "More info", then "Run anyway".
 
-finex keeps its data in `%LOCALAPPDATA%\finex`. Installing a new version keeps it. **Uninstalling deletes it**, with your ledger, rules and backups, so export to Spendee first.
+The installer is per user: no administrator prompt, and the Start-menu shortcut is yours alone. It asks for two folders: where to install finex (default `%LOCALAPPDATA%\Programs\finex`) and where to keep its data, the ledger, backups and logs (default a `data` folder inside the install folder). Both are fixed once chosen: an upgrade reuses them without asking, and there is no setting to move them later. **Uninstalling deletes finex's ledger, backups, logs and WebView data in the data folder**, and the folder itself if it is then empty, so export to Spendee first. Other files you keep there stay. Installing a new version keeps it all.
+
+If you have a ledger from a local build, close finex, then copy `finex.db` (and `finex.db-wal` if it exists) from `%LOCALAPPDATA%\finex` into the new data folder before starting the installed finex.
 
 ## Building from source
 
@@ -105,7 +107,7 @@ These tests print file names only, never amounts, names, descriptions or account
 
 ## Privacy
 
-No network access at runtime. Your data stays in `%LOCALAPPDATA%\finex`. The only internet involved is you downloading your own statements.
+No network access at runtime. Your data stays in the data folder you chose at install (`%LOCALAPPDATA%\finex` for a local build). The only internet involved is you downloading your own statements.
 
 ## Adding a bank
 
