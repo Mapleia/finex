@@ -90,7 +90,7 @@ export function mount(sec: HTMLElement, App: GoApp) {
   ui.mode.setAttribute("aria-label", "Match mode");
   ui.op = el("select", { id: "cz-op" }, ...[["", "any amount"], ["=", "="], ["<", "<"], ["<=", "≤"], [">", ">"], [">=", "≥"], ["between", "between"]]
     .map(([value, text]) => el("option", { value, text })));
-  ui.amount = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
+  ui.amount = el("input", { type: "number", min: "0", step: "0.01", disabled: true });
   ui.to = el("input", { type: "number", min: "0", step: "0.01", hidden: true });
   ui.and = el("span", { text: "and", hidden: true });
   ui.amount.setAttribute("aria-label", "Amount");
@@ -159,9 +159,10 @@ export function mount(sec: HTMLElement, App: GoApp) {
   renderMatches();
 }
 
-// showAmounts shows the amount fields the chosen condition needs.
+// showAmounts enables the amount field for any condition and shows the upper
+// one only for "between".
 function showAmounts() {
-  ui.amount.hidden = ui.op.value === "";
+  ui.amount.disabled = ui.op.value === "";
   ui.and.hidden = ui.to.hidden = ui.op.value !== "between";
 }
 
