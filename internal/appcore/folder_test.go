@@ -50,6 +50,11 @@ func lookTwice(c *Core) {
 	c.lookFolder()
 }
 
+// results returns the events so far without folder:reading.
+func results(rec *recorder) []event {
+	return slices.DeleteFunc(rec.all(), func(e event) bool { return e.name == "folder:reading" })
+}
+
 // looks returns the folder:looked events so far.
 func looks(rec *recorder) []FolderLook {
 	var out []FolderLook
@@ -121,8 +126,8 @@ func TestFolderCommitsCleanArrival(t *testing.T) {
 	z := writeFile(t, dir, "b.ZIP", string(zipBytes(t, []zipEntry{pdfEntry("in/b.pdf", 2), {name: "note.txt", data: []byte("hello")}})))
 	before := snapshot(t, dir)
 	c.lookFolder()
-	if got := c.PendingFiles(); len(got) != 0 || len(rec.all()) != 0 {
-		t.Fatalf("after one look: %+v, events %+v; want nothing", got, rec.all())
+	if got := c.PendingFiles(); len(got) != 0 || len(results(rec)) != 0 {
+		t.Fatalf("after one look: %+v, events %+v; want nothing", got, results(rec))
 	}
 	c.lookFolder()
 	c.lookFolder()
@@ -176,8 +181,8 @@ func TestFolderHideCommitted(t *testing.T) {
 	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
 	lookTwice(c)
 	wantCounts(t, rec, "1/0")
-	if got := c.PendingFiles(); len(got) != 0 || len(rec.all()) != 1 {
-		t.Errorf("list %+v, events %+v; want no card and one event", got, rec.all())
+	if got := c.PendingFiles(); len(got) != 0 || len(results(rec)) != 1 {
+		t.Errorf("list %+v, events %+v; want no card and one event", got, results(rec))
 	}
 }
 
@@ -471,7 +476,7 @@ func TestFolderSaveFails(t *testing.T) {
 	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
 	lookTwice(c)
 	c.lookFolder()
-	evs := rec.all()
+	evs := results(rec)
 	if len(evs) != 1 || evs[0].name != "file:notsaved" || !strings.HasPrefix(evs[0].data.(string), "Not saved: ") {
 		t.Errorf("events = %+v, want one file:notsaved", evs)
 	}
@@ -531,7 +536,7 @@ func TestFolderLookDropped(t *testing.T) {
 			interrupt(t, c, dir)
 			close(release)
 			<-done
-			if evs := rec.all(); len(evs) != 0 {
+			if evs := results(rec); len(evs) != 0 {
 				t.Errorf("events = %+v, want none", evs)
 			}
 			led := c.led
@@ -562,7 +567,7 @@ func TestFolderWaitingReason(t *testing.T) {
 	lookTwice(c)
 	wantCounts(t, rec, "0/1")
 	const reason = "finex can't tell which wallet it belongs to"
-	if evs := rec.all(); evs[0].name != "file:prepared" || evs[0].data.(FileView).Waiting != reason {
+	if evs := results(rec); evs[0].name != "file:prepared" || evs[0].data.(FileView).Waiting != reason {
 		t.Errorf("first event = %+v, want the card with its reason", evs[0])
 	}
 	c = restart(t, c)
@@ -884,5 +889,72 @@ func TestHaveEmptySHA(t *testing.T) {
 	c.AddFiles([]string{t.TempDir()}) // an error entry, with no SHA
 	if ok, err := c.have(""); ok || err != nil {
 		t.Errorf("have(\"\") = %v, %v; want false", ok, err)
+	}
+}
+
+// readings returns the folder:reading events so far.
+func readings(rec *recorder) []bool {
+	var out []bool
+	for _, e := range rec.all() {
+		if e.name == "folder:reading" {
+			out = append(out, e.data.(bool))
+		}
+	}
+	return out
+}
+
+// TestFolderReading: the page hears about a new file from the look that first
+// sees it, and is told finex is done after the look's result.
+func TestFolderReading(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	c.lookFolder()
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	writeFile(t, dir, "note.txt", "never read")
+	c.lookFolder()
+	if got := readings(rec); !slices.Equal(got, []bool{true}) {
+		t.Fatalf("folder:reading = %v after the first sight, want true", got)
+	}
+	c.lookFolder()
+	c.lookFolder()
+	evs := rec.all()
+	if got := readings(rec); !slices.Equal(got, []bool{true, false}) || evs[len(evs)-1].name != "folder:reading" {
+		t.Errorf("folder:reading = %v, last event %q; want true, then false after the result", got, evs[len(evs)-1].name)
+	}
+
+	// Choosing another folder ends it, since nothing reads the old one any more.
+	writeFile(t, dir, "b.pdf", "%PDF-fake-2")
+	c.lookFolder()
+	if _, err := c.SetStatementFolder(""); err != nil {
+		t.Fatal(err)
+	}
+	if got := readings(rec); !slices.Equal(got, []bool{true, false, true, false}) {
+		t.Errorf("folder:reading = %v after turning the folder off, want it ended", got)
+	}
+}
+
+// TestFolderReadingAfterRestart: every file looks new at start, so only one
+// that has to be parsed counts.
+func TestFolderReadingAfterRestart(t *testing.T) {
+	c, _, dir := folderCore(t, nil)
+	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
+	lookTwice(c)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	c, rec := bootTestCore(t, parsers.Registry(), c.cfg)
+	c.loading.Wait()
+	lookTwice(c)
+	if got := readings(rec); len(got) != 0 {
+		t.Errorf("folder:reading = %v for a file already taken, want none", got)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, dir, "b.pdf", "%PDF-fake-2")
+	c, rec = bootTestCore(t, parsers.Registry(), c.cfg)
+	c.loading.Wait()
+	lookTwice(c)
+	if got := readings(rec); !slices.Equal(got, []bool{true, false}) {
+		t.Errorf("folder:reading = %v for a file added while finex was closed, want true, false", got)
 	}
 }

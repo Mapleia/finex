@@ -100,6 +100,8 @@ export interface Events {
   "file:prepared": FileView;
   // A failed save of the files list ("Not saved: …"), or that the statement folder isn't watched, as Go's text.
   "file:notsaved": string;
+  // Whether finex is working on new files from the statement folder. false comes after their folder:looked.
+  "folder:reading": boolean;
   // A look at the statement folder that listed or committed a file, or changed Missing or Unrecognised.
   "folder:looked": FolderLook;
 }

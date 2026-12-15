@@ -11,7 +11,13 @@ export class FakeEl {
   listeners: Record<string, ((e: unknown) => void)[]> = {};
   tag: string;
   constructor(tag: string) { this.tag = tag; }
-  append(...c: unknown[]) { this.children.push(...c); }
+  #parent?: FakeEl;
+  append(...c: unknown[]) {
+    this.children.push(...c);
+    for (const x of c) if (x instanceof FakeEl) x.#parent = this;
+  }
+  remove() { if (this.#parent) this.#parent.children = this.#parent.children.filter((x) => x !== this); }
+  get lastElementChild() { return this.children.findLast((x) => x instanceof FakeEl) ?? null; }
   replaceChildren(...c: unknown[]) { this.children = c; }
   setAttribute(k: string, v: string) { this.attrs[k] = v; }
   removeAttribute(k: string) { delete this.attrs[k]; }
@@ -37,5 +43,5 @@ export class FakeDialog extends FakeEl {
 
 /** install sets globalThis.document to a fake whose createElement makes FakeEls (FakeDialogs for dialog). */
 export function install() {
-  (globalThis as any).document = { createElement: (tag: string) => (tag === "dialog" ? new FakeDialog() : new FakeEl(tag)), activeElement: null };
+  (globalThis as any).document = { createElement: (tag: string) => (tag === "dialog" ? new FakeDialog() : new FakeEl(tag)), activeElement: null, body: new FakeEl("body") };
 }

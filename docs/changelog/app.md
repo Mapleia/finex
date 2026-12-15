@@ -101,7 +101,7 @@ A committed file has no Message. Its card shows only what belongs to that file, 
 
 *Where:* `cmd/finex/frontend/src/toast.ts` · *Updated:* 2026-12-03
 
-A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors. `toastError(err)` is the one way screens show an error toast. Start over shows its `Warning`, when set, as an error toast.
+A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Errors use `role="alert"`; how toasts stack and close is in "Toasts are a stack of cards". `toastError(err)` is the one way screens show an error toast. Start over shows its `Warning`, when set, as an error toast.
 
 - Settings, Wallets account-form and Categorize errors are toasted as-is; focus stays put and the page doesn't guess a field from the message. A period or date error on a Files card focuses the field just changed.
 - Categorize enables Apply whenever `canApply` allows; a Category not in the user's list is cleared, focused and toasted. Text left in Labels becomes a label on Apply as typed (an existing spelling wins on a case-only match).
@@ -312,13 +312,21 @@ A one-statement file's card shows its account on the header line next to the for
 
 **Why:** the format and the account together say where the file goes, so they're read in one place. A file with several statements can belong to several accounts, so each statement names its own.
 
-## Toasts slide when the stack changes
+## Toasts are a stack of cards
 
-*Where:* `cmd/finex/frontend/src/toast.ts` (`slide`) · *Updated:* 2026-12-02
+*Where:* `cmd/finex/frontend/src/toast.ts`, `styles.css` · *Updated:* 2026-12-15
 
-The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place. Each toast's old place is measured as drawn, mid-slide included; its running slide is cancelled before the new place is measured, so a second change within a slide starts from where the toast is. Under reduced motion they move without animation.
+The newest toast is in front; the two before it show their top edge, and hover or keyboard focus fans the stack out. A toast closes on ×. One that answers the user's own click also closes after 6 seconds, counted only while it is in front (`time`). One about work the user didn't start has `stay` set and waits for ×: a look at the statement folder, and `file:notsaved`. The stack and its motion are CSS; under reduced motion nothing moves and the spinner stands still.
 
-**Why:** a jump hides that an earlier toast was pushed up rather than replaced. A commit toast and an error toast often arrive together, so a slide must restart from where it is.
+**Why:** a folder result shown for 6 seconds was missed by a user looking elsewhere. Toasts often arrive in pairs (a commit and its counts), so one behind another mustn't time out unseen.
+
+## The page shows when finex reads the statement folder
+
+*Where:* `internal/appcore/folder.go` (`showReading`), `cmd/finex/frontend/src/files.ts` · *Updated:* 2026-12-15
+
+`folder:reading` carries true when a look first sees a new file, and false once no file is left to read, after that look's `folder:looked`. The page shows a toast with a spinner between the two, on every screen. Turning the folder off, choosing another and Start over end it. At the first look after a start every file in the folder is new to finex, so only one it has to parse counts. A file that can't be read doesn't count, since each look tries it again.
+
+**Why:** a file is read at the second look, at least 5 seconds after it lands, and a large batch takes longer. Without a sign the folder seems not to work.
 
 ## The files list survives a restart
 
@@ -358,7 +366,7 @@ Only a look's own new files are ever committed, so a file that waits stays the u
 
 A SHA already remembered, in the ledger or in the list gets no card. A zip is remembered by its own SHA and by those of its listed entries, so an entry removed or discarded doesn't come back as a plain file. A zip with no recognised entry, a corrupt one or one that is too large counts as unrecognised. In any other zip, an entry with a statement's extension that finex doesn't recognise gets a "Not supported" card, and one that can't be unpacked an error card; entries with other extensions are left out. The zip isn't opened again, so without a card such a statement would be lost. A file that can't be read, such as a locked one, gets no card: every look tries it, and the debug log notes it once per size and modified time. Unrecognised files are parsed again once per start. One over the zip size limit is never read, so it has no SHA to remember.
 
-The page gets a `file:prepared` per new card, then `folder:looked` (`FolderLook`) when a file was listed or committed, or `Missing` or `Unrecognised` changed. `FileView.Waiting` is `Hold`'s reason, or that every check passed (`msgPasses`) for a file that lacks only the click. It is "" when finex's own commit failed, whose error is in `Message`; it is worked out again whenever the view is.
+The page gets `folder:reading` (see "The page shows when finex reads the statement folder"), a `file:prepared` per new card, then `folder:looked` (`FolderLook`) when a file was listed or committed, or `Missing` or `Unrecognised` changed. `FileView.Waiting` is `Hold`'s reason, or that every check passed (`msgPasses`) for a file that lacks only the click. It is "" when finex's own commit failed, whose error is in `Message`; it is worked out again whenever the view is.
 
 **Why:** nobody looks at these commits, so every doubt and every error ends in waiting or trying again, never in a commit. Storing the list and the SHAs together means a crash can't leave a statement remembered but nowhere to be seen. Polling needs no dependency, and Windows change notifications can be missed, so they would need a full look as well. `Close` doesn't wait for a look, since a folder on a dead network drive can take long to answer; a look writes only after checking under the lock that the app isn't closing. The looks don't start when the stored files list couldn't be read at `Boot`, since saving the first arrival would overwrite it. If a folder is chosen, the first `PendingFiles` then sends a `file:notsaved` saying so; `Boot` can't, since the page listens for events only after it returns.
 

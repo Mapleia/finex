@@ -1,5 +1,6 @@
-// Toasts: short messages in the bottom-right corner, for problems the user can
-// fix in a field. Each closes itself after a few seconds or on its ×.
+// Toasts: short messages in the bottom-right corner, stacked like cards with the
+// newest in front. Each closes on its ×, and by itself after a few seconds in
+// front unless it stays.
 // Text goes in via textContent only.
 
 import { el } from "./dom.ts";
@@ -31,29 +32,37 @@ export async function whileDisabled(button: HTMLButtonElement, run: () => Promis
 }
 
 let region: HTMLDivElement | undefined;
+let clock: ReturnType<typeof setTimeout> | undefined; // the front toast's time
+const staying = new WeakSet<Element>();
 
-// toast shows text; error toasts are announced at once (role="alert").
-export function toast(text: string, { error = false }: { error?: boolean } = {}) {
-  const r = (region ??= document.body.appendChild(el("div", { className: "toasts", "aria-live": "polite" })));
-  const remove = () => slide(r, () => box.remove());
+// toast shows text in front of the others and returns a function that closes it.
+// error toasts are announced at once (role="alert"). One with stay set is for work
+// the user didn't start and may not be watching: only × or the caller closes it.
+// busy adds a spinner.
+export function toast(text: string, { error = false, stay = false, busy = false }: { error?: boolean; stay?: boolean; busy?: boolean } = {}): () => void {
+  if (!region) document.body.append(region = el("div", { className: "toasts", "aria-live": "polite" }));
+  const close = () => {
+    box.remove();
+    time();
+  };
   const box = el("div", { className: error ? "toast error-toast" : "toast", role: error ? "alert" : "status" },
+    ...(busy ? [el("span", { className: "spinner", "aria-hidden": "true" })] : []),
     el("p", { text }),
-    el("button", { type: "button", text: "×", "aria-label": "Dismiss", onclick: remove }));
-  slide(r, () => r.append(box));
-  setTimeout(remove, SHOW_MS);
+    el("button", { type: "button", text: "×", "aria-label": "Dismiss", onclick: close }));
+  if (stay) staying.add(box);
+  region!.append(box);
+  time();
+  return close;
 }
 
-// slide runs change, then moves the toasts that shifted from their old place to
-// their new one, so a new toast visibly pushes the older ones up. It skips the
-// motion when the user asks for reduced motion.
-function slide(region: HTMLElement, change: () => void) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
-  const kept = [...region.children] as HTMLElement[];
-  const before = kept.map((t) => t.getBoundingClientRect().top); // where each is drawn now, mid-slide too
-  change();
-  kept.forEach((t) => t.getAnimations().forEach((a) => a.cancel())); // so after is layout alone
-  kept.forEach((t, i) => {
-    const dy = before[i] - t.getBoundingClientRect().top;
-    if (t.isConnected && dy) t.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], { duration: 180, easing: "ease-out" });
-  });
+// time gives the front toast its few seconds, unless it stays. Those behind it
+// wait, so none goes before it was seen.
+function time() {
+  clearTimeout(clock);
+  const front = region?.lastElementChild;
+  if (!front || staying.has(front)) return;
+  clock = setTimeout(() => {
+    front.remove();
+    time();
+  }, SHOW_MS);
 }

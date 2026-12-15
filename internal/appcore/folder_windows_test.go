@@ -31,8 +31,8 @@ func TestFolderUnreadableFile(t *testing.T) {
 	unlock := lockFile(t, writeFile(t, dir, "a.pdf", "%PDF-fake-1"))
 	lookTwice(c)
 	lookTwice(c)
-	if got := c.PendingFiles(); len(got) != 0 || len(rec.all()) != 0 {
-		t.Errorf("list %+v, events %+v; want nothing while locked", got, rec.all())
+	if got := c.PendingFiles(); len(got) != 0 || len(results(rec)) != 0 {
+		t.Errorf("list %+v, events %+v; want nothing while locked", got, results(rec))
 	}
 	unlock()
 	c.lookFolder()

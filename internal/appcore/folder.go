@@ -44,6 +44,9 @@ type folderState struct {
 	parsed  map[string]arrival    // by name, read by looks that couldn't land; valid until seen changes
 	missing bool
 	told    bool // the page knows the list can't be saved
+	// restored means the folder was chosen before this start, so the first look
+	// sees old files as new.
+	restored bool
 }
 
 // folderFile is a file's state at a look.
@@ -130,6 +133,7 @@ func (c *Core) SetStatementFolder(path string) (FolderView, error) {
 			return FolderView{}, err
 		}
 		c.folder = &folderState{}
+		c.showReading(false)
 		return c.folderView()
 	})
 }
@@ -231,6 +235,7 @@ func (c *Core) lookFolder() {
 		return
 	}
 	var look FolderLook
+	busy := false
 	if scanErr == nil {
 		for _, f := range found {
 			s := seen[f.name]
@@ -241,6 +246,11 @@ func (c *Core) lookFolder() {
 			st.keep(found)
 			return
 		}
+		if st.seen != nil || !st.restored {
+			for _, s := range seen { // a new file is read at the next look
+				busy = busy || !s.handled && !s.unread
+			}
+		}
 		st.seen, st.parsed, st.missing = seen, nil, false
 	} else {
 		st.missing = true
@@ -248,6 +258,16 @@ func (c *Core) lookFolder() {
 	look.Folder = st.fill(before)
 	if look.Committed+look.Waiting > 0 || look.Folder.Missing != before.Missing || !slices.Equal(look.Folder.Unrecognised, before.Unrecognised) {
 		c.emit("folder:looked", look)
+	}
+	c.showReading(busy)
+}
+
+// showReading tells the page when finex starts and stops working on files from
+// the statement folder. The caller holds c.mu.
+func (c *Core) showReading(on bool) {
+	if c.folderReading != on {
+		c.folderReading = on
+		c.emit("folder:reading", on)
 	}
 }
 
@@ -319,7 +339,7 @@ func (c *Core) readFolder(dir string, names []string, known map[string]bool, st 
 		wg.Go(func() {
 			defer func() { <-slots }()
 			if c.ctx.Err() == nil { // closing: the results are dropped anyway
-				out[i] = c.readArrival(filepath.Join(dir, name), st.seen[name], known, st.tried)
+				out[i] = c.readArrival(filepath.Join(dir, name), st.seen[name], known, st)
 			}
 			out[i].name = name
 		})
@@ -332,9 +352,9 @@ func (c *Core) readFolder(dir string, names []string, known map[string]bool, st 
 // its SHA is remembered. saw is what the look saw of it: a file that has
 // changed since is still being written, so it counts as unread. known is
 // ledger.FolderFiles. A file found unrecognised earlier is parsed again once
-// per start, which tried records. A failed read is logged once per size and
+// per start, which st.tried records. A failed read is logged once per size and
 // modified time.
-func (c *Core) readArrival(p string, saw folderFile, known, tried map[string]bool) arrival {
+func (c *Core) readArrival(p string, saw folderFile, known map[string]bool, st *folderState) arrival {
 	data, msg := readSource(p)
 	switch msg {
 	case "":
@@ -351,10 +371,15 @@ func (c *Core) readArrival(p string, saw folderFile, known, tried map[string]boo
 	}
 	a := arrival{sha: ledger.FileSHA(data)}
 	recognised, remembered := known[a.sha]
-	if recognised || remembered && tried[a.sha] {
+	if recognised || remembered && st.tried[a.sha] {
 		a.old, a.unrecognised = true, !recognised
 		return a
 	}
+	c.mu.Lock()
+	if c.folder == st {
+		c.showReading(true)
+	}
+	c.mu.Unlock()
 	a.unrecognised = true
 	for _, it := range c.unpack(p, data) {
 		x := arrivedItem{src: it.src}

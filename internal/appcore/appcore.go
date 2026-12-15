@@ -48,14 +48,15 @@ type Core struct {
 	// setSetting is ledger.SetSetting, used by Start over; a test swaps it.
 	setSetting func(l *ledger.Ledger, key, value string) error
 
-	files     []*fileEntry              // the files screen's list, in drop order
-	loading   sync.WaitGroup            // the reads running outside c.mu; Close waits for them
-	slots     chan struct{}             // one per read running, at most maxExtract
-	lastID    int                       // the last file entry ID handed out
-	folder    *folderState              // the looks at the statement folder; never nil
-	watching  chan struct{}             // closed when watchFolder ends; nil when it never started
-	unwatched bool                      // the folder isn't watched because the stored list couldn't be read, and the page doesn't know yet
-	exports   map[string]*walletsExport // the last export build per account ID
+	files         []*fileEntry              // the files screen's list, in drop order
+	loading       sync.WaitGroup            // the reads running outside c.mu; Close waits for them
+	slots         chan struct{}             // one per read running, at most maxExtract
+	lastID        int                       // the last file entry ID handed out
+	folder        *folderState              // the looks at the statement folder; never nil
+	folderReading bool                      // the page shows that files from the folder are being read
+	watching      chan struct{}             // closed when watchFolder ends; nil when it never started
+	unwatched     bool                      // the folder isn't watched because the stored list couldn't be read, and the page doesn't know yet
+	exports       map[string]*walletsExport // the last export build per account ID
 }
 
 // BootState is what the page needs before it shows any screen.
@@ -87,7 +88,7 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 	auto := func(l *ledger.Ledger, now time.Time) (pairing.Result, error) { return pairing.Auto(l, shared, now) }
 	ctx, stop := context.WithCancel(context.Background())
 	return &Core{Log: log, ctx: ctx, stop: stop, emit: emit, cfg: cfg, reg: reg, auto: auto, setSetting: (*ledger.Ledger).SetSetting,
-		slots: make(chan struct{}, maxExtract), folder: &folderState{}, exports: map[string]*walletsExport{}}
+		slots: make(chan struct{}, maxExtract), folder: &folderState{restored: true}, exports: map[string]*walletsExport{}}
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log

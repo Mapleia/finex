@@ -54,11 +54,16 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
     const to = e.relatedTarget as Node | null;
     if (!to || !(e.target as Element).closest(".file-card")?.contains(to)) reload().catch(toastError);
   });
-  on("file:notsaved", (msg) => toastError(msg));
+  on("file:notsaved", (msg) => toast(msg, { error: true, stay: true }));
+  let close: (() => void) | undefined;
+  on("folder:reading", (reading) => {
+    close?.();
+    close = reading ? toast("Reading new files from your folder…", { stay: true, busy: true }) : undefined;
+  });
   on("folder:looked", async (look) => {
     paintFolder(look.Folder);
     const text = folderToast(look);
-    if (text) toast(text);
+    if (text) toast(text, { stay: true });
     reload().catch(toastError); // a commit can change Known, Refused and Waiting on other cards
   });
 }
