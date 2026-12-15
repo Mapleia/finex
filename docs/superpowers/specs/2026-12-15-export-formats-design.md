@@ -93,7 +93,7 @@ func Sheet(led *ledger.Ledger, w io.Writer) error
 - Header: `Date,Account,Wallet,Description,Category,Labels,Amount,Currency,Transfer with,Checked,Note`.
   - Date `2006-01-02`; Amount signed, in the account's decimals; Labels joined with `, `.
   - Transfer with: the other side's wallet when the row is in a live pair, else blank.
-  - Checked: `yes` when the account has no export blockers (`Blockers` is empty), else `no`.
+  - Checked: `yes` when the account has no export blockers (`Blockers` is empty) and the final balance check compared its rows with a statement closing balance, else `no`.
   - Note: the foreign amount suffix, as in import files.
 - Includes exported, unexported, held and mirrored rows. Order: date, then account ID, then row ID.
 - No batch, no hold, no ledger write.

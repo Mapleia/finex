@@ -17,15 +17,22 @@ type ExportSettingsView struct {
 	Formats []FormatView
 }
 
+// storedFormatID returns the stored export format ID, Spendee's when none is
+// stored. The caller holds c.mu.
+func (c *Core) storedFormatID() (string, error) {
+	id, err := c.led.Setting(exportFormatKey)
+	if id == "" {
+		id = export.Spendee.ID
+	}
+	return id, err
+}
+
 // exportFormat returns the chosen format: Spendee when none is stored, an
 // error naming a stored ID that no format has. The caller holds c.mu.
 func (c *Core) exportFormat() (export.Format, error) {
-	id, err := c.led.Setting(exportFormatKey)
+	id, err := c.storedFormatID()
 	if err != nil {
 		return export.Format{}, err
-	}
-	if id == "" {
-		id = export.Spendee.ID
 	}
 	f, ok := export.FormatByID(id)
 	if !ok {
@@ -39,12 +46,9 @@ func (c *Core) exportFormat() (export.Format, error) {
 // show it and let the user pick a known one; builds still refuse it.
 func (c *Core) ExportSettings() (ExportSettingsView, error) {
 	return call(c, "export settings", func() (ExportSettingsView, error) {
-		id, err := c.led.Setting(exportFormatKey)
+		id, err := c.storedFormatID()
 		if err != nil {
 			return ExportSettingsView{}, err
-		}
-		if id == "" {
-			id = export.Spendee.ID
 		}
 		v := ExportSettingsView{Format: id, Formats: []FormatView{}}
 		for _, x := range export.Formats {

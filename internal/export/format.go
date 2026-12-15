@@ -13,7 +13,8 @@ import (
 // Row is one transaction in an import file. A positive Amount is income.
 // Payee is the bank's description; Note holds only what finex adds: the
 // transfer note for a paired row with a blank description, and the foreign
-// amount. Transfer is set when Note starts with the transfer note.
+// amount. Transfer means Note starts with the transfer note, so Spendee writes
+// Note without Payee.
 type Row struct {
 	Date            time.Time
 	Amount          money.Minor

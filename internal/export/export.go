@@ -169,19 +169,25 @@ func Build(led *ledger.Ledger, acct ledger.Account, today time.Time, f Format) (
 // that the stored rows don't add up to, unless accepted. A statement can be
 // listed more than once, once per reason.
 func Blockers(led *ledger.Ledger, acct ledger.Account) ([]Blocker, error) {
+	out, _, err := blockers(led, acct)
+	return out, err
+}
+
+// blockers is Blockers, plus whether the final balance check compared the
+// rows with a statement's closing balance at all.
+func blockers(led *ledger.Ledger, acct ledger.Account) (out []Blocker, checked bool, err error) {
 	decimals, err := money.DecimalsOf(acct.Currency)
 	if err != nil {
-		return nil, fmt.Errorf("export %s: %w", acct.ID, err)
+		return nil, false, fmt.Errorf("export %s: %w", acct.ID, err)
 	}
 	sts, err := led.Statements(acct.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	all, err := led.Txns(acct.ID)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	var out []Blocker
 	links := make([]reconcile.Link, len(sts))
 	for i, s := range sts {
 		links[i] = reconcile.Link{From: s.From, To: s.To, Opening: s.Opening, Closing: s.Closing}
@@ -194,7 +200,8 @@ func Blockers(led *ledger.Ledger, acct ledger.Account) ([]Blocker, error) {
 			out = append(out, Blocker{s.ID, period(s), "opens away from the previous closing", KindChain})
 		}
 	}
-	return append(out, finalBalance(sts, all, decimals)...), nil
+	final, checked := finalBalance(sts, all, decimals)
+	return append(out, final...), checked, nil
 }
 
 // finalBalance checks the statements with the latest To that print a Closing:
@@ -202,8 +209,8 @@ func Blockers(led *ledger.Ledger, acct ledger.Account) ([]Blocker, error) {
 // catches a row stored twice across overlapping files, which the per-statement
 // and chain checks miss. The baseline is the newest accepted statement ending
 // by that To (see baseline), else the opening balance. With neither it checks
-// nothing; Build reports a missing opening itself.
-func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Blocker {
+// nothing and checked is false; Build reports a missing opening itself.
+func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) (out []Blocker, checked bool) {
 	var latest []ledger.Statement
 	for _, s := range sts {
 		switch {
@@ -215,14 +222,14 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 		}
 	}
 	if len(latest) == 0 {
-		return nil
+		return nil, false
 	}
 	to := latest[0].To
 	bal, counts, ok := baseline(sts, to)
 	if !ok {
 		opening, _, err := openingBalance(sts, all)
 		if err != nil {
-			return nil
+			return nil, false
 		}
 		bal, counts = opening, func(time.Time) bool { return true }
 	}
@@ -231,14 +238,13 @@ func finalBalance(sts []ledger.Statement, all []ledger.Txn, decimals int) []Bloc
 			bal += x.Amount
 		}
 	}
-	var out []Blocker
 	for _, s := range latest {
 		if bal != *s.Closing && s.AcceptNote == "" {
 			out = append(out, Blocker{s.ID, period(s), fmt.Sprintf("rows add up to %s, statement closes at %s",
 				money.Format(bal, decimals), money.Format(*s.Closing, decimals)), KindFinal})
 		}
 	}
-	return out
+	return out, true
 }
 
 // baseline is where the final balance check starts once the user has accepted
