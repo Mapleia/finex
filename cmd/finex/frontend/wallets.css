@@ -40,14 +40,14 @@
 .wallet-back { margin-bottom: var(--space-3); }
 .wallet-head {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-columns: minmax(0, max-content) auto minmax(0, 1fr);
   column-gap: var(--space-3);
   align-items: start;
 }
 .wallet-head h1 { margin-bottom: 0; overflow-wrap: anywhere; justify-self: start; }
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
-.wallet-sub { grid-column: 1; margin: 0; }
+.wallet-sub { grid-column: 1 / -1; margin: 0; }
 .wallet-filters { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-3) 0 var(--space-1); }
 
 .wallet-block > header {
@@ -96,7 +96,7 @@
 #wallets .waiting p { margin: var(--space-1) 0 var(--space-2); }
 
 /* Edit wallet and Remove wallet sit beside the heading; the remove confirm takes a full row under the header. */
-.wallet-tools { grid-column: 3; grid-row: 1; }
+.wallet-tools { grid-column: 3; grid-row: 1; justify-self: end; }
 .wallet-head .confirm-box { grid-column: 1 / -1; margin-top: var(--space-2); }
 .wallet-head .pill, .wallet-tools { align-self: center; }
 .wallet-view .wallets-form:not(:empty) { margin-top: var(--space-3); }
