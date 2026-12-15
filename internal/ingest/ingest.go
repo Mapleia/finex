@@ -154,7 +154,7 @@ type row struct {
 
 // rowOf is the row key of one row.
 func rowOf(date time.Time, amount money.Minor, description string) row {
-	return row{date.Format(time.DateOnly), amount, description}
+	return row{day(date), amount, description}
 }
 
 // bySourceID maps the SourceID of each stored row that has one to the row.
@@ -184,10 +184,12 @@ func knownRows(led *ledger.Ledger, accountID string, st statement.Statement) (in
 	return n, nil
 }
 
+// day is t's date as YYYY-MM-DD, which sorts by date.
+func day(t time.Time) string { return t.Format(time.DateOnly) }
+
 // overlaps reports whether the periods share a day. Both ends count, and the
 // time of day doesn't.
 func overlaps(from, to, otherFrom, otherTo time.Time) bool {
-	day := func(t time.Time) string { return t.Format(time.DateOnly) }
 	return day(from) <= day(otherTo) && day(otherFrom) <= day(to)
 }
 
@@ -210,7 +212,7 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	same := map[int64]bool{} // the statements with st's period
 	first := ""              // the SHA of the first one's file
 	for _, s := range stored {
-		if s.From.Format(time.DateOnly) == st.From.Format(time.DateOnly) && s.To.Format(time.DateOnly) == st.To.Format(time.DateOnly) {
+		if day(s.From) == day(st.From) && day(s.To) == day(st.To) {
 			same[s.ID] = true
 			if first == "" {
 				first = s.FileSHA
@@ -331,13 +333,13 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 	if n == 0 {
 		return "", nil
 	}
-	day := anchor.Format(time.DateOnly)
+	opened := day(anchor)
 	if n == 1 {
 		return fmt.Sprintf("1 new row is posted before %s, where this account's first export opened. "+
-			"The balance exported then already includes it, so adding it now would count it twice.", day), nil
+			"The balance exported then already includes it, so adding it now would count it twice.", opened), nil
 	}
 	return fmt.Sprintf("%d new rows are posted before %s, where this account's first export opened. "+
-		"The balance exported then already includes them, so adding them now would count them twice.", n, day), nil
+		"The balance exported then already includes them, so adding them now would count them twice.", n, opened), nil
 }
 
 // Rematch is Revise after giving each statement with no account the one
@@ -364,11 +366,11 @@ func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview, picked []in
 }
 
 // Revise returns a copy of p with each statement's Candidates, Problems,
-// Refused and Known worked out again from its St and AccountID, so the page can show the
-// outcome of an edit before Commit. Refused is "" while AccountID is empty.
-// AccountID, St and NeedsPeriod are kept, and a Preview with Duplicate,
-// Unsupported or Err set comes back unchanged. Commit still re-checks
-// everything, so a stale or forged Preview can't get past it.
+// Refused and Known worked out again from its St and AccountID, so the page
+// can show the outcome of an edit before Commit. Refused is "" while AccountID
+// is empty. AccountID, St and NeedsPeriod are kept, and a Preview with
+// Duplicate, Unsupported or Err set comes back unchanged. Commit still
+// re-checks everything, so a stale or forged Preview can't get past it.
 func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 	if p.Duplicate != nil || p.Unsupported != "" || p.Err != "" {
 		return p

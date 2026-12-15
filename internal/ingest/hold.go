@@ -1,7 +1,6 @@
 package ingest
 
 import (
-	"fmt"
 	"slices"
 	"time"
 
@@ -21,17 +20,15 @@ type Span struct {
 // reason is the first one found, taking the statements in order. waiting
 // holds the periods of the other files in the list.
 //
-// p must come straight from Check or Revise: Hold believes its Problems,
-// Refused and Known. A preview Commit would refuse outright (a duplicate, or
-// a file that couldn't be read) is an error.
+// Hold revises p first, so p's own Problems, Refused and Known count for
+// nothing. A preview Commit would refuse outright (a duplicate, or a file that
+// couldn't be read) is an error.
 func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span) (string, error) {
+	p = Revise(reg, led, p)
 	if err := unusable(p); err != nil {
 		return "", err
 	}
-	parser, ok := reg.ByID(p.ParserID)
-	if !ok {
-		return "", fmt.Errorf("unknown parser %q", p.ParserID)
-	}
+	parser, _ := reg.ByID(p.ParserID) // Revise found it
 	accounts, err := led.Accounts()
 	if err != nil {
 		return "", err
@@ -48,13 +45,11 @@ func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span
 			return "it has no transactions", nil
 		case auto == "" || pl.AccountID != auto:
 			return "finex can't tell which wallet it belongs to", nil
-		case pl.NeedsPeriod || st.From.IsZero() || st.To.IsZero() || st.To.Before(st.From):
+		case pl.NeedsPeriod || st.From.IsZero() || st.To.IsZero() || day(st.To) < day(st.From):
 			return "the file doesn't give its dates", nil
 		case pl.Refused != "":
 			return "a statement in it can't be added", nil
-		// ProofFinal's opening is worked out from its closing, and ProofNone
-		// checks nothing, so neither can fail.
-		case st.Opening == nil || st.Closing == nil || parser.Proof == statement.ProofNone || parser.Proof == statement.ProofFinal:
+		case st.Opening == nil || st.Closing == nil || !provable(parser.Proof, len(st.Txns)):
 			return "the bank printed no balances to check it against", nil
 		case len(pl.Problems) > 0:
 			return "its balances don't add up", nil
@@ -75,4 +70,12 @@ func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span
 		waiting = append(waiting, Span{AccountID: auto, From: st.From, To: st.To}) // the file's later statements mustn't overlap this one
 	}
 	return "", nil
+}
+
+// provable reports whether reconcile.Check can fail for a statement of that
+// many rows. ProofNone checks nothing, ProofFinal's opening is worked out from
+// its closing, and a ProofRunning parser may work both out from the rows'
+// balances, which leaves nothing to check when there is one row.
+func provable(proof statement.Proof, rows int) bool {
+	return proof == statement.ProofStatement || proof == statement.ProofRunning && rows > 1
 }
