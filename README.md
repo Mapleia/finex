@@ -29,7 +29,7 @@ Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) 
 
 The MSI is not code-signed, so Windows SmartScreen says "Windows protected your PC" with an "unknown publisher". Choose "More info", then "Run anyway".
 
-finex keeps its data in `%LOCALAPPDATA%\finex`. Uninstalling leaves that folder, so reinstalling picks up where you left off. Delete the folder yourself to remove your data.
+finex keeps its data in `%LOCALAPPDATA%\finex`. Installing a new version keeps it. **Uninstalling deletes it**, with your ledger, rules and backups, so export to Spendee first.
 
 ## Building from source
 

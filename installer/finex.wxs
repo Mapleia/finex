@@ -1,6 +1,6 @@
 <!--
   finex MSI. Build (from the repo root):
-  wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
+  wix build installer\finex.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -arch x64 -pdbtype none -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
   ToolsDir holds pdftotext.exe at the pin in deps.json (the release workflow
   fills it with build\fetchtools). LICENSE and THIRD-PARTY-NOTICES.txt come from the
   repo root; license.rtf is the short licence notice the licence dialog shows.
@@ -9,12 +9,13 @@
   requires.
 
   Per-machine only (needs admin): C:\Program Files\finex, with pdftotext.exe in
-  its bin folder, where the app looks for it. Nothing goes under LocalAppData:
-  the app's data folder (%LOCALAPPDATA%\finex) is the user's and survives
-  uninstall and upgrade.
+  its bin folder, where the app looks for it. Nothing is installed under
+  LocalAppData, but uninstalling deletes the uninstalling user's data folder
+  (%LOCALAPPDATA%\finex); an upgrade keeps it.
 -->
 <Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
-     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
   <Package Name="finex" Manufacturer="Mapleia" Version="$(Version)"
            UpgradeCode="BD412DC7-1086-4674-9253-7BBAF1541A06" Scope="perMachine">
     <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of finex is already installed." />
@@ -23,6 +24,12 @@
     <!-- Installed apps / Programs and Features -->
     <Icon Id="AppIcon.ico" SourceFile="$(AppIcon)" />
     <Property Id="ARPPRODUCTICON" Value="AppIcon.ico" />
+
+    <!-- The data folder to delete, set only on a real uninstall: an upgrade
+         uninstalls the old version with UPGRADINGPRODUCTCODE set, and an empty
+         property makes RemoveFolderEx delete nothing. -->
+    <SetProperty Id="FINEXDATA" Value="[LocalAppDataFolder]finex\" After="AppSearch" Sequence="execute"
+                 Condition='REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE' />
 
     <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
     <WixVariable Id="WixUILicenseRtf" Value="$(sys.SOURCEFILEDIR)license.rtf" />
@@ -40,6 +47,7 @@
           <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="finex"
                     WorkingDirectory="INSTALLFOLDER" Icon="AppIcon.ico" />
         </File>
+        <util:RemoveFolderEx Property="FINEXDATA" On="uninstall" />
       </Component>
       <Component Directory="INSTALLFOLDER">
         <File Source="$(sys.SOURCEFILEDIR)..\LICENSE" Name="LICENSE" />

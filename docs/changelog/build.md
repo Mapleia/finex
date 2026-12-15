@@ -90,7 +90,9 @@ The MSI is per-machine only (admin needed) and installs to `C:\Program Files\fin
 
 The UpgradeCode is `BD412DC7-1086-4674-9253-7BBAF1541A06`. It identifies finex across versions and must never change. The manufacturer is `Mapleia`.
 
-Nothing is written under LocalAppData. The database and settings in `%LOCALAPPDATA%\finex` survive uninstall and upgrade.
+Nothing is installed under LocalAppData. An upgrade keeps `%LOCALAPPDATA%\finex`; a real uninstall deletes it, for the user who uninstalls (`util:RemoveFolderEx`, so the Util extension is needed). The folder's property is set only when `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, because a major upgrade uninstalls the old version first; with the property empty, nothing is deleted. `internal/repocheck` checks that condition.
+
+**Why:** the user wants uninstall to leave nothing behind (decided 2026-12-14), and upgrades must never lose the ledger. Windows Settings uninstalls without dialogs, so there is no keep-my-data prompt; the README warns to export first. A local build (`dist\finex.exe`) shares the folder, so uninstalling the MSI deletes its data too.
 
 **Why:** the app has no per-user needs, and one install location lets the app find `bin\pdftotext.exe` next to the exe. The user's ledger is their financial record, so no installer step touches it. The layout adapts vid-to-gif's `vid2gif.wxs`, minus its per-user scope, optional tool features and data-folder removal, which finex doesn't need.
 

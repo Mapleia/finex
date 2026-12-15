@@ -71,13 +71,13 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           dotnet tool install --global wix --version 6.0.2
-          wix extension add --global WixToolset.UI.wixext/6.0.2
+          wix extension add --global WixToolset.UI.wixext/6.0.2 WixToolset.Util.wixext/6.0.2
 
       - name: Build the MSI
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -pdbtype none -d Version=$env:VER -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o "dist\finex-$env:VER.msi"
+          wix build installer\finex.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -arch x64 -pdbtype none -d Version=$env:VER -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o "dist\finex-$env:VER.msi"
 
       - name: Write checksums.txt
         run: |
