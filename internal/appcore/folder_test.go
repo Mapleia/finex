@@ -432,7 +432,7 @@ func TestFolderCommitFails(t *testing.T) {
 	lookTwice(c)
 	lookTwice(c)
 	wantCounts(t, rec, "1/1")
-	v := wantWaits(t, c, passesAll, 1)
+	v := wantWaits(t, c, "", 1)
 	if v.Name != "a.pdf" || v.Status != "balanced" || !strings.HasPrefix(v.Message, "Not saved: pairing couldn't finish: boom") {
 		t.Errorf("card = %+v, want a.pdf with the error", v)
 	}

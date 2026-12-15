@@ -1,7 +1,6 @@
 package appcore
 
 import (
-	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -570,5 +569,8 @@ func (c *Core) setWaiting(e *fileEntry) {
 	if err != nil {
 		reason = "finex couldn't check it"
 	}
-	e.view.Waiting = cmp.Or(reason, msgPasses)
+	if reason == "" && e.failed == "" { // a failed commit's error is in Message
+		reason = msgPasses
+	}
+	e.view.Waiting = reason
 }
