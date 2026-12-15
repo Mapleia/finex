@@ -59,12 +59,12 @@ A pushed `vA.B.C` tag builds a draft release (`.github/workflows/release.yml`):
 4. Download the MSI from the draft release and install it.
 5. Publish the draft on GitHub.
 
-To build the MSI locally without a release, install WiX once (`dotnet tool install --global wix --version 6.0.2`, then `wix extension add --global WixToolset.UI.wixext/6.0.2`), then from the repo root, with the page built as in "The app":
+To build the MSI locally without a release, install WiX once (`dotnet tool install --global wix --version 6.0.2`, then `wix extension add --global WixToolset.UI.wixext/6.0.2 WixToolset.Util.wixext/6.0.2`), then from the repo root, with the page built as in "The app":
 
 ```powershell
 go run ./build/fetchtools deps.json bin
 go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w -X main.version=0.1.0" -o dist\finex.exe ./cmd/finex
-wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -pdbtype none -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
+wix build installer\finex.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wixext -arch x64 -pdbtype none -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
 ```
 
 The first `fetchtools` run downloads xpdf (about 20 MB, checked against `deps.json`). The installer layout is in `installer\finex.wxs`.
