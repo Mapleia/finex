@@ -40,14 +40,18 @@ func TestSheet(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	mirror(t, led, xferRow(t, led, "chq", day(2024, 6, 13), -2500, "SAMPLE GIC BUY"))
+
 	got, n := sheet(t, led)
 	want := sheetHeader + "\n" +
 		"2024-06-10,chq,Sample Chequing,PAYMENT SAMPLE VISA,Transfer,,-350.00,CAD,Sample Visa,yes,\n" +
 		"2024-06-11,chq,Sample Chequing,SAMPLE CAFE,Coffee,\"a, b\",-5.00,CAD,,yes,\n" +
 		"2024-06-11,visa,Sample Visa,,Transfer,,350.00,CAD,Sample Chequing,no,Transfer from Sample Chequing\n" +
-		"2024-06-12,visa,Sample Visa,SAMPLE FEE,,,-1.00,CAD,,no,\n"
-	if got != want || n != 4 {
-		t.Fatalf("rows %d, got\n%s\nwant 4 and\n%s", n, got, want)
+		"2024-06-12,visa,Sample Visa,SAMPLE FEE,,,-1.00,CAD,,no,\n" +
+		"2024-06-13,chq,Sample Chequing,SAMPLE GIC BUY,Transfer,,-25.00,CAD,Sample GIC,yes,\n" +
+		"2024-06-13,gic,Sample GIC,SAMPLE GIC BUY,Transfer,,25.00,CAD,Sample Chequing,yes,\n"
+	if got != want || n != 6 {
+		t.Fatalf("rows %d, got\n%s\nwant 6 and\n%s", n, got, want)
 	}
 }
 
@@ -79,7 +83,9 @@ func TestSheetWritesNothing(t *testing.T) {
 	if !before[0].Held && !before[1].Held || before[0].BatchID == 0 && before[1].BatchID == 0 {
 		t.Fatalf("setup: want one exported and one held row, got %+v", before)
 	}
-	sheet(t, led)
+	if _, n := sheet(t, led); n != 2 {
+		t.Fatalf("Sheet wrote %d rows, want the exported and the held one", n)
+	}
 	if after := ledgertest.Txns(t, led, "chq"); !reflect.DeepEqual(before, after) {
 		t.Fatalf("rows changed:\nbefore %+v\nafter  %+v", before, after)
 	}

@@ -4,7 +4,7 @@
 
 *Where:* `internal/export/format.go`, `spendee.go`, `ynab.go` · *Updated:* 2026-12-15
 
-An `export.Format` is one budgeting app's import layout: ID, Name, whether the app imports categories, the column-mapping hints, and a `Write` func. `export.Formats` lists them, Spendee first; `FormatByID` looks one up and finds nothing for `""`. Each format is one file in package `export` and shares `export.Row`: Payee is the bank's description, Note only what finex adds (the transfer note on a paired row with a blank description, the foreign suffix). `Build` takes the format; only one with `Categories` refuses uncategorized rows and fills `NewCategories`.
+An `export.Format` is one budgeting app's import layout: ID, Name, whether the app imports categories, the column-mapping hints, and a `Write` func. `export.Formats` lists them, Spendee first; `FormatByID` looks one up and finds nothing for `""`. Each format is one file in package `export` and shares `export.Row`: Payee is the bank's description, Note only what finex adds (the transfer note on a paired row with a blank description, the foreign suffix); `Transfer` marks a Note that starts with the transfer note. `Build` takes the format; only one with `Categories` refuses uncategorized rows and fills `NewCategories`.
 
 **Why:** adding a format should be one Go file and its test, with no package of its own and no import cycle over `Row`. Keeping the description and finex's additions apart lets each format put them where its app expects.
 
@@ -28,7 +28,7 @@ Header `Date,Payee,Memo,Outflow,Inflow`; dates `YYYY-MM-DD`. Payee is the descri
 
 *Where:* `internal/export/spendee.go` · *Updated:* 2026-12-15
 
-`export.Spendee` writes the header `Date,Type,Category,Amount,Labels,Note`, then one line per row. Dates are `YYYY/MM/DD`. Type is `Income` for a positive amount, else `Expense`. Amounts are signed plain decimals with the wallet currency's decimals (`-1.23`, JPY `-1000`). Labels are joined with `,` in one quoted field. The Note column is the Payee, then the Note after a space; a blank Payee gives way to the Note. `Spendee.Mapping` lists how each column is matched on Spendee's import screen.
+`export.Spendee` writes the header `Date,Type,Category,Amount,Labels,Note`, then one line per row. Dates are `YYYY/MM/DD`. Type is `Income` for a positive amount, else `Expense`. Amounts are signed plain decimals with the wallet currency's decimals (`-1.23`, JPY `-1000`). Labels are joined with `,` in one quoted field. The Note column is the Payee, then the Note after a space; a transfer Note replaces the blank Payee. The bytes match the file before formats existed, including the leading space on a foreign amount after a blank description. `Spendee.Mapping` lists how each column is matched on Spendee's import screen.
 
 **Why:** an import test on 2026-11-27 showed Spendee reads this layout with the "Year/Month/Day" date format and splits the Labels field on commas. A comma inside a label would silently become two labels, so a label containing one, or a blank one, is refused.
 

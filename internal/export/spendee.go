@@ -25,7 +25,7 @@ var Spendee = Format{
 }
 
 // writeSpendee writes Spendee's CSV. The Note column is the Payee, then the
-// Note after a space; a blank Payee gives way to the Note. Labels are joined
+// Note after a space; a transfer Note stands alone. Labels are joined
 // with ",", so a blank label or one containing "," is an error.
 func writeSpendee(w io.Writer, rows []Row, decimals int) error {
 	cw := csv.NewWriter(w)
@@ -43,8 +43,11 @@ func writeSpendee(w io.Writer, rows []Row, decimals int) error {
 			kind = "Income"
 		}
 		note := r.Note
-		if !blank(r.Payee) || r.Note == "" {
-			note = join(r.Payee, r.Note)
+		if !r.Transfer {
+			note = r.Payee
+			if r.Note != "" {
+				note += " " + r.Note
+			}
 		}
 		rec := []string{r.Date.Format("2006/01/02"), kind, r.Category, money.Format(r.Amount, decimals), strings.Join(r.Labels, ","), note}
 		if err := cw.Write(rec); err != nil {
@@ -53,15 +56,4 @@ func writeSpendee(w io.Writer, rows []Row, decimals int) error {
 	}
 	cw.Flush()
 	return cw.Error()
-}
-
-// blank reports whether s is empty or only spaces.
-func blank(s string) bool { return strings.TrimSpace(s) == "" }
-
-// join is a and b with a space between, or whichever is not empty.
-func join(a, b string) string {
-	if a == "" || b == "" {
-		return a + b
-	}
-	return a + " " + b
 }

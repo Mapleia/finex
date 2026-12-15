@@ -3,6 +3,7 @@ package export
 import (
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"finex/internal/ledger"
@@ -12,13 +13,14 @@ import (
 // Row is one transaction in an import file. A positive Amount is income.
 // Payee is the bank's description; Note holds only what finex adds: the
 // transfer note for a paired row with a blank description, and the foreign
-// amount.
+// amount. Transfer is set when Note starts with the transfer note.
 type Row struct {
 	Date            time.Time
 	Amount          money.Minor
 	Payee, Category string
 	Labels          []string
 	Note            string
+	Transfer        bool
 }
 
 // Format is one budgeting app's import file layout.
@@ -46,16 +48,12 @@ func FormatByID(id string) (Format, bool) {
 }
 
 // wallets maps every account ID to its wallet.
-func wallets(led *ledger.Ledger) (map[string]string, error) {
-	accts, err := led.Accounts()
-	if err != nil {
-		return nil, err
-	}
+func wallets(accts []ledger.Account) map[string]string {
 	m := make(map[string]string, len(accts))
 	for _, a := range accts {
 		m[a.ID] = a.Wallet
 	}
-	return m, nil
+	return m
 }
 
 // toRow turns x into a Row. partners is led.PairPartners for x's account and
@@ -69,6 +67,7 @@ func toRow(x ledger.Txn, partners map[int64]string, wallets map[string]string) (
 			return Row{}, "", fmt.Errorf("transaction %d: no account %q", x.ID, id)
 		}
 		if blank(x.Description) {
+			r.Transfer = true
 			r.Note = "Transfer from " + other
 			if x.Amount < 0 {
 				r.Note = "Transfer to " + other
@@ -83,4 +82,15 @@ func toRow(x ledger.Txn, partners map[int64]string, wallets map[string]string) (
 		r.Note = join(r.Note, fmt.Sprintf("(%s %s @ %s)", x.ForeignCurrency, money.Format(x.ForeignAmount, d), x.Rate))
 	}
 	return r, other, nil
+}
+
+// blank reports whether s is empty or only spaces.
+func blank(s string) bool { return strings.TrimSpace(s) == "" }
+
+// join is a and b with a space between, or whichever is not empty.
+func join(a, b string) string {
+	if a == "" || b == "" {
+		return a + b
+	}
+	return a + " " + b
 }

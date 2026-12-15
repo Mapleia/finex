@@ -406,6 +406,31 @@ func TestBuildForeignNote(t *testing.T) {
 	}
 }
 
+// TestBuildBlankDescriptionForeign: an unpaired row with a blank description
+// keeps the space before the foreign amount, as Spendee's file always had it.
+func TestBuildBlankDescriptionForeign(t *testing.T) {
+	led, acct := setup(t, time.Time{})
+	fx := func(desc, id string) statement.Txn {
+		return statement.Txn{Date: day(2024, 1, 3), Amount: -628, Description: desc, SourceID: id,
+			ForeignAmount: 2000, ForeignCurrency: "MYR", Rate: "0.314000"}
+	}
+	st := statement.Statement{Account: "11111111", Currency: "CAD", Kind: statement.Multicurrency,
+		From: day(2024, 1, 1), To: day(2024, 1, 31), Opening: minor(2000), Closing: minor(744),
+		Txns: []statement.Txn{fx("", "CARD-711/out"), fx("  ", "CARD-712/out")}}
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "x", Name: "x.csv", ParserID: "wise-balance-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: acct.ID, IDMethod: "content", St: st}}); err != nil {
+		t.Fatal(err)
+	}
+	categorizeAll(t, led, acct)
+	want := []string{
+		`2024/01/03,Expense,Food,-6.28,," (MYR 20.00 @ 0.314000)"`,
+		`2024/01/03,Expense,Food,-6.28,,"   (MYR 20.00 @ 0.314000)"`,
+	}
+	if got := csvLines(mustBuild(t, led, acct))[1:]; !slices.Equal(got, want) {
+		t.Fatalf("lines\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestBuildNameReplacesUnsafeChars(t *testing.T) {
 	if got := fileName(`Wise: CAD/USD?`, today); got != "Wise_ CAD_USD_ 2026-11-27.csv" {
 		t.Fatalf("got %q", got)
