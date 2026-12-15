@@ -8,7 +8,8 @@ The user installs apps on a drive other than Windows' for space. finex's data â€
 
 ## Decisions (the user's)
 
-- **Install folder:** chosen in the installer and fixed afterwards. The existing WixUI_InstallDir screen already does this.
+- **Install scope: just for the current user** (a per-user MSI, no admin prompt). The user chose this over also offering "all users": an all-users install would mean one shared ledger, or data that can't leave C:. Anyone else on the PC installs their own copy.
+- **Install folder:** chosen in the installer and fixed afterwards. Default `%LOCALAPPDATA%\Programs\finex`.
 - **Data folder:** chosen in the installer too, on a second folder screen that defaults to `<install folder>\data\`. It's fixed afterwards: no Settings option to move it, and no first-run prompt.
 - **Uninstall** deletes the data folder; an upgrade keeps it.
 - **Settings** has a button that opens the data folder in Explorer.
@@ -23,14 +24,15 @@ The user installs apps on a drive other than Windows' for space. finex's data â€
 
 - **Installer** (`installer/finex.wxs`, WiX 6):
   - **Screens:** licence, then install folder, then a new data-folder screen ("Keep finex's data in:", default `[INSTALLFOLDER]data\`, Changeâ€¦ opens the standard browse dialog), then install. This is a custom UI built from the standard WixUI dialogs.
-  - **Registry:** the installer writes `HKLM\Software\finex`, values `InstallDir` and `DataDir`, both with a trailing backslash.
+  - **Scope:** `Scope="perUser"`. finex has had no release yet, so leaving per-machine needs no migration.
+  - **Registry:** the installer writes `HKCU\Software\finex`, values `InstallDir` and `DataDir`, both with a trailing backslash.
   - **Fixed after the first install:** on a major upgrade, a RegistrySearch preloads both folders from those values and the two folder screens are skipped.
-  - **Permissions:** the installer creates the data folder and grants Users (well-known SID S-1-5-32-545) modify rights on it, since folders under Program Files aren't user-writable. Every Windows user on the PC shares the data; that's accepted for a one-person app.
+  - **Permissions:** none changed. The installer creates the data folder; the user can only pick folders they can already write to, and the data stays private to their account.
   - **Uninstall:** a real uninstall (`REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`) deletes the data folder recorded in the registry, with `util:RemoveFolderEx`, and the registry key. An upgrade deletes nothing.
   - **No more `%LOCALAPPDATA%\finex` clean-up:** the installed app never uses that folder.
   - `internal/repocheck` keeps checking the uninstall condition and the folder it names.
 - **The app** (`cmd/finex`):
-  - **Data folder:** read at startup from `HKLM\Software\finex\DataDir` (`golang.org/x/sys/windows/registry`).
+  - **Data folder:** read at startup from `HKCU\Software\finex\DataDir` (`golang.org/x/sys/windows/registry`).
   - **When the value is present:** the path must be absolute and an existing, writable folder. Otherwise finex shows a clear error and stops, and never falls back somewhere else, since a silent fallback would start an empty ledger.
   - **When the key is absent** (a local build with no install): `%LOCALAPPDATA%\finex`, as today.
   - **What lives there:** the database, `backups\`, `logs\` and the WebView2 user data (`webview\`).

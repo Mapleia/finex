@@ -4,7 +4,7 @@
 
 **Goal:** The installer picks a fixed data folder, the app reads it from the registry, and Settings can open it.
 
-**Architecture:** Two file-disjoint tasks in one wave. They meet at one fixed interface: the registry value `HKLM\Software\finex\DataDir` (REG_SZ, absolute path, trailing backslash), written by the MSI and read by the app.
+**Architecture:** Two file-disjoint tasks in one wave. They meet at one fixed interface: the registry value `HKCU\Software\finex\DataDir` (REG_SZ, absolute path, trailing backslash), written by the MSI and read by the app.
 
 **Tech Stack:** Go 1.26, `golang.org/x/sys/windows/registry`, WiX 6.0.2 (UI and Util extensions), TypeScript page.
 
@@ -13,7 +13,7 @@
 ## Global Constraints
 
 - **Dependencies:** CLAUDE.md's list. No new modules: `golang.org/x/sys` is already in go.mod.
-- **Registry:** the key is `HKLM\Software\finex`, with values `InstallDir` and `DataDir`.
+- **Registry:** the key is `HKCU\Software\finex`, with values `InstallDir` and `DataDir`.
 - **Never install, upgrade or uninstall the MSI on this PC.** Uninstalling deletes data. Check by `wix build` and by reading the built MSI's tables; the `msiexec /a` admin extract is fine.
 - **Never read, print or touch the user's real `%LOCALAPPDATA%\finex`.** Tests use temp folders and fake registry readers.
 - **TDD** (RED in the report). Reuse list in every report.
@@ -50,9 +50,10 @@ Owns: `installer/finex.wxs`, `internal/repocheck/installer_test.go`, `README.md`
   - The data folder's default follows a changed install folder unless the user changed the data folder.
   - On a major upgrade (`WIX_UPGRADE_DETECTED`), both folder screens are skipped.
 - **Registry and upgrades:**
-  - `RegistrySearch` preloads `INSTALLFOLDER` and `DATAFOLDER` from `HKLM\Software\finex` (64-bit view).
+  - `Scope="perUser"`: no admin, default install folder `%LOCALAPPDATA%\Programs\finex`, a per-user Start-menu shortcut. Meet the per-user ICE rules (HKCU key paths, RemoveFolder for profile folders).
+  - `RegistrySearch` preloads `INSTALLFOLDER` and `DATAFOLDER` from `HKCU\Software\finex`.
   - A component writes both values.
-  - The data folder is created with `util:PermissionEx` granting `*S-1-5-32-545` modify.
+  - The data folder is created (`CreateFolder`); no permission changes.
 - **Uninstall:**
   - `util:RemoveFolderEx` on the data folder.
   - The property is set only on `REMOVE="ALL" AND NOT UPGRADINGPRODUCTCODE`, from the registry value.
