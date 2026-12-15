@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
@@ -86,4 +86,28 @@ test("importText warns about new categories only when the app creates them", () 
   assert.equal(importText(view({ NewCategories: names }), "CAD").newCategories,
     "Spendee will create these categories: Gifts, Rent. Check for typos.");
   assert.equal(importText(view({ Categories: false, NewCategories: names }), "CAD").newCategories, "");
+});
+
+const stmt = (From, Status = "balanced") => ({ From, Status });
+
+test("groupByYear groups by the From date's year, newest year first, with counts and a red flag", () => {
+  const groups = groupByYear([stmt("2025-01-01"), stmt("2026-02-01"), stmt("2025-12-01", "red"), stmt("2026-01-01", "accepted")] as any);
+  assert.deepEqual(groups.map((g) => [g.year, g.blocks.length, g.red]), [["2026", 2, false], ["2025", 2, true]]);
+  assert.deepEqual(groups[1].blocks.map((b) => b.From), ["2025-01-01", "2025-12-01"]);
+  assert.deepEqual(groupByYear([]), []);
+});
+
+test("a statement that runs over New Year belongs to the year it starts in", () => {
+  const spans = { From: "2025-12-15", To: "2026-01-14", Status: "balanced" };
+  assert.deepEqual(groupByYear([spans] as any).map((g) => g.year), ["2025"]);
+});
+
+test("defaultYear: a remembered year wins, else the newest red year, else the newest", () => {
+  const years = groupByYear([stmt("2026-01-01"), stmt("2025-01-01", "red"), stmt("2024-01-01", "red")] as any);
+  assert.equal(defaultYear(years, "2024"), "2024");
+  assert.equal(defaultYear(years, undefined), "2025");
+  assert.equal(defaultYear(years, "2019"), "2025");
+  const clean = groupByYear([stmt("2025-01-01"), stmt("2026-01-01")] as any);
+  assert.equal(defaultYear(clean, undefined), "2026");
+  assert.equal(defaultYear([], undefined), "");
 });

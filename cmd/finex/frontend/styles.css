@@ -207,7 +207,7 @@ button.primary:not(:disabled):active { background: var(--ink); }
 .dialog h2 { margin-top: 0; }
 .dialog .buttons { margin-top: var(--space-4); }
 
-/* Vertical tabs (side-tabs.ts): a column of tabs beside the panel; a row above it when narrow. */
+/* Tabs (side-tabs.ts): a column of tabs beside the panel; a row above it when narrow or horizontal. */
 .side-tabs { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-section); align-items: start; }
 .side-tabs-list { display: flex; flex-direction: column; gap: var(--space-1); }
 .side-tabs-list button {
@@ -223,6 +223,12 @@ button.primary:not(:disabled):active { background: var(--ink); }
 }
 .side-tabs-list button:not(:disabled):hover { color: var(--ink); background: var(--hover); }
 .side-tabs-list button[aria-selected="true"] { color: var(--ink); border-left-color: var(--ink); background: var(--hover); }
+.side-tab-mark { margin-left: var(--space-1); color: var(--error); font-weight: 700; }
+/* Horizontal sets (side-tabs-row) always lay out as the narrow row. */
+.side-tabs-row { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.side-tabs-row .side-tabs-list { flex-direction: row; flex-wrap: wrap; }
+.side-tabs-row .side-tabs-list button { padding: var(--space-2) var(--space-3); border-left: 0; border-bottom: 3px solid transparent; }
+.side-tabs-row .side-tabs-list button[aria-selected="true"] { border-bottom-color: var(--ink); }
 @media (max-width: 640px) {
   .side-tabs { grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
   .side-tabs-list { flex-direction: row; flex-wrap: wrap; }

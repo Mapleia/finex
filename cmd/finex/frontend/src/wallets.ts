@@ -12,7 +12,8 @@ import { errorText, toast, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear } from "./wallets-state.ts";
+import { lastTab, sideTabs } from "./side-tabs.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
@@ -272,10 +273,26 @@ async function openWallet(id: string) {
       () => reload(() => guide.querySelector("h2"))));
     guide.hidden = !hasBackfill(d.Backfill);
   };
-  const drawBlocks = () => blocks.replaceChildren(...(d.Statements.length === 0
-    ? [el("p", { className: "hint", text: "No statements yet." })]
-    : d.Statements.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
-      () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))))));
+  // drawBlocks shows the statements; with more than one year they sit in year
+  // tabs, each year's blocks drawn when its tab is first picked.
+  const drawBlocks = () => {
+    const draw = (bs: StatementBlock[]) => bs.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
+      () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))));
+    const years = groupByYear(d.Statements);
+    if (years.length < 2) return blocks.replaceChildren(...(years.length === 0 ? [el("p", { className: "hint", text: "No statements yet." })] : draw(years[0].blocks)));
+    const key = `wallet-years-${id}`;
+    const drawn = new Set<string>();
+    const tabs = years.map((g) => ({ id: g.year, label: `${g.year} (${g.blocks.length})`, panel: el("div"), ...(g.red ? { mark: "has problems" } : {}) }));
+    blocks.replaceChildren(sideTabs(key, "Statement years", tabs, {
+      horizontal: true,
+      initial: defaultYear(years, lastTab(key)),
+      onPick: (year) => {
+        if (drawn.has(year)) return;
+        drawn.add(year);
+        tabs.find((t) => t.id === year)!.panel.replaceChildren(...draw(years.find((g) => g.year === year)!.blocks));
+      },
+    }).root);
+  };
   // reload fetches the wallet again after an edit, keeping the filters, then
   // focuses what target finds, or the heading when it is gone.
   const reload = async (target: () => HTMLElement | null) => {

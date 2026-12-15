@@ -67,6 +67,33 @@ export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
   return `${from} to ${to}`;
 }
 
+/** YearGroup is the statements that start in one year, and whether any is red. */
+export interface YearGroup {
+  year: string;
+  blocks: StatementBlock[];
+  red: boolean;
+}
+
+// groupByYear groups statements by the year of their From date, newest year
+// first; each group keeps the input order.
+export function groupByYear(blocks: StatementBlock[]): YearGroup[] {
+  const groups = new Map<string, YearGroup>();
+  for (const b of blocks) {
+    const year = b.From.slice(0, 4);
+    const g = groups.get(year) ?? { year, blocks: [], red: false };
+    g.blocks.push(b);
+    g.red ||= b.Status === "red";
+    groups.set(year, g);
+  }
+  return [...groups.values()].sort((a, b) => (a.year < b.year ? 1 : -1));
+}
+
+// defaultYear is the year tab to open: the remembered one if it still exists,
+// else the newest year with a red statement, else the newest. "" for no years.
+export function defaultYear(groups: YearGroup[], remembered: string | undefined): string {
+  return (groups.find((g) => g.year === remembered) ?? groups.find((g) => g.red) ?? groups[0])?.year ?? "";
+}
+
 // editLock is why a row's category and labels can't be edited here, or "" when
 // they can. Go refuses the same rows.
 export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
