@@ -147,10 +147,10 @@ export async function show() {
   paintWaiting(waitingBox, files, newWallet);
   if (ws.length === 0) {
     // One muted line, never a bare header.
-    list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 6, className: "hint", text: "No wallets yet." }))));
+    list.replaceChildren(el("tbody", {}, el("tr", {}, el("td", { colSpan: 7, className: "hint", text: "No wallets yet." }))));
     return;
   }
-  list.replaceChildren(headRow(["Wallet", "Covers", "State", "Not exported", "Uncategorized", ""]));
+  list.replaceChildren(headRow(["Wallet", "Covers", "Statements", "State", "Not exported", "Uncategorized", ""]));
   const body = el("tbody");
   for (const w of ws) body.append(...walletRows(w));
   list.append(body);
@@ -168,10 +168,11 @@ function walletRows(w: WalletView) {
   const nameBtn = el("button", { type: "button", className: "link-button wallets-name", text: w.Wallet });
   nameBtn.dataset.account = w.AccountID;
   nameBtn.addEventListener("click", () => openWallet(w.AccountID));
-  const covers = w.From ? `${w.From} to ${w.To} (${w.Statements})` : "No statements";
+  const covers = w.From ? `${w.From} to ${w.To}` : "No statements";
   const rows = [el("tr", {},
     el("td", {}, nameBtn, ...nextLine(w)),
     el("td", { text: covers }),
+    el("td", { text: String(w.Statements) }),
     el("td", {}, statePill(w.State)),
     el("td", { text: String(w.Unexported) }),
     el("td", { text: String(w.Uncategorized) }),
@@ -179,7 +180,7 @@ function walletRows(w: WalletView) {
   for (const b of w.Blockers) {
     const link = el("button", { type: "button", className: "link-button wallets-reason", text: b.Period });
     link.addEventListener("click", () => openDetail(w, b.StatementID));
-    rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 6 }, link)));
+    rows.push(el("tr", { className: "wallets-blocker" }, el("td", { colSpan: 7 }, link)));
   }
   return rows;
 }
