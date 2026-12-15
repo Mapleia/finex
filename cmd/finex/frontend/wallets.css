@@ -48,7 +48,9 @@
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
 .wallet-sub { grid-column: 1 / -1; margin: 0; }
-.wallet-filters { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); margin: var(--space-3) 0 var(--space-1); }
+.wallet-filters { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+/* The statement list's toolbar: filters left, Next problem right, one centred line. */
+.wallet-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
 
 .wallet-block > header {
   display: grid;
@@ -60,7 +62,6 @@
 /* Every other statement sits on the ground colour, so each statement reads as its own band. */
 #wallets .wallet-block { padding: var(--space-3); }
 #wallets .wallet-block:nth-of-type(even) { background: var(--ground); }
-.wallet-jump { margin-top: var(--space-3); }
 .wallet-file { font-weight: 400; font-family: var(--body); }
 .wallet-note { margin: var(--space-2) var(--edit-col) 0 auto; width: min(100%, 360px); overflow-wrap: anywhere; }
 #wallets .wallet-rows { margin-bottom: var(--space-1); table-layout: fixed; } /* one column grid for every block, so the figures line up down the sheet */
@@ -79,7 +80,7 @@
 /* The backfill guide: a muted line under a wallet's name, and its section in the wallet view. */
 #wallets .wallets-missing { --tone: var(--warn); }
 .wallet-backfill .buttons { margin: var(--space-2) 0; }
-#wallets .wallet-gaps { max-width: 520px; margin: var(--space-2) 0 0; }
+#wallets .wallet-gaps { width: 100%; margin: var(--space-2) 0 0; }
 
 /* Add wallet, the account form and the waiting list sit above the table; Edit wallet opens the same form under the wallet view header. */
 .wallets-top { margin-bottom: var(--space-4); }

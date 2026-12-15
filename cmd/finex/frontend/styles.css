@@ -156,6 +156,8 @@ table { border-collapse: collapse; }
 .check { display: inline-flex; gap: var(--space-2); align-items: center; }
 .spaced { margin-top: var(--space-3); }
 .group { margin-top: var(--space-section); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+/* .rule-section: a top-level section of a screen, under the thick rule Settings' sections use. */
+.rule-section { margin-top: var(--space-section); padding-top: var(--space-3); border-top: var(--rule); }
 summary { font: 600 var(--text-h2) var(--head); cursor: pointer; }
 
 /* Buttons side by side, in forms and in the confirm box (confirm.ts). */

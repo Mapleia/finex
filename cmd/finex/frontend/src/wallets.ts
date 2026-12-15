@@ -266,7 +266,7 @@ async function openWallet(id: string) {
   view.dataset.account = d.AccountID;
   const filter: RowFilter = { notExported: false, uncategorized: false };
   const blocks = el("div", { className: "wallet-blocks" });
-  const guide = el("section", { className: "group wallet-backfill" });
+  const guide = el("section", { className: "rule-section wallet-backfill" });
   let askedNo = false; // "No, keep going back" only hides the question
   const drawGuide = () => {
     guide.replaceChildren(...backfillSection(id, d.Backfill, askedNo, () => { askedNo = true; drawGuide(); },
@@ -292,8 +292,10 @@ async function openWallet(id: string) {
       h2?.scrollIntoView({ block: "start" });
       h2?.focus();
     });
-    const lead = problems > 0 ? [jump] : [];
-    if (years.length < 2) return blocks.replaceChildren(...(years.length === 0 ? [el("p", { className: "hint", text: "No statements yet." })] : [...lead, ...draw(years[0].blocks)]));
+    // One toolbar line right above the list: the filters, then Next problem on the right.
+    const toolbar = el("div", { className: "wallet-toolbar" }, filters, ...(problems > 0 ? [jump] : []));
+    if (years.length === 0) return blocks.replaceChildren(el("p", { className: "hint", text: "No statements yet." }));
+    if (years.length === 1) return blocks.replaceChildren(toolbar, ...draw(years[0].blocks));
     const key = `wallet-years-${id}`;
     const drawn = new Set<string>();
     const tabs = years.map((g) => ({ id: g.year, label: `${g.year} (${g.blocks.length})`, panel: el("div"), ...(g.red ? { mark: "has problems" } : {}) }));
@@ -306,7 +308,8 @@ async function openWallet(id: string) {
         tabs.find((t) => t.id === year)!.panel.replaceChildren(...draw(years.find((g) => g.year === year)!.blocks));
       },
     });
-    blocks.replaceChildren(...lead, tabbed.root);
+    tabbed.root.firstElementChild!.after(toolbar); // under the year tabs, above the year's statements
+    blocks.replaceChildren(tabbed.root);
   };
   // reload fetches the wallet again after an edit, keeping the filters, then
   // focuses what target finds, or the heading when it is gone.
@@ -344,7 +347,7 @@ async function openWallet(id: string) {
       el("p", { className: "wallet-sub hint", text: span ? `${d.Currency} · ${span}` : d.Currency }),
       d.StartingAmount ? el("p", { className: "wallet-sub hint", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),
-    editSlot, guide, filters, blocks);
+    editSlot, guide, el("section", { className: "rule-section" }, el("h2", { text: "Statements" }), blocks));
   drawGuide();
   drawBlocks();
   setView(true);
