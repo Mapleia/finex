@@ -68,3 +68,5 @@ wix build installer\finex.wxs -ext WixToolset.UI.wixext -ext WixToolset.Util.wix
 ```
 
 The first `fetchtools` run downloads xpdf (about 20 MB, checked against `deps.json`). The installer layout is in `installer\finex.wxs`.
+
+`installer\test.ps1` installs, upgrades and uninstalls the MSI for real and checks what each step leaves behind. CI runs it (`.github/workflows/installer.yml`) only when a push to `main` or a pull request changes `installer/**` or that workflow, or by hand from the Actions tab. Run it locally only on a throwaway machine (Windows Sandbox): it installs and uninstalls finex.
