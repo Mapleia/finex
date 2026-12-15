@@ -83,7 +83,7 @@ Owns: `internal/ledger/records.go`, `internal/ledger/backup.go`, `pairs.go`, `ac
 
 ### Task 3: The format setting, Save for a spreadsheet, and reset in appcore (sonnet)
 
-Owns: `internal/appcore/wallets.go`, `settings.go`, `appcore.go`, their tests, `cmd/finex/wallets.go`, `cmd/finex/settings.go`, `cmd/finex/frontend/src/api.d.ts`, `models.d.ts`, `docs/architecture.md` (appcore and Settings paragraphs), and the appcore entry in `docs/changelog/`.
+Owns: `internal/appcore/wallets.go`, `settings.go`, `appcore.go`, their tests, `cmd/finex/wallets.go`, `cmd/finex/settings.go`, `cmd/finex/frontend/src/api.d.ts`, `models.d.ts`, `docs/architecture.md` (appcore and Settings paragraphs, the data-flow diagram and the Backups text), and the appcore entry in `docs/changelog/`. Also reword the remaining "in Spendee" text in appcore and pairing: the user-visible message in `internal/appcore/categorize.go` (and its test), and comments in `internal/appcore/transfers.go`, `wallets.go` and `internal/pairing/pairing.go`.
 
 **Interfaces — Consumes:** T1's `Format`, `FormatByID`, `Build(..., f)`, `Sheet`; T2's `ResetExports`, `BackupExportReset`.
 
