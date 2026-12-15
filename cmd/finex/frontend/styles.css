@@ -250,6 +250,7 @@ button.primary:not(:disabled):active { background: var(--ink); }
 .tip-note button { min-height: 0; padding: 0 var(--space-3); }
 .tip-help { min-height: 0; padding: 0 var(--space-1); border: 0; background: none; color: var(--muted); font-weight: 400; text-decoration: underline; text-underline-offset: 2px; }
 .tip-pop {
+  font: 400 var(--text-sm)/1.45 var(--body); /* not the heading's, when the (?) sits in one */
   inset: auto;
   position-area: bottom span-right;
   position-try-fallbacks: flip-block, flip-inline;
