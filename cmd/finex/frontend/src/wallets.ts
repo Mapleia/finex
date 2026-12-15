@@ -384,7 +384,7 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   const tag = el("span", { className: "pill", text: statusLabel(b.Status) });
   tag.dataset.status = b.Status;
   return el("section", { className: "group wallet-block" },
-    el("header", {}, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` })), tag),
+    el("header", {}, tag, el("h2", {}, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` }))),
     table, sumsTable(sumLines(b)),
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
 }
