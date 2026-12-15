@@ -5,13 +5,14 @@ import * as lists from "./categories.ts";
 import { confirmBox } from "./confirm.ts";
 import type { Confirm } from "./confirm.ts";
 import { el } from "./dom.ts";
+import { resetTips, tip } from "./tips.ts";
 import { toast, toastError } from "./toast.ts";
 import { startOverQuestion, startedOver, resetExportsText, exportsReset } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
 type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
 let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
-let formatSelect: HTMLSelectElement, resetBtn: HTMLButtonElement, resetHost: HTMLElement;
+let formatSelect: HTMLSelectElement, resetBtn: HTMLButtonElement, resetHost: HTMLElement, tipsBtn: HTMLButtonElement;
 let current: Confirm | undefined, resetConfirm: Confirm | undefined;
 let busy = false;
 
@@ -30,6 +31,8 @@ export function mount(section: HTMLElement, app: GoApp) {
   confirmHost = el("div");
   formatSelect = el("select", { id: "export-format" });
   formatSelect.addEventListener("change", saveFormat);
+  tipsBtn = el("button", { type: "button", text: "Show tips again" });
+  tipsBtn.addEventListener("click", () => resetTips().catch(toastError));
   resetBtn = el("button", { type: "button", text: "Reset export history" });
   resetBtn.addEventListener("click", askReset);
   resetHost = el("div");
@@ -43,14 +46,15 @@ export function mount(section: HTMLElement, app: GoApp) {
     el("section", {},
       el("h2", { text: "Budgeting app" }),
       el("label", { className: "check" }, "Export files for", formatSelect),
-      el("p", { className: "hint", text: "Forget that rows were exported, for example when you move to another app." }),
+      tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app."),
       resetBtn, resetHost),
     el("section", {}, el("h2", { text: "Files" }), hide.label),
+    el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
     el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
     el("section", {}, el("h2", { text: "Debug log" }),
       debug.label, el("p", { className: "hint" }, logs)),
     el("section", {}, el("h2", { text: "Start over" }),
-      el("p", { className: "hint", text: "Empties finex after saving a backup copy." }), startBtn, confirmHost));
+      tip("settings-start-over", "Backup copy", "Empties finex after saving a backup copy."), startBtn, confirmHost));
 }
 
 /** show closes any open confirm, reloads the lists and reads the saved switches. */

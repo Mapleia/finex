@@ -359,3 +359,13 @@ Each method (`MarkFirstStatement`, `MarkNothingOlder`, `ResumeBackfill`, `MarkUn
 Settings has a switch, "Remove files from the list once committed", stored as `hide_committed` and returned as `Boot().HideCommitted`. Off by default. When it's on, Go drops a file from the Files list as soon as `CommitFile` stores it, and turning the switch on drops files already committed. The page removes the card and shows a toast instead: `Committed <name>.`, plus `N already stored` when there are any, and the usual categorized and paired counts. Bulk commit re-reads the list, so committed cards leave it the same way. A committed file dropped again is still recognised as already in the ledger.
 
 **Why:** the user wants the list to hold only the files still waiting. A switch lets anyone who wants the committed cards' counts on screen keep them.
+
+## Tips: explanations that dismiss to a (?)
+
+*Where:* `cmd/finex/frontend/src/tips.ts`, `internal/appcore/tips.go` · *Updated:* 2026-12-15
+
+A static explanation (text that never changes) is a tip: `tip(id, short, text)` returns a boxed note with a Got it button. After Got it it is the short label with a (?) button, named "About <short>", that opens the same text in a native popover (`popover` and `popovertarget`), so click, Enter, Space, Escape, light dismiss and focus return come from the browser. A keyboard user who tabs onto the button sees the text at once; hover does not open it. Settings › Tips has "Show tips again". State messages, counts and any text built from data stay plain `.hint` text. The tips are the Categorize match line, Settings' Export history and Start over lines, the Wallets row-sum note and the mirrored-wallet line on the account form.
+
+Go keeps the dismissed IDs as a JSON list under the `tips_dismissed` setting (`DismissedTips`, `DismissTip`, `ResetTips`). `DismissTip` refuses an empty ID and one not in Go's `tipIDs`, since the page is untrusted; a test reads the page's `tip("…")` calls and fails when the two lists differ. Start over empties the setting with the rest, so tips show again.
+
+**Why:** a hint that never changes is read once and then costs a line of space every visit. The popover keeps it one click away without script for focus and Escape. Hover was left out: it needs a close delay and a pointer path onto the box, and touch has no hover.

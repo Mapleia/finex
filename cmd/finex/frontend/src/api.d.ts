@@ -23,6 +23,10 @@ export interface GoApp {
   SetExportFormat(id: string): Promise<void>;
   /** ResetExports resolves to the path of the backup it took first. */
   ResetExports(): Promise<string>;
+  DismissedTips(): Promise<string[]>;
+  /** DismissTip is refused for an ID Go has no tip for. */
+  DismissTip(id: string): Promise<void>;
+  ResetTips(): Promise<void>;
 
   Queue(): Promise<MatchView[]>;
   Search(text: string, mode: string, op: string, amount: string, to: string): Promise<MatchView[]>;

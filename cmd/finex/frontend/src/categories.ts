@@ -65,8 +65,9 @@ function categoriesSection(): HTMLElement[] {
   const status = el("p", { role: "status" });
   const hint = el("p");
   const setHint = () => {
-    hint.className = categories.length ? "" : "empty";
-    hint.textContent = categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES;
+    hint.hidden = categories.length > 0;
+    hint.className = "empty";
+    hint.textContent = EMPTY_CATEGORIES;
   };
   setHint();
   return [

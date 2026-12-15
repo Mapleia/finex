@@ -3,6 +3,7 @@
 // Remove, a statement detail with Accept, and the export panel. Text from Go
 // goes in via textContent only.
 import { el, headRow } from "./dom.ts";
+import { tip } from "./tips.ts";
 import { accountForm, removeButton } from "./accounts.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
@@ -208,7 +209,7 @@ async function openDetail(w: WalletView, id: number) {
     sumsTable(sumLines(d)),
     d.RowsSum ? "" : el("p", { className: "hint", text: "No printed opening to add the rows to." }),
     el("ul", { className: "wallets-problems" }, ...d.Problems.map((p) => el("li", { text: p }))),
-    el("p", { className: "hint", text: "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above." }),
+    tip("wallets-row-sum", "Row sum", "Rows already stored under an earlier statement are shown with that one, so this row sum can differ from the problems printed above."),
     rows,
     el("label", {}, "Note ", note),
     accept);
