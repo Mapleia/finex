@@ -224,6 +224,18 @@ The reset backup is not an export backup. The keep-newest-20 pruning matches onl
 
 **Why:** the reset is irreversible, so a verified copy must exist before the first deletion. A separate name keeps a later run of export backups from pruning the only copy of a ledger the user emptied.
 
+## Export format, spreadsheet export and reset
+
+*Where:* `internal/appcore/settings.go`, `internal/appcore/wallets.go`, `cmd/finex/settings.go`, `cmd/finex/wallets.go` · *Updated:* 2026-12-15
+
+The export format is one setting for the whole app: `export_format` holds an `export.Format` ID, and a missing value means Spendee. `Core.ExportSettings` returns the chosen ID and every format (`ID`, `Name`); `Core.SetExportFormat` refuses an ID `export.FormatByID` doesn't know and leaves the stored value alone. A stored ID no format has is an error naming it, from `ExportSettings` and from every build, never a silent fallback to Spendee. `BuildExport` builds in the chosen format and fills `ExportView` with its `App` (the format's name), `Categories` (whether new categories matter) and `Mapping`. A saved build is compared with a fresh one at save time, so changing the format between build and save fails as "the ledger changed" and the page builds again.
+
+`Core.SaveSheet` writes the spreadsheet of every wallet (`export.Sheet`) to the path the dialog returns, named `finex YYYY-MM-DD.csv` from the clock. It writes a temp file beside the path and renames it, so a failure leaves any file already there alone. It reads the ledger and changes nothing in it, and keeps any built export as it is. An empty ledger returns `Nothing to export.` before the dialog opens. The dialog code for `SaveExport` and `SaveSheet` is one helper in `cmd/finex/wallets.go`.
+
+`Core.ResetExports` backs up with `Ledger.BackupExportReset`, refuses if that fails, calls `Ledger.ResetExports`, drops the built and saved exports and returns the backup's path. The page reloads what it shows after the call; no event is emitted, since `ConfirmExport` emits none either.
+
+**Why:** the format is the user's one choice about the app they budget in, so it is global and Go-checked; the page only sends an ID. The sheet is not an export batch, so it can be saved any time and as often as wanted. Dropping the kept exports on reset means a file built before the reset can't be confirmed after it.
+
 ## Retry a failed file
 
 *Where:* `internal/appcore/files.go`, `zipfiles.go`, `cmd/finex/frontend/src/files.ts`, `files-state.ts` · *Updated:* 2026-12-03
