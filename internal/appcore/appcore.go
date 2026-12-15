@@ -48,12 +48,14 @@ type Core struct {
 	// setSetting is ledger.SetSetting, used by Start over; a test swaps it.
 	setSetting func(l *ledger.Ledger, key, value string) error
 
-	files   []*fileEntry              // the files screen's list, in drop order
-	loading sync.WaitGroup            // the reads running outside c.mu; Close waits for them
-	slots   chan struct{}             // one per read running, at most maxExtract
-	lastID  int                       // the last file entry ID handed out
-	folder  *folderState              // the looks at the statement folder; never nil
-	exports map[string]*walletsExport // the last export build per account ID
+	files     []*fileEntry              // the files screen's list, in drop order
+	loading   sync.WaitGroup            // the reads running outside c.mu; Close waits for them
+	slots     chan struct{}             // one per read running, at most maxExtract
+	lastID    int                       // the last file entry ID handed out
+	folder    *folderState              // the looks at the statement folder; never nil
+	watching  chan struct{}             // closed when watchFolder ends; nil when it never started
+	unwatched bool                      // the folder isn't watched because the stored list couldn't be read, and the page doesn't know yet
+	exports   map[string]*walletsExport // the last export build per account ID
 }
 
 // BootState is what the page needs before it shows any screen.
@@ -91,7 +93,8 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
 // setting. Later calls return the same state; a call after Close opens nothing. Once the ledger is open, the
 // stored files list is listed as reading, and its files are read after Boot
-// returns, as AddFiles reads them. The looks at the statement folder start too.
+// returns, as AddFiles reads them. The looks at the statement folder start too,
+// unless the stored list can't be read.
 func (c *Core) Boot() BootState {
 	c.mu.Lock()
 	if c.boot != nil {
@@ -110,6 +113,12 @@ func (c *Core) Boot() BootState {
 		return s
 	}
 	jobs, ok := c.restoreFiles()
+	if ok {
+		c.watching = make(chan struct{})
+		go c.watchFolder(lookEvery)
+	} else {
+		c.unwatched = true // saving the folder's first arrival would overwrite the stored list
+	}
 	c.loading.Add(1)
 	c.mu.Unlock()
 	go func() {
@@ -117,9 +126,6 @@ func (c *Core) Boot() BootState {
 		c.reread(jobs)
 		c.load(jobs, false)
 	}()
-	if ok { // else the folder's first arrival would overwrite the stored list
-		go c.watchFolder(lookEvery)
-	}
 	return s
 }
 
@@ -199,7 +205,8 @@ func (c *Core) header() {
 }
 
 // Close stops the reads in flight, which kills pdftotext, waits for them to
-// end and closes the ledger. Their results are dropped.
+// end and closes the ledger. Their results are dropped. It doesn't wait for a
+// look at the statement folder, which uses no ledger once the app is closing.
 func (c *Core) Close() error {
 	c.mu.Lock()
 	c.stop() // under c.mu, so no read starts after it: ready refuses

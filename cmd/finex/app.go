@@ -48,25 +48,27 @@ func (a *App) SetHideCommitted(on bool) error { return a.core.SetHideCommitted(o
 func (a *App) OpenLogs() {
 	d := a.core.Log.Dir()
 	_ = os.MkdirAll(d, 0o755) // logs appear only after the first line
-	explorer(`"` + d + `"`)
+	_ = explorer(`"` + d + `"`)
 }
 
 // DataFolder is the folder holding finex.db, backups and logs.
 func (a *App) DataFolder() string { return a.dataDir }
 
 // OpenDataFolder opens the data folder in Explorer.
-func (a *App) OpenDataFolder() { explorer(`"` + a.dataDir + `"`) }
+func (a *App) OpenDataFolder() { _ = explorer(`"` + a.dataDir + `"`) }
 
 // explorer passes args verbatim: Go's quoting breaks Explorer's arguments
-// with spaces. Windows paths cannot contain '"'.
-func explorer(args string) {
+// with spaces. Windows paths cannot contain '"'. An error means it didn't start.
+func explorer(args string) error {
 	exe := "explorer.exe"
 	if root := os.Getenv("SystemRoot"); root != "" {
 		exe = filepath.Join(root, "explorer.exe")
 	}
 	cmd := exec.Command(exe)
 	cmd.SysProcAttr = &syscall.SysProcAttr{CmdLine: "explorer.exe " + args}
-	if err := cmd.Start(); err == nil {
-		go cmd.Wait() // explorer exits 1 even on success
+	if err := cmd.Start(); err != nil {
+		return err
 	}
+	go cmd.Wait() // explorer exits 1 even on success
+	return nil
 }

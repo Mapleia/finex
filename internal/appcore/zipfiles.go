@@ -48,20 +48,21 @@ type intake struct {
 // intake reads the path; a .zip is opened in memory and gives one item per
 // file in it, in entry order.
 func (c *Core) intake(p string) []intake {
-	data, msg := c.readSource(p)
+	data, msg := c.readSource(p, false)
 	if msg != "" {
 		return []intake{{src: source{path: p}, err: msg}}
 	}
 	return c.unpack(p, data)
 }
 
-// readSource reads the file at p, or says why it can't.
-func (c *Core) readSource(p string) ([]byte, string) {
+// readSource reads the file at p, or says why it can't. quiet keeps a failed
+// read out of the debug log.
+func (c *Core) readSource(p string, quiet bool) ([]byte, string) {
 	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
 	if info, err := os.Stat(p); hasExt(p, ".zip") && err == nil && info.Size() > maxZipBytes {
 		return nil, msgZipTooLarge
 	}
-	data, err := c.readFile(p)
+	data, err := c.readFile(p, quiet)
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -106,7 +107,7 @@ func (c *Core) unzip(p string, data []byte) []intake {
 			continue
 		}
 		it := intake{file: base, src: source{p, f.Name}}
-		if strings.EqualFold(path.Ext(base), ".zip") {
+		if hasExt(base, ".zip") {
 			it.err = "A zip inside a zip isn't opened. Unzip it first."
 		} else {
 			it.data, it.err = c.zipEntry(f)
