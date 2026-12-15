@@ -307,6 +307,7 @@ export interface WalletBalance {
   Date: string;
   Bank: string;
   OffBy: string;
+  Accepted: boolean;
   Contributions: boolean;
 }
 

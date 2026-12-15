@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -68,6 +69,7 @@ type WalletBalance struct {
 	Date          string // the newest statement's To
 	Bank          string // the closing the newest statement gives; "" when it gives none
 	OffBy         string // how far Amount is from Bank; "" when they agree or Bank is ""
+	Accepted      bool   // OffBy is a gap the user accepted: nothing blocks the wallet
 	Contributions bool   // an investment or mirrored wallet: money put in, not its value
 }
 
@@ -377,7 +379,12 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
-	v.Balance = walletBalance(a, start, sts, txns, text)
+	base, err := export.BalanceStart(c.led, a, sts, txns)
+	if err != nil {
+		return v, err
+	}
+	v.Balance = walletBalance(a, base, sts, txns, text)
+	v.Balance.Accepted = v.Balance.OffBy != "" && len(w.Blockers) == 0 && !w.Incomplete
 	byStatement := map[int64][]ledger.Txn{}
 	for _, x := range txns {
 		byStatement[x.StatementID] = append(byStatement[x.StatementID], x)
@@ -411,17 +418,29 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	return v, nil
 }
 
-// walletBalance works out a's balance from its starting amount and rows, and
-// compares it with the statement whose period ends last.
+// walletBalance works out a's balance from export.BalanceStart and its rows,
+// and compares it with the statement whose period ends last. Of several ending
+// that day it takes one that disagrees, else one that prints a closing.
 func walletBalance(a ledger.Account, start *money.Minor, sts []ledger.Statement, txns []ledger.Txn, text func(money.Minor) string) WalletBalance {
 	if start == nil || len(sts) == 0 {
 		return WalletBalance{}
 	}
-	newest := slices.MaxFunc(sts, func(p, q ledger.Statement) int { return p.To.Compare(q.To) })
 	var sum money.Minor
 	for _, x := range txns {
 		sum += x.Amount
 	}
+	rank := func(s ledger.Statement) int {
+		switch {
+		case s.Closing == nil:
+			return 0
+		case *s.Closing == *start+sum:
+			return 1
+		}
+		return 2
+	}
+	newest := slices.MaxFunc(sts, func(p, q ledger.Statement) int {
+		return cmp.Or(p.To.Compare(q.To), rank(p)-rank(q))
+	})
 	b := WalletBalance{Date: newest.To.Format(time.DateOnly), Contributions: a.Kind == statement.Investment || a.Kind == statement.Mirrored}
 	_, b.Bank, b.Amount, b.OffBy = statementFigures(start, newest.Closing, sum, text)
 	return b

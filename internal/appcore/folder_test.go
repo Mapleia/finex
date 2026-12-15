@@ -25,6 +25,7 @@ func init() { lookEvery = time.Hour }
 const (
 	overlapsStored  = "its dates overlap a statement already in this wallet"
 	overlapsWaiting = "its dates overlap another file waiting in the list"
+	passesAll       = "every check passed, so commit it when you're ready"
 )
 
 // folderCore returns a Core with rbcAccount whose statement folder is a new
@@ -191,14 +192,14 @@ func TestFolderSwitchOff(t *testing.T) {
 	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
 	lookTwice(c)
 	wantCounts(t, rec, "0/1")
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 
 	// Waiting files stay the user's, whatever the switch says later.
 	if err := c.SetFolderCommit(true); err != nil {
 		t.Fatal(err)
 	}
 	lookTwice(c)
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 }
 
 // TestFolderPresentFilesWait also renames the file in letter case only, which
@@ -210,7 +211,7 @@ func TestFolderPresentFilesWait(t *testing.T) {
 	}
 	lookTwice(c)
 	wantCounts(t, rec, "0/1")
-	if v := wantWaits(t, c, "", 0); v.Name != "éTÉ.PDF" || v.Status != "balanced" {
+	if v := wantWaits(t, c, passesAll, 0); v.Name != "éTÉ.PDF" || v.Status != "balanced" {
 		t.Errorf("card = %+v, want éTÉ.PDF balanced", v)
 	}
 }
@@ -219,7 +220,7 @@ func TestFolderPresentFilesWaitAfterRestart(t *testing.T) {
 	c, _, _ := folderCore(t, map[string]string{"a.pdf": "%PDF-fake-1"})
 	c = restart(t, c)
 	lookTwice(c)
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 }
 
 // TestFolderPresentUnknown: while finex can't tell which files were there,
@@ -235,7 +236,7 @@ func TestFolderPresentUnknown(t *testing.T) {
 	execSQL(t, c, "ALTER TABLE away RENAME TO folder_present")
 	lookTwice(c)
 	wantCounts(t, rec, "0/1")
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 }
 
 // TestFolderHoldsShiftedCopy is the original bug: the same rows in another
@@ -384,7 +385,7 @@ func TestFolderUnrecognised(t *testing.T) {
 	addNote(t, c)
 	lookTwice(c)
 	wantCounts(t, rec, "0/1")
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 
 	// The same file arriving after that version does commit.
 	other, rec, dir := folderCore(t, nil)
@@ -567,9 +568,9 @@ func TestFolderWaitingReason(t *testing.T) {
 	c = restart(t, c)
 	wantWaits(t, c, reason, 0)
 	addTestAccount(t, c, rbcAccount)
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 	lookTwice(c)
-	v := wantWaits(t, c, "", 0)
+	v := wantWaits(t, c, passesAll, 0)
 	if got := c.AddFiles(writePDFs(t, 2)[1:])[0]; got.Waiting != "" {
 		t.Errorf("a dropped file has Waiting %q, want none", got.Waiting)
 	}
@@ -677,6 +678,38 @@ func TestWatcherNeedsStoredList(t *testing.T) {
 	}
 }
 
+// TestStartOverStartsWatcher: the list that couldn't be read is gone, so the
+// looks start and the page gets no warning.
+func TestStartOverStartsWatcher(t *testing.T) {
+	c, _, dir := folderCore(t, nil)
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, c, "ALTER TABLE pending_files RENAME TO away")
+	c, rec := bootTestCore(t, parsers.Registry(), c.cfg)
+	if _, err := c.StartOver(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SetStatementFolder(dir); err != nil {
+		t.Fatal(err)
+	}
+	c.PendingFiles()
+	if got := rec.all(); len(got) != 0 {
+		t.Errorf("events = %+v, want no warning", got)
+	}
+	if c.watching == nil {
+		t.Fatal("the folder isn't watched after Start over")
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-c.watching:
+	case <-time.After(10 * time.Second):
+		t.Error("the watcher still runs 10 s after Close")
+	}
+}
+
 // TestFolderCopyOfPresentFileWaits: the copy's name is new and sorts first.
 func TestFolderCopyOfPresentFileWaits(t *testing.T) {
 	pdf := "%PDF-fake-1"
@@ -696,7 +729,7 @@ func TestFolderCopyOfPresentFileWaits(t *testing.T) {
 			writeFile(t, dir, "a"+ext, tc.copy)
 			lookTwice(c)
 			wantCounts(t, rec, "0/1")
-			wantWaits(t, c, "", 0)
+			wantWaits(t, c, passesAll, 0)
 		})
 	}
 }
@@ -705,7 +738,7 @@ func TestFolderCopyOfPresentFileWaits(t *testing.T) {
 func TestFolderPresentZipWaits(t *testing.T) {
 	c, _, _ := folderCore(t, map[string]string{"b.zip": string(zipBytes(t, []zipEntry{pdfEntry("x.pdf", 1)}))})
 	lookTwice(c)
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 }
 
 // TestFolderZipEntryUnrecognisedBefore: content finex didn't recognise as a
@@ -720,7 +753,7 @@ func TestFolderZipEntryUnrecognisedBefore(t *testing.T) {
 	addNote(t, c)
 	writeFile(t, dir, "note.zip", string(zipBytes(t, []zipEntry{{name: "note.csv", data: []byte("hello")}})))
 	lookTwice(c)
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 	if sts, err := c.led.Statements("note"); err != nil || len(sts) != 0 {
 		t.Errorf("the note wallet holds %d statements, %v; want none", len(sts), err)
 	}
@@ -745,6 +778,52 @@ func TestFolderZipProblemsShow(t *testing.T) {
 	}
 }
 
+// TestFolderZipUnsupportedEntryShows: a statement of an unknown bank beside a
+// recognised one gets a "Not supported" card. Once finex reads that bank, Retry
+// reads it, and it still waits. Other unknown files in the zip stay out.
+func TestFolderZipUnsupportedEntryShows(t *testing.T) {
+	c, rec, dir := folderCore(t, nil)
+	writeFile(t, dir, "a.zip", string(zipBytes(t, []zipEntry{
+		pdfEntry("good.pdf", 1), {name: "note.csv", data: []byte("hello")}, {name: "note.txt", data: []byte("hello text")}})))
+	lookTwice(c)
+	wantCounts(t, rec, "1/1")
+	if v := wantWaits(t, c, "", 1); v.Name != "a.zip › note.csv" || v.Status != "unsupported" {
+		t.Fatalf("card = %+v, want note.csv unsupported", v)
+	}
+
+	addNote(t, c)
+	if _, err := c.RetryFile(c.PendingFiles()[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	lookTwice(c)
+	if v := wantWaits(t, c, passesAll, 1); v.Status != "balanced" {
+		t.Errorf("card = %+v, want it balanced", v)
+	}
+}
+
+// TestFolderFileChangedBeforeRead: a file that isn't what the look saw, by
+// size or by modified time, counts as unread.
+func TestFolderFileChangedBeforeRead(t *testing.T) {
+	c, _, dir := folderCore(t, nil)
+	info, err := os.Stat(writeFile(t, dir, "a.pdf", "%PDF-fake-1"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, tc := range map[string]struct {
+		saw    folderFile
+		unread bool
+	}{
+		"as seen":        {folderFile{size: info.Size(), mod: info.ModTime()}, false},
+		"longer now":     {folderFile{size: info.Size() - 1, mod: info.ModTime()}, true},
+		"modified since": {folderFile{size: info.Size(), mod: info.ModTime().Add(-time.Second)}, true},
+	} {
+		got := c.readFolder(dir, []string{"a.pdf"}, nil, &folderState{seen: map[string]folderFile{"a.pdf": tc.saw}})
+		if got[0].unread != tc.unread || (got[0].sha == "") != tc.unread {
+			t.Errorf("%s: unread %v, SHA %q; want unread %v", name, got[0].unread, got[0].sha, tc.unread)
+		}
+	}
+}
+
 // TestFolderSwitchedOffWhileReading: the switch counts as it is when the file
 // is read, not when the look began.
 func TestFolderSwitchedOffWhileReading(t *testing.T) {
@@ -760,7 +839,7 @@ func TestFolderSwitchedOffWhileReading(t *testing.T) {
 	}
 	close(release)
 	<-done
-	wantWaits(t, c, "", 0)
+	wantWaits(t, c, passesAll, 0)
 }
 
 // TestFolderKeepsParsedFiles: a look that can't land, because a listed file is

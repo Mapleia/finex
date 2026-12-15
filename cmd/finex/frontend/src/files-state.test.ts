@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, waitingStatements, knownText, allKnown, waitingText, folderToast, unrecognisedText, missingText, refreshFiles } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, commitNow, sameFile, bulkNote, bulkResult, needsNewWallet, waitingStatements, knownText, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
 
 test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
   const a = { ID: "f1", SHA: "", Status: "reading" };
@@ -170,16 +170,37 @@ test("bulkNote says why red and empty files are left out and why a button is off
   assert.equal(bulkNote(plan(0, 0, 2)), "None of these can be committed.");
   assert.equal(bulkNote(plan(2, 0, 0)), "None of these can be discarded.");
   assert.equal(bulkNote(plan(2, 0, 2)), "");
-  assert.equal(bulkNote(plan(2, 0, 3, 1)), "1 file adds no new rows and is left out; commit it one at a time.");
-  assert.equal(bulkNote(plan(2, 0, 4, 2)), "2 files add no new rows and are left out; commit them one at a time.");
-  assert.equal(bulkNote(plan(0, 0, 2, 2)), "2 files add no new rows and are left out; commit them one at a time.", "empty already explains Commit 0");
-  assert.equal(bulkNote(plan(1, 1, 3, 1)), "1 red file is left out; commit it one at a time. 1 file adds no new rows and is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(2, 0, 3, 1)), "1 file has a statement with no new rows and is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(2, 0, 4, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.");
+  assert.equal(bulkNote(plan(0, 0, 2, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.", "empty already explains Commit 0");
+  assert.equal(bulkNote(plan(1, 1, 3, 1)), "1 red file is left out; commit it one at a time. 1 file has a statement with no new rows and is left out; commit it one at a time.");
+});
+
+test("commitNow: a file whose rows came in with the commit before it is left out", () => {
+  const v = (ID: string, Status: string, Known = 0) => ({ ID, SHA: ID + "-sha", Status, Statements: [{ Rows: 4, Known }] });
+  const before = [v("a", "balanced"), v("b", "balanced"), v("c", "balanced")];
+  assert.equal(commitNow(before, "b"), before[1]);
+  const after = [v("a", "committed"), v("b", "balanced", 4), v("c", "refused")];
+  assert.equal(commitNow(after, "b"), undefined, "all known now");
+  assert.equal(commitNow(after, "c"), undefined, "refused now");
+  assert.equal(commitNow(after, "gone"), undefined, "no longer listed");
+});
+
+test("sameFile matches by ID, since a reload gives a card a new object, and by object without one", () => {
+  const v = (ID: string) => ({ ID });
+  const local = v("");
+  assert.equal(sameFile(v("a"), v("a")), true);
+  assert.equal(sameFile(v("a"), v("b")), false);
+  assert.equal(sameFile(local, v("")), false, "an empty ID matches nothing");
+  assert.equal(sameFile(local, local), true);
 });
 
 test("bulkResult sums a batch up in one sentence, with the first raw error", () => {
   assert.equal(bulkResult("Committed", 4, []), "Committed 4 files.");
   assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
   assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
+  assert.equal(bulkResult("Committed", 1, [], 1), "Committed 1 file. 1 was left out; its card says why.");
+  assert.equal(bulkResult("Committed", 1, ["first"], 2), "Committed 1 file. 2 were left out; their cards say why. 1 failed: first");
 });
 
 test("needsNewWallet: a needs-account statement with no account and no candidates", () => {
@@ -204,19 +225,13 @@ test("knownText words the rows a wallet already has, and nothing when none or no
   const open = { Status: "balanced" };
   assert.equal(knownText(open, st(14, 0)), "");
   assert.equal(knownText(open, st(14, 2)), "2 of 14 rows are already in this wallet.");
-  assert.equal(knownText(open, st(14, 1)), "1 of 14 rows are already in this wallet.");
+  assert.equal(knownText(open, st(14, 1)), "1 of 14 rows is already in this wallet.");
   assert.equal(knownText(open, st(4, 4)), "All 4 rows are already in this wallet. Committing would add an empty statement.");
   assert.equal(knownText(open, st(1, 1)), "The only row is already in this wallet. Committing would add an empty statement.");
   assert.equal(knownText({ Status: "committed" }, st(4, 4)), "", "committed");
   assert.equal(knownText(open, st(4, 4, { Refused: "Its dates overlap." })), "", "refused");
   assert.equal(knownText(open, st(4, 4, { AccountID: "" })), "", "no account");
   assert.equal(knownText(open, st(0, 0)), "", "no rows");
-});
-
-test("allKnown is true when every row of a statement with rows is known", () => {
-  assert.equal(allKnown({ Rows: 4, Known: 4 }), true);
-  assert.equal(allKnown({ Rows: 4, Known: 3 }), false);
-  assert.equal(allKnown({ Rows: 0, Known: 0 }), false);
 });
 
 test("waitingText gives the card's reason, or nothing", () => {
@@ -235,21 +250,35 @@ test("folderToast counts what a look committed and left waiting", () => {
 });
 
 test("unrecognisedText and missingText", () => {
+  const folder = (Path: string, Missing: boolean) => ({ Path, Commit: true, Missing, Unrecognised: [] });
   assert.equal(unrecognisedText(1), "1 file in the statement folder wasn't recognised.");
   assert.equal(unrecognisedText(2), "2 files in the statement folder weren't recognised.");
-  assert.equal(missingText("C:\\sample\\statements"), "The statement folder can't be found: C:\\sample\\statements");
+  assert.equal(missingText(folder("C:\\sample\\statements", true)), "The statement folder can't be found: C:\\sample\\statements");
+  assert.equal(missingText(folder("C:\\sample\\statements", false)), "", "found");
+  assert.equal(missingText(folder("", true)), "", "no folder chosen");
 });
 
-test("refreshFiles keeps unchanged and half-typed cards, takes the rest from Go and drops what Go dropped", () => {
+test("refreshFiles keeps unchanged and kept cards, takes the rest from Go and drops what Go dropped", () => {
   const v = (ID: string, Known = 0) => ({ ID, SHA: ID, Status: "balanced", Known });
   const [a, b, c] = [v("a"), v("b"), v("c")];
   const local = { ID: "", SHA: "", Status: "duplicate" };
-  const fresh = [{ ...a }, v("b", 3), { ...c, Known: 1 }, v("d")];
+  const fresh = [{ ...a }, v("b", 3), { ...c, Known: 1 }, v("d"), local];
   const out = refreshFiles([a, b, c, local], fresh, new Set(["c"]));
   assert.equal(out[0], a, "equal view: the same object, so its card stays");
   assert.equal(out[1], fresh[1], "changed view: Go's");
-  assert.equal(out[2], c, "a card being typed in keeps its view");
+  assert.equal(out[2], c, "a card in keep (typed in, or mid-commit) keeps its view");
   assert.equal(out[3], fresh[3], "a new file");
-  assert.equal(out[4], local, "a view Go doesn't keep stays, last");
-  assert.deepEqual(refreshFiles([a, b, local], [{ ...b }], new Set()).map((x) => x.ID), ["b", ""], "a file Go dropped leaves");
+  assert.equal(out[4], local, "a view without an ID is its own");
+  assert.deepEqual(refreshFiles([a, b, local], [{ ...b }], new Set()).map((x) => x.ID), ["b"], "a file left out of the list leaves");
+});
+
+test("planKey tells when the bulk bar needs rebuilding: another file, count or busy state, not the same ones again", () => {
+  const f = (...ids: string[]) => ids.map((ID) => ({ ID }));
+  const plan = (commit: string[], red: string[] = [], empty: string[] = [], discard = commit) => ({ commit: f(...commit), red: f(...red), empty: f(...empty), discard: f(...discard) });
+  const key = planKey(plan(["a", "b"]), 2, false);
+  assert.equal(planKey(plan(["a", "b"]), 2, false), key, "same files");
+  assert.notEqual(planKey(plan(["a", "c"]), 2, false), key, "another file commits");
+  assert.notEqual(planKey(plan(["a"], [], ["b"], ["a", "b"]), 2, false), key, "b moved to empty, same counts of discard");
+  assert.notEqual(planKey(plan(["a", "b"]), 3, false), key, "selected count");
+  assert.notEqual(planKey(plan(["a", "b"]), 2, true), key, "busy");
 });

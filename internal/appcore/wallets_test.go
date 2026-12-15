@@ -562,7 +562,14 @@ func detailTwo(t *testing.T, c *Core) {
 	addTestAccount(t, c, walletsAccount("a", "11111111"))
 	jan := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7500, nil, -2000, -500)
 	feb := detailStatement("a", detailDay(2, 1), detailDay(2, 28), 7500, 9999, []string{"closing doesn't match"}, -1000, 2000, -300)
-	for i, st := range []ledger.StatementRecord{jan, feb} {
+	detailStore(t, c, jan, feb)
+}
+
+// detailStore stores each statement as a file of its own, named after its
+// place in sts.
+func detailStore(t *testing.T, c *Core, sts ...ledger.StatementRecord) {
+	t.Helper()
+	for i, st := range sts {
 		f := ledger.FileRecord{SHA: fmt.Sprintf("sha%d", i), Name: fmt.Sprintf("stmt-%d.csv", i), ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}
 		if _, err := c.led.Ingest(f, []ledger.StatementRecord{st}); err != nil {
 			t.Fatal(err)
@@ -618,6 +625,75 @@ func TestWalletDetailBalance(t *testing.T) {
 	}
 	if v, err := c.WalletDetail("a"); err != nil || v.Balance != want {
 		t.Errorf("Balance after an export = %+v, %v; want %+v", v.Balance, err, want)
+	}
+}
+
+// Once the user accepts the gap, the balance says so.
+func TestWalletDetailBalanceAccepted(t *testing.T) {
+	c, _ := newTestCore(t)
+	detailTwo(t, c)
+	if err := c.AcceptStatement("a", walletByID(t, c, "a").Blockers[0].StatementID, "Sample note"); err != nil {
+		t.Fatal(err)
+	}
+	want := WalletBalance{Amount: "82.00", Date: "2026-02-28", Bank: "99.99", OffBy: "17.99", Accepted: true}
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != want {
+		t.Errorf("Balance = %+v, %v; want %+v", v.Balance, err, want)
+	}
+}
+
+// An older statement stored between saving the first export and confirming it
+// isn't in the budgeting app, whose starting amount already counts its rows.
+// It closes away from the next opening, which doesn't change the app's figure.
+func TestWalletDetailBalanceLateOlderStatement(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	if err := c.led.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	feb := detailStatement("a", detailDay(2, 1), detailDay(2, 28), 7500, 8200, nil, -1000, 1700)
+	detailStore(t, c, feb)
+	walletsCategorizeAll(t, c, "a", "Food")
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	if saved, err := c.SaveExport("a", false, func(string) string { return path }); err != nil || !saved {
+		t.Fatalf("SaveExport = %v, %v", saved, err)
+	}
+	jan := detailStatement("a", detailDay(1, 1), detailDay(1, 31), 10000, 7400, nil, -2600)
+	if _, err := c.led.Ingest(ledger.FileRecord{SHA: "older", Name: "older.csv", ParserID: "wise-balance-csv", IngestedAt: c.cfg.Now()}, []ledger.StatementRecord{jan}); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	want := WalletBalance{Amount: "82.00", Date: "2026-02-28", Bank: "82.00"}
+	if v, err := c.WalletDetail("a"); err != nil || v.Balance != want || v.StartingAmount != "75.00" {
+		t.Errorf("Balance = %+v, starting amount %q, %v; want %+v and 75.00", v.Balance, v.StartingAmount, err, want)
+	}
+}
+
+// Of several statements ending on the newest day, one that disagrees with the
+// balance is shown, then one that prints a closing.
+func TestWalletDetailBalanceSameEnd(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		first, second *money.Minor // printed closings
+		bank, offBy   string
+	}{
+		{"second disagrees", new(money.Minor(8200)), new(money.Minor(9999)), "99.99", "17.99"},
+		{"first prints none", nil, new(money.Minor(8200)), "82.00", ""},
+	} {
+		c, _ := newTestCore(t)
+		addTestAccount(t, c, walletsAccount("a", "11111111"))
+		whole := detailStatement("a", detailDay(2, 1), detailDay(2, 28), 7500, 0, nil, 700)
+		half := detailStatement("a", detailDay(2, 15), detailDay(2, 28), 8200, 0, nil)
+		whole.St.Closing, half.St.Closing = tc.first, tc.second
+		detailStore(t, c, whole, half)
+		want := WalletBalance{Amount: "82.00", Date: "2026-02-28", Bank: tc.bank, OffBy: tc.offBy}
+		if v, err := c.WalletDetail("a"); err != nil || v.Balance != want {
+			t.Errorf("%s: Balance = %+v, %v; want %+v", tc.name, v.Balance, err, want)
+		}
 	}
 }
 

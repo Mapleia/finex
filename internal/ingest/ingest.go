@@ -92,8 +92,8 @@ func Check(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 
 // match returns the IDs of the accounts st fits, and the one it identifies by
 // itself ("" when the user must pick). An account fits when it takes the
-// parser's format, st's currency and st's kind (an empty kind fits none), and st's
-// identifier ends with any item of its Match, ignoring case; an empty
+// parser's format, st's currency and st's kind (an empty kind fits none), and
+// st's identifier ends with any item of its Match, ignoring case; an empty
 // identifier or Match fits every such account. Only a single account fitting
 // by suffix is matched automatically, so an account with no Match is never
 // guessed.

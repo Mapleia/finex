@@ -91,10 +91,11 @@ func New(emit Emit, log *debuglog.Log, reg *statement.Registry, cfg Config) *Cor
 }
 
 // Boot opens DataDir\finex.db on its first call and reads the debug-log
-// setting. Later calls return the same state; a call after Close opens nothing. Once the ledger is open, the
-// stored files list is listed as reading, and its files are read after Boot
-// returns, as AddFiles reads them. The looks at the statement folder start too,
-// unless the stored list can't be read.
+// setting. Later calls return the same state; a call after Close opens
+// nothing. Once the ledger is open, the stored files list is listed as
+// reading, and its files are read after Boot returns, as AddFiles reads them.
+// The looks at the statement folder start too, unless the stored list can't be
+// read.
 func (c *Core) Boot() BootState {
 	c.mu.Lock()
 	if c.boot != nil {
@@ -114,8 +115,7 @@ func (c *Core) Boot() BootState {
 	}
 	jobs, ok := c.restoreFiles()
 	if ok {
-		c.watching = make(chan struct{})
-		go c.watchFolder(lookEvery)
+		c.watch()
 	} else {
 		c.unwatched = true // saving the folder's first arrival would overwrite the stored list
 	}
