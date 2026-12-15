@@ -6,39 +6,18 @@ finex is a Windows desktop app. It supports several Canadian banks, plus Wise an
 
 finex is an independent project, not affiliated with Spendee or any bank.
 
-## Supported statements
-
-- RBC Visa statements (PDF)
-- RBC chequing downloads (QBO)
-- Wise balance statements (CSV)
-- Simplii chequing and savings statements (PDF)
-- Simplii Visa statements (PDF)
-- American Express card statements (PDF)
-- Wealthsimple Cash monthly statements (PDF)
-- Wealthsimple activities exports (CSV), for TFSA and RRSP accounts
-
-A `.zip` of these statements is accepted too: finex opens it in memory and adds each file in it, up to 500 files and 200 MB unpacked.
-
 ## Install
 
-Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) page and run it. It includes `pdftotext`, so PDF statements work out of the box.
+Download the MSI from the [Releases](https://github.com/Mapleia/finex/releases) page and run it. **Uninstalling deletes finex's ledger**, so export to Spendee first.
 
-The MSI is not code-signed, so Windows SmartScreen may say "Windows protected your PC" with an "unknown publisher". Choose **More info**, then **Run anyway**.
+## Documentation
 
-- **No administrator prompt:** finex installs for your Windows account only.
-- **Two folders:** the installer asks where to install finex (default `%LOCALAPPDATA%\Programs\finex`) and where to keep its data: the ledger, backups and logs (default a `data` folder inside the install folder).
-- **Fixed once chosen:** upgrades reuse both folders without asking, and there's no setting to move them later.
-- **Upgrading** to a new version keeps all your data.
-- **Uninstalling deletes finex's ledger, backups, logs and WebView data in the data folder**, and the folder itself if it's then empty. Export to Spendee first. Other files you keep in that folder stay.
+The [wiki](https://github.com/Mapleia/finex/wiki) has the user guide:
 
-## Getting started
-
-1. **Add your wallets.** Add one wallet per bank account in Settings, or use **New wallet from this statement** on the Files screen.
-2. **Add statements.** On **Files**, add the statements you downloaded (a `.zip` works too). finex checks that each one adds up, then you **Commit** them.
-3. **Pair transfers.** On **Transfers**, confirm the money that moved between your own wallets, so it isn't counted as spending.
-4. **Categorize.** On **Categorize**, set categories. Rules and suggestions do most of the repeat work.
-5. **Export.** On **Wallets**, **Export** each wallet's CSV.
-6. **Import into Spendee.** Import each CSV into the matching Spendee wallet, and set that wallet's starting amount to the value finex shows.
+- [Install and uninstall](https://github.com/Mapleia/finex/wiki/Install-and-uninstall)
+- [Getting started](https://github.com/Mapleia/finex/wiki/Getting-started)
+- [Supported statements](https://github.com/Mapleia/finex/wiki/Supported-statements)
+- [Troubleshooting](https://github.com/Mapleia/finex/wiki/Troubleshooting)
 
 ## Privacy
 
@@ -46,7 +25,7 @@ finex makes no network connections. Your data stays in the data folder you chose
 
 ## Reporting problems
 
-Open an issue on [GitHub Issues](https://github.com/Mapleia/finex/issues). **Never attach real statements or screenshots of them.** Describe the layout instead (which bank, which statement type, what finex said), and use made-up amounts and names in any example.
+Open an issue on [GitHub Issues](https://github.com/Mapleia/finex/issues). **Never attach real statements or screenshots of them**; see [Troubleshooting](https://github.com/Mapleia/finex/wiki/Troubleshooting#reporting-a-problem) for what to include instead.
 
 ## Building from source
 
