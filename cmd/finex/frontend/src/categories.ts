@@ -153,26 +153,27 @@ function cancelRename(name: string) {
 
 async function saveRename(was: string, name: string) {
   if (name.trim() === was) return cancelRename(was);
-  const ok = await saveCategories(renameEdits(categoryUsage.map((u) => u.Name), was, name));
+  const ok = await saveCategories(renameEdits(categoryUsage.map((u) => u.Name), was, name), `Renamed ${was} to ${name.trim()}.`);
   focusButton(categoriesHost, `Rename category ${ok ? name.trim() : was}`);
 }
 
 // addCategory adds name; Go refuses a blank or repeated one. A refused name stays in the field.
 async function addCategory(name: string) {
-  const ok = await saveCategories(addEdits(categoryUsage.map((u) => u.Name), name));
+  const ok = await saveCategories(addEdits(categoryUsage.map((u) => u.Name), name), `Added ${name.trim()}.`);
   const field = categoriesHost.querySelector<HTMLInputElement>(".add-row input");
   if (!ok && field) field.value = name;
   field?.focus();
 }
 
-// saveCategories sends one edit of the list through SaveCategories and redraws; it toasts Go's
-// message, or its error with the table as it was. It reports whether the save went through.
-async function saveCategories(edits: CategoryEdit[]): Promise<boolean> {
+// saveCategories sends one edit of the list through SaveCategories and redraws; it toasts done,
+// else Go's message (a delete's counts), or the error with the table as it was. It reports whether the save went through.
+async function saveCategories(edits: CategoryEdit[], done?: string): Promise<boolean> {
   if (busy) return false;
   busy = true;
   let ok = false;
   try {
-    toast(await app.SaveCategories(edits));
+    const message = await app.SaveCategories(edits);
+    toast(done ?? message);
     ok = true;
   } catch (err) {
     toastError(err);
