@@ -27,12 +27,12 @@ export function deleteLabelText(u: LabelView): string {
 export const spendeeNote = (n: number): string =>
   n ? `${count(n, "row", "rows")} ${n === 1 ? "is" : "are"} already in Spendee; change the label there too.` : "";
 
-/** The toast after RemoveLabel, from its {Rows, InSpendee, Rules, RulesDeleted} result. */
+/** The toast after RemoveLabel, from its {Rows, Exported, Rules, RulesDeleted} result. */
 export function deletedText(name: string, r: LabelChange): string {
   const rules = r.Rules + r.RulesDeleted;
   const parts = [`Deleted '${name}' from ${count(r.Rows, "row", "rows")} and ${count(rules, "rule", "rules")}.`];
   if (r.RulesDeleted) parts.push(`${count(r.RulesDeleted, "rule", "rules")} had nothing left and ${r.RulesDeleted === 1 ? "was" : "were"} deleted.`);
-  const note = spendeeNote(r.InSpendee);
+  const note = spendeeNote(r.Exported);
   if (note) parts.push(`Of those rows, ${note.charAt(0).toLowerCase()}${note.slice(1)}`);
   return parts.join(" ");
 }

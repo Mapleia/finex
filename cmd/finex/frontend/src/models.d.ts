@@ -74,7 +74,7 @@ export interface LabelView {
 
 export interface LabelChange {
   Rows: number;
-  InSpendee: number;
+  Exported: number;
   Rules: number;
   RulesDeleted: number;
 }
