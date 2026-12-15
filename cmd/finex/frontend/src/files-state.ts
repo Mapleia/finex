@@ -1,6 +1,6 @@
 // The files screen's logic, without the DOM.
 import { count } from "./count.ts";
-import type { FileView, StatementEdit, StatementView } from "./models.d.ts";
+import type { FileView, FolderLook, StatementEdit, StatementView } from "./models.d.ts";
 
 const LABELS: Record<string, string> = {
   reading: "Reading…",
@@ -27,6 +27,18 @@ export function upsertFile(list: FileView[], view: FileView): FileView[] {
   if (i >= 0) out[i] = view;
   else out.push(view);
   return out;
+}
+
+// refreshFiles is the list after Go's list is read again: each view keeps its
+// old object (so its card stays) when it is unchanged or its ID is in typing,
+// a card the user is filling in. A file Go no longer lists leaves; a view Go
+// doesn't keep stays, last.
+export function refreshFiles(old: FileView[], fresh: FileView[], typing: ReadonlySet<string>): FileView[] {
+  const kept = fresh.map((v) => {
+    const o = old.find((x) => x.ID && x.ID === v.ID);
+    return o && (typing.has(v.ID) || JSON.stringify(o) === JSON.stringify(v)) ? o : v;
+  });
+  return [...kept, ...old.filter((v) => !v.ID)];
 }
 
 // readingLine words the Files screen's progress line: "Reading N of M
@@ -62,6 +74,33 @@ export function commitText(view: Pick<FileView, "AlreadyKnown" | "Categorized" |
   if (view.Paired > 0) parts.push(`${count(view.Paired, "pair", "pairs")} made`);
   return { stored: view.AlreadyKnown > 0 ? `${view.AlreadyKnown} already stored` : "", ledger: parts.join(", ") };
 }
+
+// allKnown: the wallet already has every row of the statement.
+export const allKnown = (s: Pick<StatementView, "Rows" | "Known">): boolean => s.Rows > 0 && s.Known === s.Rows;
+
+// knownText tells how many of a statement's rows its wallet already has; "" when
+// none, or when the line means nothing (committed, refused, no account).
+export function knownText(view: Pick<FileView, "Status">, s: Pick<StatementView, "Rows" | "Known" | "Refused" | "AccountID">): string {
+  if (view.Status === "committed" || s.Refused || !s.AccountID || s.Known <= 0) return "";
+  if (!allKnown(s)) return `${s.Known} of ${s.Rows} rows are already in this wallet.`;
+  return `${s.Rows === 1 ? "The only row is" : `All ${s.Rows} rows are`} already in this wallet. Committing would add an empty statement.`;
+}
+
+// waitingText is a folder file's reason for waiting, as the card's line; "" when it has none.
+export const waitingText = (view: Pick<FileView, "Waiting">): string => (view.Waiting ? `Waiting for you: ${view.Waiting}.` : "");
+
+// folderToast is the one toast for a look at the statement folder; "" when it listed and committed nothing.
+export function folderToast({ Committed: done, Waiting: wait }: Pick<FolderLook, "Committed" | "Waiting">): string {
+  const waiting = `${wait} ${wait === 1 ? "is" : "are"} waiting for you.`;
+  if (done > 0) return [`${count(done, "file", "files")} committed from your folder.`, wait > 0 ? waiting : ""].filter(Boolean).join(" ");
+  return wait > 0 ? `${count(wait, "file", "files")} from your folder ${wait === 1 ? "is" : "are"} waiting for you.` : "";
+}
+
+// unrecognisedText is the Files screen's line for files the folder holds that finex can't read.
+export const unrecognisedText = (n: number): string => `${count(n, "file", "files")} in the statement folder ${n === 1 ? "wasn't" : "weren't"} recognised.`;
+
+// missingText is the one line for a statement folder that can't be found.
+export const missingText = (path: string): string => `The statement folder can't be found: ${path}`;
 
 export function statusText(status: string): string {
   return LABELS[status] ?? status;
@@ -153,18 +192,23 @@ export function prune(sel: Selection, order: string[]): Selection {
 export interface BulkPlan {
   commit: FileView[];
   red: FileView[];
+  empty: FileView[];
   discard: FileView[];
 }
 
 // bulkPlan sorts the selected views. Commit takes balanced files only: a red
-// file's "Commit anyway" stays a one-file decision, so red ones are listed apart.
+// file's "Commit anyway" stays a one-file decision, so red ones are listed apart,
+// and so are balanced ones with a statement the wallet already has every row of.
 // Discard takes anything that isn't reading or committed, as the card's Discard does.
 // An entry with no ID can't be selected, and one with no SHA can't be committed.
 export function bulkPlan(views: FileView[], selected: ReadonlySet<string>): BulkPlan {
   const picked = views.filter((v) => v.ID && selected.has(v.ID));
+  const balanced = picked.filter((v) => v.Status === "balanced" && v.SHA);
+  const empty = (v: FileView) => v.Statements.some(allKnown);
   return {
-    commit: picked.filter((v) => v.Status === "balanced" && v.SHA),
+    commit: balanced.filter((v) => !empty(v)),
     red: picked.filter((v) => v.Status === "red"),
+    empty: balanced.filter(empty),
     discard: picked.filter((v) => v.Status !== "reading" && v.Status !== "committed"),
   };
 }
@@ -173,8 +217,10 @@ export function bulkPlan(views: FileView[], selected: ReadonlySet<string>): Bulk
 export function bulkNote(plan: BulkPlan): string {
   const notes = [];
   const red = plan.red.length;
+  const empty = plan.empty.length;
   if (red) notes.push(`${count(red, "red file is", "red files are")} left out; commit ${red === 1 ? "it" : "them"} one at a time.`);
-  else if (!plan.commit.length) notes.push("None of these can be committed.");
+  if (empty) notes.push(`${count(empty, "file adds", "files add")} no new rows and ${empty === 1 ? "is" : "are"} left out; commit ${empty === 1 ? "it" : "them"} one at a time.`);
+  if (!red && !empty && !plan.commit.length) notes.push("None of these can be committed.");
   if (!plan.discard.length) notes.push("None of these can be discarded.");
   return notes.join(" ");
 }
