@@ -38,6 +38,17 @@ On a dev machine, point `FINEX_PDFTOTEXT` at a `pdftotext.exe` (xpdf 4.06) befor
 
 The app keeps its data in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` and `webview\`.
 
+## CI
+
+`.github/workflows/ci.yml` runs on pushes to `main` and on pull requests: the page build and tests, `go vet`, and `go test -json -cover ./...`. `go run ./build/testsummary gotest.json` turns the JSON into a per-package summary (counts, time, coverage, failed-test output) on the run page and an error annotation per failed test; it exits non-zero on any failure or when no tests ran. To see it locally:
+
+```powershell
+go test -json -cover -count=1 ./... > gotest.json
+go run ./build/testsummary gotest.json
+```
+
+The release workflow calls `ci.yml` first.
+
 ## Release
 
 A pushed `vA.B.C` tag builds a draft release (`.github/workflows/release.yml`):
