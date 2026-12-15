@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, waitingStatements, knownText, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, commitNow, sameFile, bulkNote, bulkResult, needsNewWallet, waitingStatements, knownText, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
 
 test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
   const a = { ID: "f1", SHA: "", Status: "reading" };
@@ -170,16 +170,37 @@ test("bulkNote says why red and empty files are left out and why a button is off
   assert.equal(bulkNote(plan(0, 0, 2)), "None of these can be committed.");
   assert.equal(bulkNote(plan(2, 0, 0)), "None of these can be discarded.");
   assert.equal(bulkNote(plan(2, 0, 2)), "");
-  assert.equal(bulkNote(plan(2, 0, 3, 1)), "1 file adds no new rows and is left out; commit it one at a time.");
-  assert.equal(bulkNote(plan(2, 0, 4, 2)), "2 files add no new rows and are left out; commit them one at a time.");
-  assert.equal(bulkNote(plan(0, 0, 2, 2)), "2 files add no new rows and are left out; commit them one at a time.", "empty already explains Commit 0");
-  assert.equal(bulkNote(plan(1, 1, 3, 1)), "1 red file is left out; commit it one at a time. 1 file adds no new rows and is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(2, 0, 3, 1)), "1 file has a statement with no new rows and is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(2, 0, 4, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.");
+  assert.equal(bulkNote(plan(0, 0, 2, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.", "empty already explains Commit 0");
+  assert.equal(bulkNote(plan(1, 1, 3, 1)), "1 red file is left out; commit it one at a time. 1 file has a statement with no new rows and is left out; commit it one at a time.");
+});
+
+test("commitNow: a file whose rows came in with the commit before it is left out", () => {
+  const v = (ID: string, Status: string, Known = 0) => ({ ID, SHA: ID + "-sha", Status, Statements: [{ Rows: 4, Known }] });
+  const before = [v("a", "balanced"), v("b", "balanced"), v("c", "balanced")];
+  assert.equal(commitNow(before, "b"), before[1]);
+  const after = [v("a", "committed"), v("b", "balanced", 4), v("c", "refused")];
+  assert.equal(commitNow(after, "b"), undefined, "all known now");
+  assert.equal(commitNow(after, "c"), undefined, "refused now");
+  assert.equal(commitNow(after, "gone"), undefined, "no longer listed");
+});
+
+test("sameFile matches by ID, since a reload gives a card a new object, and by object without one", () => {
+  const v = (ID: string) => ({ ID });
+  const local = v("");
+  assert.equal(sameFile(v("a"), v("a")), true);
+  assert.equal(sameFile(v("a"), v("b")), false);
+  assert.equal(sameFile(local, v("")), false, "an empty ID matches nothing");
+  assert.equal(sameFile(local, local), true);
 });
 
 test("bulkResult sums a batch up in one sentence, with the first raw error", () => {
   assert.equal(bulkResult("Committed", 4, []), "Committed 4 files.");
   assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
   assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
+  assert.equal(bulkResult("Committed", 1, [], 1), "Committed 1 file. 1 was left out; its card says why.");
+  assert.equal(bulkResult("Committed", 1, ["first"], 2), "Committed 1 file. 2 were left out; their cards say why. 1 failed: first");
 });
 
 test("needsNewWallet: a needs-account statement with no account and no candidates", () => {

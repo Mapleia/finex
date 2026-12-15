@@ -59,7 +59,7 @@ export function balanceText(b: WalletBalance, currency: string): { label: string
   if (!b.Amount) return undefined;
   const compared = b.OffBy ? `. The newest statement says ${b.Bank} ${currency}, off by ${b.OffBy} ${currency}`
     : b.Bank ? ", matches the newest statement" : "";
-  return { label: b.Contributions ? "Net contributions" : "Balance", amount: `${b.Amount} ${currency}`, detail: `on ${b.Date}${compared}`, off: b.OffBy !== "" };
+  return { label: b.Contributions ? "Net contributions" : "Balance", amount: `${b.Amount} ${currency}`, detail: `on ${b.Date}${compared}`, off: b.OffBy !== "" && !b.Accepted };
 }
 
 // filterRows keeps the rows every ticked filter accepts, in order. It hides

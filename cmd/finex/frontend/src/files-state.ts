@@ -211,24 +211,33 @@ export function bulkPlan(views: FileView[], selected: ReadonlySet<string>): Bulk
   };
 }
 
+// commitNow is the file with that ID as fresh, Go's newest list, has it, if a bulk
+// commit still takes it: a commit before it in the batch can have stored its rows.
+export const commitNow = (fresh: FileView[], id: string): FileView | undefined => bulkPlan(fresh, new Set([id])).commit[0];
+
+// sameFile reports whether a and b are the same entry. A reload can give a listed
+// file a new object, so the ID decides; a view without one is only itself.
+export const sameFile = (a: Pick<FileView, "ID">, b: Pick<FileView, "ID">): boolean => a === b || (a.ID !== "" && a.ID === b.ID);
+
 // bulkNote says what the bar's buttons leave out and why one is off; "" if nothing.
 export function bulkNote(plan: BulkPlan): string {
   const notes = [];
   const red = plan.red.length;
   const empty = plan.empty.length;
   if (red) notes.push(`${count(red, "red file is", "red files are")} left out; commit ${red === 1 ? "it" : "them"} one at a time.`);
-  if (empty) notes.push(`${count(empty, "file adds", "files add")} no new rows and ${empty === 1 ? "is" : "are"} left out; commit ${empty === 1 ? "it" : "them"} one at a time.`);
+  if (empty) notes.push(`${count(empty, "file has", "files have")} a statement with no new rows and ${empty === 1 ? "is" : "are"} left out; commit ${empty === 1 ? "it" : "them"} one at a time.`);
   if (!red && !empty && !plan.commit.length) notes.push("None of these can be committed.");
   if (!plan.discard.length) notes.push("None of these can be discarded.");
   return notes.join(" ");
 }
 
-// bulkResult sums a batch up for one toast: how many succeeded, then how many
-// failed with the first error's own text.
-export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: string[]): string {
+// bulkResult sums a batch up for one toast: how many succeeded, how many commitNow
+// left out, then how many failed with the first error's own text.
+export function bulkResult(verb: "Committed" | "Discarded", ok: number, errors: string[], left = 0): string {
   const done = ok > 0 || !errors.length ? `${verb} ${count(ok, "file", "files")}.` : "";
+  const out = left ? `${left} ${left === 1 ? "was left out; its card says" : "were left out; their cards say"} why.` : "";
   const failed = errors.length ? `${errors.length} failed: ${errors[0]}` : "";
-  return [done, failed].filter(Boolean).join(" ");
+  return [done, out, failed].filter(Boolean).join(" ");
 }
 
 /** waitingStatements lists every statement in views that needs a new wallet, each with its file. */

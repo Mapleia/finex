@@ -69,8 +69,9 @@ type FileView struct {
 	// CanOpen is whether ListedTarget has a file to look for; false while reading.
 	CanOpen bool
 	Auto    bool // committed by finex, from the statement folder
-	// Waiting is why finex leaves a file from the statement folder to the user
-	// (ingest.Hold's reason), or "" when nothing holds it or it is settled.
+	// Waiting is why finex leaves a file from the statement folder to the user:
+	// ingest.Hold's reason, or that every check passed. "" for a settled file,
+	// and for one from elsewhere.
 	Waiting string
 	// Set when committed, which has no Message. Categorized and Paired count
 	// rows across the whole ledger.
@@ -174,8 +175,8 @@ func readingView(id, name string) FileView {
 // Each file is listed at once as reading and emitted as "file:prepared";
 // once read, without holding c.mu, it is emitted again. Before Boot, each
 // gets an error view without an ID, which isn't listed. AddFiles returns the
-// views in paths' order, a zip's files in its entry order, once all are read. A failed save of the list is sent as
-// "file:notsaved".
+// views in paths' order, a zip's files in its entry order, once all are read.
+// A failed save of the list is sent as "file:notsaved".
 func (c *Core) AddFiles(paths []string) []FileView {
 	var items []intake
 	for _, p := range paths {
@@ -259,7 +260,8 @@ func (c *Core) queue(items []intake) ([]FileView, []job) {
 
 // load reads jobs outside c.mu, and settles each result under c.mu as it
 // lands, saving the list each time. A failed save is sent as "file:notsaved"
-// once, and not at all when told is true. It returns the settled views by ID. The caller has counted the call in c.loading.
+// once, and not at all when told is true. It returns the settled views by ID.
+// The caller has counted the call in c.loading.
 func (c *Core) load(jobs []job, told bool) map[string]FileView {
 	got := map[string]FileView{}
 	ch := make(chan job)
@@ -363,9 +365,9 @@ func panicSite() string {
 // settle applies a read result to the entry with j's ID, if it is still listed
 // and reading and the app isn't closing. A repeat of a listed file becomes a
 // duplicate that keeps its ID; any other preview is checked against the
-// ledger (a panic there makes an error entry), takes over from a committed entry with its SHA, and gets the
-// entry's edits again. It returns the entry, whose view the caller emits, or
-// nil. The caller holds c.mu.
+// ledger (a panic there makes an error entry), takes over from a committed
+// entry with its SHA, and gets the entry's edits again. It returns the entry,
+// whose view the caller emits, or nil. The caller holds c.mu.
 func (c *Core) settle(j job, p ingest.Preview, msg string) *fileEntry {
 	_, e := c.entryByID(j.id)
 	if e == nil || e.view.Status != "reading" || c.ready() != nil {
@@ -413,17 +415,13 @@ func errView(name, msg string) FileView {
 }
 
 // readFile reads a dropped path; a folder is refused. A read error gives the
-// system's cause without the path, which the card already names. It is logged
-// unless quiet is set.
-func (c *Core) readFile(path string, quiet bool) ([]byte, error) {
+// system's cause without the path, which the card already names.
+func readFile(path string) ([]byte, error) {
 	if info, err := os.Stat(path); err == nil && info.IsDir() {
 		return nil, errors.New("This is a folder. Drop the files inside it instead.")
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		if !quiet {
-			c.fail("read file", err)
-		}
 		var pe *os.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err

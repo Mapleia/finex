@@ -78,6 +78,9 @@ test("balanceText gives the amount, its date and how it compares with the bank",
   assert.deepEqual(balanceText(b({}), "CAD"), { label: "Balance", amount: "82.00 CAD", detail: "on 2026-02-28, matches the newest statement", off: false });
   assert.deepEqual(balanceText(b({ Bank: "99.99", OffBy: "17.99" }), "CAD"),
     { label: "Balance", amount: "82.00 CAD", detail: "on 2026-02-28. The newest statement says 99.99 CAD, off by 17.99 CAD", off: true });
+  const accepted = balanceText(b({ Bank: "99.99", OffBy: "17.99", Accepted: true }), "CAD");
+  assert.equal(accepted?.off, false, "an accepted gap isn't an error");
+  assert.match(accepted?.detail ?? "", /off by 17.99 CAD$/);
   assert.equal(balanceText(b({ Bank: "" }), "CAD")?.detail, "on 2026-02-28");
   assert.equal(balanceText(b({ Bank: "", Contributions: true }), "CAD")?.label, "Net contributions");
   assert.equal(balanceText(b({ Amount: "" }), "CAD"), undefined);
