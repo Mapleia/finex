@@ -16,18 +16,15 @@ export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? 
 
 // exportSteps is what to do in the budgeting app with the built file, in order.
 export function exportSteps(view: ExportView): string[] {
-  const steps = [
+  return [
     `In ${view.App}, import a file and upload "${view.Name}".`,
-    `Pick the wallet "${view.Wallet}".`,
-    `If ${view.App} offers "Include first row", leave it unticked: it is the header.`,
-    ...view.Mapping,
+    ...view.Steps,
+    `Finish the import, then come back and click "${confirmText(view.App)}".`,
   ];
-  if (view.NewCategories.length > 0) {
-    steps.push(`For the new categories, choose "Create a new Category".`);
-  }
-  steps.push(`Finish the import, then come back and click "${importText(view, "").confirm}".`);
-  return steps;
 }
+
+// confirmText is the label of the button that records the import.
+const confirmText = (app: string): string => `I imported it into ${app}`;
 
 /**
  * importText is the export panel's text that names the app: the confirm
@@ -37,7 +34,7 @@ export function exportSteps(view: ExportView): string[] {
 export function importText(v: Pick<ExportView, "App" | "Categories" | "StartingAmount" | "NewCategories">, currency: string) {
   const starting = startingAmountText(v.StartingAmount, currency);
   return {
-    confirm: `I imported it into ${v.App}`,
+    confirm: confirmText(v.App),
     starting: starting && `${starting}. Set this as the starting balance in ${v.App} before you import.`,
     newCategories: v.Categories && v.NewCategories.length > 0
       ? `${v.App} will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` : "",

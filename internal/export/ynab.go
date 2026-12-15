@@ -12,13 +12,15 @@ import (
 // categories or labels.
 var YNAB = Format{
 	ID: "ynab", Name: "YNAB",
-	Mapping: []string{
+	Steps: []string{
+		`Choose the YNAB account for "{wallet}".`,
 		"YNAB matches the columns itself; check that each one lands on its field:",
 		"Date → Date (format Year-Month-Day)",
 		"Payee → Payee",
 		"Memo → Memo",
 		"Outflow → Outflow",
 		"Inflow → Inflow",
+		"YNAB imports no categories or labels; set them in YNAB after the import.",
 	},
 	Write: writeYNAB,
 }

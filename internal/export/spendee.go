@@ -13,7 +13,9 @@ import (
 // Spendee is the CSV layout Spendee's import accepts.
 var Spendee = Format{
 	ID: "spendee", Name: "Spendee", Categories: true,
-	Mapping: []string{
+	Steps: []string{
+		`Pick the wallet "{wallet}".`,
+		`If Spendee offers "Include first row", leave it unticked: it is the header.`,
 		"Date → Date (format Year/Month/Day)",
 		"Type → Type",
 		"Category → Category name (non-existing: Create a new Category)",

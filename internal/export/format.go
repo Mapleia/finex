@@ -28,10 +28,19 @@ type Format struct {
 	ID         string   // stored in settings: "spendee", "ynab"
 	Name       string   // shown to the user
 	Categories bool     // the app imports categories: Build refuses uncategorized rows and reports new ones
-	Mapping    []string // how each column is matched on the app's import screen
+	Steps      []string // what to do on the app's import screen after choosing the file; "{wallet}" stands for the wallet name
 	// Write writes the header and rows, amounts with the given decimals. On
 	// an error w may hold a partial file.
 	Write func(w io.Writer, rows []Row, decimals int) error
+}
+
+// StepsFor returns f's import steps with the wallet's name filled in.
+func (f Format) StepsFor(wallet string) []string {
+	steps := make([]string, len(f.Steps))
+	for i, s := range f.Steps {
+		steps[i] = strings.ReplaceAll(s, "{wallet}", wallet)
+	}
+	return steps
 }
 
 // Formats lists the import formats, Spendee first.

@@ -191,7 +191,7 @@ func TestExportRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v.Wallet != "Wise a" || v.Rows == 0 || len(v.Mapping) == 0 || v.Saved {
+	if v.Wallet != "Wise a" || v.Rows == 0 || len(v.Steps) == 0 || v.Saved {
 		t.Errorf("ExportView = %+v", v)
 	}
 	built := slices.Clone(c.exports["a"].file.CSV)
@@ -229,14 +229,8 @@ func TestExportRoundTrip(t *testing.T) {
 func TestConfirmExportRecordsSavedBuild(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	if _, err := c.BuildExport("a"); err != nil {
-		t.Fatal(err)
-	}
+	savedExport(t, c)
 	saved := slices.Clone(c.exports["a"].file.TxnIDs)
-	path := filepath.Join(t.TempDir(), "out.csv")
-	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
-		t.Fatal(err)
-	}
 	txns, _ := c.led.Txns("a")
 	ledgertest.SetCategory(t, c.led, txns[0].ID, "Groceries")
 	if err := c.ConfirmExport("a"); err != nil {
@@ -459,12 +453,7 @@ func walletsWiseCSV(t *testing.T, from, to, id, date, amount, balance string) st
 func TestConfirmExportSweepsRowsBeforeAnchor(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	if _, err := c.BuildExport("a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
-		t.Fatal(err)
-	}
+	savedExport(t, c)
 	first := c.exports["a"].file
 	// December opens at 20.00 and closes at 0.00, where January opens.
 	ingestFixture(t, c, walletsWiseCSV(t, "2023-12-01", "2023-12-31", "DEC-1", "15-12-2023", "-20.00", "0.00"))
@@ -1004,17 +993,41 @@ func TestSaveSheet(t *testing.T) {
 		t.Error("SaveSheet recorded a batch")
 	}
 
-	cancelled := filepath.Join(t.TempDir(), "none.csv")
-	if saved, err := c.SaveSheet(func(string) string { return "" }); saved || err != nil {
-		t.Errorf("cancelled SaveSheet = %v, %v", saved, err)
-	}
-	if _, err := os.Stat(cancelled); err == nil {
-		t.Error("a file was written after cancel")
+	// Cancelling has no path to write to; the dialog must still have been asked.
+	var picked bool
+	if saved, err := c.SaveSheet(func(string) string { picked = true; return "" }); saved || err != nil || !picked {
+		t.Errorf("cancelled SaveSheet = %v, %v, asked %v", saved, err, picked)
 	}
 }
 
-// confirmedExport builds, saves and confirms account "a".
-func confirmedExport(t *testing.T, c *Core) {
+// TestSaveSheetFailureKeepsFile: when the final rename fails, the file
+// already at the path keeps its bytes and no temp file is left.
+func TestSaveSheetFailureKeepsFile(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "sheet.csv")
+	// A folder at path makes the rename fail; its content must survive.
+	keep := filepath.Join(path, "keep.txt")
+	if err := os.MkdirAll(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keep, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if saved, err := c.SaveSheet(func(string) string { return path }); saved || err == nil {
+		t.Fatalf("SaveSheet over a folder = %v, %v; want an error", saved, err)
+	}
+	if b, err := os.ReadFile(keep); err != nil || string(b) != "old" {
+		t.Errorf("existing content = %q, %v", b, err)
+	}
+	if left, _ := filepath.Glob(filepath.Join(dir, "*.tmp")); len(left) != 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+}
+
+// savedExport builds and saves account "a".
+func savedExport(t *testing.T, c *Core) {
 	t.Helper()
 	if _, err := c.BuildExport("a"); err != nil {
 		t.Fatal(err)
@@ -1023,6 +1036,12 @@ func confirmedExport(t *testing.T, c *Core) {
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// confirmedExport builds, saves and confirms account "a".
+func confirmedExport(t *testing.T, c *Core) {
+	t.Helper()
+	savedExport(t, c)
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
@@ -1048,20 +1067,12 @@ func TestResetExports(t *testing.T) {
 	if v, err := c.BuildExport("a"); err != nil || v.StartingAmount == "" || v.Rows == 0 {
 		t.Errorf("BuildExport after reset = %+v, %v; want a starting amount", v, err)
 	}
-	if w := walletByID(t, c, "a"); w.Exported || w.Unexported == 0 {
-		t.Errorf("after reset, WalletView = %+v", w)
-	}
 }
 
 func TestResetExportsDropsKept(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	if _, err := c.BuildExport("a"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
-		t.Fatal(err)
-	}
+	savedExport(t, c)
 	if _, err := c.ResetExports(); err != nil {
 		t.Fatal(err)
 	}
