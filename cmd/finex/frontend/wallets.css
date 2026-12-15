@@ -48,6 +48,7 @@
 .wallet-head h1:focus-visible { outline-offset: 4px; }
 .wallet-head .pill { grid-column: 2; grid-row: 1; }
 .wallet-sub { grid-column: 1 / -1; margin: 0; }
+.wallet-balance .off { color: var(--error); }
 .wallet-filters { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 /* The statement list's toolbar: filters left, Next problem right, one centred line. */
 .wallet-toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--space-2) var(--space-4); margin-bottom: var(--space-2); }
@@ -58,6 +59,8 @@
   column-gap: var(--space-2);
   align-items: baseline;
 }
+/* Open statement and Remove stay on the heading row: the buttons never wrap, the title gives way. */
+.wallet-block > header .buttons { flex-wrap: nowrap; }
 .wallet-block h2 { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 /* Every other statement sits on the ground colour, so each statement reads as its own band. */
 #wallets .wallet-block { padding: var(--space-3); }

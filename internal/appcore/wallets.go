@@ -2,6 +2,7 @@ package appcore
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -15,6 +16,7 @@ import (
 	"finex/internal/export"
 	"finex/internal/ledger"
 	"finex/internal/money"
+	"finex/internal/statement"
 )
 
 // BlockerView is a statement that stops its wallet's export. Its reasons are
@@ -55,8 +57,20 @@ type WalletDetailView struct {
 	AccountID, Wallet, Currency string
 	State                       string // red, incomplete, uncategorized, nothing new or ready, as in the wallets list
 	StartingAmount              string // export.StartingAmount; "" when no opening balance is known
+	Balance                     WalletBalance
 	Statements                  []StatementBlock
 	Backfill                    BackfillView
+}
+
+// WalletBalance is the wallet's balance as finex works it out: its starting
+// amount plus every stored row. Every text is "" when no starting amount is known.
+type WalletBalance struct {
+	Amount        string
+	Date          string // the newest statement's To
+	Bank          string // the closing the newest statement gives; "" when it gives none
+	OffBy         string // how far Amount is from Bank; "" when they agree or Bank is ""
+	Accepted      bool   // OffBy is a gap the user accepted: nothing blocks the wallet
+	Contributions bool   // an investment or mirrored wallet: money put in, not its value
 }
 
 // StatementBlock is one statement of a wallet with its rows in statement order.
@@ -69,6 +83,8 @@ type StatementBlock struct {
 	Rows                             []TxnRow
 	FileSHA                          string // what RemoveFile takes; "" for a mirrored wallet's generated rows
 	FileStatements, FileRows         int    // all the file holds, in any wallet
+	CanOpen                          bool   // finex kept where the file was, for StoredTarget
+	Auto                             bool   // committed by finex, from the statement folder
 }
 
 // RemovedFile is what RemoveFile deleted, for the toast.
@@ -363,6 +379,12 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	if err != nil {
 		return v, err
 	}
+	base, err := export.BalanceStart(c.led, a, sts, txns)
+	if err != nil {
+		return v, err
+	}
+	v.Balance = walletBalance(a, base, sts, txns, text)
+	v.Balance.Accepted = v.Balance.OffBy != "" && len(w.Blockers) == 0 && !w.Incomplete
 	byStatement := map[int64][]ledger.Txn{}
 	for _, x := range txns {
 		byStatement[x.StatementID] = append(byStatement[x.StatementID], x)
@@ -373,6 +395,7 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 			File: files[s.ID].Name, FileStatements: files[s.ID].Statements, FileRows: files[s.ID].Rows, Rows: []TxnRow{}}
 		if !files[s.ID].Generated {
 			b.FileSHA = files[s.ID].SHA
+			b.CanOpen, b.Auto = files[s.ID].Path != "", files[s.ID].Auto
 		}
 		b.AcceptNote = s.AcceptNote
 		xs := byStatement[s.ID]
@@ -393,6 +416,34 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 		v.Statements = append(v.Statements, b)
 	}
 	return v, nil
+}
+
+// walletBalance works out a's balance from export.BalanceStart and its rows,
+// and compares it with the statement whose period ends last. Of several ending
+// that day it takes one that disagrees, else one that prints a closing.
+func walletBalance(a ledger.Account, start *money.Minor, sts []ledger.Statement, txns []ledger.Txn, text func(money.Minor) string) WalletBalance {
+	if start == nil || len(sts) == 0 {
+		return WalletBalance{}
+	}
+	var sum money.Minor
+	for _, x := range txns {
+		sum += x.Amount
+	}
+	rank := func(s ledger.Statement) int {
+		switch {
+		case s.Closing == nil:
+			return 0
+		case *s.Closing == *start+sum:
+			return 1
+		}
+		return 2
+	}
+	newest := slices.MaxFunc(sts, func(p, q ledger.Statement) int {
+		return cmp.Or(p.To.Compare(q.To), rank(p)-rank(q))
+	})
+	b := WalletBalance{Date: newest.To.Format(time.DateOnly), Contributions: a.Kind == statement.Investment || a.Kind == statement.Mirrored}
+	_, b.Bank, b.Amount, b.OffBy = statementFigures(start, newest.Closing, sum, text)
+	return b
 }
 
 // blockStatus is a statement's tag: "red" for a blocker, or for a row sum that

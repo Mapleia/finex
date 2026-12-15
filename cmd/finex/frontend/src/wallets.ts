@@ -9,11 +9,11 @@ import { confirmDialog } from "./confirm.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
 import { paintWaiting, type NewWallet } from "./waiting.ts";
-import { errorText, toast, toastError } from "./toast.ts";
+import { errorText, toast, toastError, whileDisabled } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
+import { balanceText, hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
 import { lastTab, sideTabs } from "./side-tabs.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
@@ -44,8 +44,8 @@ function fail(err: unknown) {
   error.textContent = errorText(err);
 }
 
-async function call<T>(fn: () => Promise<T>): Promise<T | undefined> {
-  error.textContent = "";
+async function call<T>(fn: () => Promise<T>, clear = true): Promise<T | undefined> {
+  if (clear) error.textContent = "";
   try {
     return await fn();
   } catch (err) {
@@ -75,6 +75,10 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
   on("file:prepared", (v) => {
     files = upsertFile(files, v);
     paintWaiting(waitingBox, files, newWallet);
+  });
+  on("folder:looked", (look) => {
+    // The folder committed statements. An open wallet reloads when closed; a form, a panel or a focused button isn't disturbed.
+    if (look.Committed > 0 && view.hidden && !formSlot.hasChildNodes() && !panel.hasChildNodes() && !list.contains(document.activeElement)) show(true);
   });
   addButton = el("button", { type: "button", className: "primary", text: "Add wallet", onclick: () => openForm(formSlot, blankForm(), undefined, addButton, show) });
   formSlot = el("div", { className: "wallets-form" });
@@ -135,14 +139,15 @@ function setView(open: boolean) {
   view.hidden = !open;
 }
 
-export async function show() {
+// show reads the list again; background is a reload nobody asked for, which leaves the error line alone.
+export async function show(background = false) {
   setView(false);
   if (draft) {
     const d = draft;
     draft = undefined;
     await openForm(formSlot, d, undefined, addButton, show);
   }
-  const loaded = await call(() => Promise.all([App.Wallets(), App.PendingFiles()]));
+  const loaded = await call(() => Promise.all([App.Wallets(), App.PendingFiles()]), !background);
   if (!loaded) return;
   const [ws] = loaded;
   files = loaded[1];
@@ -360,6 +365,7 @@ async function openWallet(id: string) {
   filters.setAttribute("aria-label", "Filters");
   let pill = statePill(d.State);
   const span = coverage(d.Statements);
+  const balance = balanceText(d.Balance, d.Currency);
   const editSlot = el("div", { className: "wallets-form" });
   const edit = el("button", { type: "button", text: "Edit wallet" });
   edit.addEventListener("click", () => openForm(editSlot, formFromAccount(account), account, edit, () => openWallet(id)));
@@ -368,6 +374,8 @@ async function openWallet(id: string) {
     el("header", { className: "wallet-head" }, heading,
       pill,
       el("div", { className: "buttons wallet-tools" }, edit, remove),
+      ...(balance ? [el("p", { className: "wallet-sub wallet-balance" }, `${balance.label}: `, el("strong", { text: balance.amount }),
+        el("span", { className: balance.off ? "off" : "hint", text: ` ${balance.detail}` }))] : []),
       el("p", { className: "wallet-sub hint", text: span ? `${d.Currency} · ${span}` : d.Currency }),
       d.StartingAmount ? el("p", { className: "wallet-sub hint", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),
@@ -419,7 +427,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
 }
 
 // blockView draws one statement: its header and tag, the rows the filter
-// keeps, and the arithmetic stack. Remove is left out when there is no file to remove.
+// keeps, and the arithmetic stack. Remove is left out when there is no file to remove,
+// Open statement when finex kept no path.
 function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell: HTMLElement) => void, remove: (b: StatementBlock, opener: HTMLElement) => void): HTMLElement {
   const rows = filterRows(b.Rows, filter);
   const table = rows.length > 0
@@ -444,9 +453,11 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   tag.dataset.status = b.Status;
   const removeBtn = el("button", { type: "button", text: "Remove", "aria-label": `Remove ${b.File}, ${b.From} to ${b.To}` });
   removeBtn.addEventListener("click", () => remove(b, removeBtn));
+  const openBtn = el("button", { type: "button", text: "Open statement", "aria-label": `Open statement ${b.File}, ${b.From} to ${b.To}` });
+  openBtn.addEventListener("click", () => whileDisabled(openBtn, () => App.OpenStored(b.FileSHA)));
   const section = el("section", { className: "group wallet-block" },
-    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` })),
-      ...(b.FileSHA ? [removeBtn] : [])),
+    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}${b.Auto ? " · Added automatically" : ""}` })),
+      ...(b.FileSHA ? [el("div", { className: "buttons" }, ...(b.CanOpen ? [openBtn] : []), removeBtn)] : [])),
     table, sumsTable(sumLines(b)),
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
   section.dataset.statement = String(b.ID);

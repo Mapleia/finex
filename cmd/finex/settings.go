@@ -2,7 +2,11 @@
 
 package main
 
-import "finex/internal/appcore"
+import (
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"finex/internal/appcore"
+)
 
 // BackupDir is the folder that holds the database backups.
 func (a *App) BackupDir() string { return a.core.BackupDir() }
@@ -28,3 +32,25 @@ func (a *App) DismissTip(id string) error { return a.core.DismissTip(id) }
 
 // ResetTips makes every tip show again.
 func (a *App) ResetTips() error { return a.core.ResetTips() }
+
+// StatementFolder returns the folder finex picks statements up from.
+func (a *App) StatementFolder() (appcore.FolderView, error) { return a.core.StatementFolder() }
+
+// ChooseStatementFolder asks for that folder. Cancelling changes nothing.
+func (a *App) ChooseStatementFolder() (appcore.FolderView, error) {
+	path, err := runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Choose the statement folder"})
+	if err != nil {
+		return appcore.FolderView{}, err
+	}
+	if path == "" { // cancelled
+		return a.core.StatementFolder()
+	}
+	return a.core.SetStatementFolder(path)
+}
+
+// StopStatementFolder stops picking statements up from a folder.
+func (a *App) StopStatementFolder() (appcore.FolderView, error) { return a.core.SetStatementFolder("") }
+
+// SetFolderCommit sets whether statements that pass every check are committed
+// without a click.
+func (a *App) SetFolderCommit(on bool) error { return a.core.SetFolderCommit(on) }

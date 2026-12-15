@@ -90,6 +90,7 @@ flowchart TD
         parsers
         rbcvisa["parsers/rbcvisa"]
         rbcqbo["parsers/rbcqbo"]
+        rbcchequing["parsers/rbcchequing"]
         wise["parsers/wise"]
         simplii["parsers/simplii"]
         simpliivisa["parsers/simpliivisa"]
@@ -116,8 +117,8 @@ flowchart TD
     export --> ledger & reconcile
     ledger --> statement
     reconcile --> statement
-    parsers --> rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement
-    rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities --> statement
+    parsers --> rbcvisa & rbcqbo & rbcchequing & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement
+    rbcvisa & rbcqbo & rbcchequing & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities --> statement
     pdftext --> proc
 ```
 
@@ -129,11 +130,13 @@ Solid arrows are imports that exist today, checked with `go list`. Dashed arrows
 flowchart TD
     classDef planned stroke-dasharray: 5 5
 
+    folder[/"new file in the statement folder"/] -->|"looked at every 5 s"| unzip
     drop[/"file or zip dropped on the page"/] --> unzip["appcore<br/>a zip is unpacked in memory into its entries"]
     unzip --> prepare["ingest.Prepare<br/>detect parser, parse, match account, reconcile"]
     prepare --> preview["Preview<br/>detected parser, matched account, problems"]
     preview --> pick{{"you pick the account and period"}}
     pick --> commit["ingest.Commit<br/>one SQL transaction"]
+    preview -->|"from the folder, and ingest.Hold finds nothing to ask"| commit
     commit --> ledger[("ledger<br/>finex.db")]
 
     ledger --> cat["categorize<br/>category, labels"]
@@ -154,11 +157,13 @@ flowchart TD
 
 Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, or categorized by a rule (`txns.rule_id` set); a category set by hand stays. The rules and pairing run together (`appcore`'s `pairAll`: the rules, pairing, then the rules again) over every open row in the ledger after each change that can move a category or create a candidate: a file commit, a categorize, a saved or removed rule, an added category, each answer on the Transfers tab (confirm, send to a mirrored wallet, none of these), an unpair, a removed pair rule, an account edit that changes its currency or kind, a removed account, a removed statement file, a category edit, a row edit on the wallet screen, saving or confirming an export, and resetting the export history. The rules apply the most specific matching rule (`ledger.Rules()` order) to uncategorized and rule-set rows that aren't exported, held or `Transfer`, so a rule-set row follows the rules as they change; rows set by hand stay. It all runs in the same SQL transaction as the change, so if it fails the change is rolled back too. The Transfers tab shows the questions and offers it can't decide. `appcore` gives pairing the parser IDs whose `SharedIDs` is set, the only formats it pairs by id. Saving an export holds its rows (`ledger.Hold`) until it is confirmed or rebuilt, and pairing treats a held row as exported. A file that is a `.zip` is opened in memory and each file in it is read as if it had been dropped.
 
+**Statement folder:** while the app runs, `appcore.lookFolder` looks at the chosen folder every 5 seconds and only ever reads in it. It parses new files outside the lock, then under it stores the list and the files' SHAs in one transaction and commits each new file that `ingest.Hold` lets through, with the write `CommitFile` uses. Everything else waits in the files list: files that were there when the folder was chosen, files a rule holds back, and any file after an error. A look is dropped when the folder changed, Start over ran or the app is closing before it lists anything. When a listed file is still being read, the look lists nothing and keeps what it parsed for the next one.
+
 `Prepare` reads the ledger but writes nothing. `Confirm` records one batch and tags each exported transaction with it, so the same row can't be exported twice. `appcore` picks the format (`export.FormatByID` on the stored `export_format` setting) and passes it to `Build`. `appcore.SaveSheet` writes every row of every wallet through `export.Sheet` without touching batches or holds, and `appcore.ResetExports` forgets all batches and holds after a backup, then runs `pairAll` in the same transaction.
 
 ## State
 
-Everything lives in one SQLite file, `finex.db`, in the data folder: the installer's `HKCU\Software\finex\DataDir`, or `%LOCALAPPDATA%\finex` when none is recorded. That covers the wallets added on the Wallets screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (the debug-log switch, the export format), export batches, the backfill guide's marks, and the files screen's list. No JSON config file exists. Next to the database, the data folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `finex.db`, in the data folder: the installer's `HKCU\Software\finex\DataDir`, or `%LOCALAPPDATA%\finex` when none is recorded. That covers the wallets added on the Wallets screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (the debug-log switch, the export format, the statement folder and its switch), export batches, the backfill guide's marks, the files screen's list, and the statement folder's state. No JSON config file exists. Next to the database, the data folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram
@@ -194,11 +199,19 @@ erDiagram
         int txn_id PK, FK
         text account_id PK, FK
     }
+    files {
+        text sha PK
+        text name
+        text path "where it was read from, or empty"
+        text entry "zip entry name, or empty"
+        int auto "1 when committed without a click"
+    }
     pending_files {
         int position PK "list order"
         text id "the entry ID"
         text path
         text entry "zip entry name, or empty"
+        int folder "1 when it came from the statement folder"
         text edits "JSON: index, account, from, to"
     }
     backfill_marks {
@@ -212,21 +225,29 @@ erDiagram
         text pattern PK "uppercase"
         text category PK
     }
+    folder_files {
+        text sha PK
+        text name
+        int recognised "0 is tried again at the next start"
+    }
+    folder_present {
+        text name PK "in the folder when it was chosen"
+    }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files`, `backfill_marks` and `dismissed_suggestions` stand alone too. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks and `RemoveFile` its statements' marks in their transactions, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files`, `backfill_marks`, `dismissed_suggestions`, `folder_files` and `folder_present` stand alone too. `folder_files` remembers every file picked up from the statement folder by its content, so it keeps files that were discarded or removed and names no `files` row. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks and `RemoveFile` its statements' marks in their transactions, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `appcore.ConfirmExport` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` (`ledger.Backup`, before the transaction, since `VACUUM INTO` can't run inside one) and keeps the newest 20 of those. The export record is what keeps a transaction from being exported twice, so it gets a copy before every change.
 - **Reset export history:** `appcore.ResetExports` first copies the database to `backups\finex-before-export-reset-<timestamp>.db` (`ledger.BackupExportReset`, checked like Start over's copy); if the copy fails, nothing is reset. Then `ledger.ResetExports` clears every row's batch and hold and deletes the batches, and `appcore` runs the rules and pairing over the reopened rows, all in one transaction; then `appcore` drops the built and saved exports it keeps. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-before-export-reset-` backup.
 - **Remove a statement file:** `appcore.RemoveFile` first copies the database to `backups\finex-before-remove-file-<timestamp>.db` (`ledger.BackupRemoveFile`, checked the same way and never pruned); if the copy fails, nothing is removed. Then `ledger.RemoveFile`, the rules and pairing run in one transaction, and `appcore` drops the built exports that aren't saved.
-- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs, pair rules, mirror refusals, backfill marks and export history, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
-- **Files list:** the files screen's list is written through to `pending_files` on every change: each entry's ID, source path (and zip entry name) and the user's edits, never the file's contents. A commit deletes its row in the commit's transaction. On the first `Boot`, `appcore` lists each stored entry as `reading`, then re-reads and re-prepares each source in the background and re-applies the edits; a source that is gone comes back as an error entry, and an edit naming a removed account is dropped. Start over empties it with the rest of the database. In memory, an entry is `reading` until its file is read; Go refuses every change to it until then.
+- **Start over:** `appcore.StartOver` first copies the database to `backups\finex-reset-<timestamp>.db` with `VACUUM INTO`, opens the copy and checks it with `PRAGMA quick_check`; if the copy fails, nothing is deleted. Then it deletes `finex.db` and opens a new empty one. It empties accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs, pair rules, mirror refusals, backfill marks, export history and the statement folder with its switch and remembered files, and keeps the debug-log setting. The pruning above matches only `finex-<timestamp>.db`, so the app never deletes a `finex-reset-` backup.
+- **Files list:** the files screen's list is written through to `pending_files` on every change: each entry's ID, source path (and zip entry name), whether it came from the statement folder, and the user's edits, never the file's contents. A commit deletes its row in the commit's transaction. On the first `Boot`, `appcore` lists each stored entry as `reading`, then re-reads and re-prepares each source in the background and re-applies the edits; a source that is gone comes back as an error entry, and an edit naming a removed account is dropped. Start over empties it with the rest of the database. In memory, an entry is `reading` until its file is read; Go refuses every change to it until then.
 - **All-or-nothing writes:** each page write is one SQL transaction (`ledger.Atomic`) holding the user's change and everything it triggers: a file's statements with the rules and pairing run over them, an answer with the pairing after it, an export's batch with its categories, held rows and pairing. A conflict or error writes nothing. Saving an export writes the CSV to a temp file and renames it into place last inside the transaction. Start over is the exception: it deletes the database file, which can't be rolled back.
 
 ## Concurrency
 
-The ledger has one writer. `appcore` runs operations one at a time under one lock, except reading files. `AddFiles`, `RetryFile` and the restore at `Boot` list each file as `reading` under a short lock, then parse the files (`ingest.Parse`, which runs pdftotext and touches no ledger) outside the lock, up to 4 at a time across all calls. Each result is applied under a short lock (`ingest.Check`, edits, save), so other calls never wait for a read. `SaveExport` also lets go of the lock while its Save dialog is open and checks the build again once it closes. A file dropped before `Boot` gets an error view with no ID and isn't listed. Reading one file is capped at 60 seconds, and a panic while parsing or checking it becomes that file's error. `Close` cancels the Core's context, which kills pdftotext in flight and stops every read from waiting on its parser, then waits for the readers before it closes the ledger. A parser that ignores the context runs on detached and its result is dropped, so `Close` never hangs on it.
+The ledger has one writer. `appcore` runs operations one at a time under one lock, except reading files. `AddFiles`, `RetryFile` and the restore at `Boot` list each file as `reading` under a short lock, then parse the files (`ingest.Parse`, which runs pdftotext and touches no ledger) outside the lock, up to 4 at a time across all calls. Each result is applied under a short lock (`ingest.Check`, edits, save), so other calls never wait for a read. `SaveExport` also lets go of the lock while its Save dialog is open and checks the build again once it closes. A file dropped before `Boot` gets an error view with no ID and isn't listed. Reading one file is capped at 60 seconds, and a panic while parsing or checking it becomes that file's error. `Close` cancels the Core's context, which kills pdftotext in flight and stops every read from waiting on its parser, then waits for those readers before it closes the ledger. A look at the statement folder reads and parses outside the lock too, through the same 4 slots, and lists its files only once they are parsed. `Close` doesn't wait for it: a look uses the ledger only under the lock, after checking that the app isn't closing. A parser that ignores the context runs on detached and its result is dropped, so `Close` never hangs on it.
 
 ## Errors and logs
 

@@ -263,18 +263,21 @@ button.primary:not(:disabled):active { background: var(--ink); }
   box-shadow: var(--shadow);
 }
 
-/* Toasts (toast.js): stacked bottom-right. */
+/* Toasts (toast.js): a stack of cards bottom-right, the newest (last) in front
+   and the two before it showing their top edge. Hover or focus fans them out. */
 .toasts {
   position: fixed;
   right: var(--space-4);
   bottom: var(--space-4);
   z-index: 10;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  display: grid;
   width: min(380px, calc(100vw - 32px));
 }
 .toast {
+  position: relative; /* so a card in front covers the transformed ones behind it */
+  grid-area: 1 / 1;
+  transform-origin: top;
+  transition: transform 0.18s ease-out, opacity 0.18s ease-out;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-2);
@@ -283,6 +286,32 @@ button.primary:not(:disabled):active { background: var(--ink); }
   background: var(--sheet);
   border-top: var(--rule);
   box-shadow: var(--shadow);
+}
+@starting-style { .toast { transform: translateY(var(--space-4)); opacity: 0; } }
+.toast:nth-last-child(2) { transform: translateY(calc(-1 * var(--space-2))) scale(0.96); }
+.toast:nth-last-child(n + 3) { transform: translateY(calc(-2 * var(--space-2))) scale(0.92); }
+.toast:nth-last-child(n + 4) { opacity: 0; }
+.toasts:is(:hover, :focus-within) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: calc(100vh - 2 * var(--space-4));
+  overflow-y: auto;
+}
+.toasts:is(:hover, :focus-within) .toast { transform: none; opacity: 1; flex: none; }
+.toast:has(.spinner) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.spinner {
+  width: var(--space-4);
+  height: var(--space-4);
+  border: var(--rule-w) solid var(--line);
+  border-top-color: var(--ink);
+  border-radius: 50%;
+  animation: spin 0.9s linear infinite;
+}
+@keyframes spin { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .toast { transition: none; }
+  .spinner { animation: none; }
 }
 .toast.error-toast { border-top-color: var(--error); }
 .toast p { margin: 0; }

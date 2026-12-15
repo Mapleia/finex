@@ -5,7 +5,6 @@ package amexpdf
 import (
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -101,17 +100,17 @@ func parse(f statement.File) ([]statement.Statement, error) {
 		return nil, err
 	}
 	st := statement.Statement{Currency: "CAD", Kind: statement.Credit}
-	m, err := agreed(text, accountRe, "account number")
+	m, err := statement.Agreed(text, accountRe, "account number")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("amexpdf: %w", err)
 	}
 	if m != nil {
 		st.Account, st.IDMethod = m[1], "content"
 	}
 
-	m, err = only(text, periodRe, "statement period")
+	m, err = statement.Only(text, periodRe, "statement period")
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("amexpdf: %w", err)
 	}
 	if st.From, err = statement.CivilDate(m[3], m[1], m[2]); err != nil {
 		return nil, fmt.Errorf("amexpdf: %w", err)
@@ -192,37 +191,12 @@ func foreign(tx *statement.Txn, m []string) error {
 	return nil
 }
 
-// only returns re's match in text, like agreed, and fails when there is none.
-func only(text string, re *regexp.Regexp, label string) ([]string, error) {
-	m, err := agreed(text, re, label)
-	if err == nil && m == nil {
-		err = fmt.Errorf("amexpdf: no %s", label)
-	}
-	return m, err
-}
-
-// agreed returns re's match in text, or nil when there is none. Matches
-// whose captured groups disagree are an error: the statement would read more
-// than one way. Spacing outside the groups may differ between pages.
-func agreed(text string, re *regexp.Regexp, label string) ([]string, error) {
-	all := re.FindAllStringSubmatch(text, -1)
-	if len(all) == 0 {
-		return nil, nil
-	}
-	for _, m := range all[1:] {
-		if !slices.Equal(m[1:], all[0][1:]) {
-			return nil, fmt.Errorf("amexpdf: %s printed as both %q and %q", label, all[0][0], m[0])
-		}
-	}
-	return all[0], nil
-}
-
 // balance reads the amount after label, negated into wallet sign: an owed
 // card balance is money out of the wallet.
 func balance(text string, re *regexp.Regexp, label string) (*money.Minor, error) {
-	m, err := only(text, re, label)
+	m, err := statement.Only(text, re, label)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("amexpdf: %w", err)
 	}
 	return money.Owed(m[1], 2)
 }

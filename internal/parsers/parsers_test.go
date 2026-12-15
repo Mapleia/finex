@@ -16,6 +16,7 @@ import (
 // claim its fixtures.
 var owners = map[string]string{
 	"amexpdf":      "amex-pdf",
+	"rbcchequing":  "rbc-chequing-pdf",
 	"rbcqbo":       "rbc-chequing-qbo",
 	"rbcvisa":      "rbc-visa-pdf",
 	"simplii":      "simplii-bank-pdf",
@@ -148,6 +149,7 @@ func TestParserInfo(t *testing.T) {
 		kinds []statement.Kind
 	}{
 		"amex-pdf":                    {statement.ProofStatement, []statement.Kind{statement.Credit}},
+		"rbc-chequing-pdf":            {statement.ProofStatement, []statement.Kind{statement.Chequing, statement.Savings}},
 		"rbc-chequing-qbo":            {statement.ProofFinal, []statement.Kind{statement.Chequing}},
 		"rbc-visa-pdf":                {statement.ProofStatement, []statement.Kind{statement.Credit}},
 		"simplii-bank-pdf":            {statement.ProofRunning, []statement.Kind{statement.Chequing, statement.Savings}},

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
+import { balanceText, hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
@@ -71,6 +71,19 @@ test("editCategory: blank is uncategorized, a listed name is kept, anything else
 test("startingAmountText names the amount and currency, or nothing when unknown", () => {
   assert.equal(startingAmountText("0.00", "CAD"), "Starting amount: 0.00 CAD");
   assert.equal(startingAmountText("", "CAD"), "");
+});
+
+test("balanceText gives the amount, its date and how it compares with the bank", () => {
+  const b = (over) => ({ Amount: "82.00", Date: "2026-02-28", Bank: "82.00", OffBy: "", Contributions: false, ...over });
+  assert.deepEqual(balanceText(b({}), "CAD"), { label: "Balance", amount: "82.00 CAD", detail: "on 2026-02-28, matches the newest statement", off: false });
+  assert.deepEqual(balanceText(b({ Bank: "99.99", OffBy: "17.99" }), "CAD"),
+    { label: "Balance", amount: "82.00 CAD", detail: "on 2026-02-28. The newest statement says 99.99 CAD, off by 17.99 CAD", off: true });
+  const accepted = balanceText(b({ Bank: "99.99", OffBy: "17.99", Accepted: true }), "CAD");
+  assert.equal(accepted?.off, false, "an accepted gap isn't an error");
+  assert.match(accepted?.detail ?? "", /off by 17.99 CAD$/);
+  assert.equal(balanceText(b({ Bank: "" }), "CAD")?.detail, "on 2026-02-28");
+  assert.equal(balanceText(b({ Bank: "", Contributions: true }), "CAD")?.label, "Net contributions");
+  assert.equal(balanceText(b({ Amount: "" }), "CAD"), undefined);
 });
 
 test("importText builds the app-named confirm, starting amount and new-category warning", () => {

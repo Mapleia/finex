@@ -4,7 +4,7 @@
 // Wails drops any value returned with it. A write that fails stores nothing,
 // so after its error the page reloads what it shows.
 import type {
-  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportSettingsView, ExportView, FileView, LabelChange,
+  AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportSettingsView, ExportView, FileView, FolderLook, FolderView, LabelChange,
   DismissalView, UsageRow, UsageView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit, RemovedFile,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
@@ -19,6 +19,11 @@ export interface GoApp {
   OpenDataFolder(): Promise<void>;
   BackupDir(): Promise<string>;
   StartOver(): Promise<StartOverResult>;
+  StatementFolder(): Promise<FolderView>;
+  /** ChooseStatementFolder opens a folder dialog; cancelling it resolves to the folder as it was. */
+  ChooseStatementFolder(): Promise<FolderView>;
+  StopStatementFolder(): Promise<FolderView>;
+  SetFolderCommit(on: boolean): Promise<void>;
   ExportSettings(): Promise<ExportSettingsView>;
   SetExportFormat(id: string): Promise<void>;
   /** ResetExports resolves to the path of the backup it took first. */
@@ -50,6 +55,10 @@ export interface GoApp {
   DiscardFile(id: string): Promise<void>;
   RetryFile(id: string): Promise<FileView>;
   PendingFiles(): Promise<FileView[]>;
+  /** OpenListed takes a FileView.ID whose CanOpen is set. A zip is shown selected in Explorer. */
+  OpenListed(id: string): Promise<void>;
+  /** OpenStored takes a StatementBlock.FileSHA whose CanOpen is set. */
+  OpenStored(sha: string): Promise<void>;
 
   SetupOptions(): Promise<SetupOptions>;
   Accounts(): Promise<AccountView[]>;
@@ -89,8 +98,12 @@ export interface GoApp {
 /** The events Go emits, with their data. */
 export interface Events {
   "file:prepared": FileView;
-  // A failed save of the files list, as Go's "Not saved: …" text.
+  // A failed save of the files list ("Not saved: …"), or that the statement folder isn't watched, as Go's text.
   "file:notsaved": string;
+  // Whether finex is working on new files from the statement folder. false comes after their folder:looked.
+  "folder:reading": boolean;
+  // A look at the statement folder that listed or committed a file, or changed Missing or Unrecognised.
+  "folder:looked": FolderLook;
 }
 
 /** EventsOn subscribes to a Go event and returns the unsubscribe function. */

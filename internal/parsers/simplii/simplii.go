@@ -241,57 +241,35 @@ func tokenLine(line string) bool {
 	return len(words) > 0
 }
 
-// path is one way of reading the rows so far. ambiguous means another reading
-// reached the same balance with different amounts.
-type path struct {
-	amounts   []money.Minor
-	ambiguous bool
-}
-
 // read picks each row's amount and balance from its tokens {a, b}: amount ±a
-// with balance b, or ±b with balance a, keeping only readings where the
-// previous balance plus the amount is the balance. It follows every reading
-// at once, keyed by balance, so a later row or the closing balance can decide
-// an earlier one. Token order is ignored because -raw prints it either way.
+// with balance b, or ±b with balance a, whichever the balances allow. Token
+// order is ignored because -raw prints it either way.
 func read(opening, closing money.Minor, rows []row) ([]statement.Txn, error) {
-	paths := map[money.Minor]path{opening: {}}
-	for _, r := range rows {
+	readings := make([][]statement.Reading, len(rows))
+	for i, r := range rows {
 		a, b := r.tokens[0], r.tokens[1]
-		next := map[money.Minor]path{}
-		for prev, p := range paths {
-			seen := map[money.Minor]bool{}
-			for _, c := range [][2]money.Minor{{a, b}, {-a, b}, {b, a}, {-b, a}} {
-				amount, bal := c[0], c[1]
-				if prev+amount != bal || seen[bal] {
-					continue
-				}
-				seen[bal] = true
-				_, clash := next[bal]
-				next[bal] = path{
-					amounts:   append(append([]money.Minor(nil), p.amounts...), amount),
-					ambiguous: p.ambiguous || clash,
-				}
-			}
-		}
-		if len(next) == 0 {
-			return nil, fmt.Errorf("simplii: rows don't follow the balances at %q", r.tx.Description)
-		}
-		paths = next
+		readings[i] = []statement.Reading{{Amount: a, Balance: &b}, {Amount: -a, Balance: &b}, {Amount: b, Balance: &a}, {Amount: -b, Balance: &a}}
 	}
-	p, ok := paths[closing]
+	amounts, err := statement.ReadRows(opening, closing, readings)
+	var re *statement.ReadingError
 	switch {
-	case !ok:
-		return nil, errors.New("simplii: rows don't follow the balances to the closing balance")
-	case p.ambiguous:
+	case err == nil:
+	case !errors.As(err, &re):
+		return nil, err
+	case re.Ambiguous:
 		return nil, errors.New("simplii: rows read more than one way")
+	case re.Row == len(rows):
+		return nil, errors.New("simplii: rows don't follow the balances to the closing balance")
+	default:
+		return nil, fmt.Errorf("simplii: rows don't follow the balances at %q", rows[re.Row].tx.Description)
 	}
 	txns := make([]statement.Txn, len(rows))
 	bal := opening
 	for i, r := range rows {
-		bal += p.amounts[i]
+		bal += amounts[i]
 		v := bal
 		txns[i] = r.tx
-		txns[i].Amount, txns[i].Balance = p.amounts[i], &v
+		txns[i].Amount, txns[i].Balance = amounts[i], &v
 	}
 	return txns, nil
 }

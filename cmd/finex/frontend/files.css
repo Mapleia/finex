@@ -24,13 +24,13 @@
 #files .file-card[aria-selected="true"] { background: var(--selection); box-shadow: inset 4px 0 0 var(--ink); }
 #files .file-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 
-/* The bulk bar: shown while two or more cards are selected. */
+/* The bulk bar, right above the cards: shown while two or more are selected. */
 #files .bulk {
   display: flex;
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-3);
   align-items: center;
-  margin-bottom: var(--space-4);
+  margin-top: var(--space-4);
   padding: var(--space-3) var(--space-4);
   background: var(--sheet);
   border-top: var(--rule);
@@ -48,12 +48,17 @@
 #files .parser { grid-column: 1; overflow-wrap: anywhere; }
 #files .file-card .pill { grid-column: 2; grid-row: 1 / span 2; }
 
-#files .message { margin: var(--space-2) 0 0; }
+#files .message, #files .file-card > .hint { margin: var(--space-2) 0 0; }
 #files .statement { margin-top: var(--space-3); padding-top: var(--space-3); border-top: 1px solid var(--line); }
 #files .statement p { margin: var(--space-1) 0; }
 #files .statement label { margin: 0 var(--space-2) 0 0; }
+/* Every row is already in the wallet: committing would add an empty statement. */
+#files .known-all { color: var(--warn); }
 #files .sums { margin-top: var(--space-2); }
 #files .problems, #files .refused { color: var(--error); margin: var(--space-2) 0 0; padding-left: var(--space-4); }
 /* The reading line: no UA margin, so the drop zone only moves by its own height. */
 #files > .hint { margin: 0 0 var(--space-3); }
+/* The statement folder's lines above the drop zone. */
+#files > :is(.error, details) { margin: 0 0 var(--space-3); }
+#files > details ul { margin: var(--space-1) 0 0; }
 #files .buttons + .error:not(:empty) { margin: var(--space-2) 0 0; }

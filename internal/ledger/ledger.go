@@ -1,8 +1,8 @@
 // Package ledger is the only package that talks to SQLite. It opens and
 // migrates the database and stores accounts, categories, rules, settings,
 // ingested files, statements, transactions, export batches, transfer pairs,
-// the rows generated for mirrored wallets, the files screen's list and
-// backfill marks.
+// the rows generated for mirrored wallets, the files screen's list,
+// the statement folder's state and backfill marks.
 package ledger
 
 import (
@@ -315,6 +315,23 @@ var migrations = []func(*sql.Tx) error{
 				category TEXT NOT NULL CHECK (category <> ''),
 				PRIMARY KEY (pattern, category)
 			);`)
+		return err
+	},
+	func(tx *sql.Tx) error {
+		// Where each file was read from ('' when unknown) and whether it was
+		// committed without a click, and the statement folder's state: every
+		// file picked up from it, and the names in it when it was chosen.
+		_, err := tx.Exec(`
+			ALTER TABLE files ADD COLUMN path TEXT NOT NULL DEFAULT '';
+			ALTER TABLE files ADD COLUMN entry TEXT NOT NULL DEFAULT '';
+			ALTER TABLE files ADD COLUMN auto INTEGER NOT NULL DEFAULT 0;
+			ALTER TABLE pending_files ADD COLUMN folder INTEGER NOT NULL DEFAULT 0;
+			CREATE TABLE folder_files (
+				sha        TEXT PRIMARY KEY CHECK (sha <> ''),
+				name       TEXT NOT NULL,
+				recognised INTEGER NOT NULL
+			);
+			CREATE TABLE folder_present (name TEXT PRIMARY KEY CHECK (name <> ''));`)
 		return err
 	},
 }

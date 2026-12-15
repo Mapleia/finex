@@ -9,20 +9,34 @@ import { el } from "./dom.ts";
 import { sideTabs } from "./side-tabs.ts";
 import { resetTips, tip } from "./tips.ts";
 import { toast, toastError } from "./toast.ts";
+import { missingText } from "./files-state.ts";
 import { startOverQuestion, startedOver, resetExportsText, exportsReset } from "./settings-state.ts";
-import type { GoApp } from "./api.d.ts";
+import type { GoApp, On } from "./api.d.ts";
+import type { FolderView } from "./models.d.ts";
 
 type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
-let App: GoApp, debug: Switch, hide: Switch, dialogHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
+let App: GoApp, debug: Switch, hide: Switch, commit: Switch, folderPath: HTMLElement, folderMissing: HTMLElement, stopBtn: HTMLButtonElement, dialogHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
 let formatSelect: HTMLSelectElement, resetBtn: HTMLButtonElement, tipsBtn: HTMLButtonElement;
 let current: ConfirmDialog | undefined;
 let busy = false;
 
 /** mount builds the sheet. */
-export function mount(section: HTMLElement, app: GoApp) {
+export function mount(section: HTMLElement, app: GoApp, on: On) {
   App = app;
   debug = toggle(" Write a debug log", (on) => App.SetDebugLog(on));
   hide = toggle(" Remove files from the list once committed", (on) => App.SetHideCommitted(on));
+  commit = toggle(" Commit statements that pass every check", (on) => App.SetFolderCommit(on));
+  folderPath = el("p", { className: "hint" });
+  folderMissing = el("p", { className: "hint error" });
+  const choose = el("button", { type: "button", text: "Choose folder" });
+  choose.addEventListener("click", () => App.ChooseStatementFolder().then(paintFolder).catch(toastError));
+  stopBtn = el("button", { type: "button", text: "Stop using this folder" });
+  stopBtn.addEventListener("click", () => App.StopStatementFolder().then((f) => {
+    paintFolder(f);
+    if (stopBtn.hidden) choose.focus(); // Stop hides itself; focus goes to what is left
+  }).catch(toastError));
+  commit.label.className = "check spaced";
+  on("folder:looked", (look) => paintFolder(look.Folder));
   dataPath = el("p", { className: "hint" });
   const data = el("button", { type: "button", text: "Open data folder" });
   data.addEventListener("click", () => App.OpenDataFolder().catch(toastError));
@@ -50,6 +64,8 @@ export function mount(section: HTMLElement, app: GoApp) {
       exportHistory(resetBtn)) },
     { id: "app", label: "App", panel: panel(
       el("section", {}, el("h2", { text: "Files" }), hide.label),
+      el("section", {}, el("h2", { text: "Statement folder" }), folderPath, folderMissing,
+        el("div", { className: "buttons" }, choose, stopBtn), commit.label),
       el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
       el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
       el("section", {}, el("h2", { text: "Debug log" }), debug.label, el("p", { className: "hint" }, logs))) },
@@ -63,6 +79,7 @@ export async function show() {
   closeConfirm();
   void lists.show();
   void loadFormats().catch(toastError);
+  void App.StatementFolder().then(paintFolder).catch(toastError);
   try {
     const boot = await App.Boot();
     debug.input.checked = boot.DebugLog;
@@ -73,6 +90,18 @@ export async function show() {
   } catch (err) {
     toastError(err);
   }
+}
+
+// paintFolder shows the statement folder: its path, or the line saying it can't be found;
+// Stop and the switch only once a folder is chosen.
+function paintFolder(f: FolderView) {
+  folderPath.textContent = f.Path;
+  folderPath.hidden = !f.Path || f.Missing;
+  folderMissing.textContent = missingText(f);
+  folderMissing.hidden = !folderMissing.textContent;
+  stopBtn.hidden = commit.label.hidden = !f.Path;
+  commit.input.checked = f.Commit;
+  commit.show();
 }
 
 // toggle is a labelled switch that saves through save and flips back if that

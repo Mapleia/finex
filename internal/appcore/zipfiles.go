@@ -48,25 +48,39 @@ type intake struct {
 // intake reads the path; a .zip is opened in memory and gives one item per
 // file in it, in entry order.
 func (c *Core) intake(p string) []intake {
-	base := filepath.Base(p)
-	isZip := strings.EqualFold(filepath.Ext(p), ".zip")
-	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
-	if info, err := os.Stat(p); isZip && err == nil && info.Size() > maxZipBytes {
-		return []intake{{src: source{path: p}, err: msgZipTooLarge}}
+	data, msg := readSource(p)
+	if msg != "" {
+		c.fail("read file", errors.New(msg))
+		return []intake{{src: source{path: p}, err: msg}}
 	}
-	data, err := c.readFile(p)
-	if err != nil {
-		return []intake{{src: source{path: p}, err: err.Error()}}
-	}
-	if !isZip {
-		return []intake{{file: base, data: data, src: source{path: p}}}
-	}
-	return c.unzip(p, data)
+	return c.unpack(p, data)
 }
 
-// unzip lists the files of the zip at p, whose bytes are data. Folders are flattened; folders,
-// __MACOSX content and dot-files are skipped. A zip that is corrupt, has too
-// many entries or unpacks too large gives one error item named after the zip.
+// readSource reads the file at p, or says why it can't, which the caller logs.
+func readSource(p string) ([]byte, string) {
+	// A zip can't unpack smaller than it is, so one over the limit is refused unread.
+	if info, err := os.Stat(p); hasExt(p, ".zip") && err == nil && info.Size() > maxZipBytes {
+		return nil, msgZipTooLarge
+	}
+	data, err := readFile(p)
+	if err != nil {
+		return nil, err.Error()
+	}
+	return data, ""
+}
+
+// unpack returns the items in the file at p, whose bytes are data.
+func (c *Core) unpack(p string, data []byte) []intake {
+	if hasExt(p, ".zip") {
+		return c.unzip(p, data)
+	}
+	return []intake{{file: filepath.Base(p), data: data, src: source{path: p}}}
+}
+
+// unzip lists the files of the zip at p, whose bytes are data. Folders are
+// flattened; folders, __MACOSX content and dot-files are skipped. A zip that
+// is corrupt, has too many entries or unpacks too large gives one error item
+// named after the zip.
 func (c *Core) unzip(p string, data []byte) []intake {
 	bad := func(msg string) []intake { return []intake{{src: source{path: p}, err: msg}} }
 	r, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
@@ -94,7 +108,7 @@ func (c *Core) unzip(p string, data []byte) []intake {
 			continue
 		}
 		it := intake{file: base, src: source{p, f.Name}}
-		if strings.EqualFold(path.Ext(base), ".zip") {
+		if hasExt(base, ".zip") {
 			it.err = "A zip inside a zip isn't opened. Unzip it first."
 		} else {
 			it.data, it.err = c.zipEntry(f)

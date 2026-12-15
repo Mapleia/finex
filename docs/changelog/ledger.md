@@ -104,11 +104,13 @@ Migration 8 rebuilds `rules` with `INTEGER PRIMARY KEY AUTOINCREMENT`, keeping t
 
 ## Files, statements and transactions
 
-*Where:* `internal/ledger/records.go` · *Updated:* 2026-11-27
+*Where:* `internal/ledger/records.go` · *Updated:* 2026-12-15
 
 `Ingest(file, statements)` refuses a file whose SHA is already stored, naming the earlier file, and otherwise writes the `files` row, one `statements` row per statement and its `txns` rows in one SQL transaction; any error rolls the whole file back. A statement keeps its account, how it was matched (`IDMethod` from the `StatementRecord`, overriding the parser's; anything but `content`, `filename` or `manual` is refused first), its period, its opening and closing (NULL when not printed) and its reconciliation problems as a JSON array. A statement with problems is still stored, and `Accept(id, note)` records the user's reason and refuses a blank note.
 
-Dates are `YYYY-MM-DD` text, money integer minor units, labels and problems JSON arrays. Reconciliation checks a parser's running balances before ingest; the ledger doesn't store them. `SetCategoryEach` writes each row its own category and labels, verbatim (`""` blanks the category), in one SQL transaction; an unknown id or an empty list writes nothing. `StatementFiles(accountID)` maps statement IDs to file names and `BatchDates(accountID)` maps batch IDs to confirmation time (an unparsable stored time is an error), for the wallet view.
+Dates are `YYYY-MM-DD` text, money integer minor units, labels and problems JSON arrays. Reconciliation checks a parser's running balances before ingest; the ledger doesn't store them. `SetCategoryEach` writes each row its own category and labels, verbatim (`""` blanks the category), in one SQL transaction; an unknown id or an empty list writes nothing. `StatementFiles(accountID)` maps statement IDs to their files and `BatchDates(accountID)` maps batch IDs to confirmation time (an unparsable stored time is an error), for the wallet view.
+
+The `files` row also keeps the file's `FileSource`: the path it was read from, its name inside a zip, and whether it was committed from the statement folder without a click. The path is empty for a file stored before migration 13 and for a mirrored wallet's generated file, so there is nothing to open.
 
 **Why:** text dates can't pick up a time zone. Storing red statements keeps the problem visible until the user accepts it, instead of silently dropping rows.
 
@@ -186,11 +188,19 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 
 ## Pending files
 
-*Where:* `internal/ledger/pending.go`, migration 7 · *Updated:* 2026-12-02
+*Where:* `internal/ledger/pending.go`, migrations 7 and 13 · *Updated:* 2026-12-15
 
-`pending_files` holds the files screen's list: `position` (list order), a unique non-empty `id`, the source `path` and zip `entry` (`''` for a plain file), and `edits`, a JSON array of `PendingEdit` (statement index, account ID, from, to). It references no other table, so an edit can name an account that has since been removed; `appcore` drops such an edit on restore. `SavePendingFiles` replaces the whole list in one transaction and refuses a blank ID or path, storing nothing. `DeletePendingFile` refuses a blank ID; an ID not stored is not an error, since the entry's save may have failed. `PendingFiles` returns a row whose `edits` can't be read without its edits, so one bad cell can't empty the list at the next save.
+`pending_files` holds the files screen's list: `position` (list order), a unique non-empty `id`, the source `path` and zip `entry` (`''` for a plain file), `folder` (1 when the file came from the statement folder), and `edits`, a JSON array of `PendingEdit` (statement index, account ID, from, to). It references no other table, so an edit can name an account that has since been removed; `appcore` drops such an edit on restore. `SavePendingFiles` replaces the whole list in one transaction and refuses a blank ID or path, storing nothing. `DeletePendingFile` refuses a blank ID; an ID not stored is not an error, since the entry's save may have failed. `PendingFiles` returns a row whose `edits` can't be read without its edits, so one bad cell can't empty the list at the next save.
 
 **Why:** remembering paths and edits lets the list survive a restart without copying statements. No foreign key to `accounts`, so removing an account never fails on a pending edit.
+
+## Statement folder state
+
+*Where:* `internal/ledger/folder.go`, migration 13 · *Updated:* 2026-12-15
+
+The folder's path is the setting `statement_folder` (`FolderSetting`; missing or `''` is off). `folder_present` holds the names of the files in it when it was chosen, which always wait for the user. `folder_files` maps the SHA of each file picked up from it to its name and whether finex recognised it. `SetFolder` stores the path, replaces the names and deletes the unrecognised rows in one transaction; it refuses a blank path other than `''` with no names, and a blank name. `RememberFolderFile` inserts or updates by SHA and refuses a blank SHA or name.
+
+**Why:** remembering content, not names, keeps a discarded or removed statement from coming back under any name. Unrecognised files are forgotten with a new folder so they are tried again; recognised ones stay remembered. `folder_files` has no key to `files`, since most of its point is files that aren't there.
 
 ## Backfill marks
 

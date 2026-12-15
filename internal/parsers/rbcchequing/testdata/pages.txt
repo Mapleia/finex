@@ -1,0 +1,64 @@
+1 of 3
+Royal Bank of Canada
+P.O. Box 1000 Station A
+SAMPLETOWN ON A1A 1A1
+*00000001*
+RBPDA00001_0000001_001- 0000001 DDA - 01 - 1 - 0001 - 1 - - 0001
+Your RBC personal banking
+account statement
+From December 12, 2023 to January 12, 2024
+Your account number: 12345-5551234
+How to reach us: 1-800 SAMPLE® 1-1
+(1-800-000-0000)
+SAMPLE HOLDER
+1 SAMPLE STREET
+SAMPLETOWN ON A1A 1A1
+Summary of your account for this period
+RBC Sample Banking 12345-5551234
+Royal Bank of Canada
+Your opening balance on December 12, 2023 $500.00
+Total deposits into your account + 1,040.00
+Total withdrawals from your account - 320.00
+Your closing balance on January 12, 2024 = $1,220.00
+Details of your account activity
+Date Description Withdrawals ($) Deposits ($) Balance ($)
+Opening Balance 500.00
+13 Dec Contactless Interac purchase - 1111
+SAMPLE CAFE 120.00
+Interac purchase - 2222 SAMPLE BOOKS 80.00 300.00
+20 Dec Payroll Deposit
+SAMPLE EMPLOYER 1,000.00 1,300.00
+28 Dec Online Banking transfer - 3333 50.00
+2 of 3
+Your RBC personal banking account statement
+From December 12, 2023 to January 12, 2024
+RBPDA00001_0000001_001- 0000001 0001
+Details of your account activity - continued
+Date Description Withdrawals ($) Deposits ($) Balance ($)
+Interac purchase - 4444
+SAMPLE
+GROCER #5 25.00 1,225.00
+3 Jan e-Transfer sent SAMPLE FRIEND 40.00
+e-Transfer received SAMPLE FRIEND 40.00 1,225.00
+3 of 3
+Royal Bank of Canada
+P.O. Box 1000 Station A
+Your RBC personal banking
+account statement
+From December 12, 2023 to January 12, 2024
+*00000002*
+RBPDA00001_0000001_001- 0000001 DDA - 01 - 1 - 0001 - 3 - - 0001
+Details of your account activity - continued
+Date Description Withdrawals ($) Deposits ($) Balance ($)
+Please check this Account Statement without delay and advise us of any error or omission within 45 days of the statement date.
+If you opted to receive cheque images, only images of the front of your cheques were sent to you with this Account Statement.
+Please retain this statement for your records.
+® Registered trade-mark of Royal Bank of Canada. Royal Trust Corporation of Canada and The Royal Trust Company are licensees of the trade-mark.
+Royal Bank of Canada GST Registration Number: R000000001
+Royal Trust Corporation of Canada GST Registration Number: R000000002
+The Royal Trust Company GST Registration Number: R000000003
+12 Jan Monthly fee 5.00 1,220.00
+Closing Balance $1,220.00
+Important information about your account
+Protect your PIN and passwords
+

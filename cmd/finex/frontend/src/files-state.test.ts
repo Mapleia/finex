@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, waitingStatements } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, readingLine, none, select, selectAll, prune, bulkPlan, commitNow, sameFile, bulkNote, bulkResult, needsNewWallet, waitingStatements, knownText, waitingText, folderToast, unrecognisedText, missingText, refreshFiles, planKey } from "./files-state.ts";
 
 test("upsertFile replaces by ID, then by SHA, and appends new files", () => {
   const a = { ID: "f1", SHA: "", Status: "reading" };
@@ -140,30 +140,67 @@ test("prune drops IDs that vanished, and the anchor with them", () => {
 });
 
 test("bulkPlan: commit takes balanced, red are counted apart, discard skips reading and committed", () => {
-  const v = (ID: string, Status: string, SHA = ID + "-sha") => ({ ID, SHA, Status });
+  const v = (ID: string, Status: string, SHA = ID + "-sha") => ({ ID, SHA, Status, Statements: [] });
   const views = [v("a", "balanced"), v("b", "red"), v("c", "reading", ""), v("d", "committed"), v("e", "error"), v("f", "balanced"), v("g", "duplicate"), v("h", "balanced", "")];
   const plan = bulkPlan(views, new Set(["a", "b", "c", "d", "e", "f", "h", "zz"]));
   assert.deepEqual(plan.commit.map((x) => x.ID), ["a", "f"], "balanced with a SHA, in list order, g unselected, h has no SHA");
   assert.deepEqual(plan.red.map((x) => x.ID), ["b"]);
   assert.deepEqual(plan.discard.map((x) => x.ID), ["a", "b", "e", "f", "h"], "not c (reading) or d (committed)");
-  assert.deepEqual(bulkPlan(views, new Set()), { commit: [], red: [], discard: [] });
-  assert.deepEqual(bulkPlan([v("", "balanced")], new Set([""])), { commit: [], red: [], discard: [] }, "an empty ID matches nothing");
+  assert.deepEqual(bulkPlan(views, new Set()), { commit: [], red: [], empty: [], discard: [] });
+  assert.deepEqual(bulkPlan([v("", "balanced")], new Set([""])), { commit: [], red: [], empty: [], discard: [] }, "an empty ID matches nothing");
 });
 
-test("bulkNote says why red files are left out and why a button is off", () => {
+test("bulkPlan puts a balanced file with an all-known statement in empty, not commit", () => {
+  const st = (Rows: number, Known: number) => ({ Rows, Known });
+  const v = (ID: string, Status: string, ...Statements: { Rows: number; Known: number }[]) => ({ ID, SHA: ID + "-sha", Status, Statements });
+  const views = [v("a", "balanced", st(4, 4)), v("b", "balanced", st(4, 1), st(2, 2)), v("c", "balanced", st(4, 1)), v("d", "red", st(4, 4)), v("e", "balanced", st(0, 0))];
+  const plan = bulkPlan(views, new Set(["a", "b", "c", "d", "e"]));
+  assert.deepEqual(plan.empty.map((x) => x.ID), ["a", "b"], "any statement all known");
+  assert.deepEqual(plan.commit.map((x) => x.ID), ["c", "e"], "partly known and rowless files still commit");
+  assert.deepEqual(plan.red.map((x) => x.ID), ["d"], "red stays red");
+  assert.deepEqual(plan.discard.map((x) => x.ID), ["a", "b", "c", "d", "e"], "empty files can still be discarded");
+});
+
+test("bulkNote says why red and empty files are left out and why a button is off", () => {
   const f = (n: number) => Array(n).fill({ ID: "x" });
-  assert.equal(bulkNote({ commit: f(2), red: f(2), discard: f(4) }), "2 red files are left out; commit them one at a time.");
-  assert.equal(bulkNote({ commit: f(2), red: f(1), discard: f(3) }), "1 red file is left out; commit it one at a time.");
-  assert.equal(bulkNote({ commit: f(0), red: f(2), discard: f(2) }), "2 red files are left out; commit them one at a time.", "red already explains Commit 0");
-  assert.equal(bulkNote({ commit: f(0), red: f(0), discard: f(2) }), "None of these can be committed.");
-  assert.equal(bulkNote({ commit: f(2), red: f(0), discard: f(0) }), "None of these can be discarded.");
-  assert.equal(bulkNote({ commit: f(2), red: f(0), discard: f(2) }), "");
+  const plan = (commit: number, red: number, discard: number, empty = 0) => ({ commit: f(commit), red: f(red), empty: f(empty), discard: f(discard) });
+  assert.equal(bulkNote(plan(2, 2, 4)), "2 red files are left out; commit them one at a time.");
+  assert.equal(bulkNote(plan(2, 1, 3)), "1 red file is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(0, 2, 2)), "2 red files are left out; commit them one at a time.", "red already explains Commit 0");
+  assert.equal(bulkNote(plan(0, 0, 2)), "None of these can be committed.");
+  assert.equal(bulkNote(plan(2, 0, 0)), "None of these can be discarded.");
+  assert.equal(bulkNote(plan(2, 0, 2)), "");
+  assert.equal(bulkNote(plan(2, 0, 3, 1)), "1 file has a statement with no new rows and is left out; commit it one at a time.");
+  assert.equal(bulkNote(plan(2, 0, 4, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.");
+  assert.equal(bulkNote(plan(0, 0, 2, 2)), "2 files have a statement with no new rows and are left out; commit them one at a time.", "empty already explains Commit 0");
+  assert.equal(bulkNote(plan(1, 1, 3, 1)), "1 red file is left out; commit it one at a time. 1 file has a statement with no new rows and is left out; commit it one at a time.");
+});
+
+test("commitNow: a file whose rows came in with the commit before it is left out", () => {
+  const v = (ID: string, Status: string, Known = 0) => ({ ID, SHA: ID + "-sha", Status, Statements: [{ Rows: 4, Known }] });
+  const before = [v("a", "balanced"), v("b", "balanced"), v("c", "balanced")];
+  assert.equal(commitNow(before, "b"), before[1]);
+  const after = [v("a", "committed"), v("b", "balanced", 4), v("c", "refused")];
+  assert.equal(commitNow(after, "b"), undefined, "all known now");
+  assert.equal(commitNow(after, "c"), undefined, "refused now");
+  assert.equal(commitNow(after, "gone"), undefined, "no longer listed");
+});
+
+test("sameFile matches by ID, since a reload gives a card a new object, and by object without one", () => {
+  const v = (ID: string) => ({ ID });
+  const local = v("");
+  assert.equal(sameFile(v("a"), v("a")), true);
+  assert.equal(sameFile(v("a"), v("b")), false);
+  assert.equal(sameFile(local, v("")), false, "an empty ID matches nothing");
+  assert.equal(sameFile(local, local), true);
 });
 
 test("bulkResult sums a batch up in one sentence, with the first raw error", () => {
   assert.equal(bulkResult("Committed", 4, []), "Committed 4 files.");
   assert.equal(bulkResult("Committed", 4, ["first", "second"]), "Committed 4 files. 2 failed: first");
   assert.equal(bulkResult("Committed", 0, ["only"]), "1 failed: only");
+  assert.equal(bulkResult("Committed", 1, [], 1), "Committed 1 file. 1 was left out; its card says why.");
+  assert.equal(bulkResult("Committed", 1, ["first"], 2), "Committed 1 file. 2 were left out; their cards say why. 1 failed: first");
 });
 
 test("needsNewWallet: a needs-account statement with no account and no candidates", () => {
@@ -181,4 +218,67 @@ test("waitingStatements lists each statement that needs a new wallet, with its f
   const picking = { ID: "f2", Status: "needs-account", Statements: [st(0, { Candidates: [{ ID: "a", Wallet: "A" }] })] };
   assert.deepEqual(waitingStatements([waiting, picking]).map((w) => [w.view.ID, w.s.Index]), [["f1", 0], ["f1", 2]]);
   assert.deepEqual(waitingStatements([picking]), []);
+});
+
+test("knownText words the rows a wallet already has, and nothing when none or not meant", () => {
+  const st = (Rows: number, Known: number, over = {}) => ({ Rows, Known, Refused: "", AccountID: "a", ...over });
+  const open = { Status: "balanced" };
+  assert.equal(knownText(open, st(14, 0)), "");
+  assert.equal(knownText(open, st(14, 2)), "2 of 14 rows are already in this wallet.");
+  assert.equal(knownText(open, st(14, 1)), "1 of 14 rows is already in this wallet.");
+  assert.equal(knownText(open, st(4, 4)), "All 4 rows are already in this wallet. Committing would add an empty statement.");
+  assert.equal(knownText(open, st(1, 1)), "The only row is already in this wallet. Committing would add an empty statement.");
+  assert.equal(knownText({ Status: "committed" }, st(4, 4)), "", "committed");
+  assert.equal(knownText(open, st(4, 4, { Refused: "Its dates overlap." })), "", "refused");
+  assert.equal(knownText(open, st(4, 4, { AccountID: "" })), "", "no account");
+  assert.equal(knownText(open, st(0, 0)), "", "no rows");
+});
+
+test("waitingText gives the card's reason, or nothing", () => {
+  assert.equal(waitingText({ Waiting: "its dates overlap a statement already in this wallet" }), "Waiting for you: its dates overlap a statement already in this wallet.");
+  assert.equal(waitingText({ Waiting: "" }), "");
+});
+
+test("folderToast counts what a look committed and left waiting", () => {
+  const look = (Committed: number, Waiting: number) => ({ Committed, Waiting, Folder: { Path: "C:\\sample", Commit: true, Missing: false, Unrecognised: [] } });
+  assert.equal(folderToast(look(3, 1)), "3 files committed from your folder. 1 is waiting for you.");
+  assert.equal(folderToast(look(1, 2)), "1 file committed from your folder. 2 are waiting for you.");
+  assert.equal(folderToast(look(3, 0)), "3 files committed from your folder.");
+  assert.equal(folderToast(look(0, 1)), "1 file from your folder is waiting for you.");
+  assert.equal(folderToast(look(0, 2)), "2 files from your folder are waiting for you.");
+  assert.equal(folderToast(look(0, 0)), "", "only the folder lines changed");
+});
+
+test("unrecognisedText and missingText", () => {
+  const folder = (Path: string, Missing: boolean) => ({ Path, Commit: true, Missing, Unrecognised: [] });
+  assert.equal(unrecognisedText(1), "1 file in the statement folder wasn't recognised.");
+  assert.equal(unrecognisedText(2), "2 files in the statement folder weren't recognised.");
+  assert.equal(missingText(folder("C:\\sample\\statements", true)), "The statement folder can't be found: C:\\sample\\statements");
+  assert.equal(missingText(folder("C:\\sample\\statements", false)), "", "found");
+  assert.equal(missingText(folder("", true)), "", "no folder chosen");
+});
+
+test("refreshFiles keeps unchanged and kept cards, takes the rest from Go and drops what Go dropped", () => {
+  const v = (ID: string, Known = 0) => ({ ID, SHA: ID, Status: "balanced", Known });
+  const [a, b, c] = [v("a"), v("b"), v("c")];
+  const local = { ID: "", SHA: "", Status: "duplicate" };
+  const fresh = [{ ...a }, v("b", 3), { ...c, Known: 1 }, v("d"), local];
+  const out = refreshFiles([a, b, c, local], fresh, new Set(["c"]));
+  assert.equal(out[0], a, "equal view: the same object, so its card stays");
+  assert.equal(out[1], fresh[1], "changed view: Go's");
+  assert.equal(out[2], c, "a card in keep (typed in, or mid-commit) keeps its view");
+  assert.equal(out[3], fresh[3], "a new file");
+  assert.equal(out[4], local, "a view without an ID is its own");
+  assert.deepEqual(refreshFiles([a, b, local], [{ ...b }], new Set()).map((x) => x.ID), ["b"], "a file left out of the list leaves");
+});
+
+test("planKey tells when the bulk bar needs rebuilding: another file, count or busy state, not the same ones again", () => {
+  const f = (...ids: string[]) => ids.map((ID) => ({ ID }));
+  const plan = (commit: string[], red: string[] = [], empty: string[] = [], discard = commit) => ({ commit: f(...commit), red: f(...red), empty: f(...empty), discard: f(...discard) });
+  const key = planKey(plan(["a", "b"]), 2, false);
+  assert.equal(planKey(plan(["a", "b"]), 2, false), key, "same files");
+  assert.notEqual(planKey(plan(["a", "c"]), 2, false), key, "another file commits");
+  assert.notEqual(planKey(plan(["a"], [], ["b"], ["a", "b"]), 2, false), key, "b moved to empty, same counts of discard");
+  assert.notEqual(planKey(plan(["a", "b"]), 3, false), key, "selected count");
+  assert.notEqual(planKey(plan(["a", "b"]), 2, true), key, "busy");
 });

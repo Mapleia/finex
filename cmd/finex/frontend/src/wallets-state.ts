@@ -1,6 +1,6 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
 import { count } from "./count.ts";
-import type { BackfillView, ExportView, RemovedFile, StatementBlock, TxnRow } from "./models.d.ts";
+import type { BackfillView, ExportView, RemovedFile, StatementBlock, TxnRow, WalletBalance } from "./models.d.ts";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
@@ -52,6 +52,14 @@ export interface RowFilter {
 // when the amount is unknown.
 export function startingAmountText(amount: string, currency: string): string {
   return amount ? `Starting amount: ${amount} ${currency}` : "";
+}
+
+/** balanceText is the wallet view's balance line, or undefined when no balance is known. */
+export function balanceText(b: WalletBalance, currency: string): { label: string; amount: string; detail: string; off: boolean } | undefined {
+  if (!b.Amount) return undefined;
+  const compared = b.OffBy ? `. The newest statement says ${b.Bank} ${currency}, off by ${b.OffBy} ${currency}`
+    : b.Bank ? ", matches the newest statement" : "";
+  return { label: b.Contributions ? "Net contributions" : "Balance", amount: `${b.Amount} ${currency}`, detail: `on ${b.Date}${compared}`, off: b.OffBy !== "" && !b.Accepted };
 }
 
 // filterRows keeps the rows every ticked filter accepts, in order. It hides

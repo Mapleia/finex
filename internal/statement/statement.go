@@ -141,6 +141,7 @@ type Statement struct {
 	Opening, Closing *money.Minor
 	IDMethod         string // "content", "filename", or "" when the user must supply the account
 	Txns             []Txn  // in statement order, oldest first
+	NoActivity       bool   // the bank says in words that the period has no transactions
 }
 
 // Flow sums the rows into money in (positive) and money out (negative).

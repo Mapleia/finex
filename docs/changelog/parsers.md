@@ -22,7 +22,7 @@ A parser may set `Reject`. When no parser claims a file, the first non-empty `Re
 
 ## Shared statement and money helpers for parsers
 
-*Where:* `internal/statement`, `internal/money` · *Updated:* 2026-12-14
+*Where:* `internal/statement`, `internal/money` · *Updated:* 2026-12-15
 
 Rules that more than one parser needs live once, next to the type they act on:
 
@@ -30,6 +30,8 @@ Rules that more than one parser needs live once, next to the type they act on:
 - `statement.YearlessDate(to, month, day)` dates a month and day printed without a year: the year of the statement's `To`, minus one when the month is after `To`'s month. `YearlessDates` does it for a row's transaction and posting dates. An impossible day (Feb 29 in a common year included) or unknown month is an error.
 - `statement.Day(date, posted)` is a row's posting date, or its date when it has none.
 - `File.IsPDF` checks the `%PDF-` header. `File.CSV(required...)` skips a UTF-8 BOM (`statement.UTF8BOM`), reads the header and returns the row reader and column indexes by name, or an error naming a missing required column; the CSV parsers use it to detect and parse. `Txn.SetForeign` fills the foreign fields and writes a leading "." rate as "0.".
+- `statement.Only` finds a header value that must be printed, and `statement.Agreed` one that may be; both refuse a value printed twice with differences, naming it by its label and quoting nothing.
+- `statement.ReadRows` signs rows printed without a sign. Each row lists its possible readings (amount, and the balance after it if printed); it returns the one combination that leads from the opening through every printed balance to the closing, or a `*ReadingError` naming the row where none or more than one fits. It follows paths keyed by balance, so rows with no balance between them stay cheap, and gives up as ambiguous past 65,536 balances at once.
 - `Statement.Flow` sums rows into money in and money out (negative); `RowsSum` is their net.
 - `money.DecimalsOf` returns a currency's decimals or `unsupported currency "XYZ"`; `money.Owed` parses a printed card balance and negates it into wallet sign.
 
@@ -37,11 +39,11 @@ Errors carry no package prefix; most parsers add theirs, and `wise` and `wsactiv
 
 **Why:** the same lines were copied in two to five parsers and in reconcile. The year is chosen before the date is built, so the Dec-to-Jan rollover and a Feb 29 row in a January statement come out right everywhere.
 
-## `parsers.Registry` lists eight parsers, and no fixture is claimed by two
+## `parsers.Registry` lists nine parsers, and no fixture is claimed by two
 
-*Where:* `internal/parsers` · *Updated:* 2026-11-28
+*Where:* `internal/parsers` · *Updated:* 2026-12-15
 
-The registry holds, in order: `rbcvisa`, `rbcqbo`, `wise`, `simplii` (chequing and savings), `simpliivisa`, `amexpdf`, `wscash`, `wsactivities`. `TestEachFixtureHasOneParser` wraps every `testdata` file as a drop would and requires that its folder's parser returns `Content` and every other parser `None`. Wise's transaction-history file must be claimed by no parser. A `testdata` folder missing from the test's folder-to-ID map fails the test.
+The registry holds, in order: `rbcvisa`, `rbcqbo`, `rbcchequing` (chequing and savings), `wise`, `simplii` (chequing and savings), `simpliivisa`, `amexpdf`, `wscash`, `wsactivities`. `TestEachFixtureHasOneParser` wraps every `testdata` file as a drop would and requires that its folder's parser returns `Content` and every other parser `None`. Wise's transaction-history file must be claimed by no parser. A `testdata` folder missing from the test's folder-to-ID map fails the test.
 
 **Why:** two parsers tied at `Content` give `ErrAmbiguous`, and a parser claiming another format's file would misread it. A new parser is caught here before a real drop does.
 
@@ -109,6 +111,28 @@ A QBO file carries only the ledger balance as of the download (`<LEDGERBAL><BALA
 
 **Why:** RBC's QBO has no opening balance, so a per-statement check proves nothing; only the account's running total against what RBC shows today can catch a missing or doubled row.
 
+## RBC chequing PDF rows are signed by the balances, then by the columns
+
+*Where:* `internal/parsers/rbcchequing` · *Updated:* 2026-12-15
+
+`rbc-chequing-pdf` reads `-raw` for everything but the columns. Amounts print unsigned, and only some rows print a running balance. `statement.ReadRows` picks the signs that fit every printed balance and the closing balance. When more than one way fits, such as two equal amounts between two balances, the parser reads `-table`: on each page, amounts starting in exactly two columns at least 6 characters apart are withdrawals (left) and deposits (right). A page whose `-table` rows don't match its `-raw` rows gives no signs. If the rows still read two ways, or the columns contradict the balances, the file is refused.
+
+The summary must add up, the Opening and Closing Balance rows must equal it, and the rows must give both printed totals. The proof is `ProofStatement`, since opening and closing are printed and not every row has a balance. Rows carry no `Balance` and no `SourceID`.
+
+On each page rows start after the column titles. The legal footer is skipped, because some pages print rows after it, and `Important information about your account` ends the page. Page header or margin text among the rows, and text with no amount, are refused.
+
+`From` is the printed From plus one day. An account's first statement prints `Your opening balance` without a date; its `From` is the printed day, when the account opened and may already have rows. `Account` is the account number without its dash, as in the QBO's `ACCTID`, so one `Match` fits both. Errors name rows by number and date and quote no amount or description.
+
+**Why:** `-table` glues words together, so descriptions can't come from it, and `-raw` loses the columns. Column positions move from page to page, so header offsets can't be trusted. RBC prints the previous statement's closing day as From, with that day's rows in the previous statement; keeping it would make neighbouring statements overlap by a day. A wrong sign on two equal rows passes every balance check, so it is refused, never guessed.
+
+## One parser reads RBC chequing and savings PDFs
+
+*Where:* `internal/parsers/rbcchequing` · *Updated:* 2026-12-15
+
+The title line gives the kind: `Your RBC personal banking` is chequing, `Your RBC personal savings` is savings, and a file with both is refused. Everything else is read the same way. A month without transactions prints `- No activity for this period - - -` in place of the rows and both balance rows; it gives a statement with no rows, whose summary must still show equal balances and zero totals. The parser keeps the ID `rbc-chequing-pdf`, because ledgers store it.
+
+**Why:** RBC prints both on one form. A quiet month still counts for the missing-statement check and the balance chain.
+
 ## One Simplii parser reads chequing and savings statements
 
 *Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
@@ -119,9 +143,9 @@ A QBO file carries only the ledger balance as of the download (`<LEDGERBAL><BALA
 
 ## Simplii rows take their direction from the running balance
 
-*Where:* `internal/parsers/simplii` · *Updated:* 2026-11-28
+*Where:* `internal/parsers/simplii` · *Updated:* 2026-12-15
 
-Rows run from `BALANCE FORWARD <amount>` (the opening) to `closing balance <amount>`. A row starts at `Mon DD Mon DD description` (transaction date, effective date) and holds exactly two money tokens, at the end of that line or on token-only lines after it; any other count is an error. The parser reads each row as amount ±a with balance b, or ±b with balance a, keeps readings where the previous balance plus the amount gives the balance, and follows every surviving reading. Only the reading that reaches the closing balance counts: none is an error, and two that reach it with different amounts are refused as ambiguous. The row, `BALANCE FORWARD` and `closing balance` shapes are assumed and each sits in one regexp (`rowRe`, `openingRe`, `closingRe`) for checking against real files.
+Rows run from `BALANCE FORWARD <amount>` (the opening) to `closing balance <amount>`. A row starts at `Mon DD Mon DD description` (transaction date, effective date) and holds exactly two money tokens, at the end of that line or on token-only lines after it; any other count is an error. The parser reads each row as amount ±a with balance b, or ±b with balance a, keeps readings where the previous balance plus the amount gives the balance, and follows every surviving reading with `statement.ReadRows`. Only the reading that reaches the closing balance counts: none is an error, and two that reach it with different amounts are refused as ambiguous. The row, `BALANCE FORWARD` and `closing balance` shapes are assumed and each sits in one regexp (`rowRe`, `openingRe`, `closingRe`) for checking against real files.
 
 Lines between those two markers that are neither a row start nor token-only lines (page headers, `Page 1 of 2`, a repeated period line, column titles, labelled totals) are skipped, and a wrapped description's second line is dropped. A row has no `SourceID`, so the ledger keys it by (statement, position); Simplii statements don't overlap.
 
@@ -190,7 +214,7 @@ Each kept row's `SourceID` is `account|currency|date|amountMinor|description#n` 
 - `Samples` skips the test when `FINEX_PRIVATE_SAMPLES`, the files, or `pdftotext` with `FINEX_PDFTOTEXT` unset are missing, but fails it when `FINEX_PDFTOTEXT` is set to a path that doesn't exist, so a typo can't skip the PDF suite and still print ok.
 - `MustParse` and `Chain` name a failing file and print nothing from it, since parse errors can quote statement lines. The exception is a `*pdftext.CopyProtectedError`, whose fixed sentence `MustParse` prints, since it holds no statement data and says why the file can't be read.
 - `Chain` sorts statements by period and checks them with `reconcile.Chain`. It also reports, by file name, each adjacent pair `reconcile.Comparable` says can't be compared (overlapping periods or a missing balance), so a parse that broke one period or balance can't pass having checked the rest.
-- `ChainRuns` sorts the statements and calls `Chain` on each run of back-to-back periods, for a sample folder that skips months (Amex, Wealthsimple Cash). RBC Visa uses `Chain` over all its statements, so a missing month fails it.
+- `ChainRuns` sorts the statements and calls `Chain` on each run of back-to-back periods, for a sample folder that skips months (Amex, Wealthsimple Cash). RBC Visa and RBC chequing PDFs use `Chain` over all their statements, so a missing month fails them.
 - A real-sample test logs "ok" only while the test has not failed.
 - Only `_test.go` files import the package, and it may import `reconcile` (`docs/architecture.md`).
 

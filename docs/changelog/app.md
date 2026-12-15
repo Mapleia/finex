@@ -101,7 +101,7 @@ A committed file has no Message. Its card shows only what belongs to that file, 
 
 *Where:* `cmd/finex/frontend/src/toast.ts` · *Updated:* 2026-12-03
 
-A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Toasts stack, close after 6 seconds or on ×, and use `role="alert"` for errors. `toastError(err)` is the one way screens show an error toast. Start over shows its `Warning`, when set, as an error toast.
+A problem the user can fix shows as a toast in the bottom-right corner with Go's own message, first line only, never a stack trace or an "Error:" prefix (`errorText`). Errors use `role="alert"`; how toasts stack and close is in "Toasts are a stack of cards". `toastError(err)` is the one way screens show an error toast. Start over shows its `Warning`, when set, as an error toast.
 
 - Settings, Wallets account-form and Categorize errors are toasted as-is; focus stays put and the page doesn't guess a field from the message. A period or date error on a Files card focuses the field just changed.
 - Categorize enables Apply whenever `canApply` allows; a Category not in the user's list is cleared, focused and toasted. Text left in Labels becomes a label on Apply as typed (an existing spelling wins on a case-only match).
@@ -167,11 +167,21 @@ The view is the wallet's header (its state pill beside the name), then Backfill 
 
 **Why:** filters and a jump act on the list, so they sit on it, not between it and the Backfill table; one left edge and one rule style keep the sections readable as sections. A pill far from its name reads as belonging to nothing. About seven years of monthly statements is too long to scroll, and the year a problem sits in shouldn't be hidden: red years are marked and the first open goes to the newest one. A statement counts in the year it starts.
 
+## Wallet view: the wallet's balance
+
+*Where:* `internal/appcore/wallets.go` (`walletBalance`), `cmd/finex/frontend/src/wallets-state.ts` (`balanceText`) · *Updated:* 2026-12-15
+
+Under its name the wallet view shows `Balance`: `export.BalanceStart` plus every stored row, dated by the To of the statement that ends last, and compared with the closing that statement gives. Of several statements ending that day, it compares with one that disagrees if any does. It says how far off it is when they differ: in the error colour, or in the hint colour once nothing blocks the wallet (`WalletBalance.Accepted`), which means the user accepted the gap. With no known starting amount there is no line; with no closing there is no comparison. Investment and mirrored wallets say "Net contributions".
+
+`BalanceStart` is the starting amount until the first export. After it, it is worked out again from the statements since that export's anchor, because an older statement stored between saving and confirming the export adds rows the recorded amount already counts.
+
+**Why:** summing the rows gives what the budgeting app will show after every import, and comparing it with the newest statement shows missing or wrong rows anywhere in the wallet, which copying the last closing would hide. Investment wallets have no market value in their statements, so the figure mustn't be read as one. An accepted gap stays in the text, since the budgeting app will show the same figure.
+
 ## Wallet view: Remove a statement's file
 
 *Where:* `internal/appcore/wallets.go` (`RemoveFile`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-15
 
-Each statement band has a Remove button, which asks in a `confirmDialog` and then calls `RemoveFile` with the band's `FileSHA`. `appcore` first writes `backups\finex-before-remove-file-<timestamp>.db` and stops if that fails. `ledger.RemoveFile`, the rules and pairing then run in one transaction. Every built export that isn't saved is dropped; a saved one stays, so it can still be confirmed. The toast shows the counts Go returns.
+Each statement band has a Remove button, beside Open statement (see the statement folder entry below), which asks in a `confirmDialog` and then calls `RemoveFile` with the band's `FileSHA`. `appcore` first writes `backups\finex-before-remove-file-<timestamp>.db` and stops if that fails. `ledger.RemoveFile`, the rules and pairing then run in one transaction. Every built export that isn't saved is dropped; a saved one stays, so it can still be confirmed. The toast shows the counts Go returns.
 
 The confirm's counts (`FileStatements`, `FileRows`) are for the band's own file, found by SHA and covering every wallet the file touches. A mirrored wallet's band has an empty `FileSHA` and no button.
 
@@ -240,9 +250,9 @@ The account form has a "No statements (mirrored)" checkbox. Checked, the form se
 
 ## Start over
 
-*Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-14
+*Where:* `internal/appcore/settings.go`, `internal/ledger/backup.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-15
 
-`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs and export history, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. It returns `StartOverResult`: the backup's path, and a `Warning` when the ledger was emptied but the debug-log setting couldn't be written back. It is the only write with a `Warning`: deleting `finex.db` can't be rolled back like the other writes, so the reset stands and the warning says what is missing. The page toasts the path, then any warning. `Core.BackupDir` gives the folder for the confirm text.
+`Core.StartOver` empties the ledger: accounts, categories, files, statements, rows, rules, dismissed rule suggestions, pairs and export history, the statement folder with its switch and remembered files, plus the files screen's pending list and the built exports held in memory. It keeps the debug-log setting, which it reads before the reset and writes back after, so the switch doesn't change behind the user's back. If the looks at the statement folder never started because the stored list couldn't be read, they start now. It returns `StartOverResult`: the backup's path, and a `Warning` when the ledger was emptied but the debug-log setting couldn't be written back. It is the only write with a `Warning`: deleting `finex.db` can't be rolled back like the other writes, so the reset stands and the warning says what is missing. The page toasts the path, then any warning. `Core.BackupDir` gives the folder for the confirm text.
 
 The backup comes first. `Ledger.BackupReset` copies the database with `VACUUM INTO` to `backups\finex-reset-YYYYMMDD-HHMMSS.db` (UTC; a second one in the same second gets a `-001` suffix), then opens the copy, runs SQLite's `PRAGMA quick_check` over it and reads its accounts. If the copy can't be made or fails a check, the file is removed, the error is returned and nothing else has happened. Only then does `StartOver` close the ledger, delete `finex.db` (then `-wal` and `-shm` when present) and open a fresh one at the current schema version. If deleting `finex.db` fails, the ledger is reopened with its data intact and the backup stays. Once `finex.db` is deleted, the pending files and built exports are cleared whatever happens next, since they describe accounts that no longer exist. If the ledger can't be reopened after a failure, no database handle is kept and every screen shows that error, as after a failed boot.
 
@@ -284,6 +294,16 @@ The page shows Retry on those two statuses (`canRetry`). While Go works, the but
 
 **Why:** the usual cause of a failed parse is outside the app (a file still being written, a missing PDF reader, a wrong zip), and dropping the file again would lose its place in the list.
 
+## Opening a statement's file
+
+*Where:* `internal/appcore/open.go`, `cmd/finex/files.go` · *Updated:* 2026-12-15
+
+`OpenListed(id)` and `OpenStored(sha)` open the file a card or a stored statement was read from. `appcore` finds the path (`ListedTarget`, `StoredTarget`) and returns an `OpenTarget`; `cmd/finex` passes it to Explorer, which starts the user's own viewer. A file from a zip opens Explorer with the zip selected. Before that Go checks that the extension is in `StatementExts` (`.zip` for a zip entry) and that the bytes still have the SHA finex read. A file that is missing, changed or of another type is an error naming the path or the reason, and so is Explorer failing to start. `CanOpen` on `FileView` and `StatementBlock` says whether a path was kept: files committed before finex stored paths, and entries never read, have none.
+
+Every commit stores the path, the zip entry name and whether finex committed the file by itself (`ledger.FileSource`), set from the entry's source in `settle` and `commit`.
+
+**Why:** the page is untrusted, so it sends an ID or SHA, never a path. The extension and SHA checks keep a stored path from starting a program, or showing a different file than the one whose rows are stored. The file is read outside the Core's lock, so a slow drive doesn't hold up other calls.
+
 ## The account sits beside the format
 
 *Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`headerAccount`) · *Updated:* 2026-12-02
@@ -292,19 +312,27 @@ A one-statement file's card shows its account on the header line next to the for
 
 **Why:** the format and the account together say where the file goes, so they're read in one place. A file with several statements can belong to several accounts, so each statement names its own.
 
-## Toasts slide when the stack changes
+## Toasts are a stack of cards
 
-*Where:* `cmd/finex/frontend/src/toast.ts` (`slide`) · *Updated:* 2026-12-02
+*Where:* `cmd/finex/frontend/src/toast.ts`, `styles.css` · *Updated:* 2026-12-15
 
-The newest toast goes at the bottom. When one arrives or closes, the others slide to their new place. Each toast's old place is measured as drawn, mid-slide included; its running slide is cancelled before the new place is measured, so a second change within a slide starts from where the toast is. Under reduced motion they move without animation.
+The newest toast is in front; the two before it show their top edge, and hover or keyboard focus fans the stack out. A toast closes on ×. One that answers the user's own click also closes after 6 seconds, counted only while it is in front (`time`). One about work the user didn't start has `stay` set and waits for ×: a look at the statement folder, and `file:notsaved`. The stack and its motion are CSS; under reduced motion nothing moves and the spinner stands still.
 
-**Why:** a jump hides that an earlier toast was pushed up rather than replaced. A commit toast and an error toast often arrive together, so a slide must restart from where it is.
+**Why:** a folder result shown for 6 seconds was missed by a user looking elsewhere. Toasts often arrive in pairs (a commit and its counts), so one behind another mustn't time out unseen.
+
+## The page shows when finex reads the statement folder
+
+*Where:* `internal/appcore/folder.go` (`showReading`), `cmd/finex/frontend/src/files.ts` · *Updated:* 2026-12-15
+
+`folder:reading` carries true when a look first sees a new file, and false once no file is left to read, after that look's `folder:looked`. The page shows a toast with a spinner between the two, on every screen. Turning the folder off, choosing another and Start over end it. At the first look after a start every file in the folder is new to finex, so only one it has to parse counts. A file that can't be read doesn't count, since each look tries it again.
+
+**Why:** a file is read at the second look, at least 5 seconds after it lands, and a large batch takes longer. Without a sign the folder seems not to work.
 
 ## The files list survives a restart
 
-*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-02
+*Where:* `internal/appcore/files.go`, `appcore.go`, `internal/ledger/pending.go` · *Updated:* 2026-12-15
 
-Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and each restored entry once read save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name) and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored, unless the Files switch below is on. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
+Every change to the files list is written to `pending_files` as it happens: `AddFiles`, `EditFile`, `RetryFile` and each restored entry once read save the whole list in order, `DiscardFile` deletes its entry, and `CommitFile` deletes it inside its transaction, so a failed commit leaves it stored. A row holds the entry's ID, its source (path, plus the zip entry name), whether it came from the statement folder and the user's edits, the latest per statement; never the file's bytes or rows. A committed entry stays on screen for the session but isn't stored, unless the Files switch below is on. A repeat of a listed file has no ID and isn't stored; a file already in the ledger is stored, as is a failed one, so it can be retried.
 
 On the first `Boot` that opens the ledger, each stored entry is listed at once as `reading`, under its stored ID with its edits, and `Boot` returns. Its source is then read again through `intake` (a zip once for all its entries) and read as `AddFiles` reads a file, and its edits are applied one by one as `EditFile` would. An edit naming a removed account, or one that no longer applies, is dropped and the entry shows its normal state. A source that is gone becomes an `error` entry that Retry and Discard handle; a failed entry keeps its edits for the retry. Two stored entries whose files now hold the same bytes: the one read second becomes a `duplicate` that keeps its ID. New IDs continue after the highest stored one.
 
@@ -322,6 +350,41 @@ A file can't wedge the app. Reading one file is capped at 60 seconds (`extractTi
 
 **Why:** a long list held the lock for the whole read, so the first screen's first call waited, and a hung pdftotext or a panicking parser on a stored file blocked or crashed every launch. 4 reads keep pdftotext busy without swamping a laptop, however many drops or retries overlap. Discard is refused while reading so a result never lands on an entry the user removed; the timeout bounds that wait.
 
+## The statement folder
+
+*Where:* `internal/appcore/folder.go`, `cmd/finex/settings.go` · *Updated:* 2026-12-15
+
+finex picks statements up from one folder, chosen with `ChooseStatementFolder` (a Go dialog) and turned off with `StopStatementFolder`. Choosing it stores the names of the files in it, in one folded letter case since Windows ignores case (`foldName`). From the first `Boot`, a goroutine calls `lookFolder` every 5 seconds (`lookEvery`). One look:
+
+- Lists the top level and keeps files whose extension is in `StatementExts`, or `.zip`. A file is read once its size and modified time are the same on two looks in a row. `os.Stat` gives the size, because a folder listing can show an old one for a file still being written. If the bytes read aren't the size and modified time the look saw, the file counts as unread and later looks try it again.
+- Reads, hashes and parses up to 4 files at a time without the Core's lock, through the same `read` a drop uses.
+- Under the lock, drops everything if the folder was chosen again or stopped, Start over ran or the app is closing. If a file in the list is being read, whose dates could hold an arrival back, the look lists nothing and keeps what it parsed for the next look. Choosing a folder and Start over replace `Core.folder`, which is how a look can tell.
+- Otherwise lists the new files, then stores the list and every SHA in one transaction. If that fails nothing is listed or remembered, the page gets one `file:notsaved`, and the next look tries again with what was parsed.
+- Then commits the new files one at a time, each only when the switch (`folder_commit`, on unless stored as `off`) is on and `ingest.Hold` gives no reason to wait. The write is `commit`, the one `CommitFile` uses.
+
+Only a look's own new files are ever committed, so a file that waits stays the user's, also after a restart. A file waits whatever `Hold` says when its name was in the folder when that was chosen, when it has the same bytes as such a file (plain or in a zip), or when finex didn't recognise it before. A failed commit leaves the card with the error in `Message` until the user edits or commits it.
+
+A SHA already remembered, in the ledger or in the list gets no card. A zip is remembered by its own SHA and by those of its listed entries, so an entry removed or discarded doesn't come back as a plain file. A zip with no recognised entry, a corrupt one or one that is too large counts as unrecognised. In any other zip, an entry with a statement's extension that finex doesn't recognise gets a "Not supported" card, and one that can't be unpacked an error card; entries with other extensions are left out. The zip isn't opened again, so without a card such a statement would be lost. A file that can't be read, such as a locked one, gets no card: every look tries it, and the debug log notes it once per size and modified time. Unrecognised files are parsed again once per start. One over the zip size limit is never read, so it has no SHA to remember.
+
+The page gets `folder:reading` (see "The page shows when finex reads the statement folder"), a `file:prepared` per new card, then `folder:looked` (`FolderLook`) when a file was listed or committed, or `Missing` or `Unrecognised` changed. `FileView.Waiting` is `Hold`'s reason, or that every check passed (`msgPasses`) for a file that lacks only the click. It is "" when finex's own commit failed, whose error is in `Message`; it is worked out again whenever the view is.
+
+**Why:** nobody looks at these commits, so every doubt and every error ends in waiting or trying again, never in a commit. Storing the list and the SHAs together means a crash can't leave a statement remembered but nowhere to be seen. Polling needs no dependency, and Windows change notifications can be missed, so they would need a full look as well. `Close` doesn't wait for a look, since a folder on a dead network drive can take long to answer; a look writes only after checking under the lock that the app isn't closing. The looks don't start when the stored files list couldn't be read at `Boot`, since saving the first arrival would overwrite it. If a folder is chosen, the first `PendingFiles` then sends a `file:notsaved` saying so; `Boot` can't, since the page listens for events only after it returns.
+
+Two accepted limits. A file that was there at the choice but is renamed before finex first reads it counts as a new arrival. And the names are listed before the lock is taken, so a slow drive can't block the app: if the same folder is chosen again, a look already running can land between the two and commit a file that arrived just before the choice, as it would have without the choice.
+
+## Page: statement folder, known rows and Open statement
+
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts`, `wallets.ts`, `settings.ts`, `files.css`, `wallets.css` · *Updated:* 2026-12-15
+
+- **Known rows:** a statement's card line comes from `knownText`: `2 of 14 rows are already in this wallet.` (`1 of 14 rows is`) as a `.hint`, or, when every row is known, the warning line in the warn colour (`.known-all`). It is "" for a committed, refused or account-less statement, so it never shows a stale count. Commit stays the card's only primary button and stays enabled, so the user can still decide.
+- **Held files:** a card from the folder that waits for the user shows `Waiting for you: <Waiting>.` (`waitingText`; nothing when `Waiting` is ""). A card or band Go committed by itself says `Added automatically` (`Auto`): on the card's format line, and after the file name on the band.
+- **Open statement:** a plain button on the card, before Discard, when `CanOpen` is set, and on the band beside Remove, in one `.buttons` group that never wraps, so both stay on the heading row at 900px. Both call `OpenListed(id)` or `OpenStored(sha)` and toast Go's error text.
+- **One path for the list:** `file:prepared`, `folder:looked`, Files opening, a commit and Discard all end in `sync(list)`, which rebuilds only the cards whose view changed (`refreshFiles`). A card keeps its element, focus and half-typed text when its view is unchanged, when focus is in one of its fields, or while its Commit runs (`committing`); a focused button or card is refocused on the rebuilt card. When focus leaves a card's fields, the list is read again once, so the card catches up. Only the newest `PendingFiles` answer is used, so an older one landing late is dropped, and one the list changed under is read again. A view is matched to its card by ID (`sameFile`), since a reload gives it a new object.
+- **`folder:looked`:** the toast comes from `folderToast`, and is "" when both counts are 0 (only the folder lines changed); the list is then reloaded, because `Waiting`, `Known` and `Refused` change on other cards. The Wallets list reloads only when the event committed something, no wallet is open, no form or panel is open and no list button has focus, and leaves its error line alone. Transfers and Categorize do not listen; they read when picked.
+- **Folder lines:** the Files screen shows `The statement folder can't be found: <path>` when `Missing`, and `N files in the statement folder weren't recognised.` as a `<details>` listing the names. Settings › App has a Statement folder section: the path or the missing line, Choose folder, Stop using this folder, and, once a folder is chosen, the `Commit statements that pass every check` switch (`toggle`). The page sends no path; Go's dialog picks it.
+
+**Why:** the folder fills the list at any moment, so no arrival or reload may take a field's text or focus away. A second update path would need the same care twice. The user commits from the card, so the check that a file adds nothing has to be on it, in words, before the click. `Waiting` is provisional until every restored file is read, so each event reloads the list instead of trusting the cards. A commit reloads it too: it can make every row of another card known, and that card must say so before its own Commit.
+
 ## Reading progress line
 
 *Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`readingLine`) · *Updated:* 2026-12-02
@@ -336,11 +399,11 @@ Picking a row in Categorize's review queue empties the category, the labels and 
 
 ## Files: multi-select, bulk commit and discard
 
-*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`select`, `selectAll`, `prune`, `bulkPlan`, `bulkNote`, `bulkResult`), `files.css` · *Updated:* 2026-12-03
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`select`, `selectAll`, `prune`, `bulkPlan`, `commitNow`, `bulkNote`, `bulkResult`, `planKey`), `files.css` · *Updated:* 2026-12-15
 
-Cards select like files in Explorer (click, Ctrl, Shift, Ctrl+Shift, Ctrl+A, Esc; Space toggles the focused card, Up and Down move focus between cards), keyed by entry ID so the selection survives a re-render. A click that ends a drag-selection of card text leaves the selection alone. A card Go doesn't keep (no ID) is a disabled option of the listbox. With two or more selected, a bar offers `Commit N` and `Discard N`, each counting only the cards it applies to. The bar loops the existing `CommitFile` and `DiscardFile` one file at a time; Go checks each call and no Go API was added. One failure doesn't stop the rest. The page then shows one summing toast, one ledger toast (categorized and paired counts added across the batch), reloads from `PendingFiles` and clears the selection.
+Cards select like files in Explorer (click, Ctrl, Shift, Ctrl+Shift, Ctrl+A, Esc; Space toggles the focused card, Up and Down move focus between cards), keyed by entry ID so the selection survives a re-render. A click that ends a drag-selection of card text leaves the selection alone. A card Go doesn't keep (no ID) is a disabled option of the listbox. With two or more selected, a bar right above the cards offers `Commit N` and `Discard N`, each counting only the cards it applies to. The bar loops the existing `CommitFile` and `DiscardFile` one file at a time; Go checks each call and no Go API was added. One failure doesn't stop the rest. The page then shows one summing toast, one ledger toast (categorized and paired counts added across the batch), reloads from `PendingFiles` and clears the selection.
 
-Bulk commit leaves red files out and says so. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. Discard follows the card's rule (not reading, not committed), since it never records a figure.
+Bulk commit leaves red files out and says so. It also leaves out a balanced file with a statement whose rows the wallet already has (`BulkPlan.empty`, from `allKnown`), with its own note. It reads Go's list again before each commit and leaves out a file `bulkPlan` no longer takes (`commitNow`), since the commit before can have stored its rows; the toast counts those. The bar is rebuilt only when `planKey` changes, so a keyboard user's focus on its buttons survives reloads that change nothing. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. A file whose rows are all known would add an empty statement; one at a time, the card's warning is in front of the user. Discard follows the card's rule (not reading, not committed), since it never records a figure.
 
 ## Categorize's review queue is grouped by wallet
 
