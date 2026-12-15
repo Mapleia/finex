@@ -293,7 +293,7 @@ func TestRefusalUsesPostedDate(t *testing.T) {
 		return statement.Statement{Account: "11111111", Currency: "CAD", From: d(1, 1), To: d(2, 1), Txns: []statement.Txn{x}}
 	}
 	// Dated and posted the day before the anchor: inside the exported opening.
-	msg, err := refusal(led, "wise-cad", jan(statement.Txn{Date: d(1, 31), Posted: d(1, 31), Amount: -500, Description: "Sample Shop", SourceID: "CARD-2"}))
+	msg, err := refusal(parsers.Registry(), led, "wise-cad", "wise-balance-csv", jan(statement.Txn{Date: d(1, 31), Posted: d(1, 31), Amount: -500, Description: "Sample Shop", SourceID: "CARD-2"}))
 	if err != nil || msg != "1 new row is posted before 2024-02-01, where this account's first export opened. "+
 		"The balance exported then already includes it, so adding it now would count it twice." {
 		t.Errorf("refusal = %q, %v; want the posted-before sentence", msg, err)
@@ -303,7 +303,7 @@ func TestRefusalUsesPostedDate(t *testing.T) {
 		{Date: d(2, 1), Posted: d(2, 1), Amount: -700, Description: "Sample Bakery", SourceID: "CARD-3"},
 		{Date: d(1, 29), Posted: d(2, 1), Amount: -800, Description: "Sample Grocer", SourceID: "CARD-4"},
 	} {
-		if msg, err := refusal(led, "wise-cad", jan(x)); err != nil || msg != "" {
+		if msg, err := refusal(parsers.Registry(), led, "wise-cad", "wise-balance-csv", jan(x)); err != nil || msg != "" {
 			t.Errorf("refusal(%s posted %s) = %q, %v; want none", x.Date.Format(time.DateOnly), x.Posted.Format(time.DateOnly), msg, err)
 		}
 	}
@@ -768,5 +768,54 @@ func TestSamePeriodRowlessAndCorrected(t *testing.T) {
 	p := Prepare(parsers.Registry(), wise, statement.NewFile(cadName, []byte(wiseHeader+fmt.Sprintf(row, "90.00")), nil))
 	if _, err := Commit(parsers.Registry(), wise, p, now); !errors.Is(err, ledger.ErrConflict) {
 		t.Errorf("Commit of a corrected row = %v, want ErrConflict", err)
+	}
+}
+
+// TestOtherFormatOverlapRefused: an RBC chequing wallet takes both the QBO and
+// the PDF, but never both for one day. The PDF runs from 2023-12-13 to
+// 2024-01-12, the QBO from 2024-01-01 to 2024-03-31.
+func TestOtherFormatOverlapRefused(t *testing.T) {
+	reg := parsers.Registry()
+	read := func(path ...string) string {
+		t.Helper()
+		b, err := os.ReadFile(filepath.Join(append([]string{"..", "parsers"}, path...)...))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	text := map[string]string{"-raw": read("rbcchequing", "testdata", "pages.txt"), "-table": read("rbcchequing", "testdata", "pages.table.txt")}
+	pdf := statement.NewFile("january.pdf", []byte("%PDF-sample"), func(_ []byte, mode string) (string, error) { return text[mode], nil })
+	sample := read("rbcqbo", "testdata", "sample.qbo")
+	qbo := statement.NewFile("download.qbo", []byte(sample), nil)
+	// Its first day is the day after the PDF's last.
+	later := statement.NewFile("later.qbo", []byte(strings.NewReplacer("<DTSTART>20240101", "<DTSTART>20240113", "20240105", "20240113").Replace(sample)), nil)
+	refused := func(name, format string) string {
+		return fmt.Sprintf("its dates overlap %q, which is another format (%s). Adding both would count the same transactions twice. "+
+			"Remove that file first, or leave this one out.", name, format)
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second statement.File
+		want          string
+	}{
+		{"QBO then PDF", qbo, pdf, refused("download.qbo", "RBC chequing QBO")},
+		{"PDF then QBO", pdf, qbo, refused("january.pdf", "RBC chequing PDF")},
+		{"QBO then PDF, no shared day", later, pdf, ""},
+		{"PDF then QBO, no shared day", pdf, later, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led := openLedger(t, ledger.Account{ID: "rbc-chequing", Institution: "RBC", Kind: statement.Chequing,
+				Formats: []string{"rbc-chequing-qbo", "rbc-chequing-pdf"}, Currency: "CAD", Wallet: "RBC chequing", Match: "5551234"})
+			mustCommit(t, led, Prepare(reg, led, tc.first))
+			p := Prepare(reg, led, tc.second)
+			if len(p.Statements) != 1 || p.Statements[0].AccountID != "rbc-chequing" || p.Statements[0].Refused != tc.want {
+				t.Fatalf("preview = %+v, want Refused %q", p, tc.want)
+			}
+			p.Statements[0].Refused = "" // Commit must not trust it
+			if _, err := Commit(reg, led, p, now); (err == nil) != (tc.want == "") || err != nil && !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Commit = %v, want the refusal %q", err, tc.want)
+			}
+		})
 	}
 }

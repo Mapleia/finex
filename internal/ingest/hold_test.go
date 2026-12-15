@@ -48,7 +48,7 @@ func holdLedger(t *testing.T) *ledger.Ledger {
 			t.Fatal(err)
 		}
 	}
-	ledgertest.Store(t, led, now,
+	ledgertest.StoreFormat(t, led, now, "test-bank",
 		ledgertest.Row{Account: "chq", Date: "2026-01-05", Amount: -100, Desc: "Sample Cafe", Source: "S1"},
 		ledgertest.Row{Account: "chq", Date: "2026-01-20", Amount: -200, Desc: "Sample Fee"},
 		ledgertest.Row{Account: "chq", Date: "2026-02-04", Amount: -300, Desc: "Sample Shop", Source: "S2"},

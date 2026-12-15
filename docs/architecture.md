@@ -90,6 +90,7 @@ flowchart TD
         parsers
         rbcvisa["parsers/rbcvisa"]
         rbcqbo["parsers/rbcqbo"]
+        rbcchequing["parsers/rbcchequing"]
         wise["parsers/wise"]
         simplii["parsers/simplii"]
         simpliivisa["parsers/simpliivisa"]
@@ -116,8 +117,8 @@ flowchart TD
     export --> ledger & reconcile
     ledger --> statement
     reconcile --> statement
-    parsers --> rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement
-    rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities --> statement
+    parsers --> rbcvisa & rbcqbo & rbcchequing & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement
+    rbcvisa & rbcqbo & rbcchequing & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities --> statement
     pdftext --> proc
 ```
 

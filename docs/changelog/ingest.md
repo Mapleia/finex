@@ -38,6 +38,14 @@ A statement with another period passes, even when it overlaps and all its rows a
 
 **Why:** a re-download can differ in bytes, so the SHA check misses it, and the ledger's dedupe by `SourceID` would store a second statement with no rows of its own, whose balances look off by the period's net change. Only an exact period counts because rows posted late are often repeated in the next statement, which must still be imported.
 
+## A statement of another format over the same days is refused
+
+*Where:* `internal/ingest` (`otherFormat`) · *Updated:* 2026-12-15
+
+A statement is refused when its account stores a statement read by another parser whose period shares a day with it. `Refused` names the earlier file and its format (`its dates overlap "download.qbo", which is another format (RBC chequing QBO). Adding both would count the same transactions twice. Remove that file first, or leave this one out.`). It runs after the same-period check, in `Prepare`, `Revise` and `Commit`, whichever format came first. No format is exempt: RBC chequing's QBO and PDF are the only two that can share a wallet, since an account takes formats of one institution and kind (Wealthsimple Cash is chequing, its activities export investment).
+
+**Why:** two formats give one transaction different ids and descriptions, so neither the `SourceID` dedupe nor the re-import check sees the repeat, and each file adds up on its own.
+
 ## Rows without an id imported again from another file are refused
 
 *Where:* `internal/ingest` (`reimported`) · *Updated:* 2026-12-15

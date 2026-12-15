@@ -1,6 +1,7 @@
 package appcore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -140,6 +141,27 @@ func TestFolderCommitsCleanArrival(t *testing.T) {
 	}
 	if after := snapshot(t, dir); !slices.Equal(after, before) {
 		t.Errorf("the folder's files changed:\n%v\n%v", before, after)
+	}
+}
+
+// TestFolderCommitsRBCChequing: an RBC chequing PDF prints the balances that
+// prove it, so it needs no click.
+func TestFolderCommitsRBCChequing(t *testing.T) {
+	chequing := func(cfg *Config) {
+		cfg.PDF = func(_ context.Context, _ []byte, mode string) (string, error) {
+			name := map[string]string{"-raw": "pages.txt", "-table": "pages.table.txt"}[mode]
+			b, err := os.ReadFile(filepath.Join("..", "parsers", "rbcchequing", "testdata", name))
+			return string(b), err
+		}
+	}
+	c, rec, dir := folderCore(t, nil, chequing)
+	addTestAccount(t, c, ledger.Account{ID: "rbc-chequing", Institution: "RBC", Kind: statement.Chequing,
+		Formats: []string{"rbc-chequing-pdf"}, Currency: "CAD", Wallet: "RBC chequing", Match: "5551234"})
+	writeFile(t, dir, "january.pdf", "%PDF-chequing")
+	lookTwice(c)
+	wantCounts(t, rec, "1/0")
+	if rows, err := c.led.Txns("rbc-chequing"); err != nil || len(rows) != 8 {
+		t.Errorf("wallet holds %d rows, %v; want 8", len(rows), err)
 	}
 }
 

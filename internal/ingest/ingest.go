@@ -131,12 +131,16 @@ func mirrored(accounts []ledger.Account, accountID string) string {
 	return fmt.Sprintf("wallet %q is mirrored: it has no statements", accounts[i].Wallet)
 }
 
-// refusal says why st can't go into the account, or "" when it can. It checks
-// for the statement already imported from another file, then for rows already
-// imported from another file, then for rows inside the account's first
+// refusal says why st, read by parserID, can't go into the account, or ""
+// when it can. It checks for the statement already imported from another file,
+// then for a statement of another format over the same days, then for rows
+// already imported from another file, then for rows inside the account's first
 // exported opening balance.
-func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
+func refusal(reg *statement.Registry, led *ledger.Ledger, accountID, parserID string, st statement.Statement) (string, error) {
 	if msg, err := samePeriod(led, accountID, st); msg != "" || err != nil {
+		return msg, err
+	}
+	if msg, err := otherFormat(reg, led, accountID, parserID, st); msg != "" || err != nil {
 		return msg, err
 	}
 	if msg, err := reimported(led, accountID, st); msg != "" || err != nil {
@@ -255,6 +259,35 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 		why = "this file has no rows"
 	}
 	return fmt.Sprintf("this statement is already imported as %q: same period, and %s", earlier.Name, why), nil
+}
+
+// otherFormat refuses st when the account stores a statement of another format
+// whose period shares a day with it. Two formats of one account list the same
+// transactions with other ids and descriptions, so no other check sees them.
+func otherFormat(reg *statement.Registry, led *ledger.Ledger, accountID, parserID string, st statement.Statement) (string, error) {
+	stored, err := led.Statements(accountID)
+	if err != nil {
+		return "", err
+	}
+	for _, s := range stored {
+		if !overlaps(s.From, s.To, st.From, st.To) {
+			continue
+		}
+		earlier, _, err := led.FileBySHA(s.FileSHA)
+		if err != nil {
+			return "", err
+		}
+		if earlier.ParserID == parserID {
+			continue
+		}
+		format := earlier.ParserID // a format finex no longer reads
+		if p, ok := reg.ByID(earlier.ParserID); ok {
+			format = fmt.Sprintf("%s %s %s", p.Institution, st.Kind, p.Format)
+		}
+		return fmt.Sprintf("its dates overlap %q, which is another format (%s). Adding both would count the same transactions twice. "+
+			"Remove that file first, or leave this one out.", earlier.Name, format), nil
+	}
+	return "", nil
 }
 
 // reimported catches a statement downloaded again as a file with other bytes.
@@ -405,7 +438,7 @@ func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 		case !slices.Contains(pl.Candidates, pl.AccountID):
 			pl.Refused = fmt.Sprintf("this file doesn't fit account %q", pl.AccountID)
 		default:
-			if pl.Refused, err = refusal(led, pl.AccountID, pl.St); err != nil {
+			if pl.Refused, err = refusal(reg, led, pl.AccountID, p.ParserID, pl.St); err != nil {
 				p.Err = err.Error()
 				return p
 			}

@@ -4,6 +4,7 @@ package parsers
 
 import (
 	"finex/internal/parsers/amexpdf"
+	"finex/internal/parsers/rbcchequing"
 	"finex/internal/parsers/rbcqbo"
 	"finex/internal/parsers/rbcvisa"
 	"finex/internal/parsers/simplii"
@@ -17,6 +18,7 @@ import (
 // Registry returns a registry holding every supported parser:
 //   - rbcvisa: RBC Visa credit card statements (PDF)
 //   - rbcqbo: RBC chequing downloads (QBO)
+//   - rbcchequing: RBC chequing statements (PDF)
 //   - wise: Wise balance statements (CSV), one currency per file
 //   - simplii: Simplii chequing and savings statements (PDF)
 //   - simpliivisa: Simplii Visa credit card statements (PDF)
@@ -27,6 +29,7 @@ func Registry() *statement.Registry {
 	var r statement.Registry
 	r.Add(rbcvisa.Parser())
 	r.Add(rbcqbo.Parser())
+	r.Add(rbcchequing.Parser())
 	r.Add(wise.Parser())
 	r.Add(simplii.Parser())
 	r.Add(simpliivisa.Parser())
