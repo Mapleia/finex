@@ -51,6 +51,7 @@ Some tests read your real statements, to catch layouts the made-up fixtures don'
      rbcvisa\       RBC Visa PDFs (*.pdf)
      rbcqbo\        RBC chequing downloads (*.qbo)
      rbcchequing\   RBC chequing PDFs (*.pdf)
+     rbcsavings\    RBC savings PDFs (*.pdf), read by the rbcchequing parser
      wise\          Wise balance statement CSVs (*.csv)
      simplii\       Simplii chequing and savings PDFs (*.pdf)
      simpliivisa\   Simplii Visa PDFs (*.pdf)

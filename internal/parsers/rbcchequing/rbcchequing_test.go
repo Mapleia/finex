@@ -106,6 +106,43 @@ func TestParseShort(t *testing.T) {
 	parsertest.Chain(t, all)
 }
 
+// savings turns onePage's text into a savings statement's.
+func savings(raw string) string {
+	return strings.Replace(raw, "Your RBC personal banking", "Your RBC personal savings", 1)
+}
+
+// noActivity is the -raw text of a savings statement for a month without
+// transactions, which prints one line in place of the balance rows.
+func noActivity(deposits, withdrawals string, more ...string) string {
+	raw := savings(onePage("From February 12, 2024 to March 12, 2024", "95.00", deposits, withdrawals, "95.00"))
+	line := strings.Join(append([]string{"- No activity for this period - - -"}, more...), "\r\n")
+	return strings.Replace(raw, "Opening Balance 95.00\r\nClosing Balance $95.00", line, 1)
+}
+
+func TestParseSavings(t *testing.T) {
+	one := savings(onePage(janToFeb, "100.00", "0.00", "5.00", "95.00", "12 Feb Withdrawal 5.00 95.00"))
+	none := noActivity("0.00", "0.00", "Important information about your account", "Protect your PIN")
+	var all []parsertest.Named
+	for rows, raw := range []string{none, one} {
+		st := parsertest.ParseOne(t, Parser(), parsertest.PDF("s.pdf", map[string]string{"-raw": raw}))
+		if st.Kind != statement.Savings || len(st.Txns) != rows {
+			t.Errorf("got kind %q with %d rows, want savings with %d", st.Kind, len(st.Txns), rows)
+		}
+		all = append(all, parsertest.Named{Name: fmt.Sprint(rows, " rows"), Statement: st})
+	}
+	parsertest.Chain(t, all)
+
+	for name, tc := range map[string]struct{ raw, want string }{
+		"activity in the totals": {noActivity("5.00", "5.00"), "deposits total"},
+		"activity below":         {noActivity("0.00", "0.00", "12 Mar Withdrawal 5.00 95.00"), "text after"},
+		"both titles":            {one + "Your RBC personal banking account statement\r\n", "account type"},
+	} {
+		if _, err := Parser().Parse(parsertest.PDF("s.pdf", map[string]string{"-raw": tc.raw})); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want one containing %q", name, err, tc.want)
+		}
+	}
+}
+
 // leaks matches what an error message must not quote.
 var leaks = regexp.MustCompile(`\d\.\d\d|SAMPLE|5551234`)
 
@@ -181,7 +218,9 @@ func TestDetect(t *testing.T) {
 		want            statement.Confidence
 	}{
 		{"chequing", "x.pdf", chequing, statement.Content},
+		{"savings", "x.pdf", savings(chequing), statement.Content},
 		{"file name only", name, "another text", statement.Name},
+		{"savings file name only", "Savings Statement-1234 2024-02-12.pdf", "another text", statement.Name},
 		{"investment statement", "x.pdf", "Royal Bank of Canada\nYour RBC investment account statement\n" + janToFeb +
 			"\nYour account number: 12345-5551234\n", statement.None},
 		{"no activity", "x.pdf", strings.Replace(chequing, "Details of your account activity", "Details of your holdings", 1), statement.None},
@@ -200,20 +239,24 @@ func TestDetect(t *testing.T) {
 }
 
 // TestRealStatements checks every real statement in
-// FINEX_PRIVATE_SAMPLES/rbcchequing: each reconciles and they all chain. It
-// reports file names only, never values.
+// FINEX_PRIVATE_SAMPLES/rbcchequing and rbcsavings, one account each: each
+// reconciles and they all chain. It reports file names only, never values.
 func TestRealStatements(t *testing.T) {
-	var all []parsertest.Named
-	for _, s := range parsertest.Samples(t, "rbcchequing", "*.pdf", true) {
-		for _, st := range parsertest.MustParse(t, Parser(), s) {
-			if parsertest.ClosingFromRows(st) != *st.Closing {
-				t.Errorf("%s: does not reconcile", s.Name)
+	for dir, kind := range map[string]statement.Kind{"rbcchequing": statement.Chequing, "rbcsavings": statement.Savings} {
+		t.Run(dir, func(t *testing.T) {
+			var all []parsertest.Named
+			for _, s := range parsertest.Samples(t, dir, "*.pdf", true) {
+				for _, st := range parsertest.MustParse(t, Parser(), s) {
+					if st.Kind != kind || parsertest.ClosingFromRows(st) != *st.Closing {
+						t.Errorf("%s: kind %q, or does not reconcile", s.Name, st.Kind)
+					}
+					all = append(all, parsertest.Named{Name: s.Name, Statement: st})
+				}
 			}
-			all = append(all, parsertest.Named{Name: s.Name, Statement: st})
-		}
-	}
-	parsertest.Chain(t, all)
-	if !t.Failed() {
-		t.Logf("%d statements reconciled and chained", len(all))
+			parsertest.Chain(t, all)
+			if !t.Failed() {
+				t.Logf("%d statements reconciled and chained", len(all))
+			}
+		})
 	}
 }

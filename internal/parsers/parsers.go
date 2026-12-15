@@ -18,7 +18,7 @@ import (
 // Registry returns a registry holding every supported parser:
 //   - rbcvisa: RBC Visa credit card statements (PDF)
 //   - rbcqbo: RBC chequing downloads (QBO)
-//   - rbcchequing: RBC chequing statements (PDF)
+//   - rbcchequing: RBC chequing and savings statements (PDF)
 //   - wise: Wise balance statements (CSV), one currency per file
 //   - simplii: Simplii chequing and savings statements (PDF)
 //   - simpliivisa: Simplii Visa credit card statements (PDF)

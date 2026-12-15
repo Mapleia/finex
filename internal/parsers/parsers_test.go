@@ -149,7 +149,7 @@ func TestParserInfo(t *testing.T) {
 		kinds []statement.Kind
 	}{
 		"amex-pdf":                    {statement.ProofStatement, []statement.Kind{statement.Credit}},
-		"rbc-chequing-pdf":            {statement.ProofStatement, []statement.Kind{statement.Chequing}},
+		"rbc-chequing-pdf":            {statement.ProofStatement, []statement.Kind{statement.Chequing, statement.Savings}},
 		"rbc-chequing-qbo":            {statement.ProofFinal, []statement.Kind{statement.Chequing}},
 		"rbc-visa-pdf":                {statement.ProofStatement, []statement.Kind{statement.Credit}},
 		"simplii-bank-pdf":            {statement.ProofRunning, []statement.Kind{statement.Chequing, statement.Savings}},

@@ -43,7 +43,7 @@ Errors carry no package prefix; most parsers add theirs, and `wise` and `wsactiv
 
 *Where:* `internal/parsers` · *Updated:* 2026-12-15
 
-The registry holds, in order: `rbcvisa`, `rbcqbo`, `rbcchequing`, `wise`, `simplii` (chequing and savings), `simpliivisa`, `amexpdf`, `wscash`, `wsactivities`. `TestEachFixtureHasOneParser` wraps every `testdata` file as a drop would and requires that its folder's parser returns `Content` and every other parser `None`. Wise's transaction-history file must be claimed by no parser. A `testdata` folder missing from the test's folder-to-ID map fails the test.
+The registry holds, in order: `rbcvisa`, `rbcqbo`, `rbcchequing` (chequing and savings), `wise`, `simplii` (chequing and savings), `simpliivisa`, `amexpdf`, `wscash`, `wsactivities`. `TestEachFixtureHasOneParser` wraps every `testdata` file as a drop would and requires that its folder's parser returns `Content` and every other parser `None`. Wise's transaction-history file must be claimed by no parser. A `testdata` folder missing from the test's folder-to-ID map fails the test.
 
 **Why:** two parsers tied at `Content` give `ErrAmbiguous`, and a parser claiming another format's file would misread it. A new parser is caught here before a real drop does.
 
@@ -124,6 +124,14 @@ On each page rows start after the column titles. The legal footer is skipped, be
 `From` is the printed From plus one day. `Account` is the account number without its dash, as in the QBO's `ACCTID`, so one `Match` fits both. Errors name rows by number and date and quote no amount or description.
 
 **Why:** `-table` glues words together, so descriptions can't come from it, and `-raw` loses the columns. Column positions move from page to page, so header offsets can't be trusted. RBC prints the previous statement's closing day as From, with that day's rows in the previous statement; keeping it would make neighbouring statements overlap by a day. A wrong sign on two equal rows passes every balance check, so it is refused, never guessed.
+
+## One parser reads RBC chequing and savings PDFs
+
+*Where:* `internal/parsers/rbcchequing` · *Updated:* 2026-12-15
+
+The title line gives the kind: `Your RBC personal banking` is chequing, `Your RBC personal savings` is savings, and a file with both is refused. Everything else is read the same way. A month without transactions prints `- No activity for this period - - -` in place of the rows and both balance rows; it gives a statement with no rows, whose summary must still show equal balances and zero totals. The parser keeps the ID `rbc-chequing-pdf`, because ledgers store it.
+
+**Why:** RBC prints both on one form. A quiet month still counts for the missing-statement check and the balance chain.
 
 ## One Simplii parser reads chequing and savings statements
 

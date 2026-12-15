@@ -1,6 +1,7 @@
-// Package rbcchequing parses RBC personal chequing statements downloaded as
-// PDF. The text comes from pdftotext's -raw mode; its -table mode is read only
-// for the columns, when the balances alone can't tell money in from money out.
+// Package rbcchequing parses RBC personal chequing and savings statements
+// downloaded as PDF; both use one form. The text comes from pdftotext's -raw
+// mode; its -table mode is read only for the columns, when the balances alone
+// can't tell money in from money out.
 package rbcchequing
 
 import (
@@ -23,16 +24,24 @@ const token = `\d{1,3}(?:,\d{3})*\.\d{2}`
 const pageBreak = "\x0c"
 
 const (
-	titleLine    = "Your RBC personal banking"
+	// titleStart starts the title line, which goes on with a word of kinds.
+	titleStart   = "Your RBC personal "
 	activityLine = "Details of your account activity"
 	// columnsEnd ends the column titles, after which a page's rows start.
 	columnsEnd = "Balance ($)"
 	// notesLine starts text that runs to the end of the page.
 	notesLine = "Important information about your account"
+	// quietLine stands in place of the rows and both balance rows when there
+	// are no transactions.
+	quietLine = "- No activity for this period - - -"
 )
 
+// kinds maps the title's last word to the account kind.
+var kinds = map[string]statement.Kind{"banking": statement.Chequing, "savings": statement.Savings}
+
 var (
-	fileNameRe = regexp.MustCompile(`^Personal Statement-\d{4} \d{4}-\d{2}-\d{2}\.pdf$`)
+	fileNameRe = regexp.MustCompile(`^(?:Personal|Savings) Statement-\d{4} \d{4}-\d{2}-\d{2}\.pdf$`)
+	titleRe    = regexp.MustCompile(`(?m)^` + titleStart + `(banking|savings)\b`)
 	accountRe  = regexp.MustCompile(`(?m)^Your account number: (\d+)-(\d+)$`)
 	periodRe   = regexp.MustCompile(`(?m)^From ([A-Z][a-z]+) (\d{1,2}), (\d{4}) to ([A-Z][a-z]+) (\d{1,2}), (\d{4})$`)
 
@@ -54,16 +63,17 @@ var (
 	footerEndRe   = regexp.MustCompile(`^The Royal Trust Company .*Number:`)
 	// headerRe matches page header and margin lines: page number, mail code,
 	// form code and titles. None has been seen among the rows.
-	headerRe = regexp.MustCompile(`^(?:\d+ of \d+|\*\w+\*|[A-Za-z]+\d+_\d+_\d+.*|` + titleLine + `.*|` + activityLine + `.*)$`)
+	headerRe = regexp.MustCompile(`^(?:\d+ of \d+|\*\w+\*|[A-Za-z]+\d+_\d+_\d+.*|` + titleStart + `.*|` + activityLine + `.*)$`)
 )
 
-// Parser returns the RBC chequing PDF parser.
+// Parser returns the RBC chequing and savings PDF parser. Ledgers store its ID,
+// which dates from when it read chequing only.
 func Parser() statement.Parser {
 	return statement.Parser{
 		ID:          "rbc-chequing-pdf",
 		Institution: "RBC",
 		Format:      "PDF",
-		Kinds:       []statement.Kind{statement.Chequing},
+		Kinds:       []statement.Kind{statement.Chequing, statement.Savings},
 		Proof:       statement.ProofStatement,
 		Detect:      detect,
 		Parse:       parse,
@@ -74,7 +84,7 @@ func detect(f statement.File) statement.Confidence {
 	if !f.IsPDF() {
 		return statement.None
 	}
-	if text, err := rawText(f); err == nil && strings.Contains(text, titleLine) &&
+	if text, err := rawText(f); err == nil && titleRe.MatchString(text) &&
 		strings.Contains(text, activityLine) && accountRe.MatchString(text) && periodRe.MatchString(text) {
 		return statement.Content
 	}
@@ -112,13 +122,17 @@ func parse(f statement.File) ([]statement.Statement, error) {
 
 // read is parse without the error prefix.
 func read(f statement.File) (statement.Statement, error) {
-	st := statement.Statement{Currency: "CAD", Kind: statement.Chequing, IDMethod: "content"}
+	st := statement.Statement{Currency: "CAD", IDMethod: "content"}
 	text, err := rawText(f)
 	if err != nil {
 		return st, err
 	}
-	m, err := statement.Only(text, accountRe, "account number")
+	m, err := statement.Only(text, titleRe, "account type")
 	if err != nil {
+		return st, err
+	}
+	st.Kind = kinds[m[1]]
+	if m, err = statement.Only(text, accountRe, "account number"); err != nil {
 		return st, err
 	}
 	st.Account = m[1] + m[2] // as the QBO's ACCTID has it
@@ -195,13 +209,14 @@ type row struct {
 }
 
 // scan reads the rows between the Opening Balance and Closing Balance rows,
-// which must agree with the summary. A row is one or more lines, the last
-// ending in its amount. On each page the rows follow the column titles,
-// before or after the legal footer.
+// which must agree with the summary, or none when the page says there was no
+// activity. A row is one or more lines, the last ending in its amount. On each
+// page the rows follow the column titles, before or after the legal footer.
 func scan(text string, from, to time.Time, opening, closing money.Minor) ([]row, error) {
 	var (
 		rows   []row
 		open   bool      // the Opening Balance row was read
+		quiet  bool      // quietLine was read
 		date   time.Time // of the last dated row
 		parts  []string  // description lines of a row whose amount is still to come
 		noText = func() error {
@@ -236,6 +251,13 @@ func scan(text string, from, to time.Time, opening, closing money.Minor) ([]row,
 				return nil, fmt.Errorf("page %d has page header text among its rows", p+1)
 			}
 
+			if quiet {
+				return nil, errors.New("there is text after the line that says there was no activity")
+			}
+			if line == quietLine && !open {
+				quiet = true
+				continue
+			}
 			if m := openingRowRe.FindStringSubmatch(line); m != nil {
 				if open {
 					return nil, errors.New("there is a second Opening Balance row")
@@ -292,7 +314,10 @@ func scan(text string, from, to time.Time, opening, closing money.Minor) ([]row,
 			return nil, err
 		}
 	}
-	if !open {
+	switch {
+	case quiet:
+		return nil, nil
+	case !open:
 		return nil, errors.New("there is no Opening Balance row")
 	}
 	return nil, errors.New("there is no Closing Balance row")
