@@ -41,6 +41,13 @@ func TestSheet(t *testing.T) {
 	}
 
 	mirror(t, led, xferRow(t, led, "chq", day(2024, 6, 13), -2500, "SAMPLE GIC BUY"))
+	// A chq statement whose closing the rows add up to: chq is checked. gic has
+	// no statements, so nothing was checked and it reads "no".
+	if _, err := led.Ingest(ledger.FileRecord{SHA: "sheet-chq", Name: "sheet-chq.csv", ParserID: "sample-csv", IngestedAt: now},
+		[]ledger.StatementRecord{{AccountID: "chq", IDMethod: "content", St: statement.Statement{Currency: "CAD", Kind: statement.Chequing,
+			From: day(2024, 6, 14), To: day(2024, 6, 14), Closing: minor(-38000)}}}); err != nil {
+		t.Fatal(err)
+	}
 
 	got, n := sheet(t, led)
 	want := sheetHeader + "\n" +
@@ -49,7 +56,7 @@ func TestSheet(t *testing.T) {
 		"2024-06-11,visa,Sample Visa,,Transfer,,350.00,CAD,Sample Chequing,no,Transfer from Sample Chequing\n" +
 		"2024-06-12,visa,Sample Visa,SAMPLE FEE,,,-1.00,CAD,,no,\n" +
 		"2024-06-13,chq,Sample Chequing,SAMPLE GIC BUY,Transfer,,-25.00,CAD,Sample GIC,yes,\n" +
-		"2024-06-13,gic,Sample GIC,SAMPLE GIC BUY,Transfer,,25.00,CAD,Sample Chequing,yes,\n"
+		"2024-06-13,gic,Sample GIC,SAMPLE GIC BUY,Transfer,,25.00,CAD,Sample Chequing,no,\n"
 	if got != want || n != 6 {
 		t.Fatalf("rows %d, got\n%s\nwant 6 and\n%s", n, got, want)
 	}
@@ -65,7 +72,8 @@ func TestSheetFormulaCells(t *testing.T) {
 	led := xferLedger(t)
 	xferRow(t, led, "chq", day(2024, 6, 10), -500, "=SUM(A1)")
 	got, _ := sheet(t, led)
-	if want := "\n2024-06-10,chq,Sample Chequing,'=SUM(A1),,,-5.00,CAD,,yes,\n"; !strings.HasSuffix(got, want) {
+	// The statement prints no closing, so nothing was checked.
+	if want := "\n2024-06-10,chq,Sample Chequing,'=SUM(A1),,,-5.00,CAD,,no,\n"; !strings.HasSuffix(got, want) {
 		t.Fatalf("got\n%s\nwant it to end with %q", got, want)
 	}
 }

@@ -31,13 +31,13 @@ func Sheet(led *ledger.Ledger, w io.Writer) (rows int, err error) {
 		if err != nil {
 			return 0, fmt.Errorf("export %s: %w", a.ID, err)
 		}
-		bs, err := Blockers(led, a)
+		bs, ok, err := blockers(led, a)
 		if err != nil {
 			return 0, err
 		}
-		checked := "yes"
-		if len(bs) > 0 {
-			checked = "no"
+		checked := "no" // also when no statement balance was checked
+		if ok && len(bs) == 0 {
+			checked = "yes"
 		}
 		partners, err := led.PairPartners(a.ID)
 		if err != nil {

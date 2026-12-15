@@ -403,6 +403,15 @@ func TestWalletsSetsState(t *testing.T) {
 			ingestFixture(t, c, walletsFixture(walletsJan))
 			return c
 		}},
+		{"ready", func(t *testing.T) *Core { // YNAB imports no categories
+			c, _ := newTestCore(t)
+			addTestAccount(t, c, walletsAccount("a", "11111111"))
+			ingestFixture(t, c, walletsFixture(walletsJan))
+			if err := c.SetExportFormat("ynab"); err != nil {
+				t.Fatal(err)
+			}
+			return c
+		}},
 		{"nothing new", func(t *testing.T) *Core {
 			c, _ := newTestCore(t)
 			addTestAccount(t, c, walletsAccount("a", "11111111"))
@@ -1002,6 +1011,26 @@ func TestSaveSheet(t *testing.T) {
 
 // TestSaveSheetFailureKeepsFile: when the final rename fails, the file
 // already at the path keeps its bytes and no temp file is left.
+// TestSaveSheetEmptiedWhileOpen: a ledger emptied while the dialog is open
+// saves no header-only file.
+func TestSaveSheetEmptiedWhileOpen(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	path := filepath.Join(t.TempDir(), "sheet.csv")
+	saved, err := c.SaveSheet(func(string) string {
+		if _, err := c.StartOver(); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	})
+	if saved || err == nil || err.Error() != "Nothing to export." {
+		t.Errorf("SaveSheet = %v, %v; want Nothing to export.", saved, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a file was written: %v", err)
+	}
+}
+
 func TestSaveSheetFailureKeepsFile(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
@@ -1026,31 +1055,34 @@ func TestSaveSheetFailureKeepsFile(t *testing.T) {
 	}
 }
 
-// savedExport builds and saves account "a".
-func savedExport(t *testing.T, c *Core) {
+// savedExport builds and saves account "a" and returns the build.
+func savedExport(t *testing.T, c *Core) ExportView {
 	t.Helper()
-	if _, err := c.BuildExport("a"); err != nil {
+	v, err := c.BuildExport("a")
+	if err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "out.csv")
 	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
 		t.Fatal(err)
 	}
+	return v
 }
 
-// confirmedExport builds, saves and confirms account "a".
-func confirmedExport(t *testing.T, c *Core) {
+// confirmedExport builds, saves and confirms account "a" and returns the build.
+func confirmedExport(t *testing.T, c *Core) ExportView {
 	t.Helper()
-	savedExport(t, c)
+	v := savedExport(t, c)
 	if err := c.ConfirmExport("a"); err != nil {
 		t.Fatal(err)
 	}
+	return v
 }
 
 func TestResetExports(t *testing.T) {
 	c, _ := newTestCore(t)
 	walletsReady(t, c)
-	confirmedExport(t, c)
+	first := confirmedExport(t, c)
 	if _, err := c.BuildExport("a"); err == nil {
 		t.Fatal("BuildExport after confirm: no error, want nothing new")
 	}
@@ -1064,8 +1096,41 @@ func TestResetExports(t *testing.T) {
 	if _, err := os.Stat(path); err != nil {
 		t.Error(err)
 	}
-	if v, err := c.BuildExport("a"); err != nil || v.StartingAmount == "" || v.Rows == 0 {
-		t.Errorf("BuildExport after reset = %+v, %v; want a starting amount", v, err)
+	if v, err := c.BuildExport("a"); err != nil || v.StartingAmount == "" || v.Rows != first.Rows {
+		t.Errorf("BuildExport after reset = %+v, %v; want a starting amount and %d rows", v, err, first.Rows)
+	}
+}
+
+// TestResetExportsRunsRules: a rule removed after a row's export no longer
+// sets its category once the reset reopens the row.
+func TestResetExportsRunsRules(t *testing.T) {
+	c, _ := newTestCore(t)
+	addTestAccount(t, c, walletsAccount("a", "11111111"))
+	ingestFixture(t, c, walletsFixture(walletsJan))
+	if err := c.led.AddCategories("Food"); err != nil {
+		t.Fatal(err)
+	}
+	rule, err := c.led.AddRule(ledger.Rule{Mode: ledger.Contains, Pattern: "Sample Cafe", Category: "Food"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.pairAll(); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range ledgertest.Txns(t, c.led, "a") {
+		if x.Category == "" {
+			ledgertest.SetCategory(t, c.led, x.ID, "Food")
+		}
+	}
+	confirmedExport(t, c)
+	if err := c.led.RemoveRule(rule); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResetExports(); err != nil {
+		t.Fatal(err)
+	}
+	if v := walletByID(t, c, "a"); v.Uncategorized != 1 {
+		t.Errorf("Uncategorized after reset = %d, want 1 (the rule's row back in the queue)", v.Uncategorized)
 	}
 }
 

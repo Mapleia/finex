@@ -179,7 +179,10 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 	}
 	n, err := export.MaybeTransfers(c.led, a)
 	w.MaybeTransfers = maybeTransfersText(n)
-	w.State = walletState(w)
+	// An unknown stored format counts as importing categories; Build refuses
+	// it anyway, and the page still lists the wallets so it can be changed.
+	f, ferr := c.exportFormat()
+	w.State = walletState(w, ferr != nil || f.Categories)
 	return w, b, err
 }
 
@@ -392,15 +395,17 @@ func blockStatus(blocker, accepted, off bool) string {
 	return "balanced"
 }
 
-// walletState is the state of a wallet's row: WalletView.State. The page maps
-// these five strings to labels in wallets.ts STATE_LABELS; rename both together.
-func walletState(w WalletView) string {
+// walletState is the state of a wallet's row: WalletView.State. categories is
+// whether the chosen format imports them; only then do uncategorized rows
+// block. The page maps these five strings to labels in wallets.ts
+// STATE_LABELS; rename both together.
+func walletState(w WalletView, categories bool) string {
 	switch {
 	case len(w.Blockers) > 0:
 		return "red"
 	case w.Incomplete:
 		return "incomplete"
-	case w.Uncategorized > 0:
+	case categories && w.Uncategorized > 0:
 		return "uncategorized"
 	case w.Unexported == 0:
 		return "nothing new"
@@ -691,7 +696,13 @@ func (c *Core) SaveSheet(pick func(defaultName string) string) (bool, error) {
 		return false, nil
 	}
 	err = callErr(c, "save sheet", func() error {
-		tmp, err := writeTemp(path, func(w io.Writer) error { _, err := export.Sheet(c.led, w); return err })
+		tmp, err := writeTemp(path, func(w io.Writer) error {
+			n, err := export.Sheet(c.led, w)
+			if err == nil && n == 0 { // emptied while the dialog was open
+				err = errors.New("Nothing to export.")
+			}
+			return err
+		})
 		if err != nil {
 			return err
 		}
@@ -702,8 +713,9 @@ func (c *Core) SaveSheet(pick func(defaultName string) string) (bool, error) {
 }
 
 // ResetExports forgets every export, so each wallet's next file starts from
-// its first row. It backs the ledger up to backups\finex-before-export-reset-*
-// first and changes nothing if that fails. Built and saved exports are
+// its first row, then runs the rules and pairing over the reopened rows in the
+// same transaction. It backs the ledger up to
+// backups\finex-before-export-reset-* first and changes nothing if that fails. Built and saved exports are
 // dropped, so a file made before the reset can't be confirmed after it. It
 // returns the backup's path.
 func (c *Core) ResetExports() (string, error) {
@@ -712,7 +724,15 @@ func (c *Core) ResetExports() (string, error) {
 		if err != nil {
 			return "", fmt.Errorf("backup before reset: %w", err)
 		}
-		if err := c.led.ResetExports(); err != nil {
+		// The reopened rows get the current rules and pairing, as any change
+		// that can move a category does; all in one transaction.
+		if err := c.atomic(func() error {
+			if err := c.led.ResetExports(); err != nil {
+				return err
+			}
+			_, _, err := c.pairAll()
+			return err
+		}); err != nil {
 			return "", err
 		}
 		c.exports = map[string]*walletsExport{}
