@@ -52,26 +52,26 @@ The "Match (optional)" field takes several comma-separated identifiers (Wise bal
 
 ## Page visual system
 
-*Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-12-13
+*Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-12-15
 
 The page looks like an audited financial statement: each screen is a white sheet with a 2px black rule across its top on a pale grey ground, light theme only. The rules are in `DESIGN.md`.
 
 - **Tokens:** `styles.css` holds every colour as a `:root` token (ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn); screen stylesheets use the tokens and are scoped to their section id. `src/dev/contrast.test.ts` checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1; a low pair or a missing token fails it.
-- **Shared rules:** `styles.css` also holds what screens repeat: the status-tone rules for `.pill[data-status]`, muted hint text and the `.buttons` row. A screen stylesheet holds only what is its own.
-- **Type:** Bahnschrift for headings, tabs, table headers and status tags; Segoe UI Variable Text, with tabular lining figures, for the rest. Both are Windows system fonts, so nothing is bundled.
+- **Shared rules:** `styles.css` also holds what screens repeat: the status-tone rules for `.pill[data-status]` and the classes `.hint` (muted), `.small`, `.empty-line`, `.check` (a label beside its checkbox or switch), `.buttons` and `.spaced` (a button row, with room above), `.group` (a new group on a sheet), `.link-button` and `.row-button` (a button drawn as a link or a plain row), and a global `summary` style. The TypeScript puts the class on the element, so a screen stylesheet holds only layout that is its own. A rule is shared once two places repeat it.
+- **Type:** Bahnschrift for headings, tabs, table headers and status tags; Segoe UI Variable Text, with tabular lining figures, for the rest. Both are Windows system fonts, so nothing is bundled. Four `:root` size variables (`--text-h1` 22px, `--text-h2` 15px, `--text-body` 14px, `--text-sm` 12px) are the only font sizes; `--shadow` is the one toast and menu shadow.
 - **Colour:** green is for proof only (Balanced, Committed, ready). Each status tag names its state in words and the colour repeats it.
 - **Layout:** each panel has one solid ink primary button, others outlined; focus is a 2px ink outline; tabs follow the workflow (Files, Transfers, Categorize, Wallets, Settings) and the app opens on Wallets.
 - **Lists:** each list shows a one-line empty state, and a Categorize load error shows in the status line with an error border.
 
-**Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license.
+**Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license. Fixed type steps and shared classes keep a new screen from adding its own sizes and copies; later colour themes only have to change the colour tokens.
 
 ## One spacing scale and content width
 
-*Where:* `cmd/finex/frontend/styles.css` (`:root`), every screen stylesheet, `wallets.ts` · *Updated:* 2026-12-12
+*Where:* `cmd/finex/frontend/styles.css` (`:root`), every screen stylesheet, `wallets.ts`, `src/dev/scale.test.ts` · *Updated:* 2026-12-15
 
-Spacing was about 15 distinct values, and each screen picked its own section gap, heading gap and right edge. Now `:root` holds `--space-1` to `--space-4` (4, 8, 12, 16px), `--space-section` (24px, between groups on every screen) and `--measure` (1000px). A sheet always spans the window; Transfers, the wallet view and the wide tables (Wallets list) cap their content at `--measure`, so the right edge is the same on every screen. Only Categorize's panes use the full width.
+Spacing was about 15 distinct values, and each screen picked its own section gap, heading gap and right edge. Now every margin, padding and gap uses a `:root` variable, and `src/dev/scale.test.ts` fails on a raw px in a spacing or font declaration outside `:root` (borders, radii, layout sizes and line heights are exempt). `:root` holds `--space-1` to `--space-4` (4, 8, 12, 16px), `--space-section` (24px, between groups on every screen) and `--measure` (1000px). A sheet always spans the window; Transfers, the wallet view and the wide tables (Wallets list) cap their content at `--measure`, so the right edge is the same on every screen. Only Categorize's panes use the full width.
 
-- **Edges:** a table's first and last cell have no side padding, so static text sits on the heading's edge; rows with a hover or selection fill (queue rows, Transfers candidates) keep a 6px inset.
+- **Edges:** a table's first and last cell have no side padding, so static text sits on the heading's edge; rows with a hover or selection fill (queue rows, Transfers candidates) keep an 8px inset.
 - **No reserved space:** an empty error line (`.wallets-error`) takes no height, and the Files reading line has no browser margin, so neither moves the content below it.
 - **Categorize scroll boxes** are viewport-relative, so a tall window uses its height and a short one doesn't scroll the page and the list at once.
 - **Wallets:** a red wallet's blocker link keeps its wallet's hairline below it, and an empty list is one muted line with no header (DESIGN.md's empty-list rule). The wallet view's table runs Date, Description, Category · Labels, Exported, Amount, Edit. The Edit column has a fixed width (`--edit-col`), and the arithmetic stack and acceptance note are inset by it, so their right edge is the Amount column's.

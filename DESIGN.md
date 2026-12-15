@@ -19,7 +19,7 @@ colors:
 typography:
   mark:
     fontFamily: "Bahnschrift, Segoe UI, sans-serif"
-    fontSize: "19px"
+    fontSize: "22px"
     fontWeight: 700
     lineHeight: 1
   headline:
@@ -29,7 +29,7 @@ typography:
     lineHeight: 1.2
   title:
     fontFamily: "Bahnschrift, Segoe UI, sans-serif"
-    fontSize: "17px"
+    fontSize: "15px"
     fontWeight: 600
     lineHeight: 1.2
   tab:
@@ -63,8 +63,8 @@ rules:
   total-below: "4px double currentColor"
 spacing:
   page: "16px"
-  sheet: "16px 18px 20px"
-  card: "14px 16px 16px"
+  sheet: "16px 16px 24px"
+  card: "16px"
   gap: "16px"
   space-1: "4px"
   space-2: "8px"
@@ -103,11 +103,11 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - **Segoe UI Variable Text** carries everything else.
 - Both ship with Windows, so nothing is bundled and nothing loads from the network.
 - The body sets `tabular-nums lining-nums`, so every amount lines up in its column.
-- The scale is fixed: 22, 17 and 15px headings, 14px body, 12px small text and tags.
+- The scale is fixed, set as `:root` variables and used for every font size: `--text-h1` 22px (the mark and screen heading), `--text-h2` 15px (every other heading, the tabs and the × glyphs), `--text-body` 14px (body and table headers), `--text-sm` 12px (small text and tags).
 
 ## Spacing
 
-One scale, set as `:root` variables in `styles.css`. Layout uses these values and no others; 2px and 6px appear only as optical tweaks inside a component (tag padding, chip gaps).
+One scale, set as `:root` variables in `styles.css`. Every margin, padding and gap uses these variables and no raw px; `src/dev/scale.test.ts` fails on a raw px in a spacing or font declaration outside `:root`. Borders, radii, layout widths and heights, and line heights are not part of the scale. A repeated declaration is a shared class in `styles.css` (`.hint`, `.small`, `.empty-line`, `.check`, `.buttons`, `.spaced`, `.group`, `.link-button`, `.row-button`), so a screen's stylesheet holds only its own layout.
 
 - `--space-1` 4px: inside a control group, label to hint, meta to description.
 - `--space-2` 8px: between controls, row padding, a heading to its content.
@@ -116,7 +116,7 @@ One scale, set as `:root` variables in `styles.css`. Layout uses these values an
 - `--space-section` 24px: between groups on a sheet. Every screen uses it for "a new group starts", with the rule doing the separating.
 - `--measure` 1000px: the one content cap. A sheet always spans the window; content that reads as a column (tables, Transfers lines, the wallet view) is capped at the measure. Only Categorize's two panes use the full width.
 
-Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep a 6px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
+Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep an 8px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
 
 ## Rules
 

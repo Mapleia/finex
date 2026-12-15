@@ -1,28 +1,22 @@
 /* The categorize screen: review queue left, form and matches right. */
-.cz-layout { display: flex; gap: 20px; align-items: flex-start; }
+.cz-layout { display: flex; gap: var(--space-section); align-items: flex-start; }
 .cz-left { flex: 1; min-width: 0; container-type: inline-size; }
-.cz-right { flex: 2.4; min-width: 0; border-left: 1px solid var(--line); padding-left: 20px; }
+.cz-right { flex: 2.4; min-width: 0; border-left: 1px solid var(--line); padding-left: var(--space-section); }
 
-.cz-left h2 { margin: 0 0 4px; padding: 0 6px var(--space-2); border-bottom: 1.5px solid var(--ink); font-size: 15px; }
+.cz-left h2 { margin: 0 0 var(--space-1); padding: 0 var(--space-2) var(--space-2); border-bottom: 1.5px solid var(--ink); }
 .cz-queue { list-style: none; margin: 0; padding: 0; max-height: max(240px, calc(100vh - 260px)); overflow-y: auto; }
 .cz-queue li:not(.cz-group) { border-bottom: 1px solid var(--line); }
 /* A wallet group: its name and row count, over the wallet's rows. */
 .cz-queue ul { list-style: none; margin: 0; padding: 0; }
-.cz-group summary { font: 600 15px var(--head); cursor: pointer; padding: 8px 6px 4px; border-bottom: 1px solid var(--line); }
+.cz-group summary { padding: var(--space-2) var(--space-2) var(--space-1); border-bottom: 1px solid var(--line); }
 
 /* A queue row: date, description, amount on one grid. */
 .cz-pick {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
-  gap: 10px;
+  gap: var(--space-2);
   width: 100%;
-  min-height: 0;
-  padding: 6px 6px;
-  border: 0;
-  border-radius: 0;
-  background: none;
-  font-weight: 400;
-  text-align: left;
+  padding: var(--space-2);
 }
 .cz-pick .cz-desc { overflow-wrap: anywhere; }
 /* A narrow queue puts the description under the date and amount. */
@@ -37,53 +31,47 @@
 .cz-form {
   display: grid;
   grid-template-columns: max-content minmax(0, 22em) auto;
-  gap: 8px 12px;
+  gap: var(--space-2) var(--space-3);
   align-items: center;
   justify-items: start;
 }
 .cz-form > label { font-weight: 600; }
 .cz-form > :is(input, .chip-field, .cz-match) { width: 100%; }
-.cz-match { display: flex; gap: 8px; }
+.cz-match { display: flex; gap: var(--space-2); }
 .cz-match input { flex: 1; min-width: 0; }
-.cz-hint { margin: -2px 0 2px; font-size: var(--text-sm); }
-
-.cz-check { display: inline-flex; gap: 6px; align-items: center; }
+.cz-form .hint { margin: 0; }
 
 .cz-counts {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px 16px;
+  gap: var(--space-1) var(--space-4);
   justify-content: space-between;
   align-items: center;
   margin-top: var(--space-section);
   color: var(--muted);
 }
 
-.cz-scroll { max-height: max(160px, calc(100vh - 500px)); overflow-y: auto; margin-top: 6px; }
+.cz-scroll { max-height: max(160px, calc(100vh - 500px)); overflow-y: auto; margin-top: var(--space-2); }
 .cz-matches, .cz-rules table { width: 100%; }
 .cz-matches th, .cz-matches td, .cz-rules th, .cz-rules td { padding-block: var(--space-1); }
 .cz-matches thead th { position: sticky; top: 0; z-index: 1; background: var(--sheet); }
 .cz-matches :is(td, th):is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
 .cz-matches :is(td, th):first-child { width: 2em; }
-.cz-done { color: var(--muted); }
 .cz-exported { display: block; color: var(--warn); font: 600 var(--text-sm) var(--head); white-space: nowrap; }
-.cz-empty { color: var(--muted); padding: var(--space-2) 0; }
 
-.cz-apply { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; margin-top: 12px; }
+.cz-apply { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); align-items: center; margin-top: var(--space-3); }
 .cz-status { min-height: 1.45em; color: var(--muted); margin: var(--space-2) 0 0; }
-.cz-status.error { color: var(--error); border: 1.5px solid var(--error); padding: 8px 10px; }
+.cz-status.error { color: var(--error); border: 1.5px solid var(--error); padding: var(--space-2) var(--space-3); }
 
-.cz-rules { margin-top: var(--space-section); padding-top: 12px; border-top: 1px solid var(--line); }
-.cz-rules summary { font: 600 15px var(--head); cursor: pointer; }
-.cz-rules table { margin-top: 8px; }
+.cz-rules table { margin-top: var(--space-2); }
 
 /* Suggested rules: a line to click, and a × or Restore at its end. */
-.cz-sugg { list-style: none; margin: 8px 0 0; padding: 0; }
-.cz-sline { display: flex; gap: 8px; align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
-.cz-use { flex: 1; min-height: 0; padding: 6px; border: 0; border-radius: 0; background: none; font-weight: 400; text-align: left; }
+.cz-sugg { list-style: none; margin: var(--space-2) 0 0; padding: 0; }
+.cz-sline { display: flex; gap: var(--space-2); align-items: center; justify-content: space-between; border-bottom: 1px solid var(--line); }
+.cz-use { flex: 1; padding: var(--space-2); }
 .cz-use:hover { background: var(--hover); }
-.cz-x { min-height: 0; padding: 2px 8px; }
-.cz-dismissed { margin-top: 8px; }
-.cz-dismissed summary { font: 600 var(--text-sm) var(--head); cursor: pointer; }
+.cz-x { min-height: 0; padding: var(--space-1) var(--space-2); }
+.cz-dismissed { margin-top: var(--space-2); }
+.cz-dismissed summary { font-size: var(--text-sm); }
 .cz-rules + .cz-rules { margin-top: 0; }
 

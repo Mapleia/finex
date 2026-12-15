@@ -192,7 +192,7 @@ function card(view: FileView) {
   form.append(
     el("header", {},
       el("strong", { className: "name", text: view.Name }),
-      el("span", { className: "parser", text: [view.Parser, account].filter(Boolean).join(" · ") }),
+      el("span", { className: "parser hint small", text: [view.Parser, account].filter(Boolean).join(" · ") }),
       pill(view.Status)),
   );
   if (view.Message) form.append(el("p", { className: "message", text: view.Message }));
@@ -256,7 +256,7 @@ function card(view: FileView) {
       fail(err);
     }
   });
-  form.append(el("div", { className: "actions" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), discard), error);
+  form.append(el("div", { className: "buttons spaced" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), discard), error);
   return form;
 }
 
@@ -273,15 +273,15 @@ function statement(view: FileView, s: StatementView, editable: boolean, stored: 
   if (editable && (s.Candidates.length > 1 || !s.AccountID)) {
     const select = el("select", { name: `account-${i}` }, el("option", { value: "", text: "Pick an account" }));
     for (const c of s.Candidates) select.append(el("option", { value: c.ID, text: c.Wallet, selected: c.ID === s.AccountID }));
-    box.append(el("label", {}, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
+    box.append(el("label", { className: "check" }, `Account${s.Account ? ` (${s.Account})` : ""}: `, select));
     if (needsNewWallet(view, s)) box.append(waitingStatement(view, s, () => newWallet(view, i)));
   } else if (showAccount) {
     box.append(el("p", { text: `Account: ${accountLabel(s)}` }));
   }
 
   if (editable && s.NeedsPeriod) {
-    box.append(el("label", {}, "From ", el("input", { type: "date", name: `from-${i}`, value: s.From })),
-      el("label", {}, " to ", el("input", { type: "date", name: `to-${i}`, value: s.To })));
+    box.append(el("label", { className: "check" }, "From ", el("input", { type: "date", name: `from-${i}`, value: s.From })),
+      el("label", { className: "check" }, " to ", el("input", { type: "date", name: `to-${i}`, value: s.To })));
   } else {
     box.append(el("p", { text: `Period: ${s.From || "?"} to ${s.To || "?"}` }));
   }

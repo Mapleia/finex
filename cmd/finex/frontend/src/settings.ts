@@ -42,7 +42,7 @@ export function mount(section: HTMLElement, app: GoApp) {
     labelsSection,
     el("section", {},
       el("h2", { text: "Budgeting app" }),
-      el("label", {}, "Export files for", formatSelect),
+      el("label", { className: "check" }, "Export files for", formatSelect),
       el("p", { className: "hint", text: "Forget that rows were exported, for example when you move to another app." }),
       resetBtn, resetHost),
     el("section", {}, el("h2", { text: "Files" }), hide.label),
@@ -87,7 +87,7 @@ function toggle(text: string, save: (on: boolean) => Promise<void>): Switch {
     }
   });
   show();
-  return { input, label: el("label", {}, input, text, state), show };
+  return { input, label: el("label", { className: "check" }, input, text, state), show };
 }
 
 // closeConfirm drops the open confirms and shows their buttons again, leaving focus where it is.
