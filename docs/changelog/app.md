@@ -141,7 +141,7 @@ Search results carry `Before`, `Hit` and `After` from `categorize.Span`, which f
 
 *Where:* `cmd/finex/frontend/src/categories.ts`, `categories-state.ts` · *Updated:* 2026-12-12
 
-The Labels section on Settings lists every label with its row count, rule count and rows already exported (In Spendee), from `App.LabelUsage()`. Delete opens an in-page confirm row (Cancel focused first, Esc cancels) that says how many rows and rules it touches and, when any rows are in Spendee, that the label must be changed there too. Confirming calls `App.RemoveLabel(name)` and toasts the result, naming rules deleted for having nothing left and rows in Spendee. Delete still removes the label from exported rows in finex so it never returns as a suggestion. An empty name does nothing and Go re-checks the label. There is no merge. Categorize reloads `App.LabelUsage()` each time it opens so a deleted label can't linger in suggestions.
+The Labels section on Settings lists every label with its row count, rule count and rows already exported, from `App.LabelUsage()`. Delete opens an in-page confirm row (Cancel focused first, Esc cancels) that says how many rows and rules it touches and, when any rows are exported, that the label must be changed in the app too. Confirming calls `App.RemoveLabel(name)` and toasts the result, naming rules deleted for having nothing left and exported rows. Delete still removes the label from exported rows in finex so it never returns as a suggestion. An empty name does nothing and Go re-checks the label. There is no merge. Categorize reloads `App.LabelUsage()` each time it opens so a deleted label can't linger in suggestions.
 
 **Why:** a mistyped label ("Homs") otherwise stays in the ledger and suggestions forever. The counts and confirm show what a delete touches first, and exported rows can't be changed from here, so the note says so.
 
@@ -157,9 +157,9 @@ The page's modules are strict TypeScript with no `any`. `models.d.ts` holds one 
 
 *Where:* `internal/appcore/wallets.go`, `cmd/finex/wallets.go`, `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-11-28
 
-Clicking a wallet's name opens `WalletDetail`, read-only: the wallet, its currency, its Spendee `StartingAmount` (`export.StartingAmount`; "" when unknown), its `State` (the same `WalletView.State` the list shows, set by Go's `walletState`; the page only maps it to a label) and a `StatementBlock` per statement, newest first. A block has the file name, period, figures (as in `StatementDetail`), rows in statement order, `AcceptNote`, and a `Status`: "red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note, whether it was off or a chain break; else "balanced". A `TxnRow`'s `Exported` is the batch's date or "" when not in Spendee; a row whose batch is missing is an error, not a blank. A blank or unknown account ID is refused like the other wallet methods.
+Clicking a wallet's name opens `WalletDetail`, read-only: the wallet, its currency, its `StartingAmount` (`export.StartingAmount`; "" when unknown), its `State` (the same `WalletView.State` the list shows, set by Go's `walletState`; the page only maps it to a label) and a `StatementBlock` per statement, newest first. A block has the file name, period, figures (as in `StatementDetail`), rows in statement order, `AcceptNote`, and a `Status`: "red" when the statement is an export blocker, or its rows are off from the closing and it has no acceptance note; "accepted" when `AcceptStatement` stored a note, whether it was off or a chain break; else "balanced". A `TxnRow`'s `Exported` is the batch's date or "" when not exported; a row whose batch is missing is an error, not a blank. A blank or unknown account ID is refused like the other wallet methods.
 
-The page's two row filters ("Only not in Spendee", "Only uncategorized") hide rows through `filterRows` and never change a figure. `AcceptStatement` re-checks in Go that the statement is one of the account's current blockers and refuses any other, so only a blocker carries a note. An accepted statement isn't a blocker; its tag is Accepted (warn colour, not proof green), its stack keeps any Off by total, and its note shows under the stack.
+The page's two row filters ("Only not exported", "Only uncategorized") hide rows through `filterRows` and never change a figure. `AcceptStatement` re-checks in Go that the statement is one of the account's current blockers and refuses any other, so only a blocker carries a note. An accepted statement isn't a blocker; its tag is Accepted (warn colour, not proof green), its stack keeps any Off by total, and its note shows under the stack.
 
 ## Transfers API; pairing runs after every change that can create a candidate
 
@@ -235,6 +235,16 @@ The export format is one setting for the whole app: `export_format` holds an `ex
 `Core.ResetExports` backs up with `Ledger.BackupExportReset`, refuses if that fails, calls `Ledger.ResetExports`, drops the built and saved exports and returns the backup's path. The page reloads what it shows after the call; no event is emitted, since `ConfirmExport` emits none either.
 
 **Why:** the format is the user's one choice about the app they budget in, so it is global and Go-checked; the page only sends an ID. The sheet is not an export batch, so it can be saved any time and as often as wanted. Dropping the kept exports on reset means a file built before the reset can't be confirmed after it.
+
+## Page: budgeting app, spreadsheet button, reset, exported wording
+
+*Where:* `cmd/finex/frontend/src/settings.ts`, `settings-state.ts`, `wallets.ts`, `wallets-state.ts`, `categories-state.ts` · *Updated:* 2026-12-15
+
+Settings has a "Budgeting app" select filled from `ExportSettings`; changing it calls `SetExportFormat`, and a refusal shows Go's raw text in a toast and puts the saved choice back. "Reset export history" opens the in-page confirm with the four effects and the backup folder, then calls `ResetExports`, toasts the backup path and reloads the label table; other screens reload when opened. The Wallets screen has "Export all for a spreadsheet", which calls `SaveSheet` (a cancelled dialog does nothing; errors, including "Nothing to export.", show raw).
+
+Text that names the app comes from `ExportView.App`, built by `importText` in `wallets-state.ts`: the confirm button, the starting-amount line, and the new-categories warning, which shows only when `Categories` is set and names exist. Everything else says "exported": the row filter, the wallet table column, the row lock, the Labels column and note, the Transfers side. No page string names Spendee.
+
+**Why:** the app is a setting, so fixed names would be wrong for YNAB; "exported" is true for every format. Reset reloads only the Settings table because every other screen already loads on open.
 
 ## Retry a failed file
 

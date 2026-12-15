@@ -7,18 +7,18 @@ import { accountForm, removeButton } from "./accounts.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
 import { paintWaiting, type NewWallet } from "./waiting.ts";
-import { errorText, toastError } from "./toast.ts";
+import { errorText, toast, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory } from "./wallets-state.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import type { GoApp, On } from "./api.d.ts";
 import type { AccountForm, AccountView, BackfillView, FileView, SetupOptions, StatementBlock, TxnRow, WalletDetailView, WalletView } from "./models.d.ts";
 
 let App: GoApp, root: HTMLElement, title: HTMLHeadingElement, list: HTMLTableElement, panel: HTMLDivElement, view: HTMLDivElement, error: HTMLParagraphElement;
-let above: HTMLDivElement, addButton: HTMLButtonElement, formSlot: HTMLDivElement, waitingBox: HTMLElement; // the list screen above the table
+let above: HTMLDivElement, addButton: HTMLButtonElement, sheetButton: HTMLButtonElement, formSlot: HTMLDivElement, waitingBox: HTMLElement; // the list screen above the table
 let options: Promise<SetupOptions>;
 let files: FileView[] = [];
 let newWallet: NewWallet;
@@ -76,7 +76,8 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
   addButton = el("button", { type: "button", className: "primary", text: "Add wallet", onclick: () => openForm(formSlot, blankForm(), undefined, addButton, show) });
   formSlot = el("div", { className: "wallets-form" });
   waitingBox = el("section", { className: "waiting-list", "aria-labelledby": "waiting-title", hidden: true });
-  above = el("div", { className: "wallets-top" }, addButton, formSlot, waitingBox);
+  sheetButton = el("button", { type: "button", text: "Export all for a spreadsheet", onclick: saveSheet });
+  above = el("div", { className: "wallets-top" }, addButton, sheetButton, formSlot, waitingBox);
   error = el("p", { className: "wallets-error", role: "alert" });
   list = el("table", { className: "wallets-list" });
   panel = el("div", { className: "wallets-panel" });
@@ -87,6 +88,18 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
     // Escape in a form or confirm closes only that.
     if (e.key === "Escape" && !view.hidden && !(e.target as Element).closest(".account-form, .confirm-box")) closeView();
   });
+}
+
+// saveSheet asks Go to save every row as a spreadsheet file; false is a cancelled dialog.
+async function saveSheet() {
+  sheetButton.disabled = true;
+  try {
+    if (await App.SaveSheet()) toast("Saved.");
+  } catch (err) {
+    toastError(err);
+  } finally {
+    sheetButton.disabled = false;
+  }
 }
 
 // editDraft loads f as a new wallet in the form. The next show opens the form
@@ -205,19 +218,20 @@ async function openExport(w: WalletView) {
   const v = await call(() => App.BuildExport(w.AccountID));
   if (!v) return;
   const save = el("button", { type: "button", className: "primary", text: "Save file…" });
-  const confirm = el("button", { type: "button", className: "primary", text: "I imported it into Spendee", hidden: true });
+  const text = importText(v, w.Currency);
+  const confirm = el("button", { type: "button", className: "primary", text: text.confirm, hidden: true });
   const kids: HTMLElement[] = [
     el("h2", { text: `Export ${v.Wallet}` }),
     el("p", { text: `${v.Name}: ${v.Rows} rows.` }),
-    ...(v.StartingAmount ? [el("p", { text: `${startingAmountText(v.StartingAmount, w.Currency)}. Set this in the wallet's settings in Spendee before you import.` })] : []),
+    ...(text.starting ? [el("p", { text: text.starting })] : []),
     el("ol", { className: "wallets-steps" }, ...exportSteps(v).map((s) => el("li", { text: s }))),
   ];
   const ok = el("input", { type: "checkbox" }); // only shown, so only ticked, when there are new categories
-  if (v.NewCategories.length > 0) {
+  if (text.newCategories) {
     save.disabled = true;
     ok.addEventListener("change", () => { save.disabled = !ok.checked; });
     kids.push(
-      el("p", { className: "wallets-warn", text: `Spendee will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` }),
+      el("p", { className: "wallets-warn", text: text.newCategories }),
       el("label", {}, ok, " These names are right"));
   }
   save.addEventListener("click", async () => {
@@ -244,7 +258,7 @@ async function openWallet(id: string) {
   if (!account) return fail("This wallet no longer exists.");
   let d: WalletDetailView = first;
   view.dataset.account = d.AccountID;
-  const filter: RowFilter = { notInSpendee: false, uncategorized: false };
+  const filter: RowFilter = { notExported: false, uncategorized: false };
   const blocks = el("div", { className: "wallet-blocks" });
   const guide = el("section", { className: "wallet-backfill" });
   let askedNo = false; // "No, keep going back" only hides the question
@@ -277,7 +291,7 @@ async function openWallet(id: string) {
   back.addEventListener("click", closeView);
   const heading = el("h1", { text: d.Wallet, tabIndex: -1 });
   const filters = el("div", { className: "wallet-filters" },
-    tick("notInSpendee", "Only not in Spendee"), tick("uncategorized", "Only uncategorized"));
+    tick("notExported", "Only not exported"), tick("uncategorized", "Only uncategorized"));
   filters.setAttribute("role", "group");
   filters.setAttribute("aria-label", "Filters");
   let pill = statePill(d.State);
@@ -346,7 +360,7 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   const rows = filterRows(b.Rows, filter);
   const table = rows.length > 0
     ? el("table", { className: "wallet-rows", "aria-label": `Rows from ${b.From} to ${b.To}` },
-      headRow(["Date", "Description", "Category · Labels", "Spendee", "Amount", ""]),
+      headRow(["Date", "Description", "Category · Labels", "Exported", "Amount", ""]),
       el("tbody", {}, ...rows.map((r) => {
         const cell = el("td", {}, categoryText(r));
         const lock = editLock(r);
