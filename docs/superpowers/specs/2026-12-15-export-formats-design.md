@@ -1,6 +1,6 @@
 # Export formats design
 
-Approved: pending.
+Approved: 2026-12-15.
 
 ## Intent
 
