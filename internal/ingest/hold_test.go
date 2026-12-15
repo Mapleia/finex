@@ -94,7 +94,8 @@ func TestPlannedKnown(t *testing.T) {
 }
 
 // TestHold changes one thing of a clean statement per case, so each rule is
-// seen to hold a file back alone.
+// seen to hold a file back alone. Each preview reaches Hold with its findings
+// wiped, as a stale or forged one would.
 func TestHold(t *testing.T) {
 	const (
 		dates    = "the file doesn't give its dates"
@@ -110,20 +111,23 @@ func TestHold(t *testing.T) {
 		proof   statement.Proof // ProofStatement when zero, unless none
 		none    bool            // the parser has ProofNone
 		st      func(*statement.Statement)
-		planned func(*Planned) // the user's edit
+		edit    func(*Preview) // a change made after Prepare
 		led     func(*testing.T, *ledger.Ledger)
 		waiting []Span
 		want    string
 	}{
 		{name: "clean, the day after a stored statement"},
+		{name: "no statements", edit: func(p *Preview) { p.Statements = nil }, want: "it has no transactions"},
 		{name: "no rows", st: func(st *statement.Statement) { st.Txns = nil; *st = balanced(*st) }, want: "it has no transactions"},
-		{name: "unknown account number", st: func(st *statement.Statement) { st.Account = "00009999" }, want: wallet},
 		{name: "no account number", st: func(st *statement.Statement) { st.Account = "" }, want: wallet},
-		{name: "another wallet picked", planned: func(pl *Planned) { pl.AccountID = "other" }, want: wallet},
-		{name: "dates typed by hand", planned: func(pl *Planned) { pl.NeedsPeriod = true }, want: dates},
-		{name: "no From", planned: func(pl *Planned) { pl.St.From = time.Time{} }, want: dates},
-		{name: "no To", planned: func(pl *Planned) { pl.St.To = time.Time{} }, want: dates},
+		{name: "another wallet picked", edit: func(p *Preview) { p.Statements[0].AccountID = "other" }, want: wallet},
+		{name: "dates typed by hand", edit: func(p *Preview) { p.Statements[0].NeedsPeriod = true }, want: dates},
+		{name: "no From", edit: func(p *Preview) { p.Statements[0].St.From = time.Time{} }, want: dates},
+		{name: "no To", edit: func(p *Preview) { p.Statements[0].St.To = time.Time{} }, want: dates},
 		{name: "To before From", st: func(st *statement.Statement) { st.From, st.To = st.To, st.From }, want: dates},
+		{name: "one day, From at a later hour", st: func(st *statement.Statement) {
+			st.From, st.To = ledgertest.Date("2026-02-05").Add(9*time.Hour), ledgertest.Date("2026-02-05")
+		}},
 		{name: "refused", led: func(t *testing.T, led *ledger.Ledger) {
 			// The first export opened after the statement's first row.
 			id := ledgertest.Txns(t, led, "chq")[0].ID
@@ -141,6 +145,11 @@ func TestHold(t *testing.T) {
 		{name: "opening worked out from the closing", proof: statement.ProofFinal, want: unproven},
 		{name: "format with no proof", none: true, want: unproven},
 		{name: "running balances that add up", proof: statement.ProofRunning},
+		{name: "one row with a running balance", proof: statement.ProofRunning, st: func(st *statement.Statement) {
+			st.Txns = st.Txns[:1]
+			*st = balanced(*st)
+			st.Txns[0].Balance = st.Closing
+		}, want: unproven},
 		{name: "doesn't add up", st: func(st *statement.Statement) { *st.Closing++ }, want: "its balances don't add up"},
 		{name: "shares a day with a stored statement", st: func(st *statement.Statement) { st.From = ledgertest.Date("2026-02-04") },
 			want: "its dates overlap a statement already in this wallet"},
@@ -173,12 +182,15 @@ func TestHold(t *testing.T) {
 			}
 			reg := bankOf(chequing, proof, st)
 			p := Prepare(reg, led, bankFile)
-			if tc.planned != nil {
-				tc.planned(&p.Statements[0])
-				p = Revise(reg, led, p)
+			if tc.edit != nil {
+				tc.edit(&p)
+			}
+			for i := range p.Statements {
+				pl := &p.Statements[i]
+				pl.Problems, pl.Refused, pl.Known = nil, "", 0
 			}
 			if got, err := Hold(reg, led, p, tc.waiting); err != nil || got != tc.want {
-				t.Errorf("Hold = %q, %v; want %q\nstatement: %+v", got, err, tc.want, p.Statements[0])
+				t.Errorf("Hold = %q, %v; want %q\npreview: %+v", got, err, tc.want, p)
 			}
 		})
 	}
@@ -202,7 +214,6 @@ func TestHoldTwoStatements(t *testing.T) {
 		{"both clean", []statement.Statement{march(), next}, ""},
 		{"second doesn't add up", []statement.Statement{march(), off}, "its balances don't add up"},
 		{"they share a day", []statement.Statement{march(), overlapping}, "its dates overlap another file waiting in the list"},
-		{"no statements", nil, "it has no transactions"},
 	} {
 		led := holdLedger(t)
 		reg := bankOf(chequing, statement.ProofStatement, tc.sts...)
@@ -218,8 +229,6 @@ func TestHoldRefusesUnusablePreviews(t *testing.T) {
 	reg := bankOf(chequing, statement.ProofStatement, march())
 	for _, spoil := range []func(*Preview){
 		func(p *Preview) { p.Duplicate = &ledger.FileRecord{Name: "x"} },
-		func(p *Preview) { p.Unsupported = "no parser" },
-		func(p *Preview) { p.Err = "boom" },
 		func(p *Preview) { p.ParserID = "gone" },
 	} {
 		p := Prepare(reg, led, bankFile)

@@ -45,13 +45,15 @@ func TestFolderState(t *testing.T) {
 			t.Errorf("RememberFolderFile(%q, %q): no error", f[0], f[1])
 		}
 	}
-	if err := l.SetFolder(`C:\other`, []string{"c.pdf", ""}); err == nil {
-		t.Error("SetFolder with an empty name: no error")
+	for _, f := range []struct {
+		path    string
+		present []string
+	}{{`C:\other`, []string{"c.pdf", ""}}, {`C:\other`, []string{"c.pdf", " "}}, {"", []string{"c.pdf"}}, {" ", nil}} {
+		if err := l.SetFolder(f.path, f.present); err == nil {
+			t.Errorf("SetFolder(%q, %q): no error", f.path, f.present)
+		}
+		wantFolder(t, l, `C:\in`, present, files)
 	}
-	if err := l.SetFolder(" ", []string{"c.pdf"}); err == nil {
-		t.Error("SetFolder with names but no path: no error")
-	}
-	wantFolder(t, l, `C:\in`, present, files)
 
 	// Another folder replaces the names and forgets the unrecognised files.
 	if err := l.SetFolder(`C:\other`, []string{"c.pdf"}); err != nil {

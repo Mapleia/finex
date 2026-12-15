@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -13,10 +14,13 @@ const FolderSetting = "statement_folder"
 // names the files in it now, which wait for the user however clean they are;
 // it replaces the earlier names. Files remembered as unrecognised are
 // forgotten, so they can be tried again. An empty path with no names turns
-// the folder off; an empty path with names, or an empty name, is refused.
+// the folder off; a blank path otherwise, or a blank name, is refused.
 func (l *Ledger) SetFolder(path string, present []string) error {
-	if strings.TrimSpace(path) == "" && len(present) > 0 {
-		return errors.New("statement folder has files but no path")
+	if strings.TrimSpace(path) == "" && (path != "" || len(present) > 0) {
+		return errors.New("statement folder has no path")
+	}
+	if slices.ContainsFunc(present, func(name string) bool { return strings.TrimSpace(name) == "" }) {
+		return errors.New("a file in the statement folder has no name")
 	}
 	return l.Atomic(func(l *Ledger) error {
 		if err := l.SetSetting(FolderSetting, path); err != nil {

@@ -50,7 +50,7 @@ A statement is refused when the account has a stored statement whose period over
 
 *Where:* `internal/ingest` · *Updated:* 2026-12-15
 
-`Revise(registry, ledger, preview)` returns a copy with each statement's `Candidates`, `Problems`, `Refused` and `Known` (next entry) recomputed from its `St` and `AccountID`, so the files screen shows the outcome of an account pick or period before Commit. `Refused` is empty while `AccountID` is empty (the needs-account state), `this file doesn't fit account "<id>"` when the account isn't a candidate, and otherwise the refusals above. `AccountID`, `St` and `NeedsPeriod` are kept as given. A preview with `Duplicate`, `Unsupported` or `Err` set comes back unchanged; an unknown parser or ledger error sets `Err`.
+`Revise(registry, ledger, preview)` returns a copy with each statement's `Candidates`, `Problems`, `Refused` and `Known` (see "Each statement counts the rows its wallet already has") recomputed from its `St` and `AccountID`, so the files screen shows the outcome of an account pick or period before Commit. `Refused` is empty while `AccountID` is empty (the needs-account state), `this file doesn't fit account "<id>"` when the account isn't a candidate, and otherwise the refusals above. `AccountID`, `St` and `NeedsPeriod` are kept as given. A preview with `Duplicate`, `Unsupported` or `Err` set comes back unchanged; an unknown parser or ledger error sets `Err`.
 
 **Why:** an edited preview carries choices that can't be believed, so `Revise` takes only `St` and `AccountID` and re-reads the ledger. `Commit` still re-checks everything, since the ledger can change after the last `Revise` and a forged preview never calls it.
 
@@ -66,9 +66,11 @@ A statement is refused when the account has a stored statement whose period over
 
 *Where:* `internal/ingest/hold.go` · *Updated:* 2026-12-15
 
-`Hold(registry, ledger, preview, waiting)` returns the first reason a file must wait for the user, or `""`. Every statement must have rows, be identified by its account number as exactly one wallet's, carry its dates, not be refused, have printed balances that add up, share no day with a stored statement of the wallet, another waiting file or another statement in the file, and have a row that isn't known. A file with no statements waits. It believes the preview's `Problems`, `Refused` and `Known`, so it needs one fresh from `Check` or `Revise`; a duplicate or unreadable preview is an error.
+`Hold(registry, ledger, preview, waiting)` returns the first reason a file must wait for the user, or `""`. Every statement must have rows, be identified by its account number as exactly one wallet's, carry its dates, not be refused, have printed balances that add up, share no day with a stored statement of the wallet, another waiting file or another statement in the file, and have a row that isn't known. A file with no statements waits. It runs `Revise` on the preview first, so a stale or forged `Problems`, `Refused` or `Known` counts for nothing. A duplicate or unreadable preview is an error.
 
-A format with `ProofFinal` or `ProofNone` always waits, with the reason for missing balances. RBC QBO is one: its parser works the opening out from the closing.
+A format with `ProofFinal` or `ProofNone` always waits, with the reason for missing balances. RBC QBO is one: its parser works the opening out from the closing. A `ProofRunning` statement with one row waits for the same reason: a parser may work the balances out from the rows, and then one row always agrees with itself.
+
+Two limits. Wise prints a balance per row but no opening, so its opening is worked out from the oldest row: a Wise file that passes has every row checked except that one's amount. And a waiting file with no wallet or no dates holds nothing back: a later file is judged on its own rules, and the waiting one is checked against the ledger when the user commits it.
 
 **Why:** nobody looks at such a commit, so a rule that can't fail doesn't count as passed. A derived opening always adds up, and `ProofNone` reports no problems because it checks nothing. Overlap compares days, with both ends included, because two downloads that share a day may share rows.
 

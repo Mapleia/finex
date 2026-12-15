@@ -198,7 +198,7 @@ List reads go through `queryAll`, which returns nil when there are no rows; map 
 
 *Where:* `internal/ledger/folder.go`, migration 13 · *Updated:* 2026-12-15
 
-The folder's path is the setting `statement_folder` (`FolderSetting`; missing or `''` is off). `folder_present` holds the names of the files in it when it was chosen, which always wait for the user. `folder_files` maps the SHA of each file picked up from it to its name and whether finex recognised it. `SetFolder` stores the path, replaces the names and deletes the unrecognised rows in one transaction; it refuses names without a path. `RememberFolderFile` inserts or updates by SHA and refuses a blank SHA or name.
+The folder's path is the setting `statement_folder` (`FolderSetting`; missing or `''` is off). `folder_present` holds the names of the files in it when it was chosen, which always wait for the user. `folder_files` maps the SHA of each file picked up from it to its name and whether finex recognised it. `SetFolder` stores the path, replaces the names and deletes the unrecognised rows in one transaction; it refuses a blank path other than `''` with no names, and a blank name. `RememberFolderFile` inserts or updates by SHA and refuses a blank SHA or name.
 
 **Why:** remembering content, not names, keeps a discarded or removed statement from coming back under any name. Unrecognised files are forgotten with a new folder so they are tried again; recognised ones stay remembered. `folder_files` has no key to `files`, since most of its point is files that aren't there.
 
