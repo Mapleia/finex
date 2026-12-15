@@ -263,3 +263,56 @@ func TestIngestStoresSource(t *testing.T) {
 		t.Errorf("duplicate's preview = %+v, want it to keep its source", p)
 	}
 }
+
+// TestHoldNoActivity: a statement with no rows passes only when the bank says
+// there was no activity and it opens on the wallet's last closing balance.
+func TestHoldNoActivity(t *testing.T) {
+	const (
+		empty = "it has no transactions"
+		loose = "it has no transactions, and doesn't open on this wallet's last closing balance"
+	)
+	for _, tc := range []struct {
+		name  string
+		proof statement.Proof
+		first bool // the wallet's last statement prints no closing balance
+		st    func(*statement.Statement)
+		want  string
+	}{
+		{name: "follows on", proof: statement.ProofStatement},
+		{name: "the bank doesn't say so", proof: statement.ProofStatement, st: func(st *statement.Statement) { st.NoActivity = false }, want: empty},
+		{name: "no balances before it", proof: statement.ProofStatement, first: true, want: loose},
+		{name: "another balance", proof: statement.ProofStatement, st: func(st *statement.Statement) { *st = balanced(*st) }, want: loose},
+		{name: "older than the last statement", proof: statement.ProofStatement, st: func(st *statement.Statement) {
+			st.From, st.To = ledgertest.Date("2025-12-05"), ledgertest.Date("2026-01-04")
+		}, want: loose},
+		{name: "closes elsewhere", proof: statement.ProofStatement, st: func(st *statement.Statement) {
+			closing := *st.Closing + 1
+			st.Closing = &closing
+		}, want: "its balances don't add up"},
+		{name: "the period again", proof: statement.ProofStatement, st: func(st *statement.Statement) { st.From, st.To = march().From, march().To },
+			want: "a statement in it can't be added"},
+		{name: "format that can't prove it", proof: statement.ProofRunning, want: "the bank printed no balances to check it against"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			led := holdLedger(t)
+			if !tc.first {
+				reg := bankOf(chequing, statement.ProofStatement, march())
+				p := Prepare(reg, led, statement.NewFile("march.pdf", []byte("march"), nil))
+				if _, err := Commit(reg, led, p, now); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st := march()
+			st.From, st.To = ledgertest.Date("2026-03-05"), ledgertest.Date("2026-04-04")
+			st.Txns, st.NoActivity = nil, true
+			st.Opening, st.Closing = march().Closing, march().Closing
+			if tc.st != nil {
+				tc.st(&st)
+			}
+			reg := bankOf(chequing, tc.proof, st)
+			if got, err := Hold(reg, led, Prepare(reg, led, bankFile), nil); err != nil || got != tc.want {
+				t.Errorf("Hold = %q, %v; want %q", got, err, tc.want)
+			}
+		})
+	}
+}

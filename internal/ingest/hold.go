@@ -41,7 +41,7 @@ func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span
 		st := pl.St
 		_, auto := match(accounts, p.ParserID, st)
 		switch {
-		case len(st.Txns) == 0:
+		case len(st.Txns) == 0 && !st.NoActivity:
 			return "it has no transactions", nil
 		case auto == "" || pl.AccountID != auto:
 			return "finex can't tell which wallet it belongs to", nil
@@ -64,12 +64,26 @@ func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span
 		if slices.ContainsFunc(waiting, func(s Span) bool { return s.AccountID == auto && overlaps(s.From, s.To, st.From, st.To) }) {
 			return "its dates overlap another file waiting in the list", nil
 		}
-		if pl.Known == len(st.Txns) {
+		if len(st.Txns) == 0 {
+			if !followsLast(stored, st) {
+				return "it has no transactions, and doesn't open on this wallet's last closing balance", nil
+			}
+		} else if pl.Known == len(st.Txns) {
 			return "all its rows are already in this wallet", nil
 		}
 		waiting = append(waiting, Span{AccountID: auto, From: st.From, To: st.To}) // the file's later statements mustn't overlap this one
 	}
 	return "", nil
+}
+
+// followsLast reports whether st starts after the last of the wallet's stored
+// statements, ordered by From, and opens on its closing balance.
+func followsLast(stored []ledger.Statement, st statement.Statement) bool {
+	if len(stored) == 0 {
+		return false
+	}
+	last := stored[len(stored)-1]
+	return day(last.To) < day(st.From) && last.Closing != nil && *last.Closing == *st.Opening
 }
 
 // provable reports whether reconcile.Check can fail for a statement of that

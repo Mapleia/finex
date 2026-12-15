@@ -171,6 +171,39 @@ func TestFolderCommitsRBCChequing(t *testing.T) {
 	}
 }
 
+// TestFolderCommitsQuietMonths: months without transactions commit by
+// themselves, oldest first, though the folder lists the newest first.
+func TestFolderCommitsQuietMonths(t *testing.T) {
+	quiet := func(from, to string) string {
+		return strings.Join([]string{"Your RBC personal savings", "From " + from + " to " + to, "Your account number: 12345-5551234",
+			"Your opening balance on " + from + " $1,220.00", "Total deposits into your account + 0.00",
+			"Total withdrawals from your account - 0.00", "Your closing balance on " + to + " = $1,220.00",
+			"Details of your account activity", "Date Description Withdrawals ($) Deposits ($) Balance ($)",
+			"- No activity for this period - - -"}, "\n")
+	}
+	savings := func(cfg *Config) {
+		cfg.PDF = func(_ context.Context, data []byte, mode string) (string, error) {
+			switch string(data) {
+			case "%PDF-feb":
+				return quiet("January 12, 2024", "February 12, 2024"), nil
+			case "%PDF-mar":
+				return quiet("February 12, 2024", "March 12, 2024"), nil
+			}
+			name := map[string]string{"-raw": "pages.txt", "-table": "pages.table.txt"}[mode]
+			b, err := os.ReadFile(filepath.Join("..", "parsers", "rbcchequing", "testdata", name))
+			return strings.ReplaceAll(string(b), "RBC personal banking", "RBC personal savings"), err
+		}
+	}
+	c, rec, dir := folderCore(t, nil, savings)
+	addTestAccount(t, c, ledger.Account{ID: "rbc-savings", Institution: "RBC", Kind: statement.Savings,
+		Formats: []string{"rbc-chequing-pdf"}, Currency: "CAD", Wallet: "RBC savings", Match: "5551234"})
+	writeFile(t, dir, "1-march.pdf", "%PDF-mar")
+	writeFile(t, dir, "2-february.pdf", "%PDF-feb")
+	writeFile(t, dir, "3-january.pdf", "%PDF-jan")
+	lookTwice(c)
+	wantCounts(t, rec, "3/0")
+}
+
 // TestFolderHideCommitted: with committed files hidden, no event brings the
 // card back.
 func TestFolderHideCommitted(t *testing.T) {

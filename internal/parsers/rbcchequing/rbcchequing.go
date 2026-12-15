@@ -180,6 +180,7 @@ func read(f statement.File) (statement.Statement, error) {
 	if err != nil {
 		return st, err
 	}
+	st.NoActivity = len(rows) == 0 && strings.Contains(text, quietLine)
 	amounts, err := signed(f, opening, closing, rows)
 	if err != nil {
 		return st, err

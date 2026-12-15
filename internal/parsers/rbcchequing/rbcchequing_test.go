@@ -98,8 +98,8 @@ func TestParseShort(t *testing.T) {
 	for rows, raw := range []string{none, one} {
 		// With no -table text, reading the columns would be an error.
 		st := parsertest.ParseOne(t, Parser(), parsertest.PDF("s.pdf", map[string]string{"-raw": raw}))
-		if len(st.Txns) != rows {
-			t.Errorf("got %d rows, want %d", len(st.Txns), rows)
+		if len(st.Txns) != rows || st.NoActivity {
+			t.Errorf("got %d rows, NoActivity %v; want %d, false", len(st.Txns), st.NoActivity, rows)
 		}
 		all = append(all, parsertest.Named{Name: fmt.Sprint(rows, " rows"), Statement: st})
 	}
@@ -125,8 +125,8 @@ func TestParseSavings(t *testing.T) {
 	var all []parsertest.Named
 	for rows, raw := range []string{none, one} {
 		st := parsertest.ParseOne(t, Parser(), parsertest.PDF("s.pdf", map[string]string{"-raw": raw}))
-		if st.Kind != statement.Savings || len(st.Txns) != rows {
-			t.Errorf("got kind %q with %d rows, want savings with %d", st.Kind, len(st.Txns), rows)
+		if st.Kind != statement.Savings || len(st.Txns) != rows || st.NoActivity != (rows == 0) {
+			t.Errorf("got kind %q with %d rows, NoActivity %v; want savings with %d", st.Kind, len(st.Txns), st.NoActivity, rows)
 		}
 		all = append(all, parsertest.Named{Name: fmt.Sprint(rows, " rows"), Statement: st})
 	}

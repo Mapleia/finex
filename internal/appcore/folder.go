@@ -516,7 +516,10 @@ func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 func (c *Core) commitListed(listed []listedFile, commit bool) FolderLook {
 	var look FolderLook
 	c.reviseFiles() // so the other files' wallets are current for hold
-	for _, l := range listed {
+	// Oldest first, since a month without transactions must follow the one before.
+	oldestFirst := slices.Clone(listed)
+	slices.SortStableFunc(oldestFirst, func(a, b listedFile) int { return a.e.from().Compare(b.e.from()) })
+	for _, l := range oldestFirst {
 		if l.waits || !commit || settled(l.e.view.Status) {
 			continue
 		}
@@ -535,6 +538,14 @@ func (c *Core) commitListed(listed []listedFile, commit bool) FolderLook {
 		}
 	}
 	return look
+}
+
+// from returns the first day of e's first statement, or the zero time.
+func (e *fileEntry) from() time.Time {
+	if len(e.preview.Statements) == 0 {
+		return time.Time{}
+	}
+	return e.preview.Statements[0].St.From
 }
 
 // have reports whether the file with that SHA is in the ledger or waiting in
