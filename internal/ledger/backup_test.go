@@ -75,3 +75,25 @@ func TestCheckReadableCatchesCorruptTable(t *testing.T) {
 		t.Error("checkReadable passed a copy with a corrupt txns table")
 	}
 }
+
+func TestBackupExportReset(t *testing.T) {
+	l := openTemp(t)
+	if err := l.AddAccount(stubRegistry(), validAccount()); err != nil {
+		t.Fatal(err)
+	}
+	path, err := l.BackupExportReset(t.TempDir(), time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, want := filepath.Base(path), "finex-before-export-reset-20260102-030405.db"; got != want {
+		t.Fatalf("backup name = %s, want %s", got, want)
+	}
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if got, err := b.Accounts(); err != nil || len(got) != 1 {
+		t.Errorf("backup accounts = %v, %v; want 1", got, err)
+	}
+}

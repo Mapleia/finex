@@ -125,7 +125,7 @@ type Change struct {
 
 // Result counts what Apply did.
 type Result struct {
-	Changed, Exported int   // Exported: changed rows that were already in Spendee
+	Changed, Exported int   // Exported: changed rows that were already exported
 	RuleID            int64 // 0 unless the rule was remembered
 }
 
@@ -243,7 +243,7 @@ func Row(led *ledger.Ledger, id int64) (ledger.Txn, error) {
 // Edit sets row id's category and its exact label list, by hand: a label left
 // out is removed, and category "" leaves the row uncategorized. The category
 // must be in the list, unless it is the row's own, kept unchanged. A row in an
-// export batch or held in a saved export is refused, since Spendee already has
+// export batch or held in a saved export is refused, since the export already has
 // it or a saved file must match it. The row becomes manual (no RuleID).
 func Edit(led *ledger.Ledger, id int64, category string, labels []string) error {
 	x, err := Row(led, id)
@@ -252,7 +252,7 @@ func Edit(led *ledger.Ledger, id int64, category string, labels []string) error 
 	}
 	switch {
 	case x.BatchID != 0:
-		return errors.New("this row is already in Spendee; change it there")
+		return errors.New("this row is already exported; change it there")
 	case x.Held:
 		return errors.New("this row is in a saved export; confirm or rebuild that export first")
 	}

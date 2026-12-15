@@ -422,11 +422,11 @@ func (c *Core) LabelUsage() ([]LabelView, error) {
 	})
 }
 
-// LabelChange counts what RemoveLabel did. InSpendee counts the changed rows
-// already exported, whose label must also be changed in Spendee. Rules counts
+// LabelChange counts what RemoveLabel did. Exported counts the changed rows
+// already exported, whose label must also be changed in the budgeting app. Rules counts
 // rules edited; RulesDeleted those left empty and deleted.
 type LabelChange struct {
-	Rows, InSpendee, Rules, RulesDeleted int
+	Rows, Exported, Rules, RulesDeleted int
 }
 
 // RemoveLabel takes the label, in any case, off every row and every rule.

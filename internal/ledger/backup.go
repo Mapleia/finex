@@ -31,7 +31,13 @@ func (l *Ledger) Backup(dir string, now time.Time) (string, error) {
 // and reads, so a bad copy is an error before anything is emptied. Pruning never matches
 // this name, so the copy stays until the user deletes it.
 func (l *Ledger) BackupReset(dir string, now time.Time) (string, error) {
-	path, err := l.snapshot(dir, "finex-reset-", now)
+	return l.checkedSnapshot(dir, "finex-reset-", now)
+}
+
+// checkedSnapshot is snapshot followed by checkReadable; a copy that fails
+// the check is removed.
+func (l *Ledger) checkedSnapshot(dir, prefix string, now time.Time) (string, error) {
+	path, err := l.snapshot(dir, prefix, now)
 	if err != nil {
 		return "", err
 	}
@@ -40,6 +46,13 @@ func (l *Ledger) BackupReset(dir string, now time.Time) (string, error) {
 		return "", fmt.Errorf("backup check: %w", err)
 	}
 	return path, nil
+}
+
+// BackupExportReset writes a copy of the ledger to
+// dir/finex-before-export-reset-YYYYMMDD-HHMMSS.db before ResetExports, with
+// the same check and keeping as BackupReset.
+func (l *Ledger) BackupExportReset(dir string, now time.Time) (string, error) {
+	return l.checkedSnapshot(dir, "finex-before-export-reset-", now)
 }
 
 // checkReadable opens the ledger copy at path, runs SQLite's quick integrity

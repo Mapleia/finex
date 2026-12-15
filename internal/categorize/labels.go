@@ -92,7 +92,7 @@ func Usage(led *ledger.Ledger) ([]LabelUse, error) {
 // LabelChange counts what RemoveLabel did.
 type LabelChange struct {
 	Rows         int // rows changed, exported or not
-	InSpendee    int // rows counted in Rows that are already exported
+	Exported     int // rows counted in Rows that are already exported
 	Rules        int // rules that keep a category or other labels
 	RulesDeleted int // rules left with no category and no labels, deleted
 }
@@ -127,7 +127,7 @@ func RemoveLabel(led *ledger.Ledger, name string) (LabelChange, error) {
 		if kept, held := without(m.Txn.Labels, name); held {
 			txnEdits = append(txnEdits, ledger.LabelEdit{ID: m.Txn.ID, Labels: kept})
 			if m.Txn.BatchID != 0 {
-				res.InSpendee++
+				res.Exported++
 			}
 		}
 	}

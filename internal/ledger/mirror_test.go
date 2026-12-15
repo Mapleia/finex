@@ -163,7 +163,7 @@ func TestAddMirrorRowsRefuses(t *testing.T) {
 		"unknown id":                   "does not exist",
 		"repeated id":                  "listed more than once",
 		"source in a pair":             "already paired",
-		"source exported":              "already in Spendee",
+		"source exported":              "already exported",
 		"source categorized":           `is categorized "Rent"`,
 		"USD source":                   "holds CAD",
 		"target not mirrored":          "is not a mirrored wallet",
@@ -455,7 +455,7 @@ func TestReplaceMirrorRefuses(t *testing.T) {
 		phrase string
 	}{
 		{"generated row exported", func(t *testing.T, l *Ledger, r rows) { export(t, l, mustTxns(t, l, "gic")[0].ID) },
-			func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "already in Spendee"},
+			func(r rows) int64 { return r.mirror }, func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "already exported"},
 		{"pair is ByAmount", nil, func(r rows) int64 { return r.amount },
 			func(r rows) NewPair { return NewPair{r.chq, r.tfsa, ByUser} }, "is not a mirror"},
 		{"p doesn't include the source row", nil, func(r rows) int64 { return r.mirror },

@@ -127,7 +127,7 @@ func TestRemoveLabel(t *testing.T) {
 		}
 	}
 	res, err := RemoveLabel(led, " home ")
-	if want := (LabelChange{Rows: 3, InSpendee: 1, Rules: 2, RulesDeleted: 1}); err != nil || res != want {
+	if want := (LabelChange{Rows: 3, Exported: 1, Rules: 2, RulesDeleted: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
 	if got := find(t, led, "Sent money").Labels; !slices.Equal(got, []string{"Trip"}) {
