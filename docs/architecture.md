@@ -158,7 +158,7 @@ Pairing may give `Transfer` to a row that is uncategorized, already `Transfer`, 
 
 ## State
 
-Everything lives in one SQLite file, `finex.db`, in the data folder: the installer's `HKCU\Software\finex\DataDir`, or `%LOCALAPPDATA%\finex` when none is recorded. That covers the wallets added on the Wallets screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (the debug-log switch, the export format), export batches, the backfill guide's marks, and the files screen's list. No JSON config file exists. Next to the database, the data folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
+Everything lives in one SQLite file, `finex.db`, in the data folder: the installer's `HKCU\Software\finex\DataDir`, or `%LOCALAPPDATA%\finex` when none is recorded. That covers the wallets added on the Wallets screen, the category list, every ingested file (by sha256), statements, transactions, rules, transfer pairs, pair rules and mirror refusals, settings (the debug-log switch, the export format), export batches, the backfill guide's marks, the files screen's list, and the statement folder's state. No JSON config file exists. Next to the database, the data folder holds `backups\`, `logs\` (debug log, off by default) and `webview\`.
 
 ```mermaid
 erDiagram
@@ -194,11 +194,19 @@ erDiagram
         int txn_id PK, FK
         text account_id PK, FK
     }
+    files {
+        text sha PK
+        text name
+        text path "where it was read from, or empty"
+        text entry "zip entry name, or empty"
+        int auto "1 when committed without a click"
+    }
     pending_files {
         int position PK "list order"
         text id "the entry ID"
         text path
         text entry "zip entry name, or empty"
+        int folder "1 when it came from the statement folder"
         text edits "JSON: index, account, from, to"
     }
     backfill_marks {
@@ -212,9 +220,17 @@ erDiagram
         text pattern PK "uppercase"
         text category PK
     }
+    folder_files {
+        text sha PK
+        text name
+        int recognised "0 is tried again at the next start"
+    }
+    folder_present {
+        text name PK "in the folder when it was chosen"
+    }
 ```
 
-`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files`, `backfill_marks` and `dismissed_suggestions` stand alone too. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks and `RemoveFile` its statements' marks in their transactions, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
+`categories` has no link: `txns.category` stores the category's name as text. Saving Settings › Categories (`ledger.EditCategories`) carries a rename or removal to unexported, unheld rows and to rules in the same transaction. `rules`, `settings`, `pending_files`, `backfill_marks`, `dismissed_suggestions`, `folder_files` and `folder_present` stand alone too. `folder_files` remembers every file picked up from the statement folder by its content, so it keeps files that were discarded or removed and names no `files` row. `backfill_marks` names its account and statement with no foreign key; `RemoveAccount` deletes the account's marks and `RemoveFile` its statements' marks in their transactions, and a mark naming a statement that is no longer the earliest counts for nothing. `txns.rule_id` names the rule that set the row's category, with no foreign key. When that rule is deleted it stays only on exported or held rows; on open rows `RemoveRule`'s re-check replaces or clears it in the same transaction. `rules` ids are `AUTOINCREMENT`, so never reused. It is NULL when the category was set by hand or by pairing, or the row is uncategorized; a `CHECK` keeps it NULL on an uncategorized row. Mirrored accounts are filled only by pairing: each row sent to one becomes a generated row there.
 
 - **Schema changes** are numbered migrations in `internal/ledger`, tracked with `PRAGMA user_version`. A migration that has shipped is never edited; changes get a new one.
 - **Backups:** `appcore.ConfirmExport` first copies the database to `backups\finex-<timestamp>.db` with `VACUUM INTO` (`ledger.Backup`, before the transaction, since `VACUUM INTO` can't run inside one) and keeps the newest 20 of those. The export record is what keeps a transaction from being exported twice, so it gets a copy before every change.

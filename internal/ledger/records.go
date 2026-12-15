@@ -18,6 +18,16 @@ import (
 type FileRecord struct {
 	SHA, Name, ParserID string
 	IngestedAt          time.Time
+	FileSource
+}
+
+// FileSource is where an ingested file was read from and how it was
+// committed. It is empty for files ingested before finex kept it and for a
+// mirrored wallet's generated files.
+type FileSource struct {
+	Path  string
+	Entry string // the file's name inside the zip at Path; "" for a plain file
+	Auto  bool   // committed from the statement folder without a click
 }
 
 // FileSHA returns the hex SHA-256 of a file's bytes: the key of its FileRecord.
@@ -73,8 +83,8 @@ func (l *Ledger) Ingest(f FileRecord, sts []StatementRecord) (IngestResult, erro
 	if !errors.Is(err, sql.ErrNoRows) {
 		return res, err
 	}
-	if _, err := tx.Exec(`INSERT INTO files (sha, name, parser_id, ingested_at) VALUES (?, ?, ?, ?)`,
-		f.SHA, f.Name, f.ParserID, formatInstant(f.IngestedAt)); err != nil {
+	if _, err := tx.Exec(`INSERT INTO files (sha, name, parser_id, ingested_at, path, entry, auto) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		f.SHA, f.Name, f.ParserID, formatInstant(f.IngestedAt), f.Path, f.Entry, f.Auto); err != nil {
 		return res, err
 	}
 	type key struct{ account, id string }
@@ -152,8 +162,8 @@ func alreadyKnown(tx *txn, account, currency string, x statement.Txn) (bool, err
 func (l *Ledger) FileBySHA(sha string) (FileRecord, bool, error) {
 	var f FileRecord
 	var at string
-	err := l.q().QueryRow(`SELECT sha, name, parser_id, ingested_at FROM files WHERE sha=?`, sha).
-		Scan(&f.SHA, &f.Name, &f.ParserID, &at)
+	err := l.q().QueryRow(`SELECT sha, name, parser_id, ingested_at, path, entry, auto FROM files WHERE sha=?`, sha).
+		Scan(&f.SHA, &f.Name, &f.ParserID, &at, &f.Path, &f.Entry, &f.Auto)
 	if errors.Is(err, sql.ErrNoRows) {
 		return FileRecord{}, false, nil
 	}
@@ -637,21 +647,24 @@ func parseList(s string) ([]string, error) {
 
 // StatementFile is the file a statement came from, with how many statements
 // and rows the whole file holds, in any account. Generated is a mirrored
-// wallet's own file, which RemoveFile refuses.
+// wallet's own file, which RemoveFile refuses. Path and Auto are the file's
+// FileSource; Path is "" when unknown.
 type StatementFile struct {
 	SHA, Name        string
 	Statements, Rows int
 	Generated        bool
+	Path             string
+	Auto             bool
 }
 
 // StatementFiles maps each of the account's statement IDs to its file.
 func (l *Ledger) StatementFiles(accountID string) (map[int64]StatementFile, error) {
-	return queryMap(l.q(), `SELECT s.id, f.sha, f.name, f.parser_id = ?,
+	return queryMap(l.q(), `SELECT s.id, f.sha, f.name, f.path, f.auto, f.parser_id = ?,
 		(SELECT COUNT(*) FROM statements x WHERE x.file_sha = f.sha),
 		(SELECT COUNT(*) FROM txns t JOIN statements x ON x.id = t.statement_id WHERE x.file_sha = f.sha)
 		FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
 		func(r scanner) (id int64, f StatementFile, err error) {
-			err = r.Scan(&id, &f.SHA, &f.Name, &f.Generated, &f.Statements, &f.Rows)
+			err = r.Scan(&id, &f.SHA, &f.Name, &f.Path, &f.Auto, &f.Generated, &f.Statements, &f.Rows)
 			return id, f, err
 		}, ByMirror, accountID)
 }

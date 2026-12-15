@@ -23,6 +23,7 @@ type Planned struct {
 	Candidates []string // account IDs that fit; the user picks when len != 1
 	Problems   []string // from reconcile.Check
 	Refused    string   // non-empty: this statement can't be committed
+	Known      int      // rows the ledger would count as already known for AccountID; 0 with no account
 	// NeedsPeriod means the parser gave no period, so the user must set
 	// St.From and St.To, and the stored IDMethod is "manual".
 	NeedsPeriod bool `json:"needsPeriod"`
@@ -31,6 +32,7 @@ type Planned struct {
 // Preview is what Prepare found in one file.
 type Preview struct {
 	SHA, Name, ParserID string
+	Source              ledger.FileSource  // stored with the file by Commit; the caller sets it
 	Duplicate           *ledger.FileRecord // already ingested under this content
 	Unsupported         string             // no parser; carries the Reject hint if any
 	Err                 string             // parser or ledger failed
@@ -81,9 +83,9 @@ func Parse(reg *statement.Registry, f statement.File) Preview {
 // accounts and checked. It writes nothing.
 func Check(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 	if rec, ok, err := led.FileBySHA(p.SHA); err != nil {
-		return Preview{SHA: p.SHA, Name: p.Name, Err: err.Error()}
+		return Preview{SHA: p.SHA, Name: p.Name, Source: p.Source, Err: err.Error()}
 	} else if ok {
-		return Preview{SHA: p.SHA, Name: p.Name, Duplicate: &rec}
+		return Preview{SHA: p.SHA, Name: p.Name, Source: p.Source, Duplicate: &rec}
 	}
 	return Rematch(reg, led, p, nil)
 }
@@ -155,6 +157,40 @@ func rowOf(date time.Time, amount money.Minor, description string) row {
 	return row{date.Format(time.DateOnly), amount, description}
 }
 
+// bySourceID maps the SourceID of each stored row that has one to the row.
+func bySourceID(txns []ledger.Txn) map[string]row {
+	known := map[string]row{}
+	for _, x := range txns {
+		if x.SourceID != "" {
+			known[x.SourceID] = rowOf(x.Date, x.Amount, x.Description)
+		}
+	}
+	return known
+}
+
+// knownRows counts the rows of st that ledger.Ingest would count as
+// AlreadyKnown: the account stores their SourceID with the same details.
+func knownRows(led *ledger.Ledger, accountID string, st statement.Statement) (int, error) {
+	txns, err := led.Txns(accountID)
+	if err != nil {
+		return 0, err
+	}
+	known, n := bySourceID(txns), 0
+	for _, x := range st.Txns {
+		if k, ok := known[x.SourceID]; ok && k == rowOf(x.Date, x.Amount, x.Description) {
+			n++
+		}
+	}
+	return n, nil
+}
+
+// overlaps reports whether the periods share a day. Both ends count, and the
+// time of day doesn't.
+func overlaps(from, to, otherFrom, otherTo time.Time) bool {
+	day := func(t time.Time) string { return t.Format(time.DateOnly) }
+	return day(from) <= day(otherTo) && day(otherFrom) <= day(to)
+}
+
 // samePeriod catches a statement downloaded again as a file with other bytes.
 // It refuses st when a stored statement of the account has the same From and
 // To and every row of st is already stored: the account has its SourceID with the
@@ -188,12 +224,10 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
-	known := map[string]row{}
+	known := bySourceID(txns)
 	idless := map[row]int{}
 	for _, x := range txns {
-		if x.SourceID != "" {
-			known[x.SourceID] = rowOf(x.Date, x.Amount, x.Description)
-		} else if same[x.StatementID] {
+		if x.SourceID == "" && same[x.StatementID] {
 			idless[rowOf(x.Date, x.Amount, x.Description)]++
 		}
 	}
@@ -232,7 +266,7 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	}
 	overlapping := map[int64]string{} // statement id -> its file's SHA
 	for _, s := range stored {
-		if !s.From.After(st.To) && !st.From.After(s.To) {
+		if overlaps(s.From, s.To, st.From, st.To) {
 			overlapping[s.ID] = s.FileSHA
 		}
 	}
@@ -288,15 +322,9 @@ func beforeFirstExport(led *ledger.Ledger, accountID string, st statement.Statem
 	if err != nil {
 		return "", err
 	}
-	known := map[string]bool{}
-	for _, x := range stored {
-		if x.SourceID != "" {
-			known[x.SourceID] = true
-		}
-	}
-	n := 0
+	known, n := bySourceID(stored), 0
 	for _, x := range st.Txns {
-		if (x.SourceID == "" || !known[x.SourceID]) && statement.Day(x.Date, x.Posted).Before(anchor) {
+		if _, ok := known[x.SourceID]; !ok && statement.Day(x.Date, x.Posted).Before(anchor) {
 			n++
 		}
 	}
@@ -335,8 +363,8 @@ func Rematch(reg *statement.Registry, led *ledger.Ledger, p Preview, picked []in
 	return Revise(reg, led, p)
 }
 
-// Revise returns a copy of p with each statement's Candidates, Problems and
-// Refused worked out again from its St and AccountID, so the page can show the
+// Revise returns a copy of p with each statement's Candidates, Problems,
+// Refused and Known worked out again from its St and AccountID, so the page can show the
 // outcome of an edit before Commit. Refused is "" while AccountID is empty.
 // AccountID, St and NeedsPeriod are kept, and a Preview with Duplicate,
 // Unsupported or Err set comes back unchanged. Commit still re-checks
@@ -360,7 +388,13 @@ func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 		pl := &p.Statements[i]
 		pl.Candidates, _ = match(accounts, p.ParserID, pl.St)
 		pl.Problems = reconcile.Check(pl.St, parser.Proof)
-		pl.Refused = ""
+		pl.Refused, pl.Known = "", 0
+		if pl.AccountID != "" {
+			if pl.Known, err = knownRows(led, pl.AccountID, pl.St); err != nil {
+				p.Err = err.Error()
+				return p
+			}
+		}
 		mirror := mirrored(accounts, pl.AccountID)
 		switch {
 		case pl.AccountID == "":
@@ -378,24 +412,33 @@ func Revise(reg *statement.Registry, led *ledger.Ledger, p Preview) Preview {
 	return p
 }
 
+// unusable returns why p has no statements to commit: it is a duplicate, or
+// it couldn't be read.
+func unusable(p Preview) error {
+	switch {
+	case p.Duplicate != nil:
+		return fmt.Errorf("file %q is already ingested, as %q", p.Name, p.Duplicate.Name)
+	case p.Unsupported != "":
+		return fmt.Errorf("file %q: %s", p.Name, p.Unsupported)
+	case p.Err != "":
+		return fmt.Errorf("file %q: %s", p.Name, p.Err)
+	}
+	return nil
+}
+
 // Commit stores the whole previewed file, or nothing. It refuses a duplicate,
 // an unreadable file, and any statement without an account or period or
 // refused for the chosen account. Problems are found again with the registry's
 // proof, not taken from the Preview.
 func Commit(reg *statement.Registry, led *ledger.Ledger, p Preview, now time.Time) (ledger.IngestResult, error) {
-	switch {
-	case p.Duplicate != nil:
-		return ledger.IngestResult{}, fmt.Errorf("file %q is already ingested, as %q", p.Name, p.Duplicate.Name)
-	case p.Unsupported != "":
-		return ledger.IngestResult{}, fmt.Errorf("file %q: %s", p.Name, p.Unsupported)
-	case p.Err != "":
-		return ledger.IngestResult{}, fmt.Errorf("file %q: %s", p.Name, p.Err)
+	if err := unusable(p); err != nil {
+		return ledger.IngestResult{}, err
 	}
 	recs, err := records(reg, led, p)
 	if err != nil {
 		return ledger.IngestResult{}, fmt.Errorf("file %q: %w", p.Name, err)
 	}
-	return led.Ingest(ledger.FileRecord{SHA: p.SHA, Name: p.Name, ParserID: p.ParserID, IngestedAt: now}, recs)
+	return led.Ingest(ledger.FileRecord{SHA: p.SHA, Name: p.Name, ParserID: p.ParserID, IngestedAt: now, FileSource: p.Source}, recs)
 }
 
 // records checks each planned statement and turns it into a ledger record.

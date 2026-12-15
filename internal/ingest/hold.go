@@ -1,0 +1,78 @@
+package ingest
+
+import (
+	"fmt"
+	"slices"
+	"time"
+
+	"finex/internal/ledger"
+	"finex/internal/statement"
+)
+
+// Span is the period of a statement waiting in the files list, and the
+// account it is for. Both days count.
+type Span struct {
+	AccountID string
+	From, To  time.Time
+}
+
+// Hold returns why p must wait for the user instead of being committed
+// without a click, or "" when every statement in it passes every rule. The
+// reason is the first one found, taking the statements in order. waiting
+// holds the periods of the other files in the list.
+//
+// p must come straight from Check or Revise: Hold believes its Problems,
+// Refused and Known. A preview Commit would refuse outright (a duplicate, or
+// a file that couldn't be read) is an error.
+func Hold(reg *statement.Registry, led *ledger.Ledger, p Preview, waiting []Span) (string, error) {
+	if err := unusable(p); err != nil {
+		return "", err
+	}
+	parser, ok := reg.ByID(p.ParserID)
+	if !ok {
+		return "", fmt.Errorf("unknown parser %q", p.ParserID)
+	}
+	accounts, err := led.Accounts()
+	if err != nil {
+		return "", err
+	}
+	if len(p.Statements) == 0 {
+		return "it has no transactions", nil
+	}
+	waiting = slices.Clone(waiting)
+	for _, pl := range p.Statements {
+		st := pl.St
+		_, auto := match(accounts, p.ParserID, st)
+		switch {
+		case len(st.Txns) == 0:
+			return "it has no transactions", nil
+		case auto == "" || pl.AccountID != auto:
+			return "finex can't tell which wallet it belongs to", nil
+		case pl.NeedsPeriod || st.From.IsZero() || st.To.IsZero() || st.To.Before(st.From):
+			return "the file doesn't give its dates", nil
+		case pl.Refused != "":
+			return "a statement in it can't be added", nil
+		// ProofFinal's opening is worked out from its closing, and ProofNone
+		// checks nothing, so neither can fail.
+		case st.Opening == nil || st.Closing == nil || parser.Proof == statement.ProofNone || parser.Proof == statement.ProofFinal:
+			return "the bank printed no balances to check it against", nil
+		case len(pl.Problems) > 0:
+			return "its balances don't add up", nil
+		}
+		stored, err := led.Statements(auto)
+		if err != nil {
+			return "", err
+		}
+		if slices.ContainsFunc(stored, func(s ledger.Statement) bool { return overlaps(s.From, s.To, st.From, st.To) }) {
+			return "its dates overlap a statement already in this wallet", nil
+		}
+		if slices.ContainsFunc(waiting, func(s Span) bool { return s.AccountID == auto && overlaps(s.From, s.To, st.From, st.To) }) {
+			return "its dates overlap another file waiting in the list", nil
+		}
+		if pl.Known == len(st.Txns) {
+			return "all its rows are already in this wallet", nil
+		}
+		waiting = append(waiting, Span{AccountID: auto, From: st.From, To: st.To}) // the file's later statements mustn't overlap this one
+	}
+	return "", nil
+}

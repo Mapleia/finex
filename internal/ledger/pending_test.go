@@ -21,7 +21,7 @@ func TestPendingFilesRoundTrip(t *testing.T) {
 	}
 	want := []PendingFile{
 		{ID: "f2", Path: `C:\in\b.pdf`},
-		{ID: "f1", Path: `C:\in\all.zip`, Entry: "jan/a.csv",
+		{ID: "f1", Path: `C:\in\all.zip`, Entry: "jan/a.csv", Folder: true,
 			Edits: []PendingEdit{{Index: 0, AccountID: "chq", From: "2024-01-01", To: "2024-01-31"}}},
 	}
 	if err := l.SavePendingFiles(want); err != nil {
