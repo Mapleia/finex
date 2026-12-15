@@ -40,8 +40,7 @@ internal/
   pairing/                 transfer pairing and mirror rules
   categorize/              rules, rule suggestions and redundancy, and the match search behind the panel
   backfill/                the backfill guide: next statement to fetch, missing periods
-  export/                  picks rows, guards, starting amount, batches
-    spendee/               the Spendee CSV layout
+  export/                  picks rows, guards, starting amount, batches; import formats (one file each: spendee.go, ynab.go) and the spreadsheet export (sheet.go)
   appcore/                 everything the page calls, and unpacking dropped .zip files; no Wails import
   repocheck/               tests only: fail on a form feed in a tracked text file or a backslash-f escape in Go and TypeScript source (no code, imports nothing)
 docs/
@@ -77,7 +76,6 @@ flowchart TD
     subgraph L3["3. operations"]
         ingest
         export
-        spendee["export/spendee"]
         pairing
         categorize
         backfill
@@ -109,14 +107,13 @@ flowchart TD
 
     cmd --> appcore & pdftext & debuglog
     cmd -->|"builds the Registry"| parsers
-    appcore --> ingest & export & spendee & categorize & ledger & debuglog
+    appcore --> ingest & export & categorize & ledger & debuglog
     appcore --> pairing & backfill
     pairing --> ledger & statement
     categorize --> ledger
     backfill --> ledger
     ingest --> ledger & reconcile & statement
-    export --> ledger & reconcile & spendee
-    spendee --> ledger
+    export --> ledger & reconcile
     ledger --> statement
     reconcile --> statement
     parsers --> rbcvisa & rbcqbo & wise & simplii & simpliivisa & amexpdf & wscash & wsactivities & statement

@@ -80,7 +80,7 @@ func csvLines(f File) []string {
 
 func mustBuild(t *testing.T, led *ledger.Ledger, acct ledger.Account) File {
 	t.Helper()
-	f, err := Build(led, acct, today)
+	f, err := Build(led, acct, today, Spendee)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestBuildBlockedByRedStatement(t *testing.T) {
 	ingest(t, led, acct, janCSV, []byte(bad))
 	categorizeAll(t, led, acct)
 
-	_, err := Build(led, acct, today)
+	_, err := Build(led, acct, today, Spendee)
 	var blocked *BlockedError
 	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "2024-01-01 to 2024-01-31: problems not accepted") {
 		t.Fatalf("err = %v, want a BlockedError naming the period", err)
@@ -211,25 +211,44 @@ func TestBuildBlockedByChainBreak(t *testing.T) {
 	ingest(t, led, acct, febCSV, ledgertest.WiseFixture(t, febCSV))
 	categorizeAll(t, led, acct)
 
-	_, err := Build(led, acct, today)
+	_, err := Build(led, acct, today, Spendee)
 	var blocked *BlockedError
 	if !errors.As(err, &blocked) || !slices.Contains(blocked.Reasons, "2024-02-01 to 2024-02-29: opens away from the previous closing") {
 		t.Fatalf("err = %v, want a BlockedError naming February", err)
 	}
 }
 
-func TestBuildUncategorized(t *testing.T) {
+// TestBuildFormat: Spendee refuses uncategorized rows; YNAB, whose import
+// takes no categories, builds them and reports no new categories.
+func TestBuildFormat(t *testing.T) {
 	led, acct := setup(t, day(2024, 1, 2))
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
-	_, err := Build(led, acct, today)
+	_, err := Build(led, acct, today, Spendee)
 	if !errors.Is(err, ErrUncategorized) || !strings.Contains(err.Error(), "4 of 4") {
 		t.Fatalf("err = %v, want ErrUncategorized with the count 4", err)
+	}
+	f, err := Build(led, acct, today, YNAB)
+	if err != nil || len(f.TxnIDs) != 4 || len(f.NewCategories) != 0 || !strings.HasPrefix(string(f.CSV), "Date,Payee,Memo,Outflow,Inflow\n") {
+		t.Fatalf("YNAB build: %d rows, NewCategories %v, err %v, CSV\n%s", len(f.TxnIDs), f.NewCategories, err, f.CSV)
+	}
+}
+
+func TestFormatByID(t *testing.T) {
+	for _, id := range []string{"spendee", "ynab"} {
+		if f, ok := FormatByID(id); !ok || f.ID != id {
+			t.Errorf("FormatByID(%q) = %q, %v", id, f.ID, ok)
+		}
+	}
+	for _, id := range []string{"", "x"} {
+		if _, ok := FormatByID(id); ok {
+			t.Errorf("FormatByID(%q) found a format", id)
+		}
 	}
 }
 
 func TestBuildNothingNew(t *testing.T) {
 	led, acct := setup(t, time.Time{})
-	if _, err := Build(led, acct, today); !errors.Is(err, ErrNothing) {
+	if _, err := Build(led, acct, today, Spendee); !errors.Is(err, ErrNothing) {
 		t.Fatalf("empty ledger: err = %v, want ErrNothing", err)
 	}
 	ingest(t, led, acct, janCSV, ledgertest.WiseFixture(t, janCSV))
@@ -237,7 +256,7 @@ func TestBuildNothingNew(t *testing.T) {
 	if err := Confirm(led, mustBuild(t, led, acct), now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Build(led, acct, today); !errors.Is(err, ErrNothing) {
+	if _, err := Build(led, acct, today, Spendee); !errors.Is(err, ErrNothing) {
 		t.Fatalf("after export: err = %v, want ErrNothing", err)
 	}
 }
@@ -365,7 +384,7 @@ func TestBuildNoOpeningKnown(t *testing.T) {
 		t.Fatal(err)
 	}
 	categorizeAll(t, led, acct)
-	if _, err := Build(led, acct, today); err == nil || !strings.Contains(err.Error(), "no opening balance") {
+	if _, err := Build(led, acct, today, Spendee); err == nil || !strings.Contains(err.Error(), "no opening balance") {
 		t.Fatalf("err = %v, want one saying no opening balance is known", err)
 	}
 }
