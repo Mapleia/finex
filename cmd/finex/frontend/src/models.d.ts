@@ -179,6 +179,8 @@ export interface ExportView {
   AccountID: string;
   Wallet: string;
   Name: string;
+  App: string;
+  Categories: boolean;
   Rows: number;
   StartingAmount: string;
   Mapping: string[];
@@ -212,6 +214,11 @@ export interface MirrorRequest {
 export interface StartOverResult {
   Backup: string;
   Warning: string;
+}
+
+export interface ExportSettingsView {
+  Format: string;
+  Formats: FormatView[];
 }
 
 export interface KeptView {
@@ -315,6 +322,11 @@ export interface PairRuleView {
   Mode: string;
   Pattern: string;
   OtherWallet: string;
+}
+
+export interface FormatView {
+  ID: string;
+  Name: string;
 }
 
 export interface Choice {

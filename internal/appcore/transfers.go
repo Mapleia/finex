@@ -12,7 +12,7 @@ import (
 )
 
 // TransferSide is one row of a transfer, with its amount in its account's decimals.
-// Exported means in Spendee; Held means in a saved export not yet confirmed.
+// Exported means in an export; Held means in a saved export not yet confirmed.
 // Out is true for the side money leaves: the negative amount.
 type TransferSide struct {
 	TxnID                             int64
@@ -359,7 +359,7 @@ func (c *Core) NoneOfThese(rowID int64) error {
 	return c.pairedWrite("none of these", func() error { return pairing.Reject(c.led, rowID, c.cfg.Now()) })
 }
 
-// Unpair undoes a pair. The ledger refuses one already in Spendee or a saved
+// Unpair undoes a pair. The ledger refuses one already exported or in a saved
 // export on both sides, or a mirrored row that is. The rules and pairing then
 // run (pairAll), so a side pairing took from a rule gets its category back.
 func (c *Core) Unpair(id int64) error {

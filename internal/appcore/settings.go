@@ -1,9 +1,61 @@
 package appcore
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+
+	"finex/internal/export"
 )
+
+// FormatView is one import format the page can offer.
+type FormatView struct{ ID, Name string }
+
+// ExportSettingsView is the chosen export format and the ones to choose from.
+type ExportSettingsView struct {
+	Format  string // the chosen format's ID
+	Formats []FormatView
+}
+
+// exportFormat returns the chosen format: Spendee when none is stored, an
+// error naming a stored ID that no format has. The caller holds c.mu.
+func (c *Core) exportFormat() (export.Format, error) {
+	id, err := c.led.Setting(exportFormatKey)
+	if err != nil {
+		return export.Format{}, err
+	}
+	if id == "" {
+		id = export.Spendee.ID
+	}
+	f, ok := export.FormatByID(id)
+	if !ok {
+		return f, fmt.Errorf("the export format %q isn't known", id)
+	}
+	return f, nil
+}
+
+// ExportSettings returns the chosen export format and every format.
+func (c *Core) ExportSettings() (ExportSettingsView, error) {
+	return call(c, "export settings", func() (ExportSettingsView, error) {
+		f, err := c.exportFormat()
+		v := ExportSettingsView{Format: f.ID, Formats: []FormatView{}}
+		for _, x := range export.Formats {
+			v.Formats = append(v.Formats, FormatView{x.ID, x.Name})
+		}
+		return v, err
+	})
+}
+
+// SetExportFormat stores the format with the given ID. An ID no format has is
+// refused.
+func (c *Core) SetExportFormat(id string) error {
+	return callErr(c, "set export format", func() error {
+		if _, ok := export.FormatByID(id); !ok {
+			return fmt.Errorf("the export format %q isn't known", id)
+		}
+		return c.led.SetSetting(exportFormatKey, id)
+	})
+}
 
 // BackupDir is the folder that holds the database backups, for the page's
 // confirm text.

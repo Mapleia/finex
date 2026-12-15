@@ -971,3 +971,122 @@ func TestEditRowRefusesClearingWhatIsSetAgain(t *testing.T) {
 		})
 	}
 }
+
+func TestSaveSheet(t *testing.T) {
+	c, _ := newTestCore(t)
+	var asked int
+	if saved, err := c.SaveSheet(func(string) string { asked++; return "" }); saved || err == nil || err.Error() != "Nothing to export." || asked != 0 {
+		t.Fatalf("empty ledger: %v, %v, asked %d; want Nothing to export. and no dialog", saved, err, asked)
+	}
+
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	kept := slices.Clone(c.exports["a"].file.CSV)
+	path := filepath.Join(t.TempDir(), "sheet.csv")
+	var offered string
+	saved, err := c.SaveSheet(func(name string) string { offered = name; return path })
+	if err != nil || !saved || offered != "finex 2026-11-27.csv" {
+		t.Fatalf("SaveSheet = %v, %v, offered %q", saved, err, offered)
+	}
+	disk, err := os.ReadFile(path)
+	if err != nil || !strings.HasPrefix(string(disk), "\xef\xbb\xbfDate,Account,Wallet,") {
+		t.Fatalf("file starts %.40q, err %v", disk, err)
+	}
+	if left, _ := filepath.Glob(path + "*.tmp"); len(left) != 0 {
+		t.Errorf("temp files left: %v", left)
+	}
+	if e := c.exports["a"]; e == nil || e.saved || !bytes.Equal(e.file.CSV, kept) {
+		t.Errorf("kept build changed: %+v", e)
+	}
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("SaveSheet recorded a batch")
+	}
+
+	cancelled := filepath.Join(t.TempDir(), "none.csv")
+	if saved, err := c.SaveSheet(func(string) string { return "" }); saved || err != nil {
+		t.Errorf("cancelled SaveSheet = %v, %v", saved, err)
+	}
+	if _, err := os.Stat(cancelled); err == nil {
+		t.Error("a file was written after cancel")
+	}
+}
+
+// confirmedExport builds, saves and confirms account "a".
+func confirmedExport(t *testing.T, c *Core) {
+	t.Helper()
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "out.csv")
+	if _, err := c.SaveExport("a", false, func(string) string { return path }); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ConfirmExport("a"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResetExports(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	confirmedExport(t, c)
+	if _, err := c.BuildExport("a"); err == nil {
+		t.Fatal("BuildExport after confirm: no error, want nothing new")
+	}
+	path, err := c.ResetExports()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dir, name := filepath.Dir(path), filepath.Base(path); dir != c.BackupDir() || !strings.HasPrefix(name, "finex-before-export-reset-") {
+		t.Errorf("backup path %q", path)
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Error(err)
+	}
+	if v, err := c.BuildExport("a"); err != nil || v.StartingAmount == "" || v.Rows == 0 {
+		t.Errorf("BuildExport after reset = %+v, %v; want a starting amount", v, err)
+	}
+	if w := walletByID(t, c, "a"); w.Exported || w.Unexported == 0 {
+		t.Errorf("after reset, WalletView = %+v", w)
+	}
+}
+
+func TestResetExportsDropsKept(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	if _, err := c.BuildExport("a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveExport("a", false, func(string) string { return filepath.Join(t.TempDir(), "out.csv") }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResetExports(); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ConfirmExport("a"); err == nil {
+		t.Error("ConfirmExport after reset: no error")
+	}
+	if has, _ := c.led.HasBatch("a"); has {
+		t.Error("a batch exists")
+	}
+}
+
+func TestResetExportsBackupFails(t *testing.T) {
+	c, _ := newTestCore(t)
+	walletsReady(t, c)
+	confirmedExport(t, c)
+	if err := os.RemoveAll(c.BackupDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(c.BackupDir(), []byte("not a folder"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.ResetExports(); err == nil {
+		t.Fatal("ResetExports without a backup: no error")
+	}
+	if has, _ := c.led.HasBatch("a"); !has {
+		t.Error("a failed backup still reset the batches")
+	}
+}

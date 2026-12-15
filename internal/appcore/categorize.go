@@ -16,7 +16,7 @@ type MatchView struct {
 	ID                                          int64
 	Date, Wallet, Description, Amount, Category string
 	Labels                                      []string
-	Exported                                    bool // already in a Spendee export
+	Exported                                    bool // already exported
 	Paired                                      bool // a side of a transfer pair; the page won't tick it and Apply refuses it
 	// Before, Hit and After split Description around the part a search
 	// matched (Before+Hit+After == Description). Only Search sets them. Display only.
@@ -216,7 +216,7 @@ func (c *Core) Apply(r ApplyRequest) (ApplyView, error) {
 		v := ApplyView{RuleSaved: res.RuleID != 0, RuleID: res.RuleID, Redundant: ruleViews(red),
 			Message: fmt.Sprintf("Rows changed: %d.", res.Changed)}
 		if res.Exported > 0 {
-			v.Message += fmt.Sprintf(" %d of them are already in Spendee; change them there too.", res.Exported)
+			v.Message += fmt.Sprintf(" %d of them are already exported; change them in your budgeting app too.", res.Exported)
 		}
 		return v, nil
 	})
@@ -401,7 +401,7 @@ func (c *Core) AddCategory(name string) error {
 }
 
 // LabelView is one label in use and how much: Name is its canonical
-// spelling, and Exported counts the rows in Rows already sent to Spendee.
+// spelling, and Exported counts the rows in Rows already exported.
 type LabelView struct {
 	Name                  string
 	Rows, Rules, Exported int
