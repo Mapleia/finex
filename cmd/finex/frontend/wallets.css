@@ -59,6 +59,8 @@
   column-gap: var(--space-2);
   align-items: baseline;
 }
+/* Open statement and Remove stay on the heading row: the buttons never wrap, the title gives way. */
+.wallet-block > header .buttons { flex-wrap: nowrap; }
 .wallet-block h2 { margin: 0 0 var(--space-2); overflow-wrap: anywhere; }
 /* Every other statement sits on the ground colour, so each statement reads as its own band. */
 #wallets .wallet-block { padding: var(--space-3); }

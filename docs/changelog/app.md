@@ -179,7 +179,7 @@ Under its name the wallet view shows `Balance`: `export.StartingAmount` plus eve
 
 *Where:* `internal/appcore/wallets.go` (`RemoveFile`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-15
 
-Each statement band has a Remove button, which asks in a `confirmDialog` and then calls `RemoveFile` with the band's `FileSHA`. `appcore` first writes `backups\finex-before-remove-file-<timestamp>.db` and stops if that fails. `ledger.RemoveFile`, the rules and pairing then run in one transaction. Every built export that isn't saved is dropped; a saved one stays, so it can still be confirmed. The toast shows the counts Go returns.
+Each statement band has a Remove button, beside Open statement (see the statement folder entry below), which asks in a `confirmDialog` and then calls `RemoveFile` with the band's `FileSHA`. `appcore` first writes `backups\finex-before-remove-file-<timestamp>.db` and stops if that fails. `ledger.RemoveFile`, the rules and pairing then run in one transaction. Every built export that isn't saved is dropped; a saved one stays, so it can still be confirmed. The toast shows the counts Go returns.
 
 The confirm's counts (`FileStatements`, `FileRows`) are for the band's own file, found by SHA and covering every wallet the file touches. A mirrored wallet's band has an empty `FileSHA` and no button.
 
@@ -362,6 +362,18 @@ The page gets a `file:prepared` per new card, then `folder:looked` (`FolderLook`
 
 Two accepted limits. A file that was there at the choice but is renamed before finex first reads it counts as a new arrival. And the names are listed before the lock is taken, so a slow drive can't block the app: if the same folder is chosen again, a look already running can land between the two and commit a file that arrived just before the choice, as it would have without the choice.
 
+## Page: statement folder, known rows and Open statement
+
+*Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts`, `wallets.ts`, `settings.ts`, `files.css`, `wallets.css` · *Updated:* 2026-12-15
+
+- **Known rows:** a statement's card line comes from `knownText`: `2 of 14 rows are already in this wallet.` as a `.hint`, or, when every row is known, the warning line in the warn colour (`.known-all`). It is "" for a committed, refused or account-less statement, so it never shows a stale count. Commit stays the card's only primary button and stays enabled, so the user can still decide.
+- **Held files:** a card from the folder that Go holds shows `Waiting for you: <Waiting>.` (`waitingText`; nothing when `Waiting` is ""). A card or band Go committed by itself says `Added automatically` (`Auto`): on the card's format line, and after the file name on the band.
+- **Open statement:** a plain button on the card, before Discard, when `CanOpen` is set, and on the band beside Remove, in one `.buttons` group that never wraps, so both stay on the heading row at 900px. Both call `OpenListed(id)` or `OpenStored(sha)` and toast Go's error text.
+- **`folder:looked`:** the toast comes from `folderToast`, and is "" when both counts are 0 (only the folder lines changed). The Files screen then reads `PendingFiles` again through `sync`: `refreshFiles` keeps the old view of an unchanged card, and of one whose input the user is typing in; `sync` touches only the other cards' elements. A file Go dropped (the committed-file setting) loses its card. The Wallets list reloads only when the event committed something and no wallet is open.
+- **Folder lines:** the Files screen shows `The statement folder can't be found: <path>` when `Missing`, and `N files in the statement folder weren't recognised.` as a `<details>` listing the names. Settings › App has a Statement folder section: the path or the missing line, Choose folder, Stop using this folder, and, once a folder is chosen, the `Commit statements that pass every check` switch (`toggle`). The page sends no path; Go's dialog picks it.
+
+**Why:** the user commits from the card, so the check that a file adds nothing has to be on it, in words, before the click. `Waiting` is provisional until every restored file is read, so each event reloads the list instead of trusting the cards. A half-typed date must survive the reload that a commit elsewhere triggers.
+
 ## Reading progress line
 
 *Where:* `cmd/finex/frontend/src/files.ts`, `files-state.ts` (`readingLine`) · *Updated:* 2026-12-02
@@ -380,7 +392,7 @@ Picking a row in Categorize's review queue empties the category, the labels and 
 
 Cards select like files in Explorer (click, Ctrl, Shift, Ctrl+Shift, Ctrl+A, Esc; Space toggles the focused card, Up and Down move focus between cards), keyed by entry ID so the selection survives a re-render. A click that ends a drag-selection of card text leaves the selection alone. A card Go doesn't keep (no ID) is a disabled option of the listbox. With two or more selected, a bar offers `Commit N` and `Discard N`, each counting only the cards it applies to. The bar loops the existing `CommitFile` and `DiscardFile` one file at a time; Go checks each call and no Go API was added. One failure doesn't stop the rest. The page then shows one summing toast, one ledger toast (categorized and paired counts added across the batch), reloads from `PendingFiles` and clears the selection.
 
-Bulk commit leaves red files out and says so. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. Discard follows the card's rule (not reading, not committed), since it never records a figure.
+Bulk commit leaves red files out and says so, and so it does a balanced file with a statement whose rows the wallet already has (`BulkPlan.empty`, from `allKnown`), each with its own note. **Why:** "Commit anyway" records a statement that doesn't add up, and that should be a decision made while looking at that file's "Off by", not one swept in by a range selection. A file whose rows are all known would add an empty statement; one at a time, the card's warning is in front of the user. Discard follows the card's rule (not reading, not committed), since it never records a figure.
 
 ## Categorize's review queue is grouped by wallet
 

@@ -76,6 +76,9 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
     files = upsertFile(files, v);
     paintWaiting(waitingBox, files, newWallet);
   });
+  on("folder:looked", (look) => {
+    if (look.Committed > 0 && view.hidden) show(); // the folder committed statements; an open wallet reloads when closed
+  });
   addButton = el("button", { type: "button", className: "primary", text: "Add wallet", onclick: () => openForm(formSlot, blankForm(), undefined, addButton, show) });
   formSlot = el("div", { className: "wallets-form" });
   waitingBox = el("section", { className: "waiting-list", "aria-labelledby": "waiting-title", hidden: true });
@@ -422,7 +425,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
 }
 
 // blockView draws one statement: its header and tag, the rows the filter
-// keeps, and the arithmetic stack. Remove is left out when there is no file to remove.
+// keeps, and the arithmetic stack. Remove is left out when there is no file to remove,
+// Open statement when finex kept no path.
 function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell: HTMLElement) => void, remove: (b: StatementBlock, opener: HTMLElement) => void): HTMLElement {
   const rows = filterRows(b.Rows, filter);
   const table = rows.length > 0
@@ -447,9 +451,11 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
   tag.dataset.status = b.Status;
   const removeBtn = el("button", { type: "button", text: "Remove", "aria-label": `Remove ${b.File}, ${b.From} to ${b.To}` });
   removeBtn.addEventListener("click", () => remove(b, removeBtn));
+  const openBtn = el("button", { type: "button", text: "Open statement", "aria-label": `Open statement ${b.File}, ${b.From} to ${b.To}` });
+  openBtn.addEventListener("click", () => App.OpenStored(b.FileSHA).catch(toastError));
   const section = el("section", { className: "group wallet-block" },
-    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` })),
-      ...(b.FileSHA ? [removeBtn] : [])),
+    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}${b.Auto ? " · Added automatically" : ""}` })),
+      ...(b.FileSHA ? [el("div", { className: "buttons" }, ...(b.CanOpen ? [openBtn] : []), removeBtn)] : [])),
     table, sumsTable(sumLines(b)),
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
   section.dataset.statement = String(b.ID);

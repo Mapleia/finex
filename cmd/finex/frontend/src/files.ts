@@ -2,13 +2,13 @@
 // the page sends account picks and dates only. Cards select like Explorer's
 // files, and with two or more selected a bar commits or discards them one by
 // one through the same calls as the cards' buttons.
-import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet } from "./files-state.ts";
+import { upsertFile, canCommit, canRetry, commitLabel, statusText, needsInput, editsFromForm, commitText, headerAccount, accountLabel, readingLine, none, select, selectAll, prune, bulkPlan, bulkNote, bulkResult, needsNewWallet, knownText, allKnown, waitingText, folderToast, unrecognisedText, missingText, refreshFiles } from "./files-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
 import { el } from "./dom.ts";
 import { waitingStatement, type NewWallet } from "./waiting.ts";
 import { toast, toastError, errorText } from "./toast.ts";
 import type { GoApp, On } from "./api.d.ts";
-import type { FileView, StatementView } from "./models.d.ts";
+import type { FileView, FolderView, StatementView } from "./models.d.ts";
 
 let App: GoApp;
 let list: FileView[] = [];
@@ -16,6 +16,7 @@ let cards: HTMLDivElement;
 let progress: HTMLParagraphElement;
 let batch: string[] = []; // readingLine's batch
 let bar: HTMLDivElement;
+let missing: HTMLParagraphElement, unrecognised: HTMLDetailsElement; // the statement folder's lines
 let sel = none; // selected entry IDs; survives render
 let busy = false; // a bulk action is running
 let hideCommitted = false; // Go's setting: a committed file leaves the list
@@ -28,9 +29,11 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
   pick.addEventListener("click", () => App.PickFiles()); // views arrive as file:prepared
   const zone = el("div", { className: "dropzone" }, el("p", { text: "Drop statements here" }), pick);
   progress = el("p", { className: "hint", role: "status", hidden: true });
+  missing = el("p", { className: "error", hidden: true });
+  unrecognised = el("details", { hidden: true });
   bar = el("div", { className: "bulk", role: "group", "aria-label": "Selected files", hidden: true });
   cards = el("div", { className: "file-cards", role: "listbox", "aria-multiselectable": "true", "aria-label": "Files" });
-  section.append(progress, bar, zone, cards);
+  section.append(progress, missing, unrecognised, bar, zone, cards);
   document.addEventListener("keydown", (e) => {
     if (section.hidden) return;
     if (e.key === "Escape" && sel.ids.size) {
@@ -49,10 +52,30 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
     else render();
   });
   on("file:notsaved", (msg) => toastError(msg));
+  on("folder:looked", async (look) => {
+    paintFolder(look.Folder);
+    const text = folderToast(look);
+    if (text) toast(text);
+    try {
+      sync(await App.PendingFiles()); // a commit can change Known, Refused and Waiting on other cards
+    } catch (err) {
+      toastError(err);
+    }
+  });
+}
+
+// paintFolder shows the statement folder's missing line and its unrecognised files.
+function paintFolder(f: FolderView) {
+  missing.textContent = f.Path && f.Missing ? missingText(f.Path) : "";
+  missing.hidden = !missing.textContent;
+  const names = f.Unrecognised ?? [];
+  unrecognised.hidden = names.length === 0;
+  unrecognised.replaceChildren(el("summary", { text: unrecognisedText(names.length) }), el("ul", {}, ...names.map((n) => el("li", { text: n }))));
 }
 
 export async function show() {
   hideCommitted = (await App.Boot()).HideCommitted;
+  paintFolder(await App.StatementFolder());
   const kept = await App.PendingFiles();
   list = [...kept, ...list.filter((v) => !v.ID)]; // Go keeps every view that has an ID
   render();
@@ -67,6 +90,29 @@ function replace(old: FileView, view: FileView) {
 
 function render() {
   cards.replaceChildren(...list.map((v) => selectable(card(v), v)));
+  refresh();
+}
+
+// sync shows a fresh list from Go, rebuilding only the cards that changed: a
+// card whose view is unchanged, or whose field the user is typing in, keeps its
+// element, focus and half-typed text.
+function sync(fresh: FileView[]) {
+  const old = list;
+  const active = document.activeElement;
+  const typing = new Set<string>();
+  const have = new Map<string, HTMLElement>();
+  for (const c of cards.querySelectorAll<HTMLElement>("[data-id]")) {
+    have.set(c.dataset.id ?? "", c);
+    if (active?.matches("input, select, textarea") && c.contains(active)) typing.add(c.dataset.id ?? "");
+  }
+  list = refreshFiles(old, fresh, typing);
+  const nodes = list.map((v) => (v.ID && old.includes(v) && have.get(v.ID)) || selectable(card(v), v));
+  let at = cards.firstElementChild;
+  for (const n of nodes) {
+    if (n === at) at = at.nextElementSibling;
+    else cards.insertBefore(n, at);
+  }
+  for (const c of [...cards.children]) if (!nodes.includes(c as HTMLElement)) c.remove();
   refresh();
 }
 
@@ -192,10 +238,12 @@ function card(view: FileView) {
   form.append(
     el("header", {},
       el("strong", { className: "name", text: view.Name }),
-      el("span", { className: "parser hint small", text: [view.Parser, account].filter(Boolean).join(" · ") }),
+      el("span", { className: "parser hint small", text: [view.Parser, account, view.Auto && "Added automatically"].filter(Boolean).join(" · ") }),
       pill(view.Status)),
   );
   if (view.Message) form.append(el("p", { className: "message", text: view.Message }));
+  const waiting = waitingText(view);
+  if (waiting) form.append(el("p", { className: "hint", text: waiting }));
 
   const editable = needsInput(view);
   // AlreadyKnown is per file: on the Rows line of a one-statement file, else on a line of its own.
@@ -246,6 +294,8 @@ function card(view: FileView) {
       toastError(err);
     }
   });
+  const open = el("button", { type: "button", text: "Open statement" });
+  open.addEventListener("click", () => App.OpenListed(view.ID).catch(toastError));
   const discard = el("button", { type: "button", text: view.ID ? "Discard" : "Dismiss" });
   discard.addEventListener("click", async () => {
     try {
@@ -256,7 +306,7 @@ function card(view: FileView) {
       fail(err);
     }
   });
-  form.append(el("div", { className: "buttons spaced" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), discard), error);
+  form.append(el("div", { className: "buttons spaced" }, ...(view.SHA && view.Status !== "committed" ? [commit] : []), ...(canRetry(view) ? [retry] : []), ...(view.CanOpen ? [open] : []), discard), error);
   return form;
 }
 
@@ -288,6 +338,8 @@ function statement(view: FileView, s: StatementView, editable: boolean, stored: 
 
   box.append(el("p", { className: "hint", text:
     `Rows: ${s.Rows}${s.Opening ? "" : " · Opening: not printed"}${s.Closing ? "" : " · Closing: not printed"}${stored ? ` · ${stored}` : ""}` }));
+  const known = knownText(view, s);
+  if (known) box.append(el("p", { className: allKnown(s) ? "known-all" : "hint", text: known }));
   const lines = sumLines(s);
   if (lines.length) box.append(sumsTable(lines));
   if (s.Problems.length) box.append(el("ul", { className: "problems" }, ...s.Problems.map((p) => el("li", { text: p }))));
