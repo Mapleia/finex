@@ -33,7 +33,11 @@ import (
 var assets embed.FS
 
 func main() {
-	root := dataRoot()
+	root, err := chooseDataDir(registryDataDir, localDataDir)
+	if err != nil {
+		fatalBox(err.Error() + "\n\nFix the folder or reinstall finex, then start it again.")
+		os.Exit(1)
+	}
 	log := debuglog.New(filepath.Join(root, "logs"), false) // Boot applies the stored setting
 	cfg := appcore.Config{DataDir: root, Header: []string{"finex " + version + " on " + windowsVersion()}}
 	if exe, err := pdftext.Find(os.Getenv, exeDir()); err != nil {
@@ -42,9 +46,9 @@ func main() {
 	} else {
 		cfg.PDF = pdftext.Extract(exe)
 	}
-	app := &App{}
+	app := &App{dataDir: root}
 	app.core = appcore.New(app.emit, log, parsers.Registry(), cfg)
-	err := wails.Run(&options.App{
+	err = wails.Run(&options.App{
 		Title:       "finex",
 		Width:       1200,
 		Height:      760,
