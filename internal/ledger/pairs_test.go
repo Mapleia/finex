@@ -263,7 +263,7 @@ func TestAddPairsRefuses(t *testing.T) {
 		"ByID with different ids":          "don't share a transaction id",
 		"out already paired":               "already paired",
 		"refused pair":                     "unpaired before",
-		"both exported":                    "already in Spendee",
+		"both exported":                    "already exported",
 		"zero ID":                          "is zero",
 		"unknown ID":                       "does not exist",
 		"ByMirror":                         "is not id, amount or user",
@@ -491,7 +491,7 @@ func TestDropAutoPairsRefuses(t *testing.T) {
 		"zero id":       {ByAmount, nil, "is zero"},
 		"by user":       {ByUser, nil, "not an automatic amount pair"},
 		"refused":       {ByAmount, func(t *testing.T, l *Ledger, c, v int64) { l.Unpair(mustPairs(t, l)[0].ID) }, "not an automatic amount pair"},
-		"side exported": {ByAmount, func(t *testing.T, l *Ledger, c, v int64) { export(t, l, v) }, "already in Spendee"},
+		"side exported": {ByAmount, func(t *testing.T, l *Ledger, c, v int64) { export(t, l, v) }, "already exported"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			l := pairLedger(t)
@@ -579,7 +579,7 @@ func TestUnpairRefusal(t *testing.T) {
 			export(t, l, c)
 			export(t, l, v)
 			return id
-		}, "already in Spendee"},
+		}, "already exported"},
 		"mirror, source exported": {func(t *testing.T, l *Ledger) int64 {
 			c := gicPurchase(t, l)
 			export(t, l, c)
@@ -589,7 +589,7 @@ func TestUnpairRefusal(t *testing.T) {
 			gicPurchase(t, l)
 			export(t, l, mustTxns(t, l, "gic")[0].ID)
 			return mustPairs(t, l)[0].ID
-		}, `the mirrored row in wallet "Wallet gic" is already in Spendee`},
+		}, `the mirrored row in wallet "Wallet gic" is already exported`},
 		"both sides held": {func(t *testing.T, l *Ledger) int64 {
 			c, v, id := amountPair(t, l)
 			if err := l.Hold([]int64{c, v}); err != nil {
@@ -604,7 +604,7 @@ func TestUnpairRefusal(t *testing.T) {
 				t.Fatal(err)
 			}
 			return id
-		}, "in Spendee or a saved export"},
+		}, "exported or in a saved export"},
 		"mirror, generated row held": {func(t *testing.T, l *Ledger) int64 {
 			gicPurchase(t, l)
 			if err := l.Hold([]int64{mustTxns(t, l, "gic")[0].ID}); err != nil {

@@ -1,5 +1,6 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { BackfillView, ExportView, StatementBlock, TxnRow } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { BackfillView, ExportView, RemovedFile, StatementBlock, TxnRow } from "./models.d.ts";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
@@ -14,37 +15,49 @@ const STATUS_LABELS: Record<string, string> = {
 // statusLabel is the tag text for a StatementBlock.Status.
 export const statusLabel = (status: string): string => STATUS_LABELS[status] ?? "Doesn't add up";
 
-// exportSteps is what to do in Spendee with the built file, in order.
+// exportSteps is what to do in the budgeting app with the built file, in order.
 export function exportSteps(view: ExportView): string[] {
-  const steps = [
-    `In Spendee, import a file and upload "${view.Name}".`,
-    `Pick the wallet "${view.Wallet}".`,
-    `Leave "Include first row" unticked: it is the header.`,
-    ...view.Mapping,
+  return [
+    `In ${view.App}, import a file and upload "${view.Name}".`,
+    ...view.Steps,
+    `Finish the import, then come back and click "${confirmText(view.App)}".`,
   ];
-  if (view.NewCategories.length > 0) {
-    steps.push(`For the new categories, choose "Create a new Category".`);
-  }
-  steps.push(`Finish the import, then come back and click "I imported it into Spendee".`);
-  return steps;
+}
+
+// confirmText is the label of the button that records the import.
+const confirmText = (app: string): string => `I imported it into ${app}`;
+
+/**
+ * importText is the export panel's text that names the app: the confirm
+ * button, the starting amount line, and the new-categories warning (only
+ * when the app creates categories; "" otherwise).
+ */
+export function importText(v: Pick<ExportView, "App" | "Categories" | "StartingAmount" | "NewCategories">, currency: string) {
+  const starting = startingAmountText(v.StartingAmount, currency);
+  return {
+    confirm: confirmText(v.App),
+    starting: starting && `${starting}. Set this as the starting balance in ${v.App} before you import.`,
+    newCategories: v.Categories && v.NewCategories.length > 0
+      ? `${v.App} will create these categories: ${v.NewCategories.join(", ")}. Check for typos.` : "",
+  };
 }
 
 /** The wallet view's two checkboxes. */
 export interface RowFilter {
-  notInSpendee: boolean;
+  notExported: boolean;
   uncategorized: boolean;
 }
 
-// startingAmountText is the line naming the wallet's Spendee starting amount,
-// or "" when the amount is unknown.
+// startingAmountText is the line naming the wallet's starting amount, or ""
+// when the amount is unknown.
 export function startingAmountText(amount: string, currency: string): string {
-  return amount ? `Spendee starting amount: ${amount} ${currency}` : "";
+  return amount ? `Starting amount: ${amount} ${currency}` : "";
 }
 
 // filterRows keeps the rows every ticked filter accepts, in order. It hides
 // rows only; the statement's figures stay as Go sent them.
 export function filterRows(rows: TxnRow[], f: RowFilter): TxnRow[] {
-  return rows.filter((r) => (!f.notInSpendee || r.Exported === "") && (!f.uncategorized || r.Category.trim() === ""));
+  return rows.filter((r) => (!f.notExported || r.Exported === "") && (!f.uncategorized || r.Category.trim() === ""));
 }
 
 // coverage is the earliest From to the latest To of the statements, or "".
@@ -55,10 +68,56 @@ export function coverage(sts: Pick<StatementBlock, "From" | "To">[]): string {
   return `${from} to ${to}`;
 }
 
+/** YearGroup is the statements that start in one year, and whether any is red. */
+export interface YearGroup {
+  year: string;
+  blocks: StatementBlock[];
+  red: boolean;
+}
+
+// groupByYear groups statements by the year of their From date, newest year
+// first; each group keeps the input order.
+export function groupByYear(blocks: StatementBlock[]): YearGroup[] {
+  const groups = new Map<string, YearGroup>();
+  for (const b of blocks) {
+    const year = b.From.slice(0, 4);
+    const g = groups.get(year) ?? { year, blocks: [], red: false };
+    g.blocks.push(b);
+    g.red ||= b.Status === "red";
+    groups.set(year, g);
+  }
+  return [...groups.values()].sort((a, b) => (a.year < b.year ? 1 : -1));
+}
+
+// defaultYear is the year tab to open: the remembered one if it still exists,
+// else the newest year with a red statement, else the newest. "" for no years.
+export function defaultYear(groups: YearGroup[], remembered: string | undefined): string {
+  return (groups.find((g) => g.year === remembered) ?? groups.find((g) => g.red) ?? groups[0])?.year ?? "";
+}
+
+// nextProblem is the red statement after the one with ID current, newest year
+// first and in each year's order, wrapping round; the first when current is
+// undefined or not red; undefined when none is red.
+export function nextProblem(groups: YearGroup[], current: number | undefined): { year: string; id: number } | undefined {
+  const red = groups.flatMap((g) => g.blocks.filter((b) => b.Status === "red").map((b) => ({ year: g.year, id: b.ID })));
+  return red[(red.findIndex((p) => p.id === current) + 1) % red.length];
+}
+
+// fileCounts is "2 statements, 5 rows".
+const fileCounts = (statements: number, rows: number): string =>
+  `${count(statements, "statement", "statements")}, ${count(rows, "row", "rows")}`;
+
+/** The Remove confirm for a band's file. The counts are that file's own: two copies can share a name and period. */
+export const removeFileText = (b: Pick<StatementBlock, "File" | "FileStatements" | "FileRows">): string =>
+  `Remove ${b.File}: ${fileCounts(b.FileStatements, b.FileRows)}. A backup is saved first. Categories you set by hand on these rows are lost; rules apply again when you import the file.`;
+
+/** The toast after Remove, from what Go deleted. */
+export const removedFile = (r: RemovedFile): string => `Removed ${r.Name}: ${fileCounts(r.Statements, r.Rows)}.`;
+
 // editLock is why a row's category and labels can't be edited here, or "" when
 // they can. Go refuses the same rows.
 export function editLock(r: Pick<TxnRow, "Exported" | "Held">): string {
-  if (r.Exported) return "In Spendee";
+  if (r.Exported) return "Exported";
   return r.Held ? "In a saved export" : "";
 }
 

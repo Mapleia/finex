@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -11,7 +13,6 @@ import (
 	"time"
 
 	"finex/internal/export"
-	"finex/internal/export/spendee"
 	"finex/internal/ledger"
 	"finex/internal/money"
 )
@@ -66,10 +67,18 @@ type StatementBlock struct {
 	Opening, Closing, RowsSum, OffBy string // as in StatementDetail
 	AcceptNote                       string // the user's note when accepted, else ""
 	Rows                             []TxnRow
+	FileSHA                          string // what RemoveFile takes; "" for a mirrored wallet's generated rows
+	FileStatements, FileRows         int    // all the file holds, in any wallet
+}
+
+// RemovedFile is what RemoveFile deleted, for the toast.
+type RemovedFile struct {
+	Name             string
+	Statements, Rows int
 }
 
 // TxnRow is one stored transaction. Exported is its export batch's date, or ""
-// when it is not in Spendee.
+// when it is not exported.
 type TxnRow struct {
 	ID                                  int64
 	Date, Description, Amount, Category string
@@ -81,9 +90,11 @@ type TxnRow struct {
 // ExportView is a built export as the page shows it.
 type ExportView struct {
 	AccountID, Wallet, Name string
+	App                     string // the chosen format's name, e.g. "Spendee"
+	Categories              bool   // the format imports categories, so NewCategories matters
 	Rows                    int
-	StartingAmount          string   // the wallet's starting amount for Spendee; first export only, else ""
-	Mapping                 []string // spendee.Mapping
+	StartingAmount          string   // the wallet's starting amount; first export only, else ""
+	Steps                   []string // the chosen format's import steps, between choosing the file and finishing
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
@@ -177,7 +188,10 @@ func (c *Core) walletView(a ledger.Account) (WalletView, BackfillView, error) {
 	}
 	n, err := export.MaybeTransfers(c.led, a)
 	w.MaybeTransfers = maybeTransfersText(n)
-	w.State = walletState(w)
+	// An unknown stored format counts as importing categories; Build refuses
+	// it anyway, and the page still lists the wallets so it can be changed.
+	f, ferr := c.exportFormat()
+	w.State = walletState(w, ferr != nil || f.Categories)
 	return w, b, err
 }
 
@@ -356,7 +370,10 @@ func (c *Core) walletDetail(a ledger.Account) (WalletDetailView, error) {
 	for i := len(sts) - 1; i >= 0; i-- { // Statements sorts oldest first
 		s := sts[i]
 		b := StatementBlock{ID: s.ID, From: s.From.Format(time.DateOnly), To: s.To.Format(time.DateOnly),
-			File: files[s.ID], Rows: []TxnRow{}}
+			File: files[s.ID].Name, FileStatements: files[s.ID].Statements, FileRows: files[s.ID].Rows, Rows: []TxnRow{}}
+		if !files[s.ID].Generated {
+			b.FileSHA = files[s.ID].SHA
+		}
 		b.AcceptNote = s.AcceptNote
 		xs := byStatement[s.ID]
 		slices.SortStableFunc(xs, func(p, q ledger.Txn) int { return p.Position - q.Position })
@@ -390,15 +407,17 @@ func blockStatus(blocker, accepted, off bool) string {
 	return "balanced"
 }
 
-// walletState is the state of a wallet's row: WalletView.State. The page maps
-// these five strings to labels in wallets.ts STATE_LABELS; rename both together.
-func walletState(w WalletView) string {
+// walletState is the state of a wallet's row: WalletView.State. categories is
+// whether the chosen format imports them; only then do uncategorized rows
+// block. The page maps these five strings to labels in wallets.ts
+// STATE_LABELS; rename both together.
+func walletState(w WalletView, categories bool) string {
 	switch {
 	case len(w.Blockers) > 0:
 		return "red"
 	case w.Incomplete:
 		return "incomplete"
-	case w.Uncategorized > 0:
+	case categories && w.Uncategorized > 0:
 		return "uncategorized"
 	case w.Unexported == 0:
 		return "nothing new"
@@ -428,21 +447,26 @@ func (c *Core) AcceptStatement(accountID string, id int64, note string) error {
 	})
 }
 
-// walletsBuild runs export.Build for the account. The caller holds c.mu.
-func (c *Core) walletsBuild(accountID string) (ledger.Account, export.File, error) {
+// walletsBuild runs export.Build for the account in the chosen format. The
+// caller holds c.mu.
+func (c *Core) walletsBuild(accountID string) (ledger.Account, export.Format, export.File, error) {
 	a, err := c.walletsAccount(accountID)
 	if err != nil {
-		return a, export.File{}, c.fail("build export", err)
+		return a, export.Format{}, export.File{}, c.fail("build export", err)
 	}
-	f, err := export.Build(c.led, a, c.cfg.Now())
+	format, err := c.exportFormat()
+	if err != nil {
+		return a, format, export.File{}, c.fail("build export", err)
+	}
+	f, err := export.Build(c.led, a, c.cfg.Now(), format)
 	var blocked *export.BlockedError
 	if errors.As(err, &blocked) || errors.Is(err, export.ErrUncategorized) || errors.Is(err, export.ErrNothing) {
-		return a, f, sentence(errors.New(strings.TrimPrefix(err.Error(), "export: ")))
+		return a, format, f, sentence(errors.New(strings.TrimPrefix(err.Error(), "export: ")))
 	}
 	if err != nil {
-		return a, f, c.fail("build export", err)
+		return a, format, f, c.fail("build export", err)
 	}
-	return a, f, nil
+	return a, format, f, nil
 }
 
 // sameBuild reports whether two builds have the same CSV, rows and new categories.
@@ -450,7 +474,7 @@ func sameBuild(a, b export.File) bool {
 	return bytes.Equal(a.CSV, b.CSV) && slices.Equal(a.TxnIDs, b.TxnIDs) && slices.Equal(a.NewCategories, b.NewCategories)
 }
 
-// BuildExport builds the account's Spendee file and keeps it for SaveExport
+// BuildExport builds the account's file in the chosen format and keeps it for SaveExport
 // and ConfirmExport, replacing any earlier build.
 func (c *Core) BuildExport(accountID string) (ExportView, error) {
 	c.mu.Lock()
@@ -462,12 +486,12 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 	if err := c.holdSaved(); err != nil {
 		return ExportView{}, c.fail("build export", err)
 	}
-	a, f, err := c.walletsBuild(accountID)
+	a, format, f, err := c.walletsBuild(accountID)
 	if err != nil {
 		return ExportView{}, err
 	}
-	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, Rows: len(f.TxnIDs),
-		Mapping: slices.Clone(spendee.Mapping), NewCategories: append([]string{}, f.NewCategories...),
+	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, App: format.Name, Categories: format.Categories,
+		Rows: len(f.TxnIDs), Steps: format.StepsFor(f.Wallet), NewCategories: append([]string{}, f.NewCategories...),
 		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
 	if !f.Anchor.IsZero() { // first export
 		var m money.Minor
@@ -520,7 +544,7 @@ func (c *Core) savable(accountID string, newCategoriesOK bool) (*walletsExport, 
 	if !ok {
 		return nil, errors.New("Build the export first.")
 	}
-	_, f, err := c.walletsBuild(accountID)
+	_, _, f, err := c.walletsBuild(accountID)
 	if err != nil {
 		return nil, err
 	}
@@ -541,19 +565,12 @@ func (c *Core) savable(accountID string, newCategoriesOK bool) (*walletsExport, 
 // deleted once the commit succeeds, and put back if anything fails. The
 // caller holds c.mu.
 func (c *Core) writeExport(kept *walletsExport, path string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	tmp, err := writeTemp(path, func(w io.Writer) error { _, err := w.Write(kept.file.CSV); return err })
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // gone already once renamed
-	_, err = tmp.Write(kept.file.CSV)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	was, renamed, old := kept.saved, false, tmp.Name()+".old"
+	defer os.Remove(tmp) // gone already once renamed
+	was, renamed, old := kept.saved, false, tmp+".old"
 	kept.saved = true
 	err = c.atomic(func() error {
 		if err := c.holdSaved(); err != nil {
@@ -567,7 +584,7 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 				return notSaved("the file couldn't be written", err)
 			}
 		}
-		if err := os.Rename(tmp.Name(), path); err != nil {
+		if err := os.Rename(tmp, path); err != nil {
 			return notSaved("the file couldn't be written", err)
 		}
 		renamed = true
@@ -583,6 +600,25 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 	}
 	os.Rename(old, path) // fails, harmlessly, when nothing was moved aside
 	return err
+}
+
+// writeTemp creates a temp file beside path, fills it, closes it and returns
+// its name. On an error the file is already removed; otherwise the caller
+// renames or removes it.
+func writeTemp(path string, fill func(io.Writer) error) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	err = fill(tmp)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
 }
 
 // holdSaved marks the rows of every saved, unconfirmed export as held, so
@@ -625,7 +661,7 @@ func (c *Core) ConfirmExport(accountID string) error {
 	}
 	kept, ok := c.exports[accountID]
 	if !ok || !kept.saved {
-		return errors.New("Save the file first, then import it into Spendee.")
+		return errors.New("Save the file first, then import it.")
 	}
 	f := kept.file
 	// VACUUM INTO can't run inside a transaction, so the backup comes first.
@@ -651,4 +687,94 @@ func (c *Core) ConfirmExport(accountID string) error {
 		return c.fail("confirm export", err)
 	}
 	return nil
+}
+
+// SaveSheet writes every row of every wallet as one spreadsheet CSV to the
+// path pick returns, and returns false when pick returns "" (cancelled). It
+// reads the ledger and changes nothing in it, and leaves any kept build as it
+// is. As in SaveExport, pick runs without c.mu. The file goes to a temp file
+// beside path and is renamed into place, so a failed write leaves any file
+// already at path alone.
+func (c *Core) SaveSheet(pick func(defaultName string) string) (bool, error) {
+	n, err := call(c, "save sheet", func() (int, error) { return export.Sheet(c.led, io.Discard) })
+	if err != nil {
+		return false, err
+	}
+	if n == 0 {
+		return false, errors.New("Nothing to export.")
+	}
+	path := pick("finex " + c.cfg.Now().Format(time.DateOnly) + ".csv")
+	if path == "" {
+		return false, nil
+	}
+	err = callErr(c, "save sheet", func() error {
+		tmp, err := writeTemp(path, func(w io.Writer) error {
+			n, err := export.Sheet(c.led, w)
+			if err == nil && n == 0 { // emptied while the dialog was open
+				err = errors.New("Nothing to export.")
+			}
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		defer os.Remove(tmp) // gone already once renamed
+		return os.Rename(tmp, path)
+	})
+	return err == nil, err
+}
+
+// ResetExports forgets every export, so each wallet's next file starts from
+// its first row, then runs the rules and pairing over the reopened rows in the
+// same transaction. It backs the ledger up to
+// backups\finex-before-export-reset-* first and changes nothing if that fails. Built and saved exports are
+// dropped, so a file made before the reset can't be confirmed after it. It
+// returns the backup's path.
+func (c *Core) ResetExports() (string, error) {
+	return call(c, "reset exports", func() (string, error) {
+		backup, err := c.led.BackupExportReset(c.BackupDir(), c.cfg.Now())
+		if err != nil {
+			return "", fmt.Errorf("backup before reset: %w", err)
+		}
+		// The reopened rows get the current rules and pairing, as any change
+		// that can move a category does; all in one transaction.
+		if err := c.atomic(func() error {
+			if err := c.led.ResetExports(); err != nil {
+				return err
+			}
+			_, _, err := c.pairAll()
+			return err
+		}); err != nil {
+			return "", err
+		}
+		c.exports = map[string]*walletsExport{}
+		return backup, nil
+	})
+}
+
+// RemoveFile deletes the ingested file sha with its statements and rows (see
+// ledger.RemoveFile), then runs the rules and pairing in the same transaction.
+// It backs the ledger up to backups\finex-before-remove-file-* first and
+// changes nothing if that fails. Every unsaved build is dropped, since the
+// removal can change any wallet's next file. Saved ones stay, so an export
+// already imported can still be confirmed: the ledger refuses to remove their
+// rows.
+func (c *Core) RemoveFile(sha string) (RemovedFile, error) {
+	return call(c, "remove file", func() (RemovedFile, error) {
+		if _, err := c.led.BackupRemoveFile(c.BackupDir(), c.cfg.Now()); err != nil {
+			return RemovedFile{}, fmt.Errorf("backup before removing: %w", err)
+		}
+		var res ledger.RemovedFile
+		if err := c.atomic(func() (err error) {
+			if res, err = c.led.RemoveFile(sha); err != nil {
+				return err
+			}
+			_, _, err = c.pairAll()
+			return err
+		}); err != nil {
+			return RemovedFile{}, err
+		}
+		maps.DeleteFunc(c.exports, func(_ string, e *walletsExport) bool { return !e.saved })
+		return RemovedFile(res), nil
+	})
 }

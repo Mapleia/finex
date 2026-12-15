@@ -1,17 +1,21 @@
-// The settings screen: the category list and label table (categories.ts), the
-// hide-committed and debug log switches, the data and log folder buttons and Start over
-// behind an in-page confirm. Text from Go goes in via textContent only.
+// The settings screen, in vertical tabs (side-tabs.ts): the category list and label
+// table (categories.ts), the export format and its history reset, the app switches
+// and folder buttons, and Start over. Start over and the reset ask in a modal dialog.
+// Text from Go goes in via textContent only.
 import * as lists from "./categories.ts";
-import { confirmBox } from "./confirm.ts";
-import type { Confirm } from "./confirm.ts";
+import { confirmDialog } from "./confirm.ts";
+import type { ConfirmDialog } from "./confirm.ts";
 import { el } from "./dom.ts";
+import { sideTabs } from "./side-tabs.ts";
+import { resetTips, tip } from "./tips.ts";
 import { toast, toastError } from "./toast.ts";
-import { startOverQuestion, startedOver } from "./settings-state.ts";
+import { startOverQuestion, startedOver, resetExportsText, exportsReset } from "./settings-state.ts";
 import type { GoApp } from "./api.d.ts";
 
 type Switch = { input: HTMLInputElement; label: HTMLLabelElement; show: () => void };
-let App: GoApp, debug: Switch, hide: Switch, confirmHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
-let current: Confirm | undefined;
+let App: GoApp, debug: Switch, hide: Switch, dialogHost: HTMLElement, startBtn: HTMLButtonElement, dataPath: HTMLElement;
+let formatSelect: HTMLSelectElement, resetBtn: HTMLButtonElement, tipsBtn: HTMLButtonElement;
+let current: ConfirmDialog | undefined;
 let busy = false;
 
 /** mount builds the sheet. */
@@ -24,28 +28,41 @@ export function mount(section: HTMLElement, app: GoApp) {
   data.addEventListener("click", () => App.OpenDataFolder().catch(toastError));
   const logs = el("button", { type: "button", text: "Open log folder" });
   logs.addEventListener("click", () => App.OpenLogs().catch(toastError));
-  startBtn = el("button", { type: "button", className: "primary", text: "Start over" });
+  startBtn = el("button", { type: "button", className: "danger", text: "Start over" });
   startBtn.addEventListener("click", askStartOver);
-  confirmHost = el("div");
+  dialogHost = el("div");
+  formatSelect = el("select", { id: "export-format" });
+  formatSelect.addEventListener("change", saveFormat);
+  tipsBtn = el("button", { type: "button", text: "Show tips again" });
+  tipsBtn.addEventListener("click", () => resetTips().catch(toastError));
+  resetBtn = el("button", { type: "button", text: "Reset export history" });
+  resetBtn.addEventListener("click", askReset);
   const categoriesSection = el("section", { className: "categories" });
   const labelsSection = el("section", { className: "labels" });
   lists.mount(categoriesSection, labelsSection, app);
-  section.append(
-    el("h1", { text: "Settings" }),
-    categoriesSection,
-    labelsSection,
-    el("section", {}, el("h2", { text: "Files" }), hide.label),
-    el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
-    el("section", {}, el("h2", { text: "Debug log" }),
-      debug.label, el("p", { className: "hint" }, logs)),
-    el("section", {}, el("h2", { text: "Start over" }),
-      el("p", { className: "hint", text: "Empties finex after saving a backup copy." }), startBtn, confirmHost));
+  const panel = (...groups: HTMLElement[]) => el("div", {}, ...groups);
+  const tabs = sideTabs("settings", "Settings", [
+    { id: "categories", label: "Categories", panel: panel(categoriesSection) },
+    { id: "labels", label: "Labels", panel: panel(labelsSection) },
+    { id: "export", label: "Export", panel: panel(
+      el("section", {}, el("h2", { text: "Budgeting app" }),
+        el("label", { className: "check" }, "Export files for", formatSelect)),
+      exportHistory(resetBtn)) },
+    { id: "app", label: "App", panel: panel(
+      el("section", {}, el("h2", { text: "Files" }), hide.label),
+      el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
+      el("section", {}, el("h2", { text: "Data folder" }), dataPath, el("p", { className: "hint" }, data)),
+      el("section", {}, el("h2", { text: "Debug log" }), debug.label, el("p", { className: "hint" }, logs))) },
+    { id: "start-over", label: "Start over", panel: panel(startOverSection()) },
+  ]);
+  section.append(el("h1", { text: "Settings" }), tabs.root, dialogHost);
 }
 
 /** show closes any open confirm, reloads the lists and reads the saved switches. */
 export async function show() {
   closeConfirm();
   void lists.show();
+  void loadFormats().catch(toastError);
   try {
     const boot = await App.Boot();
     debug.input.checked = boot.DebugLog;
@@ -75,17 +92,78 @@ function toggle(text: string, save: (on: boolean) => Promise<void>): Switch {
     }
   });
   show();
-  return { input, label: el("label", {}, input, text, state), show };
+  return { input, label: el("label", { className: "check" }, input, text, state), show };
 }
 
-// closeConfirm drops the open confirm and shows Start over again, leaving focus where it is.
-function closeConfirm() {
-  current?.close(false);
+// closeConfirm closes the open dialog and drops it; refocus gives focus back to its button.
+function closeConfirm(refocus = false) {
+  current?.close(refocus);
   current = undefined;
-  confirmHost.replaceChildren();
+  dialogHost.replaceChildren();
 }
 
-// askStartOver opens the confirm in place of the button; Cancel has focus first.
+// loadFormats fills the budgeting app select from Go and picks the saved format.
+async function loadFormats() {
+  const s = await App.ExportSettings();
+  const options = s.Formats.map((f) => el("option", { value: f.ID, text: f.Name }));
+  // A stored ID no format has gets its own disabled option, so the select shows it and any real choice repairs it.
+  if (!s.Formats.some((f) => f.ID === s.Format)) {
+    options.unshift(el("option", { value: s.Format, text: `Unknown format: ${s.Format}`, disabled: true }));
+  }
+  formatSelect.replaceChildren(...options);
+  formatSelect.value = s.Format;
+}
+
+// saveFormat saves the picked format; a failure puts the saved one back and shows Go's text.
+async function saveFormat() {
+  try {
+    await App.SetExportFormat(formatSelect.value);
+  } catch (err) {
+    toastError(err);
+    await loadFormats().catch(toastError);
+  }
+}
+
+// askReset asks in a dialog; Cancel has focus first.
+async function askReset() {
+  let dir: string;
+  try {
+    dir = await App.BackupDir();
+  } catch (err) {
+    toastError(err);
+    return;
+  }
+  const t = resetExportsText(dir);
+  ask({
+    label: "Reset export history", opener: resetBtn, action: "Reset export history",
+    body: [el("p", { text: t.question }), el("ul", {}, ...t.effects.map((e) => el("li", { text: e })))],
+    onConfirm: resetExports,
+  });
+}
+
+// ask replaces any open dialog with a new one and opens it.
+function ask(o: Parameters<typeof confirmDialog>[0]) {
+  closeConfirm();
+  current = confirmDialog(o);
+  dialogHost.replaceChildren(current.dialog);
+  current.open();
+}
+
+async function resetExports() {
+  if (busy) return;
+  busy = true;
+  try {
+    toast(exportsReset(await App.ResetExports()));
+    closeConfirm(true);
+    void lists.show(); // the label table counts exported rows; other screens reload when opened
+  } catch (err) {
+    toastError(err);
+  } finally {
+    busy = false;
+  }
+}
+
+// askStartOver asks in a dialog; Cancel has focus first.
 async function askStartOver() {
   let dir: string;
   try {
@@ -94,14 +172,7 @@ async function askStartOver() {
     toastError(err);
     return;
   }
-  closeConfirm();
-  current = confirmBox({
-    label: "Start over", opener: startBtn, hideOpener: true, action: "Start over",
-    body: [el("p", { text: startOverQuestion(dir) })],
-    onConfirm: startOver,
-  });
-  confirmHost.replaceChildren(current.box);
-  current.open();
+  ask({ label: "Start over", opener: startBtn, action: "Start over", body: [el("p", { text: startOverQuestion(dir) })], onConfirm: startOver });
 }
 
 async function startOver() {
@@ -118,4 +189,18 @@ async function startOver() {
   } finally {
     busy = false;
   }
+}
+
+// exportHistory is the Export history section: its tip's (?) sits in the heading once dismissed.
+function exportHistory(resetBtn: HTMLElement) {
+  const h2 = el("h2", { text: "Export history" });
+  return el("section", {}, h2, el("div", { className: "buttons" }, resetBtn,
+    tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app.", h2)));
+}
+
+// startOverSection is the Start over section, its tip's (?) in the heading like Export history's.
+function startOverSection() {
+  const h2 = el("h2", { text: "Start over" });
+  return el("section", {}, h2, el("div", { className: "buttons" }, startBtn,
+    tip("settings-start-over", "Start over", "Empties finex after saving a backup copy.", h2)));
 }

@@ -632,7 +632,7 @@ func TestCorePairRefusal(t *testing.T) {
 	if len(v.Rules) != 0 || len(v.Offers) != 0 || len(v.Pairs) != 1 {
 		t.Fatalf("view = %+v", v)
 	}
-	want := `The mirrored row in wallet "Sample GIC" is already in Spendee, so this transfer can't be unpaired.`
+	want := `The mirrored row in wallet "Sample GIC" is already exported, so this transfer can't be unpaired.`
 	if v.Pairs[0].Refusal != want {
 		t.Fatalf("Refusal = %q, want %q", v.Pairs[0].Refusal, want)
 	}

@@ -36,14 +36,14 @@ func canonical(labels []string, spell map[string]string) []string {
 	return out
 }
 
-// LabelUse is how much one label is used, counting every spelling as one.
-type LabelUse struct {
+// Use is how much one label or category is used; a label counts every spelling as one.
+type Use struct {
 	Name                  string // canonical spelling
 	Rows, Rules, Exported int    // Exported: rows counted in Rows that are in an export batch
 }
 
 // Usage lists every label in use, sorted ignoring case. It is never nil.
-func Usage(led *ledger.Ledger) ([]LabelUse, error) {
+func Usage(led *ledger.Ledger) ([]Use, error) {
 	spell, err := spellings(led)
 	if err != nil {
 		return nil, err
@@ -56,13 +56,13 @@ func Usage(led *ledger.Ledger) ([]LabelUse, error) {
 	if err != nil {
 		return nil, err
 	}
-	uses := map[string]*LabelUse{}
-	use := func(labels []string) []*LabelUse {
-		var out []*LabelUse
+	uses := map[string]*Use{}
+	use := func(labels []string) []*Use {
+		var out []*Use
 		for _, l := range addLabels(nil, labels) { // a row's case-duplicates count once
 			k := strings.ToLower(l)
 			if uses[k] == nil {
-				uses[k] = &LabelUse{Name: cmp.Or(spell[k], l)}
+				uses[k] = &Use{Name: cmp.Or(spell[k], l)}
 			}
 			out = append(out, uses[k])
 		}
@@ -81,18 +81,18 @@ func Usage(led *ledger.Ledger) ([]LabelUse, error) {
 			u.Rules++
 		}
 	}
-	out := make([]LabelUse, 0, len(uses))
+	out := make([]Use, 0, len(uses))
 	for _, u := range uses {
 		out = append(out, *u)
 	}
-	slices.SortFunc(out, func(a, b LabelUse) int { return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
+	slices.SortFunc(out, func(a, b Use) int { return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)) })
 	return out, nil
 }
 
 // LabelChange counts what RemoveLabel did.
 type LabelChange struct {
 	Rows         int // rows changed, exported or not
-	InSpendee    int // rows counted in Rows that are already exported
+	Exported     int // rows counted in Rows that are already exported
 	Rules        int // rules that keep a category or other labels
 	RulesDeleted int // rules left with no category and no labels, deleted
 }
@@ -127,7 +127,7 @@ func RemoveLabel(led *ledger.Ledger, name string) (LabelChange, error) {
 		if kept, held := without(m.Txn.Labels, name); held {
 			txnEdits = append(txnEdits, ledger.LabelEdit{ID: m.Txn.ID, Labels: kept})
 			if m.Txn.BatchID != 0 {
-				res.InSpendee++
+				res.Exported++
 			}
 		}
 	}

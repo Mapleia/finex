@@ -4,6 +4,7 @@ import { kindsFor, formatsFor, formFor, MIRRORED } from "./accounts-state.ts";
 import { confirmBox } from "./confirm.ts";
 import { count } from "./count.ts";
 import { el } from "./dom.ts";
+import { tip } from "./tips.ts";
 import { toastError } from "./toast.ts";
 import type { GoApp } from "./api.d.ts";
 import type { AccountForm, AccountView, SetupOptions } from "./models.d.ts";
@@ -63,7 +64,7 @@ export function accountForm(o: AccountFormOptions): HTMLFormElement {
       ` ${f.Format}`));
     root.replaceChildren(
       el("h2", { text: form.ID ? "Edit wallet" : "Add wallet" }),
-      field("Wallet (the Spendee wallet name)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
+      field("Wallet (the wallet or account name in your budgeting app)", el("input", { name: "Wallet", value: form.Wallet, required: true, oninput: (e) => set("Wallet", (e.target as HTMLInputElement).value) })),
       el("label", { className: "check" },
         el("input", {
           type: "checkbox", name: "Mirrored", checked: mirrored,
@@ -71,7 +72,7 @@ export function accountForm(o: AccountFormOptions): HTMLFormElement {
         }),
         " No statements (mirrored)"),
       ...(mirrored ? [
-        el("small", { className: "hint", text: "Its rows come from transfers you send to it on the Transfers screen." }),
+        tip("accounts-mirrored", "Mirrored wallet", "Its rows come from transfers you send to it on the Transfers screen."),
         field("Institution", el("input", { name: "Institution", value: form.Institution, oninput: (e) => set("Institution", (e.target as HTMLInputElement).value) })),
       ] : [
         field("Institution", select("Institution", o.options.Institutions.map((i) => i.Name), form.Institution, (v) => { set("Institution", v); set("Kind", ""); set("Formats", []); draw(); })),

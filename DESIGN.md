@@ -19,7 +19,7 @@ colors:
 typography:
   mark:
     fontFamily: "Bahnschrift, Segoe UI, sans-serif"
-    fontSize: "19px"
+    fontSize: "22px"
     fontWeight: 700
     lineHeight: 1
   headline:
@@ -29,7 +29,7 @@ typography:
     lineHeight: 1.2
   title:
     fontFamily: "Bahnschrift, Segoe UI, sans-serif"
-    fontSize: "17px"
+    fontSize: "15px"
     fontWeight: 600
     lineHeight: 1.2
   tab:
@@ -63,8 +63,8 @@ rules:
   total-below: "4px double currentColor"
 spacing:
   page: "16px"
-  sheet: "16px 18px 20px"
-  card: "14px 16px 16px"
+  sheet: "16px 16px 24px"
+  card: "16px"
   gap: "16px"
   space-1: "4px"
   space-2: "8px"
@@ -103,11 +103,11 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - **Segoe UI Variable Text** carries everything else.
 - Both ship with Windows, so nothing is bundled and nothing loads from the network.
 - The body sets `tabular-nums lining-nums`, so every amount lines up in its column.
-- The scale is fixed: 22, 17 and 15px headings, 14px body, 12px small text and tags.
+- The scale is fixed, set as `:root` variables and used for every font size: `--text-h1` 22px (the mark and screen heading), `--text-h2` 15px (every other heading, the tabs and the × glyphs), `--text-body` 14px (body and table headers), `--text-sm` 12px (small text and tags).
 
 ## Spacing
 
-One scale, set as `:root` variables in `styles.css`. Layout uses these values and no others; 2px and 6px appear only as optical tweaks inside a component (tag padding, chip gaps).
+One scale, set as `:root` variables in `styles.css`. Every margin, padding and gap uses these variables and no raw px; `src/dev/scale.test.ts` fails on a raw px in a spacing or font declaration outside `:root`. Borders, radii, layout widths and heights, and line heights are not part of the scale. A repeated declaration is a shared class in `styles.css` (`.hint`, `.small`, `.empty-line`, `.check`, `.buttons`, `.spaced`, `.group`, `.link-button`, `.row-button`), so a screen's stylesheet holds only its own layout.
 
 - `--space-1` 4px: inside a control group, label to hint, meta to description.
 - `--space-2` 8px: between controls, row padding, a heading to its content.
@@ -116,7 +116,7 @@ One scale, set as `:root` variables in `styles.css`. Layout uses these values an
 - `--space-section` 24px: between groups on a sheet. Every screen uses it for "a new group starts", with the rule doing the separating.
 - `--measure` 1000px: the one content cap. A sheet always spans the window; content that reads as a column (tables, Transfers lines, the wallet view) is capped at the measure. Only Categorize's two panes use the full width.
 
-Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep a 6px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
+Text that reads as static sits on the sheet's content edge: a table's first and last cell have no side padding, and an empty-list line has none. Rows with a hover or selection fill keep an 8px inset so the fill has room. A line that can be empty (an error line) takes no space while empty, so a screen's first element is always 18px under the sheet's rule.
 
 ## Rules
 
@@ -157,34 +157,39 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Title bar:** the white bar holds the `finex` mark and the screen tabs, in workflow order: Files, Transfers, Categorize, Wallets, Settings. The app opens on Wallets. The current tab has a 3px ink underline, and a 2px ink rule closes the bar. The page has no footer.
 - **Buttons:**
   - Default buttons are outlined: 1.5px ink border on white, 2px radius, 30px minimum height.
-  - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add wallet or Save changes, Save, Apply, Accept, Save file and I imported it into Spendee.
+  - Each panel has one primary button, solid ink with white text: Commit (or Commit anyway on a red file), Add wallet or Save changes, Save, Apply, Accept, Save file and I imported it into <app>.
   - On hover, a default button takes the hover fill and the primary turns `#333333`. Disabled buttons drop to 45% opacity.
 - **Fields:** a 1px control-grey border on white with a 2px radius. A select's border turns ink on hover.
 - **Form grid:** a short form of single-line fields sits on a three-column grid, `max-content minmax(0, 22em) auto`. Labels go in the first column in semibold body type, fields fill the second at one width, and a row's own control (a button or a select that belongs to that field) goes in the third. Categorize uses it for Category, Labels and Description; a one-line muted hint may sit under a field in the field column. A checkbox puts its box before its words.
 - **Empty lists:** an empty queue, table or rule list shows one muted line that says what the emptiness means or what to do next, never a bare header.
 - **Toasts:** a problem the user can fix shows as a toast (`toast.ts`) with the error's own message, first line only. Focus moves to a field only when the page knows which one, such as the field just changed; it never guesses from the message text. Each toast is a white box with a 2px top rule (ink, or the error colour for errors) and a soft shadow, stacked in the bottom-right corner, 16px from the edges. The newest toast is at the bottom; when one arrives or closes, the others slide (180ms, ease-out) to their new place, and jump there under reduced motion. A toast closes after 6 seconds or on its ×. Error toasts use `role="alert"`, and others are polite. Messages are shown as Go wrote them, never reworded. Failures that are not about a field, such as boot, a missing pdftotext or a load error, stay inline.
+- **Tips:** an explanation that never changes (`tips.ts`, `.tip-note`, `.tip-help`, `.tip-pop`). Until dismissed it is a muted-fill box with the text and a plain Got it button. After that it is its short label with a muted underlined "(?)" button, named "About <label>", that opens the text in a native popover: white, 1px ink border, `--shadow`, at most 28em wide, below the button. Settings › Tips has "Show tips again". Changing text (counts, empty states) is a plain `.hint`, never a tip.
 - **Chip field:** a multi-value field (`chips.ts`) where typed text becomes 1.5px ink-outlined chips in Bahnschrift. Each chip has an × named "Remove label <name>".
   - **Adding:** Enter or a comma turns the text into a chip, and Backspace on an empty input removes the last chip. A blank or a repeat of an existing chip (ignoring case) adds nothing.
   - **Suggestions:** the list drops below the field as an ARIA combobox: arrow keys move, Enter picks and Esc closes. Suggestions come in order: prefix matches, then other matches, then near-duplicates.
   - **Near-duplicates:** text that nearly repeats a known value prompts "Use '<known>'?", with Use and Keep mine, in a warn-bordered box. Text equal to a known value ignoring case takes the known spelling.
-- **In-page confirm:** a destructive action asks in the page, never in `window.confirm` (`confirm.ts`, `.confirm-box`). A box opens at the item with the question, an optional muted note, then the primary action button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. Start over, Unpair, a wallet's Remove wallet and the Labels step's Delete all use it. Start over's box replaces its button and has a 1.5px ink border. A wallet view's Remove wallet shows its box on its own row under the header.
+- **In-page confirm:** a destructive action asks in the page, never in `window.confirm` (`confirm.ts`, `.confirm-box`). A box opens at the item with the question, an optional muted note, then the primary action button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. Unpair, a wallet's Remove wallet and the Labels step's Delete all use it. A wallet view's Remove wallet shows its box on its own row under the header.
+- **Confirm dialog:** an action that empties data asks in a modal (`confirmDialog`, `.dialog`): a native `<dialog>` with a 1.5px ink border, a `--shadow` and a dimmed backdrop, a Bahnschrift title, the facts, then a red confirm button and Cancel. Cancel has focus first, Esc cancels, and focus returns to the button that opened it. Start over and Reset export history use it.
+- **Danger button:** `button.danger`, solid `--error` with white text, hover `--error-hover`. For an action that destroys data.
+- **Side tabs:** `.side-tabs` (`side-tabs.ts`): a left column of text tabs in 15px Bahnschrift, the chosen one in ink with a 3px ink bar at its left and the hover fill, the others muted; the panel sits to its right. Under 640px the column becomes a row above the panel, the bar moving below each tab. Settings uses it.
 - **Review queue:** Categorize's queue is one `<details>` per wallet, in order of first appearance, each summary reading "Wallet · N" in 15px Bahnschrift. Groups start open, and a collapsed one stays collapsed while the queue reloads.
 - **Match highlight:** the part of a description a search matched is a `<mark>` on the mark token (`#F3E2A9`), keeping the row's text colour.
 - **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.
-- **Wallets list:** Wallets holds every wallet feature. An Add wallet primary button sits under the heading and opens the account form (the stacked form, 480px wide) in place above the list; Cancel or Save closes it. Each row ends with Edit then Export; Edit opens the same form, filled with that wallet, in the same place. Under the form, "Statements waiting for an account" lists each statement no wallet fits, with its New wallet from this statement button, and is absent when none waits.
-- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not in Spendee" and "Only uncategorized", hide rows and nothing else. Edit wallet and Remove wallet sit beside the heading; Edit opens the same account form, filled in, under the header, and Remove asks in-page, then returns to the list. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Category · Labels, Spendee: the export date, or "Not yet" in muted text, then Amount and a fixed-width Edit column), then the arithmetic stack, whose right edge sits on the Amount column's right edge (inset by the Edit column's width, `--edit-col`). Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters." An empty Wallets list is one muted line, "No wallets yet.", with no header, under the Add wallet button.
+- **Wallets list:** Wallets holds every wallet feature. An Add wallet primary button sits under the heading and opens the account form (the stacked form, 480px wide) in place above the list; Cancel or Save closes it. Beside it, a plain "Export all for a spreadsheet" button saves every wallet's rows as one CSV. Each row ends with Edit then Export; Edit opens the same form, filled with that wallet, in the same place. Under the form, "Statements waiting for an account" lists each statement no wallet fits, with its New wallet from this statement button, and is absent when none waits.
+- **Budgeting app (Settings):** a labelled select, "Export files for", chooses the format; a one-line hint and a plain "Reset export history" button under it open the confirm dialog.
+- **Wallet view:** clicking a wallet's name (a button styled as a link) replaces the list with that wallet's sheet. "← Wallets" or Esc goes back, and focus moves to the heading on the way in and to the name's button on the way out. Under the heading, two checkboxes, "Only not exported" and "Only uncategorized", hide rows and nothing else. Edit wallet and Remove wallet sit beside the heading; Edit opens the same account form, filled in, under the header, and Remove asks in-page, then returns to the list. Each statement is a block under a 1px rule: a "From to To · file" header with its tag, a table (Date, Description, Category · Labels, Exported: the export date, or "Not yet" in muted text, then Amount and a fixed-width Edit column), then the arithmetic stack, whose right edge sits on the Amount column's right edge (inset by the Edit column's width, `--edit-col`). Every block shares one column grid. An accepted statement keeps any "Off by" total it has and shows its acceptance note under the stack in muted 12px text. An uncategorized row says "Uncategorized" in the warn colour. Empty states are one muted line: "No statements yet." or "No rows match the filters." An empty Wallets list is one muted line, "No wallets yet.", with no header, under the Add wallet button.
 - **Transfers screen (Out | How | In):** one grid is shared by every line: Out, How in the gutter, In, then a 6.5em action cell. Money leaving a wallet is always in the Out column and money arriving in the In column, whichever one the row being asked about is on; Go says which side is Out. Under 640px the columns stack in the order Out, How, In and each side carries a small "Out" or "In" label. After the questions and offers, an "Unpaired transfers (N)" group lists each hand-marked Transfer row with no other side: its line, a muted note (the match count, or that no matching row was found), and a foot with "Not a transfer" and, when Go found candidates, "Pair with…", which opens the candidates under the line. The group is absent with none.
   - **Group heading:** an `h2` at 15px with a 1px ink rule under it and a muted 12px hint at the right. Groups run Questions, Waiting for the other side, Paired. Each group shows one muted line when empty, and "Waiting for the other side" is hidden when no mirrored wallet is in play.
-  - **Side:** date, wallet and "In Spendee" (when exported) in 12px muted text over the description; the amount sits at the right, right-aligned and tabular.
+  - **Side:** date, wallet and "Exported" (when exported) in 12px muted text over the description; the amount sits at the right, right-aligned and tabular.
   - **How tag:** a pill in the gutter whose words name it: By id, By amount, Confirmed by you, Mirrored; "N candidates" in warn for a question; "Send" in muted. Colour never carries the state alone.
   - **Candidate row:** a whole `label` around a radio. Hover takes the hover fill and the checked row takes the selection fill. A candidate that was a row sent to a mirrored wallet adds "Sent to <wallet>" to its meta line. A question shows one Pair button (primary), "None of these" (plain) and a Remember line: a checkbox, a text field prefilled from the row's description, then "in <wallet> goes to the wallet I pair it with". Nothing is preselected; Pair with no pick toasts "Pick the row it pairs with."
   - **Send slot:** a 1px dashed control-grey box in the empty column, holding a labelled select, a labelled "Contains" field and a Send button, with a muted 12px line saying the choice is remembered as a rule.
   - **Unpair:** a plain button that opens the in-page confirm under the line, with a hover-fill background: a bold question, a muted 12px line saying what happens to each row, then Unpair (primary) and Cancel. Where Go refuses, its sentence stands in the action cell in warn 12px text and the button is absent.
   - **Pair rules:** a `<details>` under the groups. Its summary reads "Pair rules (N)" in 15px Bahnschrift, and its table lists Wallet, Description contains, Goes to and Remove.
-- **Settings sheet:** one sheet with two groups, each under a 2px ink rule (`--rule`): a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over has a hint and a primary Start over button, which the in-page confirm replaces; the confirm names the backup file it will write. Groups are at most 560px wide, and the heading sits `--space-3` above the first rule.
+- **Settings sheet:** one sheet with side tabs (Categories, Labels, Export, App, Start over); a tab's groups sit under a 2px ink rule (`--rule`) each, except the first: a heading, a control and a muted hint. Debug log has the "Write a debug log" switch (a native checkbox with `role="switch"`, drawn as a track and a square thumb that moves right when on) with the text "On" or "Off" beside it, so the state never rests on colour, and an Open log folder button. Start over, alone on its tab, has a hint and a red Start over button that opens the confirm dialog; the dialog names the backup file it will write. Groups are at most 560px wide, and the heading sits `--space-3` above the first rule.
 
 ## Layout
 

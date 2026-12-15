@@ -1,162 +1,217 @@
-// The category list and the label table, the two sections at the top of Settings.
-// Text from Go only ever goes in via textContent, never innerHTML.
-import { categoryEdits, deleteLabelText, spendeeNote, deletedText } from "./categories-state.ts";
-import { confirmBox } from "./confirm.ts";
+// The category and label usage tables, the first two tabs of Settings. Both are drawn by
+// usage-table.ts; each row has View (the rows behind it) and, for what the user may change,
+// Rename and Delete. Text from Go only ever goes in via textContent, never innerHTML.
+import { addEdits, deleteCategoryText, deleteEdits, deleteLabelText, deletedText, exportedNote, renameEdits, TRANSFER } from "./categories-state.ts";
+import { confirmBox, infoDialog } from "./confirm.ts";
+import { count } from "./count.ts";
 import { el } from "./dom.ts";
 import { toast, toastError } from "./toast.ts";
+import { rowsTable, usageTable } from "./usage-table.ts";
+import type { Kind } from "./usage-table.ts";
 import type { GoApp } from "./api.d.ts";
-import type { LabelView } from "./models.d.ts";
+import type { CategoryEdit, UsageView } from "./models.d.ts";
 
 const EMPTY_LABELS = "No labels yet. Labels you add on Categorize show here.";
 const EMPTY_CATEGORIES = "No categories yet. Add the ones you use. The Categorize screen only offers these.";
 
 let app: GoApp, categoriesHost: HTMLElement, labelsHost: HTMLElement;
-let categories: string[] = [], labelUsage: LabelView[] = [];
-let deleting = false;
+let categoryUsage: UsageView[] = [], labelUsage: UsageView[] = [];
+let renaming = ""; // the category whose name is an input now; "" for none
+let busy = false;
 
-/** mount remembers the two section elements the lists render into. */
+/** mount remembers the two section elements the tables render into. */
 export function mount(categoriesSection: HTMLElement, labelsSection: HTMLElement, a: GoApp) {
   app = a;
   categoriesHost = categoriesSection;
   labelsHost = labelsSection;
 }
 
-/** show reloads both lists and renders them. */
+/** show reloads both tables and renders them. */
 export async function show() {
-  try {
-    [categories, labelUsage] = await Promise.all([app.Categories(), app.LabelUsage()]);
-  } catch (err) {
-    toastError(err);
-  }
-  categoriesHost.replaceChildren(...categoriesSection());
+  renaming = "";
+  await load();
+  renderCategories();
   renderLabels();
 }
 
-function renderLabels() {
-  labelsHost.replaceChildren(...labelsSection());
-}
-
-// One text field per category; the rows live in the DOM until Save. A loaded
-// row keeps the name it was loaded with in data-was, so Save can send renames.
-function categoryRow(name = ""): HTMLDivElement {
-  const row: HTMLDivElement = el("div", { className: "category-row" },
-    el("input", {
-      type: "text", value: name, "aria-label": "Category name",
-      onkeydown: (e) => {
-        if ((e as KeyboardEvent).key !== "Enter") return;
-        e.preventDefault();
-        const next = categoryRow();
-        row.after(next);
-        next.querySelector("input")!.focus();
-      },
-    }),
-    el("button", {
-      type: "button", text: "×", "aria-label": name ? `Remove ${name}` : "Remove category",
-      onclick: () => row.remove(),
-    }));
-  row.dataset.was = name;
-  return row;
-}
-
-function categoriesSection(): HTMLElement[] {
-  const rows = el("div", { className: "category-rows" });
-  const fill = (list: string[]) => rows.replaceChildren(...(list.length ? list : [""]).map(categoryRow));
-  fill(categories);
-  const status = el("p", { role: "status" });
-  const hint = el("p");
-  const setHint = () => {
-    hint.className = categories.length ? "" : "empty";
-    hint.textContent = categories.length ? "The Categorize screen only offers these." : EMPTY_CATEGORIES;
-  };
-  setHint();
-  return [
-    el("h2", { text: "Categories" }),
-    hint,
-    rows,
-    el("button", {
-      type: "button", text: "+", className: "add-category", "aria-label": "Add category",
-      onclick: () => {
-        const row = categoryRow();
-        rows.append(row);
-        row.querySelector("input")!.focus();
-      },
-    }),
-    el("div", { className: "buttons" }, el("button", {
-      type: "button", className: "primary", text: "Save",
-      onclick: async () => {
-        try {
-          const edits = [...rows.querySelectorAll<HTMLDivElement>(".category-row")]
-            .map((r) => ({ Was: r.dataset.was ?? "", Name: r.querySelector("input")!.value }));
-          const message = await app.SaveCategories(categoryEdits(edits));
-          categories = await app.Categories();
-          fill(categories);
-          setHint();
-          status.textContent = message;
-        } catch (err) {
-          status.textContent = "";
-          toastError(err);
-        }
-      },
-    })),
-    status,
-  ];
-}
-
-// loadLabels refreshes the usage table; a failure is toasted and the old table stays.
-async function loadLabels() {
+// load refreshes both tables' data; a failure is toasted and the old table stays.
+async function load() {
   try {
-    labelUsage = await app.LabelUsage();
+    [categoryUsage, labelUsage] = await Promise.all([app.CategoryUsage(), app.LabelUsage()]);
   } catch (err) {
     toastError(err);
   }
+}
+
+const renderCategories = () => categoriesHost.replaceChildren(...categoriesSection());
+const renderLabels = () => labelsHost.replaceChildren(...labelsSection());
+
+// focusButton puts focus on the button in host that has this aria-label, if it is there.
+function focusButton(host: HTMLElement, label: string) {
+  [...host.querySelectorAll("button")].find((b) => b.getAttribute("aria-label") === label)?.focus();
+}
+
+// viewRows lists the rows behind a category or label in a modal dialog; opener gets focus back.
+async function viewRows(kind: Kind, name: string, opener: HTMLElement) {
+  if (busy) return;
+  busy = true;
+  try {
+    const rows = await app.RowsWith(kind, name);
+    const host = kind === "category" ? categoriesHost : labelsHost;
+    const d = infoDialog({
+      label: `${name}: ${count(rows.length, "row", "rows")}`, opener,
+      body: [rows.length ? rowsTable(kind, rows) : el("p", { className: "empty", text: "No rows." })],
+    });
+    d.dialog.addEventListener("close", () => d.dialog.remove());
+    host.append(d.dialog);
+    d.open();
+  } catch (err) {
+    toastError(err);
+  } finally {
+    busy = false;
+  }
+}
+
+// confirmRow is the confirm row under an item, shown by its Delete button.
+function confirmRow(label: string, opener: HTMLElement, body: HTMLElement[], onConfirm: () => void) {
+  const host = el("tr", { className: "confirm-row" });
+  const confirm = confirmBox({ label, opener, host, action: "Delete", onConfirm, body });
+  host.append(el("td", { colSpan: 5 }, confirm.box));
+  opener.addEventListener("click", confirm.open);
+  return host;
+}
+
+function categoriesSection(): HTMLElement[] {
+  const list = categoryUsage.map((u) => u.Name);
+  const add = el("input", {
+    type: "text", placeholder: "New category…", "aria-label": "New category",
+    onkeydown: (e) => {
+      if ((e as KeyboardEvent).key !== "Enter") return;
+      e.preventDefault();
+      void addCategory(add.value);
+    },
+  });
+  const addBtn = el("button", { type: "button", text: "Add", onclick: () => addCategory(add.value) });
+  const foot = el("tr", { className: "add-row" }, el("td", { colSpan: 4 }, add), el("td", { className: "actions" }, addBtn));
+  const table = usageTable({
+    kind: "category", items: categoryUsage, onView: (u, opener) => viewRows("category", u.Name, opener),
+    name: (u) => (renaming === u.Name ? renameInput(u.Name) : u.Name),
+    actions: (u) => {
+      if (u.Name === TRANSFER) return { buttons: [] }; // built in: Go refuses to rename or remove it
+      if (renaming === u.Name) return { buttons: renameButtons(u.Name) };
+      const rename = el("button", { type: "button", text: "Rename", "aria-label": `Rename category ${u.Name}`, onclick: () => startRename(u.Name) });
+      const del = el("button", { type: "button", text: "Delete", "aria-label": `Delete category ${u.Name}` });
+      return {
+        buttons: [rename, del],
+        rows: [confirmRow(`Delete category ${u.Name}`, del, [el("p", { text: deleteCategoryText(u) })], () => saveCategories(deleteEdits(list, u.Name)))],
+      };
+    },
+    foot: [foot],
+  });
+  return [
+    el("h2", { text: "Categories" }),
+    ...(list.length ? [] : [el("p", { className: "empty", text: EMPTY_CATEGORIES })]),
+    table,
+  ];
+}
+
+// renameInput is the category's name cell while it is being renamed: Enter saves, Escape cancels.
+function renameInput(was: string) {
+  return el("input", {
+    type: "text", value: was, className: "rename", "aria-label": `New name for category ${was}`,
+    onkeydown: (e) => {
+      const key = (e as KeyboardEvent).key;
+      if (key === "Enter") {
+        e.preventDefault();
+        void saveRename(was, (e.target as HTMLInputElement).value);
+      } else if (key === "Escape") {
+        cancelRename(was);
+      }
+    },
+  });
+}
+
+function renameButtons(was: string): HTMLElement[] {
+  const value = () => categoriesHost.querySelector<HTMLInputElement>("input.rename")?.value ?? was;
+  return [
+    el("button", { type: "button", className: "primary", text: "Save", "aria-label": `Save new name for category ${was}`, onclick: () => saveRename(was, value()) }),
+    el("button", { type: "button", text: "Cancel", "aria-label": `Cancel renaming category ${was}`, onclick: () => cancelRename(was) }),
+  ];
+}
+
+function startRename(name: string) {
+  renaming = name;
+  renderCategories();
+  categoriesHost.querySelector<HTMLInputElement>("input.rename")?.select();
+}
+
+function cancelRename(name: string) {
+  renaming = "";
+  renderCategories();
+  focusButton(categoriesHost, `Rename category ${name}`);
+}
+
+async function saveRename(was: string, name: string) {
+  if (name.trim() === was) return cancelRename(was);
+  const ok = await saveCategories(renameEdits(categoryUsage.map((u) => u.Name), was, name), `Renamed ${was} to ${name.trim()}.`);
+  focusButton(categoriesHost, `Rename category ${ok ? name.trim() : was}`);
+}
+
+// addCategory adds name; Go refuses a blank or repeated one. A refused name stays in the field.
+async function addCategory(name: string) {
+  const ok = await saveCategories(addEdits(categoryUsage.map((u) => u.Name), name), `Added ${name.trim()}.`);
+  const field = categoriesHost.querySelector<HTMLInputElement>(".add-row input");
+  if (!ok && field) field.value = name;
+  field?.focus();
+}
+
+// saveCategories sends one edit of the list through SaveCategories and redraws; it toasts done,
+// else Go's message (a delete's counts), or the error with the table as it was. It reports whether the save went through.
+async function saveCategories(edits: CategoryEdit[], done?: string): Promise<boolean> {
+  if (busy) return false;
+  busy = true;
+  let ok = false;
+  try {
+    const message = await app.SaveCategories(edits);
+    toast(done ?? message);
+    ok = true;
+  } catch (err) {
+    toastError(err);
+  }
+  renaming = "";
+  busy = false;
+  await load();
+  renderCategories();
+  return ok;
 }
 
 function labelsSection(): HTMLElement[] {
   if (!labelUsage.length) {
     return [el("h2", { text: "Labels" }), el("p", { className: "empty", text: EMPTY_LABELS })];
   }
-  const rows = labelUsage.flatMap((u) => {
-    const del = el("button", { type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}` });
-    const row = el("tr", {},
-      el("td", { text: u.Name }),
-      el("td", { className: "num", text: String(u.Rows) }),
-      el("td", { className: "num", text: String(u.Rules) }),
-      el("td", { className: "num", text: String(u.Exported) }),
-      el("td", { className: "actions" }, del));
-    return [row, deleteConfirm(u, del)];
-  });
   return [
     el("h2", { text: "Labels" }),
-    el("table", {},
-      el("thead", {}, el("tr", {},
-        el("th", { text: "Label" }), el("th", { className: "num", text: "Rows" }), el("th", { className: "num", text: "Rules" }),
-        el("th", { className: "num", text: "In Spendee" }), el("th"))),
-      el("tbody", {}, ...rows)),
+    usageTable({
+      kind: "label", items: labelUsage, onView: (u, opener) => viewRows("label", u.Name, opener),
+      actions: (u) => {
+        const del = el("button", { type: "button", text: "Delete", "aria-label": `Delete label ${u.Name}` });
+        const note = exportedNote(u.Exported);
+        const body = [el("p", { text: deleteLabelText(u) }), ...(note ? [el("p", { className: "hint", text: note })] : [])];
+        return { buttons: [del], rows: [confirmRow(`Delete label ${u.Name}`, del, body, () => doDeleteLabel(u.Name))] };
+      },
+    }),
   ];
 }
 
-// deleteConfirm is the confirm row under a label, shown by the Delete button.
-function deleteConfirm(u: LabelView, opener: HTMLElement) {
-  const note = spendeeNote(u.Exported);
-  const host = el("tr", { className: "label-confirm" });
-  const confirm = confirmBox({
-    label: `Delete label ${u.Name}`, opener, host, action: "Delete", onConfirm: () => doDelete(u.Name),
-    body: [el("p", { text: deleteLabelText(u) }), ...(note ? [el("p", { className: "note", text: note })] : [])],
-  });
-  host.append(el("td", { colSpan: 5 }, confirm.box));
-  opener.addEventListener("click", confirm.open);
-  return host;
-}
-
-async function doDelete(name: string) {
-  if (!name.trim() || deleting) return;
-  deleting = true;
+async function doDeleteLabel(name: string) {
+  if (!name.trim() || busy) return;
+  busy = true;
   try {
     toast(deletedText(name, await app.RemoveLabel(name)));
   } catch (err) {
     toastError(err);
   }
-  deleting = false;
-  await loadLabels();
+  busy = false;
+  await load();
   renderLabels();
 }

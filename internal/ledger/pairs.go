@@ -21,7 +21,7 @@ func (x Txn) Movable() bool {
 	return x.Category == "" || x.Category == TransferCategory || x.RuleID != 0
 }
 
-// Exported reports whether x is in Spendee, or in a saved export the user
+// Exported reports whether x was exported, or is in a saved export the user
 // hasn't confirmed yet (Held).
 func (x Txn) Exported() bool { return x.BatchID != 0 || x.Held }
 
@@ -164,7 +164,7 @@ func checkPair(tx *txn, p NewPair, out, in pairRow) error {
 		return fmt.Errorf("pair %d/%d: a row is already paired", p.OutID, p.InID)
 	}
 	if out.exported && in.exported {
-		return fmt.Errorf("pair %d/%d: both rows are already in Spendee", p.OutID, p.InID)
+		return fmt.Errorf("pair %d/%d: both rows are already exported", p.OutID, p.InID)
 	}
 	refused, err := exists(tx, `SELECT 1 FROM pairs WHERE out_id=? AND in_id=? AND refused=1`, p.OutID, p.InID)
 	if err != nil {
@@ -411,7 +411,7 @@ func unpairRefusal(p Pair, out, in pairRow) string {
 	return ""
 }
 
-// whereExported says where the exported rows are: "already in Spendee", "in
+// whereExported says where the exported rows are: "already exported", "in
 // a saved export" when every one is only held, or both when they differ.
 func whereExported(rows ...pairRow) string {
 	held := 0
@@ -422,11 +422,11 @@ func whereExported(rows ...pairRow) string {
 	}
 	switch held {
 	case 0:
-		return "already in Spendee"
+		return "already exported"
 	case len(rows):
 		return "in a saved export"
 	}
-	return "in Spendee or a saved export"
+	return "exported or in a saved export"
 }
 
 // UnpairRefusal returns why Unpair would refuse pair id, or "" when it would
@@ -529,7 +529,7 @@ func (l *Ledger) DropAutoPairs(ids []int64) error {
 			return err
 		}
 		if exported {
-			return fmt.Errorf("a row of pair %d is already in Spendee", id)
+			return fmt.Errorf("a row of pair %d is already exported", id)
 		}
 		if _, err := tx.Exec(`DELETE FROM pairs WHERE id=?`, id); err != nil {
 			return err

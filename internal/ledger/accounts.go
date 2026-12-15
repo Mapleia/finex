@@ -14,20 +14,20 @@ import (
 )
 
 // Account is one set-up account: where its statements come from and which
-// Spendee wallet its rows are exported to.
+// wallet its rows are exported to.
 type Account struct {
 	ID          string // stable slug, e.g. "rbc-visa"
 	Institution string
 	Kind        statement.Kind
 	Formats     []string // parser IDs
 	Currency    string
-	Wallet      string    // Spendee wallet name
+	Wallet      string    // the wallet or account name in the budgeting app
 	Match       string    // identifier suffixes, comma-separated, e.g. "4321, 8765" or a Wise balance id
 	Start       time.Time // backfill hint, zero = none; never decides what is exported
 }
 
 // trimmed returns a with surrounding spaces removed from its text fields, so
-// " rbc-visa" and "rbc-visa" are one account and a wallet name matches Spendee's.
+// " rbc-visa" and "rbc-visa" are one account and a wallet name matches the app's.
 // Match becomes its items joined with ", ".
 func (a Account) trimmed() Account {
 	a.ID = strings.TrimSpace(a.ID)
@@ -253,8 +253,16 @@ func (l *Ledger) RemoveAccount(id string) error {
 	if exported {
 		return fmt.Errorf("account %q has been exported and can't be removed", id)
 	}
-	if err := removePairs(tx, id); err != nil {
+	if err := removePairs(tx, `SELECT id FROM txns WHERE account_id=?1`, id); err != nil {
 		return err
+	}
+	for _, q := range []string{
+		`DELETE FROM pair_rules WHERE account_id=?1 OR other_account_id=?1`,
+		`DELETE FROM mirror_refusals WHERE account_id=?1`,
+	} {
+		if _, err := tx.Exec(q, id); err != nil {
+			return err
+		}
 	}
 	shas, err := queryAll(tx, `SELECT DISTINCT file_sha FROM statements WHERE account_id=?`,
 		func(s scanner) (sha string, err error) { err = s.Scan(&sha); return sha, err }, id)
@@ -278,36 +286,36 @@ func (l *Ledger) RemoveAccount(id string) error {
 	return tx.Commit()
 }
 
-// removePairs deletes, for account id about to be removed: the generated
-// rows mirror-paired with its rows, every pair touching its rows, the pair
-// rules naming it and its mirror refusals. The other side of each live pair
-// loses TransferCategory when unexported. It refuses when one of those
-// generated rows is exported or held.
-func removePairs(tx *txn, id string) error {
+// removePairs deletes, for the rows about to be removed (the ids query rows
+// selects, with arg bound to ?1): the generated rows mirror-paired with them,
+// every pair touching them and their mirror refusals. The other side of each
+// live pair loses TransferCategory when unexported. It refuses when one of
+// those generated rows is exported or held.
+func removePairs(tx *txn, rows string, arg any) error {
 	var wallet string
 	err := tx.QueryRow(`SELECT a.wallet FROM pairs p
-		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
+		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.id IN (`+rows+`)
 		JOIN txns g ON g.id IN (p.out_id, p.in_id) AND g.id <> s.id
-		JOIN accounts a ON a.id = g.account_id AND a.kind = ?
-		WHERE p.how = ? AND (g.batch_id IS NOT NULL OR g.held = 1) LIMIT 1`, id, statement.Mirrored, ByMirror).Scan(&wallet)
+		JOIN accounts a ON a.id = g.account_id AND a.kind = ?2
+		WHERE p.how = ?3 AND (g.batch_id IS NOT NULL OR g.held = 1) LIMIT 1`, arg, statement.Mirrored, ByMirror).Scan(&wallet)
 	if err == nil {
-		return fmt.Errorf("its rows are mirrored into wallet %q, which is already in Spendee or a saved export", wallet)
+		return fmt.Errorf("its rows are mirrored into wallet %q, which is already exported or in a saved export", wallet)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	// The other side of every pair touching the account's rows, and whether it
-	// is a generated row to delete or a live pair's side to reset.
+	// The other side of every pair touching the rows, and whether it is a
+	// generated row to delete or a live pair's side to reset.
 	type side struct {
 		id        int64
 		live, gen bool
 	}
-	sides, err := queryAll(tx, `SELECT o.id, p.refused = 0, p.how = ? AND a.kind = ? AND o.account_id <> ? FROM pairs p
-		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.account_id = ?
+	sides, err := queryAll(tx, `SELECT o.id, p.refused = 0, p.how = ?2 AND a.kind = ?3 AND o.id NOT IN (`+rows+`) FROM pairs p
+		JOIN txns s ON s.id IN (p.out_id, p.in_id) AND s.id IN (`+rows+`)
 		JOIN txns o ON o.id IN (p.out_id, p.in_id) AND o.id <> s.id
 		JOIN accounts a ON a.id = o.account_id`,
 		func(s scanner) (x side, err error) { err = s.Scan(&x.id, &x.live, &x.gen); return x, err },
-		ByMirror, statement.Mirrored, id, id)
+		arg, ByMirror, statement.Mirrored)
 	if err != nil {
 		return err
 	}
@@ -320,27 +328,20 @@ func removePairs(tx *txn, id string) error {
 			reset = append(reset, x.id)
 		}
 	}
-	if _, err := tx.Exec(`DELETE FROM pairs WHERE out_id IN (SELECT id FROM txns WHERE account_id=?)
-		OR in_id IN (SELECT id FROM txns WHERE account_id=?)`, id, id); err != nil {
-		return err
+	for _, q := range []string{
+		`DELETE FROM pairs WHERE out_id IN (` + rows + `) OR in_id IN (` + rows + `)`,
+		`DELETE FROM mirror_refusals WHERE txn_id IN (` + rows + `)`,
+	} {
+		if _, err := tx.Exec(q, arg); err != nil {
+			return err
+		}
 	}
 	for _, g := range generated {
 		if err := deleteGenerated(tx, g); err != nil {
 			return err
 		}
 	}
-	if err := clearTransfer(tx, reset...); err != nil {
-		return err
-	}
-	for _, q := range []string{
-		`DELETE FROM pair_rules WHERE account_id=?1 OR other_account_id=?1`,
-		`DELETE FROM mirror_refusals WHERE account_id=?1 OR txn_id IN (SELECT id FROM txns WHERE account_id=?1)`,
-	} {
-		if _, err := tx.Exec(q, id); err != nil {
-			return err
-		}
-	}
-	return nil
+	return clearTransfer(tx, reset...)
 }
 
 const accountCols = `id, institution, kind, formats, currency, wallet, match, start`
@@ -431,7 +432,7 @@ type RemovedCategory struct {
 
 // EditCategories makes edits the category list, in their order, in one SQL
 // transaction. A rename reaches every unexported, unheld row and every rule;
-// exported and held rows keep the name Spendee has. A category no entry
+// exported and held rows keep the name the export has. A category no entry
 // names as Was is removed: its unexported, unheld rows become uncategorized
 // (labels stay) and its rules are deleted. Names are trimmed. It refuses a
 // Was that isn't a category or is listed twice, a blank Name, a Name listed

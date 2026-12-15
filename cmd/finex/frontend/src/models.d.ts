@@ -65,16 +65,26 @@ export interface DismissalView {
   Category: string;
 }
 
-export interface LabelView {
+export interface UsageView {
   Name: string;
   Rows: number;
   Rules: number;
   Exported: number;
 }
 
+export interface UsageRow {
+  Date: string;
+  Wallet: string;
+  Description: string;
+  Amount: string;
+  Category: string;
+  Labels: string[];
+  Exported: string;
+}
+
 export interface LabelChange {
   Rows: number;
-  InSpendee: number;
+  Exported: number;
   Rules: number;
   RulesDeleted: number;
 }
@@ -175,13 +185,21 @@ export interface WalletDetailView {
   Backfill: BackfillView;
 }
 
+export interface RemovedFile {
+  Name: string;
+  Statements: number;
+  Rows: number;
+}
+
 export interface ExportView {
   AccountID: string;
   Wallet: string;
   Name: string;
+  App: string;
+  Categories: boolean;
   Rows: number;
   StartingAmount: string;
-  Mapping: string[];
+  Steps: string[];
   NewCategories: string[];
   MaybeTransfers: string;
   Saved: boolean;
@@ -212,6 +230,11 @@ export interface MirrorRequest {
 export interface StartOverResult {
   Backup: string;
   Warning: string;
+}
+
+export interface ExportSettingsView {
+  Format: string;
+  Formats: FormatView[];
 }
 
 export interface KeptView {
@@ -273,6 +296,9 @@ export interface StatementBlock {
   OffBy: string;
   AcceptNote: string;
   Rows: TxnRow[];
+  FileSHA: string;
+  FileStatements: number;
+  FileRows: number;
 }
 
 export interface BackfillView {
@@ -315,6 +341,11 @@ export interface PairRuleView {
   Mode: string;
   Pattern: string;
   OtherWallet: string;
+}
+
+export interface FormatView {
+  ID: string;
+  Name: string;
 }
 
 export interface Choice {
