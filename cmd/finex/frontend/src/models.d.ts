@@ -65,11 +65,21 @@ export interface DismissalView {
   Category: string;
 }
 
-export interface LabelView {
+export interface UsageView {
   Name: string;
   Rows: number;
   Rules: number;
   Exported: number;
+}
+
+export interface UsageRow {
+  Date: string;
+  Wallet: string;
+  Description: string;
+  Amount: string;
+  Category: string;
+  Labels: string[];
+  Exported: string;
 }
 
 export interface LabelChange {

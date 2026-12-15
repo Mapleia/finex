@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { confirmBox, confirmDialog } from "./confirm.ts";
+import { confirmBox, confirmDialog, infoDialog } from "./confirm.ts";
 import { FakeDialog, FakeEl, install } from "./dev/fakedom.ts";
 
 function setup(over: Record<string, unknown> = {}) {
@@ -125,4 +125,21 @@ test("close(false) closes the dialog and leaves focus alone", () => {
   d.close(false);
   assert.equal(dialog.open, false);
   assert.equal(active(), before);
+});
+
+test("an info dialog is titled, wide, scrolls its body, and has only Close, focused first; Close returns focus to the opener", () => {
+  install();
+  const opener = new FakeEl("button");
+  const d = infoDialog({ label: "Food: 3 rows", opener: opener as any, body: ["rows"] });
+  const dialog = d.dialog as unknown as FakeDialog;
+  d.open();
+  assert.equal(dialog.open, true);
+  assert.equal((dialog as any).className, "dialog wide");
+  assert.equal((dialog.children[0] as FakeEl).textContent, "Food: 3 rows");
+  assert.equal((dialog.children[1] as any).className, "dialog-scroll");
+  assert.equal((globalThis as any).document.activeElement, dialog.find("Close"));
+  assert.equal(dialog.find("Cancel"), undefined);
+  dialog.find("Close").dispatch("click");
+  assert.equal(dialog.open, false);
+  assert.equal((globalThis as any).document.activeElement, opener);
 });

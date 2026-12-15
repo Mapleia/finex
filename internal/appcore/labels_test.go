@@ -58,7 +58,7 @@ func TestCoreLabelUsageFoldsCase(t *testing.T) {
 func TestCoreLabelUsageEmpty(t *testing.T) {
 	c, _ := newTestCore(t)
 	if got, err := c.LabelUsage(); err != nil || got == nil || len(got) != 0 {
-		t.Errorf("LabelUsage() on an empty ledger = %#v, %v; want []LabelView{}", got, err)
+		t.Errorf("LabelUsage() on an empty ledger = %#v, %v; want []UsageView{}", got, err)
 	}
 }
 
@@ -69,7 +69,7 @@ func TestCoreRemoveLabelLeavesUsage(t *testing.T) {
 		t.Fatal(err)
 	}
 	u, err := c.LabelUsage()
-	if want := []LabelView{{Name: "Keep", Rows: 1, Rules: 1}, {Name: "Oops", Rows: 1, Rules: 1}}; err != nil || !slices.Equal(u, want) {
+	if want := []UsageView{{Name: "Keep", Rows: 1, Rules: 1}, {Name: "Oops", Rows: 1, Rules: 1}}; err != nil || !slices.Equal(u, want) {
 		t.Fatalf("LabelUsage() = %+v, %v; want %+v", u, err, want)
 	}
 	if _, err := c.led.ConfirmBatch("wise-jan", []int64{m.ID}, nil, time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC), c.cfg.Now()); err != nil {
@@ -79,7 +79,7 @@ func TestCoreRemoveLabelLeavesUsage(t *testing.T) {
 	if want := (LabelChange{Rows: 1, Exported: 1, Rules: 1}); err != nil || res != want {
 		t.Fatalf("RemoveLabel = %+v, %v; want %+v", res, err, want)
 	}
-	if u, err := c.LabelUsage(); err != nil || !slices.Equal(u, []LabelView{{Name: "Keep", Rows: 1, Rules: 1, Exported: 1}}) {
+	if u, err := c.LabelUsage(); err != nil || !slices.Equal(u, []UsageView{{Name: "Keep", Rows: 1, Rules: 1, Exported: 1}}) {
 		t.Errorf("LabelUsage() after remove = %+v, %v; want [Keep]", u, err)
 	}
 	if _, err := c.RemoveLabel(" "); err == nil {

@@ -25,7 +25,7 @@ func (a *App) RemoveRule(id int64) error { return a.core.RemoveRule(id) }
 func (a *App) AddCategory(name string) error { return a.core.AddCategory(name) }
 
 // LabelUsage lists every label in use with its row and rule counts.
-func (a *App) LabelUsage() ([]appcore.LabelView, error) { return a.core.LabelUsage() }
+func (a *App) LabelUsage() ([]appcore.UsageView, error) { return a.core.LabelUsage() }
 
 // RemoveLabel takes a label off every row and every rule.
 func (a *App) RemoveLabel(name string) (appcore.LabelChange, error) { return a.core.RemoveLabel(name) }
@@ -49,4 +49,12 @@ func (a *App) RestoreSuggestion(pattern, category string) error {
 // RemoveRedundant deletes older rules a new rule covers.
 func (a *App) RemoveRedundant(ruleID int64, ids []int64) error {
 	return a.core.RemoveRedundant(ruleID, ids)
+}
+
+// CategoryUsage lists every category with its row, rule and exported counts.
+func (a *App) CategoryUsage() ([]appcore.UsageView, error) { return a.core.CategoryUsage() }
+
+// RowsWith lists the rows of a category or label ("category" or "label").
+func (a *App) RowsWith(kind, name string) ([]appcore.UsageRow, error) {
+	return a.core.RowsWith(kind, name)
 }
