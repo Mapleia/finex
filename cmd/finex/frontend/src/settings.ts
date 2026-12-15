@@ -47,8 +47,8 @@ export function mount(section: HTMLElement, app: GoApp) {
     { id: "export", label: "Export", panel: panel(el("section", {},
       el("h2", { text: "Budgeting app" }),
       el("label", { className: "check" }, "Export files for", formatSelect),
-      tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app."),
-      resetBtn)) },
+      resetBtn,
+      tip("settings-reset-exports", "Export history", "Forget that rows were exported, for example when you move to another app."))) },
     { id: "app", label: "App", panel: panel(
       el("section", {}, el("h2", { text: "Files" }), hide.label),
       el("section", {}, el("h2", { text: "Tips" }), tipsBtn),
@@ -56,7 +56,7 @@ export function mount(section: HTMLElement, app: GoApp) {
       el("section", {}, el("h2", { text: "Debug log" }), debug.label, el("p", { className: "hint" }, logs))) },
     { id: "start-over", label: "Start over", panel: panel(el("section", {},
       el("h2", { text: "Start over" }),
-      tip("settings-start-over", "Backup copy", "Empties finex after saving a backup copy."), startBtn)) },
+      startBtn, tip("settings-start-over", "Backup copy", "Empties finex after saving a backup copy."))) },
   ]);
   section.append(el("h1", { text: "Settings" }), tabs.root, dialogHost);
 }
