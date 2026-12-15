@@ -22,6 +22,8 @@ go generate ./cmd/finex
 
 `go generate` runs go-winres v0.3.3 on `winres.json` (icon and version info) through `go run`, which downloads the tool on first use.
 
+If you move from a local build to the installed app, close finex, then copy `finex.db` (and `finex.db-wal` if it exists) from `%LOCALAPPDATA%\finex` into the data folder you chose at install before starting the installed finex. A local build uses `%LOCALAPPDATA%\finex` only while nothing is installed.
+
 ## Tests
 
 ```powershell
