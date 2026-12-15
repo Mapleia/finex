@@ -9,7 +9,7 @@ One Go module, `finex`. It follows go.dev/doc/modules/layout's server-project sh
 ```
 go.mod
 deps.json                  pins the external tool (xpdf pdftotext): URL, zip entry, sha256
-release.ps1                interactive release: build, MSI, checksums, gh release
+.github/workflows/release.yml   a pushed vA.B.C tag builds the exe and MSI and drafts a release
 LICENSE                    GPL-3.0 text; THIRD-PARTY-NOTICES.txt lists what ships with it
 cmd/finex/                 desktop app: Wails main, bound App struct, paths
   frontend/                the page: index.html and CSS here; tsc turns src/ into js/
@@ -242,4 +242,4 @@ Errors returned from `internal/` packages are wrapped with `%w` and say which fi
 
 `npm ci` and `npm run build` in `cmd/finex/frontend`, then `go build ./cmd/finex` with `-tags desktop,production`, the same as vid-to-gif (full commands in `docs/building.md`). The `wails` CLI isn't needed: the page's only build step is `tsc`. That is why the app can live under `cmd/` instead of the root, where the Wails template puts it.
 
-Releases are built by `release.ps1`: it fetches the pinned `pdftotext` (`build/fetchtools`), builds the exe and the MSI (`installer/`) and publishes with `gh`. See "Releasing" in `docs/building.md`.
+Releases are built by `.github/workflows/release.yml` on a pushed `vA.B.C` tag: it tests, fetches the pinned `pdftotext` (`build/fetchtools`), builds the exe and the MSI (`installer/`) and creates a draft GitHub release. See "Release" in `docs/building.md`.

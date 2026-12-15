@@ -1,0 +1,97 @@
+# Pushing a tag vA.B.C tests and builds finex, then creates a DRAFT release with the
+# exe, the MSI and checksums.txt. Download the MSI from the draft, test it, publish by hand.
+name: release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: pwsh
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Check the tag
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ($env:TAG -notmatch '^v\d+\.\d+\.\d+$') { throw "'$env:TAG' isn't a version tag like v0.1.0" }
+          # MSI versions are numeric: the tag without its v is the version in every later step
+          "VER=$($env:TAG.Substring(1))" >> $env:GITHUB_ENV
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build and test the page
+        working-directory: cmd/finex/frontend
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci
+          npm run build
+          npm test
+
+      - name: Vet and test
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          go vet ./...
+          go test ./... -count=1
+
+      - name: Fetch the pinned pdftotext
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          go run ./build/fetchtools deps.json bin
+
+      - name: Build finex.exe
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          go run github.com/tc-hib/go-winres@v0.3.3 make --in cmd/finex/winres.json --out cmd/finex/rsrc --arch amd64 --file-version $env:VER --product-version $env:VER
+          New-Item -ItemType Directory -Force dist | Out-Null
+          # main.version is what the app reports as its version
+          go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w -X main.version=$env:VER" -o dist\finex.exe ./cmd/finex
+
+      - name: Install WiX
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          dotnet tool install --global wix --version 6.0.2
+          wix extension add --global WixToolset.UI.wixext/6.0.2
+
+      - name: Build the MSI
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -pdbtype none -d Version=$env:VER -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o "dist\finex-$env:VER.msi"
+
+      - name: Write checksums.txt
+        run: |
+          $ErrorActionPreference = 'Stop'
+          # sha256sum format; LF endings, no BOM
+          $sums = Get-ChildItem dist -File | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
+          [IO.File]::WriteAllText("$PWD\dist\checksums.txt", ($sums -join "`n") + "`n")
+          $sums
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release create $env:TAG (Get-ChildItem dist -File).FullName --draft --verify-tag --title $env:TAG --generate-notes

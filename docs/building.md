@@ -38,6 +38,22 @@ On a dev machine, point `FINEX_PDFTOTEXT` at a `pdftotext.exe` (xpdf 4.06) befor
 
 The app keeps its data in `%LOCALAPPDATA%\finex\`: `finex.db`, `backups\`, `logs\` and `webview\`.
 
-## Releasing
+## Release
 
-One-time setup: WiX 6.0.2 (`dotnet tool install --global wix --version 6.0.2`, then `wix extension add --global WixToolset.UI.wixext/6.0.2`), `gh` logged in, and the release commit pushed to `origin`. Then run `.\release.ps1` and give an `a.b.c` tag such as `v0.1.0`. The script fetches the pinned `pdftotext` into `bin\` (about 20 MB the first time, checked against `deps.json`), builds the page and the exe with the version, builds `dist\finex-<version>.msi`, writes `dist\checksums.txt`, and after a `y` runs `gh release create`, which tags the pushed HEAD. Nothing is published until that `y`, so check `dist\` first. The installer layout is in `installer\finex.wxs`.
+A pushed `vA.B.C` tag builds a draft release (`.github/workflows/release.yml`):
+
+1. Push `main`.
+2. `git tag v0.1.0 && git push origin v0.1.0`
+3. Wait for the workflow (Actions tab). It tests, builds the exe and the MSI, and creates a draft release with `finex.exe`, `finex-<version>.msi` and `checksums.txt`.
+4. Download the MSI from the draft release and install it.
+5. Publish the draft on GitHub.
+
+To build the MSI locally without a release, install WiX once (`dotnet tool install --global wix --version 6.0.2`, then `wix extension add --global WixToolset.UI.wixext/6.0.2`), then from the repo root, with the page built as in "The app":
+
+```powershell
+go run ./build/fetchtools deps.json bin
+go build -trimpath -tags desktop,production -ldflags "-H windowsgui -s -w -X main.version=0.1.0" -o dist\finex.exe ./cmd/finex
+wix build installer\finex.wxs -ext WixToolset.UI.wixext -arch x64 -pdbtype none -d Version=0.1.0 -d AppExe=dist\finex.exe -d AppIcon=cmd\finex\icon.ico -d ToolsDir=bin -o dist\finex-0.1.0.msi
+```
+
+The first `fetchtools` run downloads xpdf (about 20 MB, checked against `deps.json`). The installer layout is in `installer\finex.wxs`.
