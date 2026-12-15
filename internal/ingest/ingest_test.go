@@ -690,3 +690,42 @@ func stubBank(t *testing.T, kinds []statement.Kind, kind statement.Kind) (*state
 	})
 	return reg, ledgertest.Open(t)
 }
+
+// A statement downloaded again as a file with other bytes: same account, same
+// period, every row known (by SourceID, or for the id-less fee by its details). It is refused,
+// naming the earlier file, and Commit stores nothing. A later statement that
+// repeats a known row (posted late) still ingests.
+func TestPrepareRefusesSamePeriodWithKnownRows(t *testing.T) {
+	led := testLedger(t)
+	reg := parsers.Registry()
+	rows := "TRANSFER-1,02-01-2024,100.00,CAD,Received money from Sample Payer,100.00\n" +
+		"TRANSFER-2,03-01-2024,-5.00,CAD,Sample Shop,95.00\n" +
+		",05-01-2024,-1.00,CAD,Sample Fee,94.00\n"
+	mustCommit(t, led, Prepare(reg, led, statement.NewFile(cadName, []byte(wiseHeader+rows), nil)))
+
+	// Same name and period, other bytes (a re-download), every row known.
+	again := statement.NewFile(cadName, []byte(wiseHeader+rows+"\n"), nil)
+	p := Prepare(reg, led, again)
+	if p.Duplicate != nil || len(p.Statements) != 1 {
+		t.Fatalf("preview = %+v", p)
+	}
+	if want := `already imported as "` + cadName + `"`; !strings.Contains(p.Statements[0].Refused, want) {
+		t.Errorf("Refused = %q, want it to contain %q", p.Statements[0].Refused, want)
+	}
+	if _, err := Commit(reg, led, p, now); err == nil {
+		t.Error("Commit of a re-downloaded statement succeeded")
+	}
+	if _, ok, _ := led.FileBySHA(p.SHA); ok {
+		t.Error("the re-downloaded file was stored")
+	}
+	if sts, _ := led.Statements("wise-cad"); len(sts) != 1 {
+		t.Errorf("wise-cad has %d statements, want 1", len(sts))
+	}
+
+	// The next statement repeats a known row: another period, so it ingests.
+	feb := statement.NewFile("statement_11111111_CAD_2024-02-01_2024-02-29.csv", []byte(wiseHeader+
+		"TRANSFER-2,03-01-2024,-5.00,CAD,Sample Shop,95.00\n"), nil)
+	if p := Prepare(reg, led, feb); len(p.Statements) != 1 || p.Statements[0].Refused != "" {
+		t.Errorf("next statement refused: %+v", p)
+	}
+}

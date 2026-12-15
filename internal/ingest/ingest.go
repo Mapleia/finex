@@ -130,13 +130,88 @@ func mirrored(accounts []ledger.Account, accountID string) string {
 }
 
 // refusal says why st can't go into the account, or "" when it can. It checks
-// for rows already imported from another file, then for rows inside the
-// account's first exported opening balance.
+// for the statement already imported from another file, then for rows already
+// imported from another file, then for rows inside the account's first
+// exported opening balance.
 func refusal(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
+	if msg, err := samePeriod(led, accountID, st); msg != "" || err != nil {
+		return msg, err
+	}
 	if msg, err := reimported(led, accountID, st); msg != "" || err != nil {
 		return msg, err
 	}
 	return beforeFirstExport(led, accountID, st)
+}
+
+// row is a stored or parsed row as the re-import checks compare it.
+type row struct {
+	date        string
+	amount      money.Minor
+	description string
+}
+
+// rowOf is the row key of one row.
+func rowOf(date time.Time, amount money.Minor, description string) row {
+	return row{date.Format(time.DateOnly), amount, description}
+}
+
+// samePeriod catches a statement downloaded again as a file with other bytes.
+// It refuses st when a stored statement of the account has the same From and
+// To and every row of st is already stored: its SourceID is the account's, or,
+// without one, a row of such a statement has its date, amount and description
+// (each stored row answers for one parsed row). Storing it would add a second
+// statement for the period with no rows of its own, so its balances would no
+// longer chain. Only an exact period counts: a statement whose period differs
+// is a real one, even when its late-posted rows were also in the one before.
+func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (string, error) {
+	stored, err := led.Statements(accountID)
+	if err != nil {
+		return "", err
+	}
+	same := map[int64]string{} // statement id -> its file's SHA
+	first := ""
+	for _, s := range stored {
+		if s.From.Format(time.DateOnly) == st.From.Format(time.DateOnly) && s.To.Format(time.DateOnly) == st.To.Format(time.DateOnly) {
+			same[s.ID] = s.FileSHA
+			if first == "" {
+				first = s.FileSHA
+			}
+		}
+	}
+	if len(same) == 0 {
+		return "", nil
+	}
+	txns, err := led.Txns(accountID)
+	if err != nil {
+		return "", err
+	}
+	known := map[string]bool{}
+	idless := map[row]int{}
+	for _, x := range txns {
+		if x.SourceID != "" {
+			known[x.SourceID] = true
+		} else if _, ok := same[x.StatementID]; ok {
+			idless[rowOf(x.Date, x.Amount, x.Description)]++
+		}
+	}
+	for _, x := range st.Txns {
+		if x.SourceID != "" {
+			if !known[x.SourceID] {
+				return "", nil
+			}
+			continue
+		}
+		k := rowOf(x.Date, x.Amount, x.Description)
+		if idless[k] == 0 {
+			return "", nil
+		}
+		idless[k]--
+	}
+	earlier, _, err := led.FileBySHA(first)
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("this statement is already imported as %q: same period, and every row is already stored", earlier.Name), nil
 }
 
 // reimported catches a statement downloaded again as a file with other bytes.
@@ -161,15 +236,10 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
-	type row struct {
-		date        string
-		amount      money.Minor
-		description string
-	}
 	fileOf := map[row]string{} // stored row -> its file's SHA
 	for _, x := range txns {
 		if sha, ok := overlapping[x.StatementID]; ok {
-			fileOf[row{x.Date.Format(time.DateOnly), x.Amount, x.Description}] = sha
+			fileOf[rowOf(x.Date, x.Amount, x.Description)] = sha
 		}
 	}
 	n, sha := 0, ""
@@ -177,7 +247,7 @@ func reimported(led *ledger.Ledger, accountID string, st statement.Statement) (s
 		if x.SourceID != "" {
 			continue
 		}
-		if s, ok := fileOf[row{x.Date.Format(time.DateOnly), x.Amount, x.Description}]; ok {
+		if s, ok := fileOf[rowOf(x.Date, x.Amount, x.Description)]; ok {
 			n++
 			sha = s
 		}
