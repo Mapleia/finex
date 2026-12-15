@@ -183,7 +183,7 @@ export interface ExportView {
   Categories: boolean;
   Rows: number;
   StartingAmount: string;
-  Mapping: string[];
+  Steps: string[];
   NewCategories: string[];
   MaybeTransfers: string;
   Saved: boolean;

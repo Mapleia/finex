@@ -85,7 +85,7 @@ type ExportView struct {
 	Categories              bool   // the format imports categories, so NewCategories matters
 	Rows                    int
 	StartingAmount          string   // the wallet's starting amount; first export only, else ""
-	Mapping                 []string // the chosen format's column mapping
+	Steps                   []string // the chosen format's import steps, between choosing the file and finishing
 	NewCategories           []string
 	MaybeTransfers          string // as WalletView.MaybeTransfers
 	Saved                   bool
@@ -474,7 +474,7 @@ func (c *Core) BuildExport(accountID string) (ExportView, error) {
 		return ExportView{}, err
 	}
 	v := ExportView{AccountID: f.AccountID, Wallet: f.Wallet, Name: f.Name, App: format.Name, Categories: format.Categories,
-		Rows: len(f.TxnIDs), Mapping: slices.Clone(format.Mapping), NewCategories: append([]string{}, f.NewCategories...),
+		Rows: len(f.TxnIDs), Steps: format.StepsFor(f.Wallet), NewCategories: append([]string{}, f.NewCategories...),
 		MaybeTransfers: maybeTransfersText(f.MaybeTransfers)}
 	if !f.Anchor.IsZero() { // first export
 		var m money.Minor
@@ -548,19 +548,12 @@ func (c *Core) savable(accountID string, newCategoriesOK bool) (*walletsExport, 
 // deleted once the commit succeeds, and put back if anything fails. The
 // caller holds c.mu.
 func (c *Core) writeExport(kept *walletsExport, path string) error {
-	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	tmp, err := writeTemp(path, func(w io.Writer) error { _, err := w.Write(kept.file.CSV); return err })
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name()) // gone already once renamed
-	_, err = tmp.Write(kept.file.CSV)
-	if cerr := tmp.Close(); err == nil {
-		err = cerr
-	}
-	if err != nil {
-		return err
-	}
-	was, renamed, old := kept.saved, false, tmp.Name()+".old"
+	defer os.Remove(tmp) // gone already once renamed
+	was, renamed, old := kept.saved, false, tmp+".old"
 	kept.saved = true
 	err = c.atomic(func() error {
 		if err := c.holdSaved(); err != nil {
@@ -574,7 +567,7 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 				return notSaved("the file couldn't be written", err)
 			}
 		}
-		if err := os.Rename(tmp.Name(), path); err != nil {
+		if err := os.Rename(tmp, path); err != nil {
 			return notSaved("the file couldn't be written", err)
 		}
 		renamed = true
@@ -590,6 +583,25 @@ func (c *Core) writeExport(kept *walletsExport, path string) error {
 	}
 	os.Rename(old, path) // fails, harmlessly, when nothing was moved aside
 	return err
+}
+
+// writeTemp creates a temp file beside path, fills it, closes it and returns
+// its name. On an error the file is already removed; otherwise the caller
+// renames or removes it.
+func writeTemp(path string, fill func(io.Writer) error) (string, error) {
+	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return "", err
+	}
+	err = fill(tmp)
+	if cerr := tmp.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		os.Remove(tmp.Name())
+		return "", err
+	}
+	return tmp.Name(), nil
 }
 
 // holdSaved marks the rows of every saved, unconfirmed export as held, so
@@ -679,19 +691,12 @@ func (c *Core) SaveSheet(pick func(defaultName string) string) (bool, error) {
 		return false, nil
 	}
 	err = callErr(c, "save sheet", func() error {
-		tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*.tmp")
+		tmp, err := writeTemp(path, func(w io.Writer) error { _, err := export.Sheet(c.led, w); return err })
 		if err != nil {
 			return err
 		}
-		defer os.Remove(tmp.Name()) // gone already once renamed
-		_, err = export.Sheet(c.led, tmp)
-		if cerr := tmp.Close(); err == nil {
-			err = cerr
-		}
-		if err != nil {
-			return err
-		}
-		return os.Rename(tmp.Name(), path)
+		defer os.Remove(tmp) // gone already once renamed
+		return os.Rename(tmp, path)
 	})
 	return err == nil, err
 }

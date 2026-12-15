@@ -10,25 +10,15 @@ test("hasBackfill shows the section only when it has something to say", () => {
   assert.equal(hasBackfill(b({ Missing: [{ From: "2024-02-01", To: "2024-02-29" }] })), true);
 });
 
-const view = (over) => ({ App: "Spendee", Categories: true, StartingAmount: "", Wallet: "Wise CAD", Name: "Wise CAD 2026-11-27.csv", Mapping: ["Date → Date", "Type → Type"], NewCategories: [], ...over });
+const view = (over) => ({ App: "Spendee", Categories: true, StartingAmount: "", Wallet: "Wise CAD", Name: "Wise CAD 2026-11-27.csv", Steps: ["Pick the wallet \"Wise CAD\".", "Date → Date"], NewCategories: [], ...over });
 
-test("exportSteps without new categories", () => {
-  const steps = exportSteps(view({}));
-  assert.equal(steps.length, 6);
-  assert.match(steps[0], /Wise CAD 2026-11-27\.csv/);
-  assert.match(steps[1], /Wise CAD/);
-  assert.match(steps[2], /Include first row/);
-  assert.equal(steps[3], "Date → Date");
-  assert.equal(steps[4], "Type → Type");
-  assert.match(steps[5], /I imported it into Spendee/);
-  assert.ok(!steps.some((s) => s.includes("Create a new Category")));
-});
-
-test("exportSteps with new categories", () => {
-  const steps = exportSteps(view({ NewCategories: ["Severance"] }));
-  assert.equal(steps.length, 7);
-  assert.match(steps[5], /Create a new Category/);
-  assert.match(steps[6], /I imported it into Spendee/);
+test("exportSteps puts the format's steps between the generic first and last", () => {
+  const steps = exportSteps(view({ App: "YNAB" }));
+  assert.equal(steps.length, 4);
+  assert.match(steps[0], /^In YNAB, import a file and upload "Wise CAD 2026-11-27\.csv"/);
+  assert.deepEqual(steps.slice(1, 3), view({}).Steps);
+  assert.match(steps[3], /I imported it into YNAB/);
+  assert.ok(!steps.some((s) => s.includes("Spendee")));
 });
 
 const txn = (over) => ({ ID: 1, Date: "2026-01-02", Description: "x", Amount: "-1.00", Category: "Food", Labels: [], Exported: "2026-03-05", ...over });
@@ -83,13 +73,6 @@ test("startingAmountText names the amount and currency, or nothing when unknown"
   assert.equal(startingAmountText("", "CAD"), "");
 });
 
-test("exportSteps names the chosen app, never a fixed one", () => {
-  const steps = exportSteps(view({ App: "YNAB" }));
-  assert.match(steps[0], /^In YNAB, import a file/);
-  assert.match(steps[5], /I imported it into YNAB/);
-  assert.ok(!steps.some((s) => s.includes("Spendee")));
-});
-
 test("importText builds the app-named confirm, starting amount and new-category warning", () => {
   const t = importText(view({ App: "YNAB", StartingAmount: "12.50" }), "CAD");
   assert.equal(t.confirm, "I imported it into YNAB");
@@ -103,5 +86,4 @@ test("importText warns about new categories only when the app creates them", () 
   assert.equal(importText(view({ NewCategories: names }), "CAD").newCategories,
     "Spendee will create these categories: Gifts, Rent. Check for typos.");
   assert.equal(importText(view({ Categories: false, NewCategories: names }), "CAD").newCategories, "");
-  assert.equal(importText(view({ NewCategories: [] }), "CAD").newCategories, "");
 });

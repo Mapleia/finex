@@ -4,7 +4,7 @@
 
 *Where:* `internal/export/format.go`, `spendee.go`, `ynab.go` · *Updated:* 2026-12-15
 
-An `export.Format` is one budgeting app's import layout: ID, Name, whether the app imports categories, the column-mapping hints, and a `Write` func. `export.Formats` lists them, Spendee first; `FormatByID` looks one up and finds nothing for `""`. Each format is one file in package `export` and shares `export.Row`: Payee is the bank's description, Note only what finex adds (the transfer note on a paired row with a blank description, the foreign suffix); `Transfer` marks a Note that starts with the transfer note. `Build` takes the format; only one with `Categories` refuses uncategorized rows and fills `NewCategories`.
+An `export.Format` is one budgeting app's import layout: ID, Name, whether the app imports categories, the import steps (`Steps`: what to do on the app's import screen, `{wallet}` standing for the wallet's name), and a `Write` func. `export.Formats` lists them, Spendee first; `FormatByID` looks one up and finds nothing for `""`. Each format is one file in package `export` and shares `export.Row`: Payee is the bank's description, Note only what finex adds (the transfer note on a paired row with a blank description, the foreign suffix); `Transfer` marks a Note that starts with the transfer note. `Build` takes the format; only one with `Categories` refuses uncategorized rows and fills `NewCategories`.
 
 **Why:** adding a format should be one Go file and its test, with no package of its own and no import cycle over `Row`. Keeping the description and finex's additions apart lets each format put them where its app expects.
 

@@ -57,8 +57,8 @@ export function mount(section: HTMLElement, app: GoApp) {
 export async function show() {
   closeConfirm();
   void lists.show();
+  void loadFormats().catch(toastError);
   try {
-    await loadFormats();
     const boot = await App.Boot();
     debug.input.checked = boot.DebugLog;
     hide.input.checked = boot.HideCommitted;
@@ -103,7 +103,12 @@ function closeConfirm() {
 // loadFormats fills the budgeting app select from Go and picks the saved format.
 async function loadFormats() {
   const s = await App.ExportSettings();
-  formatSelect.replaceChildren(...s.Formats.map((f) => el("option", { value: f.ID, text: f.Name })));
+  const options = s.Formats.map((f) => el("option", { value: f.ID, text: f.Name }));
+  // A stored ID no format has gets its own disabled option, so the select shows it and any real choice repairs it.
+  if (!s.Formats.some((f) => f.ID === s.Format)) {
+    options.unshift(el("option", { value: s.Format, text: `Unknown format: ${s.Format}`, disabled: true }));
+  }
+  formatSelect.replaceChildren(...options);
   formatSelect.value = s.Format;
 }
 
