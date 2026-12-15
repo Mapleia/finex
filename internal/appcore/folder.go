@@ -224,7 +224,7 @@ func (c *Core) lookFolder() {
 			s.handled, s.unread, s.unrecognised = !f.unread, f.unread, f.unrecognised
 			seen[f.name] = s
 		}
-		if look, err = c.takeFolder(found, seen, before.Commit); err != nil {
+		if look, err = c.takeFolder(found, before.Commit); err != nil {
 			st.keep(found)
 			return
 		}
@@ -368,10 +368,10 @@ type remembered struct {
 // takeFolder lists the recognised files in found and, with commit, commits
 // the ones nothing holds back. A file waits when it, or a file with the same
 // bytes, was in the folder when that was chosen, or when it was unrecognised
-// before. seen is this look's. The new list and the remembered SHAs are stored
+// before. The new list and the remembered SHAs are stored
 // in one transaction before any commit, so a file is never remembered without
 // being kept; if that fails nothing is listed. The caller holds c.mu.
-func (c *Core) takeFolder(found []arrival, seen map[string]folderFile, commit bool) (FolderLook, error) {
+func (c *Core) takeFolder(found []arrival, commit bool) (FolderLook, error) {
 	fail := func(err error) (FolderLook, error) { return FolderLook{}, c.fail("statement folder", err) }
 	present, err := c.led.FolderPresent()
 	if err != nil {
@@ -381,7 +381,7 @@ func (c *Core) takeFolder(found []arrival, seen map[string]folderFile, commit bo
 	if err != nil {
 		return fail(err)
 	}
-	wasThere := presentBefore(present, found, seen)
+	wasThere := presentBefore(present, found)
 
 	var listed []listedFile
 	remember := map[string]remembered{} // by SHA
@@ -455,9 +455,8 @@ func (c *Core) takeFolder(found []arrival, seen map[string]folderFile, commit bo
 
 // presentBefore returns whether item x of f was in the folder when that was
 // chosen: under f's name, or with its bytes in another file whose name was
-// there. While such a file can't be read yet, one that could hold the same
-// bytes counts: a file of the same size, or anything when either is a zip.
-func presentBefore(present map[string]bool, found []arrival, seen map[string]folderFile) func(f arrival, x arrivedItem) bool {
+// there.
+func presentBefore(present map[string]bool, found []arrival) func(f arrival, x arrivedItem) bool {
 	there := func(name string) bool { return present[foldName(name)] }
 	shas := map[string]bool{}
 	for _, f := range found {
@@ -470,15 +469,7 @@ func presentBefore(present map[string]bool, found []arrival, seen map[string]fol
 	}
 	delete(shas, "") // an unread file or entry matches nothing
 	return func(f arrival, x arrivedItem) bool {
-		if shas[f.sha] || shas[x.sha] {
-			return true
-		}
-		for name, s := range seen {
-			if there(name) && !s.handled && (s.size == seen[f.name].size || hasExt(name, ".zip") || hasExt(f.name, ".zip")) {
-				return true
-			}
-		}
-		return false
+		return there(f.name) || shas[f.sha] || shas[x.sha]
 	}
 }
 

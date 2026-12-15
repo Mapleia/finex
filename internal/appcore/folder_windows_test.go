@@ -50,14 +50,3 @@ func TestFolderUnreadableFile(t *testing.T) {
 		t.Errorf("the log names the locked file %d times, want once", n)
 	}
 }
-
-// TestFolderCopyOfLockedPresentFileWaits: finex can't compare the new file
-// with one that was there at the choice, so the same size is enough to wait.
-func TestFolderCopyOfLockedPresentFileWaits(t *testing.T) {
-	c, _, dir := folderCore(t, map[string]string{"b.pdf": "%PDF-fake-1"})
-	unlock := lockFile(t, filepath.Join(dir, "b.pdf"))
-	defer unlock()
-	writeFile(t, dir, "a.pdf", "%PDF-fake-1")
-	lookTwice(c)
-	wantWaits(t, c, "", 0)
-}
