@@ -5,6 +5,7 @@
 import { el, headRow } from "./dom.ts";
 import { tip } from "./tips.ts";
 import { accountForm, removeButton } from "./accounts.ts";
+import { confirmDialog } from "./confirm.ts";
 import { blankForm, formFromAccount } from "./accounts-state.ts";
 import { upsertFile } from "./files-state.ts";
 import { paintWaiting, type NewWallet } from "./waiting.ts";
@@ -12,7 +13,7 @@ import { errorText, toast, toastError } from "./toast.ts";
 import { chipField, pickField } from "./chips.ts";
 import { suggest } from "./categorize-state.ts";
 import { recent, remember } from "./recent.ts";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
 import { lastTab, sideTabs } from "./side-tabs.ts";
 import type { RowFilter } from "./wallets-state.ts";
 import { sumLines, sumsTable } from "./sums.ts";
@@ -87,8 +88,8 @@ export function mount(section: HTMLElement, app: GoApp, on: On, onNewWallet: New
   view = el("div", { className: "wallet-view", hidden: true });
   root.append(title, error, above, list, panel, view);
   root.addEventListener("keydown", (e) => {
-    // Escape in a form or confirm closes only that.
-    if (e.key === "Escape" && !view.hidden && !(e.target as Element).closest(".account-form, .confirm-box")) closeView();
+    // Escape in a form, confirm or dialog closes only that.
+    if (e.key === "Escape" && !view.hidden && !(e.target as Element).closest(".account-form, .confirm-box, dialog")) closeView();
   });
 }
 
@@ -273,11 +274,34 @@ async function openWallet(id: string) {
       () => reload(() => guide.querySelector("h2"))));
     guide.hidden = !hasBackfill(d.Backfill);
   };
+  const dialogHost = el("div");
+  // askRemove confirms removing the file b came from, then reloads the wallet.
+  const askRemove = (b: StatementBlock, opener: HTMLElement) => {
+    let busy = false;
+    const ask = confirmDialog({
+      label: "Remove statement file", opener, action: "Remove", body: [el("p", { text: removeFileText(b) })],
+      onConfirm: async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          toast(removedFile(await App.RemoveFile(b.FileSHA)));
+          ask.close(false); // reload redraws the opener away
+          await reload(() => null);
+        } catch (err) {
+          toastError(err);
+        } finally {
+          busy = false;
+        }
+      },
+    });
+    dialogHost.replaceChildren(ask.dialog);
+    ask.open();
+  };
   // drawBlocks shows the statements; with more than one year they sit in year
   // tabs, each year's blocks drawn when its tab is first picked.
   const drawBlocks = () => {
     const draw = (bs: StatementBlock[]) => bs.map((b) => blockView(b, filter, (r, cell) => editRow(r, cell,
-      () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`)))));
+      () => reload(() => blocks.querySelector(`button.wallet-edit[data-row="${r.ID}"]`))), askRemove));
     const years = groupByYear(d.Statements);
     const problems = d.Statements.filter((b) => b.Status === "red").length;
     let shown: number | undefined; // the statement Next problem last went to
@@ -347,7 +371,7 @@ async function openWallet(id: string) {
       el("p", { className: "wallet-sub hint", text: span ? `${d.Currency} · ${span}` : d.Currency }),
       d.StartingAmount ? el("p", { className: "wallet-sub hint", text: startingAmountText(d.StartingAmount, d.Currency) }) : "",
       removeConfirm),
-    editSlot, guide, el("section", { className: "rule-section" }, el("h2", { text: "Statements" }), blocks));
+    editSlot, guide, el("section", { className: "rule-section" }, el("h2", { text: "Statements" }), blocks), dialogHost);
   drawGuide();
   drawBlocks();
   setView(true);
@@ -395,8 +419,8 @@ function backfillSection(accountID: string, b: BackfillView, askedNo: boolean, d
 }
 
 // blockView draws one statement: its header and tag, the rows the filter
-// keeps, and the arithmetic stack.
-function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell: HTMLElement) => void): HTMLElement {
+// keeps, and the arithmetic stack. Remove is left out when there is no file to remove.
+function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell: HTMLElement) => void, remove: (b: StatementBlock, opener: HTMLElement) => void): HTMLElement {
   const rows = filterRows(b.Rows, filter);
   const table = rows.length > 0
     ? el("table", { className: "wallet-rows", "aria-label": `Rows from ${b.From} to ${b.To}` },
@@ -418,8 +442,11 @@ function blockView(b: StatementBlock, filter: RowFilter, edit: (r: TxnRow, cell:
     : el("p", { className: "hint", text: b.Rows.length > 0 ? "No rows match the filters." : "No rows in this statement." });
   const tag = el("span", { className: "pill", text: statusLabel(b.Status) });
   tag.dataset.status = b.Status;
+  const removeBtn = el("button", { type: "button", text: "Remove", "aria-label": `Remove ${b.File}, ${b.From} to ${b.To}` });
+  removeBtn.addEventListener("click", () => remove(b, removeBtn));
   const section = el("section", { className: "group wallet-block" },
-    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` }))),
+    el("header", {}, tag, el("h2", { tabIndex: -1 }, `${b.From} to ${b.To}`, el("span", { className: "wallet-file hint", text: ` · ${b.File}` })),
+      ...(b.FileSHA ? [removeBtn] : [])),
     table, sumsTable(sumLines(b)),
     ...(b.Status === "accepted" && b.AcceptNote ? [el("p", { className: "wallet-note hint small", text: b.AcceptNote })] : []));
   section.dataset.statement = String(b.ID);

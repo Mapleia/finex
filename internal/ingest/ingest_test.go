@@ -2,6 +2,8 @@ package ingest
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -727,5 +729,41 @@ func TestPrepareRefusesSamePeriodWithKnownRows(t *testing.T) {
 		"TRANSFER-2,03-01-2024,-5.00,CAD,Sample Shop,95.00\n"), nil)
 	if p := Prepare(reg, led, feb); len(p.Statements) != 1 || p.Statements[0].Refused != "" {
 		t.Errorf("next statement refused: %+v", p)
+	}
+}
+
+// A rowless statement adds nothing to a period already stored, so it is
+// refused without claiming its rows are known; for a new period it ingests.
+// A known id with other details isn't "already stored": Commit's conflict
+// names the difference.
+func TestSamePeriodRowlessAndCorrected(t *testing.T) {
+	reg, led := stubBank(t, []statement.Kind{statement.Chequing}, statement.Chequing)
+	if err := led.AddAccount(reg, ledger.Account{ID: "chq", Institution: "Test", Kind: statement.Chequing,
+		Formats: []string{"test-bank"}, Currency: "CAD", Wallet: "Sample Chequing"}); err != nil {
+		t.Fatal(err)
+	}
+	prepare := func(data string) Preview {
+		p := Prepare(reg, led, statement.NewFile("may.csv", []byte(data), nil))
+		p.Statements[0].AccountID = "chq"
+		return Revise(reg, led, p)
+	}
+	first := prepare("first")
+	if r := first.Statements[0].Refused; r != "" {
+		t.Fatalf("rowless statement for a new period refused: %q", r)
+	}
+	if _, err := Commit(reg, led, first, now); err != nil {
+		t.Fatal(err)
+	}
+	if r := prepare("again").Statements[0].Refused; !strings.Contains(r, `already imported as "may.csv"`) ||
+		!strings.Contains(r, "no rows") || strings.Contains(r, "every row") {
+		t.Errorf("Refused = %q, want the earlier file and that this one has no rows", r)
+	}
+
+	wise := testLedger(t)
+	row := "TRANSFER-1,02-01-2024,%s,CAD,Received money from Sample Payer,100.00\n"
+	mustCommit(t, wise, Prepare(parsers.Registry(), wise, statement.NewFile(cadName, []byte(wiseHeader+fmt.Sprintf(row, "100.00")), nil)))
+	p := Prepare(parsers.Registry(), wise, statement.NewFile(cadName, []byte(wiseHeader+fmt.Sprintf(row, "90.00")), nil))
+	if _, err := Commit(parsers.Registry(), wise, p, now); !errors.Is(err, ledger.ErrConflict) {
+		t.Errorf("Commit of a corrected row = %v, want ErrConflict", err)
 	}
 }

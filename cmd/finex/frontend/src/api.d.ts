@@ -5,7 +5,7 @@
 // so after its error the page reloads what it shows.
 import type {
   AccountForm, AccountView, ApplyRequest, ApplyView, BootState, CategoryEdit, EditRowRequest, ExportSettingsView, ExportView, FileView, LabelChange,
-  DismissalView, UsageRow, UsageView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit,
+  DismissalView, UsageRow, UsageView, MatchView, MirrorRequest, PairRequest, RuleView, SetupOptions, SuggestionView, StartOverResult, StatementDetail, StatementEdit, RemovedFile,
   TransfersView, WalletDetailView, WalletView,
 } from "./models.d.ts";
 
@@ -60,6 +60,8 @@ export interface GoApp {
   SaveCategories(edits: CategoryEdit[]): Promise<string>;
 
   Wallets(): Promise<WalletView[]>;
+  /** RemoveFile takes a StatementBlock.FileSHA. */
+  RemoveFile(sha: string): Promise<RemovedFile>;
   WalletDetail(accountID: string): Promise<WalletDetailView>;
   EditRow(r: EditRowRequest): Promise<void>;
   StatementDetail(accountID: string, id: number): Promise<StatementDetail>;

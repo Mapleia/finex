@@ -635,11 +635,25 @@ func parseList(s string) ([]string, error) {
 	return list, nil
 }
 
-// StatementFiles maps each of the account's statement IDs to the name of the
-// file it came from.
-func (l *Ledger) StatementFiles(accountID string) (map[int64]string, error) {
-	return queryMap(l.q(), `SELECT s.id, f.name FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
-		func(r scanner) (id int64, name string, err error) { err = r.Scan(&id, &name); return id, name, err }, accountID)
+// StatementFile is the file a statement came from, with how many statements
+// and rows the whole file holds, in any account. Generated is a mirrored
+// wallet's own file, which RemoveFile refuses.
+type StatementFile struct {
+	SHA, Name        string
+	Statements, Rows int
+	Generated        bool
+}
+
+// StatementFiles maps each of the account's statement IDs to its file.
+func (l *Ledger) StatementFiles(accountID string) (map[int64]StatementFile, error) {
+	return queryMap(l.q(), `SELECT s.id, f.sha, f.name, f.parser_id = ?,
+		(SELECT COUNT(*) FROM statements x WHERE x.file_sha = f.sha),
+		(SELECT COUNT(*) FROM txns t JOIN statements x ON x.id = t.statement_id WHERE x.file_sha = f.sha)
+		FROM statements s JOIN files f ON f.sha = s.file_sha WHERE s.account_id=?`,
+		func(r scanner) (id int64, f StatementFile, err error) {
+			err = r.Scan(&id, &f.SHA, &f.Name, &f.Generated, &f.Statements, &f.Rows)
+			return id, f, err
+		}, ByMirror, accountID)
 }
 
 // BatchDates maps each of the account's export batch IDs to the moment it was

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem } from "./wallets-state.ts";
+import { hasBackfill, exportSteps, importText, startingAmountText, filterRows, coverage, statusLabel, editLock, editCategory, groupByYear, defaultYear, nextProblem, removeFileText, removedFile } from "./wallets-state.ts";
 
 test("hasBackfill shows the section only when it has something to say", () => {
   const b = (over) => ({ Next: "", Marked: "", Missing: [], ...over });
@@ -120,4 +120,14 @@ test("nextProblem walks the red statements newest year first and wraps", () => {
   assert.deepEqual(nextProblem(groups, 1), { year: "2025", id: 4 });
   assert.deepEqual(nextProblem(groups, 4), { year: "2026", id: 3 });
   assert.equal(nextProblem(groupByYear([{ ID: 2, From: "2026-01-01", Status: "balanced" }] as any), undefined), undefined);
+});
+
+test("removeFileText counts the band's own file, so same-named copies differ", () => {
+  const b = { File: "jan.pdf", FileStatements: 1, FileRows: 4 };
+  assert.equal(removeFileText(b), "Remove jan.pdf: 1 statement, 4 rows. A backup is saved first. Categories you set by hand on these rows are lost; rules apply again when you import the file.");
+  assert.match(removeFileText({ ...b, FileRows: 0 }), /^Remove jan\.pdf: 1 statement, 0 rows\. /);
+});
+
+test("removedFile says what Go removed", () => {
+  assert.equal(removedFile({ Name: "jan.pdf", Statements: 2, Rows: 1 }), "Removed jan.pdf: 2 statements, 1 row.");
 });

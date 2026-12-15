@@ -28,9 +28,19 @@ Once an account has been exported, a statement for it is refused when it holds n
 
 **Why:** the wallet's starting amount (recorded with its first export and set in Spendee) already includes every row posted before the anchor, whatever its transaction date, and Spendee can't undo an import, so exporting such a row would count it twice. A guard on the earliest exported row's transaction date would let in a row dated after a card purchase made before the period but posted before the anchor. Rows whose `SourceID` is stored are skipped by dedupe, so an overlapping re-download is still accepted. A row with no `SourceID` always counts as new here; a re-download repeating such rows is caught first by the next check.
 
-## A statement imported again from another file is refused
+## A statement already imported for the same period is refused
 
-*Where:* `internal/ingest` · *Updated:* 2026-11-27
+*Where:* `internal/ingest` (`samePeriod`) · *Updated:* 2026-12-15
+
+A statement is refused when the account has a stored statement with the same From and To and every row of the new one is already stored: by `SourceID` with the same date, amount and description, or, for a row without one, by those details in a statement of that period. `Refused` names the earlier file (`this statement is already imported as "…": same period, and every row is already stored`). A statement with no rows is refused for a stored period too (`…: same period, and this file has no rows`), since it adds nothing. It runs first of the refusals, in `Prepare` and again in `Commit`.
+
+A statement with another period passes, even when it overlaps and all its rows are known, and so does one with any new row. A known `SourceID` with other details goes on to the ledger's `ErrConflict`, which names the difference.
+
+**Why:** a re-download can differ in bytes, so the SHA check misses it, and the ledger's dedupe by `SourceID` would store a second statement with no rows of its own, whose balances look off by the period's net change. Only an exact period counts because rows posted late are often repeated in the next statement, which must still be imported.
+
+## Rows without an id imported again from another file are refused
+
+*Where:* `internal/ingest` (`reimported`) · *Updated:* 2026-12-15
 
 A statement is refused when the account has a stored statement whose period overlaps it and at least one of its rows without a `SourceID` equals a row of that statement (same date, amount and description). `Refused` names the count and the earlier file (`1 row without a transaction id looks already imported from "statement_11111111_CAD_2024-01-01_2024-01-31.csv", whose period overlaps this one. Adding it again would count it twice.`). It runs before the opening check, in `Prepare` for the automatic match and again in `Commit` for the chosen account. Confirming a genuine repeat is left to the user in the UI.
 

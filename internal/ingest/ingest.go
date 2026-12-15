@@ -157,9 +157,12 @@ func rowOf(date time.Time, amount money.Minor, description string) row {
 
 // samePeriod catches a statement downloaded again as a file with other bytes.
 // It refuses st when a stored statement of the account has the same From and
-// To and every row of st is already stored: its SourceID is the account's, or,
-// without one, a row of such a statement has its date, amount and description
-// (each stored row answers for one parsed row). Storing it would add a second
+// To and every row of st is already stored: the account has its SourceID with the
+// same date, amount and description, or, without one, a row of such a
+// statement has those details (each stored row answers for one parsed row). A
+// SourceID stored with other details is left for Commit's ErrConflict, which
+// names the difference. A st with no rows is refused too: the period is
+// already stored and st adds nothing to it. Storing it would add a second
 // statement for the period with no rows of its own, so its balances would no
 // longer chain. Only an exact period counts: a statement whose period differs
 // is a real one, even when its late-posted rows were also in the one before.
@@ -168,11 +171,11 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
-	same := map[int64]string{} // statement id -> its file's SHA
-	first := ""
+	same := map[int64]bool{} // the statements with st's period
+	first := ""              // the SHA of the first one's file
 	for _, s := range stored {
 		if s.From.Format(time.DateOnly) == st.From.Format(time.DateOnly) && s.To.Format(time.DateOnly) == st.To.Format(time.DateOnly) {
-			same[s.ID] = s.FileSHA
+			same[s.ID] = true
 			if first == "" {
 				first = s.FileSHA
 			}
@@ -185,23 +188,23 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
-	known := map[string]bool{}
+	known := map[string]row{}
 	idless := map[row]int{}
 	for _, x := range txns {
 		if x.SourceID != "" {
-			known[x.SourceID] = true
-		} else if _, ok := same[x.StatementID]; ok {
+			known[x.SourceID] = rowOf(x.Date, x.Amount, x.Description)
+		} else if same[x.StatementID] {
 			idless[rowOf(x.Date, x.Amount, x.Description)]++
 		}
 	}
 	for _, x := range st.Txns {
+		k := rowOf(x.Date, x.Amount, x.Description)
 		if x.SourceID != "" {
-			if !known[x.SourceID] {
+			if known[x.SourceID] != k {
 				return "", nil
 			}
 			continue
 		}
-		k := rowOf(x.Date, x.Amount, x.Description)
 		if idless[k] == 0 {
 			return "", nil
 		}
@@ -211,7 +214,11 @@ func samePeriod(led *ledger.Ledger, accountID string, st statement.Statement) (s
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("this statement is already imported as %q: same period, and every row is already stored", earlier.Name), nil
+	why := "every row is already stored"
+	if len(st.Txns) == 0 {
+		why = "this file has no rows"
+	}
+	return fmt.Sprintf("this statement is already imported as %q: same period, and %s", earlier.Name, why), nil
 }
 
 // reimported catches a statement downloaded again as a file with other bytes.

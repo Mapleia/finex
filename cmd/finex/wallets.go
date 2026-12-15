@@ -16,6 +16,10 @@ func (a *App) WalletDetail(accountID string) (appcore.WalletDetailView, error) {
 	return a.core.WalletDetail(accountID)
 }
 
+// RemoveFile deletes one imported file with its statements and rows, after a
+// backup, and returns what it removed.
+func (a *App) RemoveFile(sha string) (appcore.RemovedFile, error) { return a.core.RemoveFile(sha) }
+
 // EditRow sets one row's category and labels from the wallet screen.
 func (a *App) EditRow(r appcore.EditRowRequest) error { return a.core.EditRow(r) }
 

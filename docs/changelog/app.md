@@ -165,6 +165,16 @@ With statements in more than one year, the blocks sit under year tabs (`sideTabs
 
 **Why:** about seven years of monthly statements is too long a scroll, and the year a problem sits in shouldn't be hidden: red years are marked and the first open goes to the newest one. A statement counts in the year it starts.
 
+## Wallet view: Remove a statement's file
+
+*Where:* `internal/appcore/wallets.go` (`RemoveFile`), `cmd/finex/frontend/src/wallets.ts` · *Updated:* 2026-12-15
+
+Each statement band has a Remove button, which asks in a `confirmDialog` and then calls `RemoveFile` with the band's `FileSHA`. `appcore` first writes `backups\finex-before-remove-file-<timestamp>.db` and stops if that fails. `ledger.RemoveFile`, the rules and pairing then run in one transaction. Every built export that isn't saved is dropped; a saved one stays, so it can still be confirmed. The toast shows the counts Go returns.
+
+The confirm's counts (`FileStatements`, `FileRows`) are for the band's own file, found by SHA and covering every wallet the file touches. A mirrored wallet's band has an empty `FileSHA` and no button.
+
+**Why:** a ledger can hold two copies of a statement with one file name and period, and only the row counts tell them apart. Saved exports stay because the user may already have imported them; their rows are held, so the ledger refuses to remove a file that has any.
+
 ## Transfers API; pairing runs after every change that can create a candidate
 
 *Where:* `internal/appcore/transfers.go`, `files.go`, `categorize.go`, `wallets.go`, `setup.go`, `cmd/finex/transfers.go` · *Updated:* 2026-12-12

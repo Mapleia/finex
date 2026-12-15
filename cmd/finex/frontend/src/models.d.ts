@@ -185,6 +185,12 @@ export interface WalletDetailView {
   Backfill: BackfillView;
 }
 
+export interface RemovedFile {
+  Name: string;
+  Statements: number;
+  Rows: number;
+}
+
 export interface ExportView {
   AccountID: string;
   Wallet: string;
@@ -290,6 +296,9 @@ export interface StatementBlock {
   OffBy: string;
   AcceptNote: string;
   Rows: TxnRow[];
+  FileSHA: string;
+  FileStatements: number;
+  FileRows: number;
 }
 
 export interface BackfillView {

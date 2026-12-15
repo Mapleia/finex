@@ -21,7 +21,7 @@ var pageTypes = []any{
 	MatchView{}, ApplyRequest{}, ApplyView{}, RuleView{}, SuggestionView{}, DismissalView{}, UsageView{}, UsageRow{}, LabelChange{},
 	FileView{}, StatementEdit{},
 	SetupOptions{}, AccountForm{}, AccountView{}, CategoryEdit{},
-	WalletView{}, StatementDetail{}, EditRowRequest{}, WalletDetailView{}, ExportView{},
+	WalletView{}, StatementDetail{}, EditRowRequest{}, WalletDetailView{}, RemovedFile{}, ExportView{},
 	TransfersView{}, PairRequest{}, MirrorRequest{},
 	StartOverResult{}, ExportSettingsView{},
 }

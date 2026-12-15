@@ -55,6 +55,13 @@ func (l *Ledger) BackupExportReset(dir string, now time.Time) (string, error) {
 	return l.checkedSnapshot(dir, "finex-before-export-reset-", now)
 }
 
+// BackupRemoveFile writes a copy of the ledger to
+// dir/finex-before-remove-file-YYYYMMDD-HHMMSS.db before RemoveFile, with the
+// same check and keeping as BackupReset.
+func (l *Ledger) BackupRemoveFile(dir string, now time.Time) (string, error) {
+	return l.checkedSnapshot(dir, "finex-before-remove-file-", now)
+}
+
 // checkReadable opens the ledger copy at path, runs SQLite's quick integrity
 // check over every table and index, and reads its accounts.
 func checkReadable(path string) error {

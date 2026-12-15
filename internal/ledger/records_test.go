@@ -564,8 +564,7 @@ func TestConfirmBatchSweepsRowsBeforeAnchor(t *testing.T) {
 
 func TestStatementFilesAndBatchDates(t *testing.T) {
 	l := ledgerWithAccounts(t)
-	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()))
-	mustIngest(t, l, file("f2"), record("other-visa", threeTxns()))
+	mustIngest(t, l, file("f1"), record("stub-visa", threeTxns()), record("other-visa", threeTxns()))
 	sts, err := l.Statements("stub-visa")
 	if err != nil || len(sts) != 1 {
 		t.Fatalf("Statements = %d, %v", len(sts), err)
@@ -574,7 +573,7 @@ func TestStatementFilesAndBatchDates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := map[int64]string{sts[0].ID: "f1.pdf"}; !reflect.DeepEqual(files, want) {
+	if want := map[int64]StatementFile{sts[0].ID: {SHA: "f1", Name: "f1.pdf", Statements: 2, Rows: 6}}; !reflect.DeepEqual(files, want) {
 		t.Errorf("StatementFiles = %v, want %v", files, want)
 	}
 	if none, err := l.StatementFiles("nobody"); err != nil || len(none) != 0 {

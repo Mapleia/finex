@@ -1,5 +1,6 @@
 // Page logic for the wallets screen, kept free of the DOM so node --test can run it.
-import type { BackfillView, ExportView, StatementBlock, TxnRow } from "./models.d.ts";
+import { count } from "./count.ts";
+import type { BackfillView, ExportView, RemovedFile, StatementBlock, TxnRow } from "./models.d.ts";
 
 // hasBackfill is whether the wallet view's Backfill section has anything to
 // show: a prompt, a mark, or missing periods.
@@ -101,6 +102,17 @@ export function nextProblem(groups: YearGroup[], current: number | undefined): {
   const red = groups.flatMap((g) => g.blocks.filter((b) => b.Status === "red").map((b) => ({ year: g.year, id: b.ID })));
   return red[(red.findIndex((p) => p.id === current) + 1) % red.length];
 }
+
+// fileCounts is "2 statements, 5 rows".
+const fileCounts = (statements: number, rows: number): string =>
+  `${count(statements, "statement", "statements")}, ${count(rows, "row", "rows")}`;
+
+/** The Remove confirm for a band's file. The counts are that file's own: two copies can share a name and period. */
+export const removeFileText = (b: Pick<StatementBlock, "File" | "FileStatements" | "FileRows">): string =>
+  `Remove ${b.File}: ${fileCounts(b.FileStatements, b.FileRows)}. A backup is saved first. Categories you set by hand on these rows are lost; rules apply again when you import the file.`;
+
+/** The toast after Remove, from what Go deleted. */
+export const removedFile = (r: RemovedFile): string => `Removed ${r.Name}: ${fileCounts(r.Statements, r.Rows)}.`;
 
 // editLock is why a row's category and labels can't be edited here, or "" when
 // they can. Go refuses the same rows.
