@@ -78,6 +78,12 @@ These tests print file names only, never amounts, names, descriptions or account
 
 A bank or format is one parser package under `internal/parsers/` plus one line in `internal/parsers/parsers.go`. The contract is the `Parser` type in `internal/statement`. Nothing else in the app names a bank.
 
+## Adding a budgeting app
+
+An import format is one `Format` value in its own file under `internal/export/`, plus its entry in `Formats` in `internal/export/format.go`. It holds the app's name, whether the app imports categories, the steps to follow on the app's import screen, and the function that writes the CSV. `ynab.go` is a short example. Settings lists every format in `Formats`, so the page needs no change.
+
+In the pull request, link the app's own documentation of its import file.
+
 ## Dependencies
 
 finex keeps its dependencies to a short, approved list, because it handles financial statements. Open an issue before proposing a new one. The list and the reasons are in [docs/changelog/build.md](docs/changelog/build.md).
