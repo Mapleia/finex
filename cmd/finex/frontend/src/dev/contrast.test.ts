@@ -20,8 +20,11 @@ test("ratio matches known WCAG values", () => {
   assert.equal(ratio("#777777", "#ffffff").toFixed(2), "4.48");
 });
 
-test("every token pair in styles.css meets its minimum", () => {
-  assert.deepEqual(failures(tokens(css), PAIRS), []);
+test("every token pair in styles.css meets its minimum, in light and in dark", () => {
+  const light = tokens(css, "light"), dark = tokens(css, "dark");
+  assert.deepEqual(failures(light, PAIRS), []);
+  assert.deepEqual(failures(dark, PAIRS), []);
+  for (const name of Object.keys(light)) assert.notEqual(light[name], dark[name], `${name} has one colour for both themes`);
 });
 
 test("a bad pair and a missing token both fail", () => {

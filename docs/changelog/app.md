@@ -54,16 +54,24 @@ The "Match (optional)" field takes several comma-separated identifiers (Wise bal
 
 *Where:* `cmd/finex/frontend/styles.css` and the screen stylesheets · *Updated:* 2026-12-15
 
-The page looks like an audited financial statement: each screen is a white sheet with a 2px black rule across its top on a pale grey ground, light theme only. The rules are in `DESIGN.md`.
+The page looks like an audited financial statement: each screen is a white sheet with a 2px black rule across its top on a pale grey ground, and the reverse in dark (see "Light and dark theme"). The rules are in `DESIGN.md`.
 
-- **Tokens:** `styles.css` holds every colour as a `:root` token (ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn); screen stylesheets use the tokens and are scoped to their section id. `src/dev/contrast.test.ts` checks each text and background pair at 4.5:1, and control borders and the focus ring at 3:1; a low pair or a missing token fails it.
+- **Tokens:** `styles.css` holds every colour as a `:root` token (ground, sheet, ink, muted, line, control, hover, selection, and one colour each for proof, error and warn); screen stylesheets use the tokens and are scoped to their section id. `src/dev/contrast.test.ts` checks each text and background pair, in both themes, at 4.5:1, and control borders and the focus ring at 3:1; a low pair or a missing token fails it.
 - **Shared rules:** `styles.css` also holds what screens repeat: the status-tone rules for `.pill[data-status]` and the classes `.hint` (muted), `.sr-only` (text for screen readers only), `.small`, `.empty-line`, `.check` (a label beside its checkbox or switch), `.buttons` and `.spaced` (a button row, with room above), `.group` (a new group on a sheet), `.link-button` and `.row-button` (a button drawn as a link or a plain row), and a global `summary` style. The TypeScript puts the class on the element, so a screen stylesheet holds only layout that is its own. A rule is shared once two places repeat it.
 - **Type:** Bahnschrift for headings, tabs, table headers and status tags; Segoe UI Variable Text, with tabular lining figures, for the rest. Both are Windows system fonts, so nothing is bundled. Four `:root` size variables (`--text-h1` 22px, `--text-h2` 15px, `--text-body` 14px, `--text-sm` 12px) are the only font sizes; `--shadow` is the one toast and menu shadow.
 - **Colour:** green is for proof only (Balanced, Committed, ready). Each status tag names its state in words and the colour repeats it.
 - **Layout:** each panel has one solid ink primary button, others outlined; focus is a 2px ink outline; tabs follow the workflow (Files, Transfers, Categorize, Wallets, Settings) and the app opens on Wallets.
 - **Lists:** each list shows a one-line empty state, and a Categorize load error shows in the status line with an error border.
 
-**Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license. Fixed type steps and shared classes keep a new screen from adding its own sizes and copies; later colour themes only have to change the colour tokens.
+**Why:** finex checks money to the cent, so the look borrows a convention people already read as "this figure is final". One meaning per colour keeps a red or ready state unmistakable. System fonts keep the app offline with no font files to license. Fixed type steps and shared classes keep a new screen from adding its own sizes and copies; a colour theme only has to change the colour tokens.
+
+## Light and dark theme
+
+*Where:* `cmd/finex/frontend/styles.css`, `src/theme.ts`, `cmd/finex/theme.go` · *Updated:* 2026-12-15
+
+Each colour token is `light-dark(light, dark)`, and `color-scheme` on `:root` picks the side: it follows Windows unless `data-theme` is `light` or `dark`. The choice is in Settings › App › Appearance, "Same as Windows" by default, and is stored in the page's `localStorage`, in the webview folder. A one-line script in `index.html`'s head applies it before the first paint. `applyTheme` also sets the title bar through the Wails runtime. Until the page draws, the window has the ground colour of Windows' own theme (`windowGround`); `TestWindowGround` keeps it equal to `styles.css`.
+
+**Why:** one line per colour keeps the two themes from drifting apart. The choice is about this window, not the ledger, so Go has no need of it and Start over keeps it. `light-dark()` needs WebView2 123 (2024) or newer, which Windows updates by itself.
 
 ## One spacing scale and content width
 

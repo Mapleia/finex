@@ -6,6 +6,7 @@ import type { FileView } from "./models.d.ts";
 import { el } from "./dom.ts";
 import { toastError } from "./toast.ts";
 import { initTips } from "./tips.ts";
+import { applyTheme, savedTheme } from "./theme.ts";
 import * as files from "./files.ts";
 import * as wallets from "./wallets.ts";
 import * as categorize from "./categorize.ts";
@@ -65,6 +66,7 @@ async function newWallet(view: FileView, index: number) {
 }
 
 const { App, runtime } = await ready();
+applyTheme(savedTheme()); // the title bar starts out following Windows
 const state = await App.Boot();
 
 if (state.Error) banner(state.Error);

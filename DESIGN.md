@@ -95,7 +95,9 @@ The strategy is restrained: ink on white, plus one colour per meaning.
 - **Warn** `#7A4A00` marks needs-input states, duplicates, uncategorized wallets and the banner.
 - **Control** `#767676` draws form-control borders and the dashed drop zone, and meets 3:1 on white.
 
-`contrast.test.ts` checks every text and background pair in `styles.css` at 4.5:1, and control borders and the focus ring at 3:1. It fails on a pair below its minimum or on a missing token. The page is light only.
+`contrast.test.ts` checks every text and background pair in `styles.css` at 4.5:1, and control borders and the focus ring at 3:1. It fails on a pair below its minimum or on a missing token. Both themes are checked.
+
+The hex values here are the light theme's. `styles.css` holds each token's dark value beside it: near-black ground and sheets, off-white ink, and lighter proof, error and warn colours with the same meanings. The page follows Windows unless Settings › App says otherwise.
 
 ## Type
 
@@ -174,7 +176,7 @@ Both totals have the same geometry: rule weights, spacing and width are identica
 - **Side tabs:** `.side-tabs` (`side-tabs.ts`): a left column of text tabs in 15px Bahnschrift, the chosen one in ink with a 3px ink bar at its left and the hover fill, the others muted; the panel sits to its right. Under 640px the column becomes a row above the panel, the bar moving below each tab. Settings uses it.
 - **Review queue:** Categorize's queue is one `<details>` per wallet, in order of first appearance, each summary reading "Wallet · N" in 15px Bahnschrift. Groups start open, and a collapsed one stays collapsed while the queue reloads.
 - **Match highlight:** the part of a description a search matched is a `<mark>` on the mark token (`#F3E2A9`), keeping the row's text colour.
-- **Focus:** a 2px ink outline, offset 2px, on every focusable control and `summary`.
+- **Focus:** a 2px ink outline, offset 2px, on everything that takes keyboard focus.
 - **Drop zone:** a dashed control-grey border on white. While a file is held over it, the border turns solid ink.
 - **Errors:** error text uses the error colour. Load errors in a status line take a 1.5px error border. The banner has a 1.5px warn border on white.
 - **Tables:** Bahnschrift headers sit over a 1.5px ink rule, with hairlines between rows. Amounts use `.num`, right-aligned and tabular.

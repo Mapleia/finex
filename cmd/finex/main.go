@@ -50,17 +50,18 @@ func main() {
 	app := &App{dataDir: root}
 	app.core = appcore.New(app.emit, log, parsers.Registry(), cfg)
 	err = wails.Run(&options.App{
-		Title:       "finex",
-		Width:       1200,
-		Height:      760,
-		MinWidth:    900,
-		MinHeight:   560,
-		AssetServer: &assetserver.Options{Assets: assets},
-		OnStartup:   app.startup,
-		OnShutdown:  app.shutdown,
-		Bind:        []any{app},
-		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
-		Windows:     &windows.Options{WebviewUserDataPath: filepath.Join(root, "webview")},
+		Title:            "finex",
+		Width:            1200,
+		Height:           760,
+		MinWidth:         900,
+		MinHeight:        560,
+		BackgroundColour: windowGround(windowsDark()),
+		AssetServer:      &assetserver.Options{Assets: assets},
+		OnStartup:        app.startup,
+		OnShutdown:       app.shutdown,
+		Bind:             []any{app},
+		DragAndDrop:      &options.DragAndDrop{EnableFileDrop: true, DisableWebViewDrop: true},
+		Windows:          &windows.Options{WebviewUserDataPath: filepath.Join(root, "webview")},
 	})
 	if err != nil {
 		log.Printf("window: %v", err)
