@@ -7,6 +7,8 @@ import { confirmDialog } from "./confirm.ts";
 import type { ConfirmDialog } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { sideTabs } from "./side-tabs.ts";
+import { applyTheme, savedTheme, THEMES } from "./theme.ts";
+import type { Theme } from "./theme.ts";
 import { resetTips, tip } from "./tips.ts";
 import { toast, toastError } from "./toast.ts";
 import { missingText } from "./files-state.ts";
@@ -49,6 +51,9 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
   formatSelect.addEventListener("change", saveFormat);
   tipsBtn = el("button", { type: "button", text: "Show tips again" });
   tipsBtn.addEventListener("click", () => resetTips().catch(toastError));
+  const theme = el("select", {}, ...Object.entries(THEMES).map(([value, text]) => el("option", { value, text })));
+  theme.value = savedTheme();
+  theme.addEventListener("change", () => applyTheme(theme.value as Theme));
   resetBtn = el("button", { type: "button", text: "Reset export history" });
   resetBtn.addEventListener("click", askReset);
   const categoriesSection = el("section", { className: "categories" });
@@ -63,6 +68,7 @@ export function mount(section: HTMLElement, app: GoApp, on: On) {
         el("label", { className: "check" }, "Export files for", formatSelect)),
       exportHistory(resetBtn)) },
     { id: "app", label: "App", panel: panel(
+      el("section", {}, el("h2", { text: "Appearance" }), el("label", { className: "check" }, "Theme", theme)),
       el("section", {}, el("h2", { text: "Files" }), hide.label),
       el("section", {}, el("h2", { text: "Statement folder" }), folderPath, folderMissing,
         el("div", { className: "buttons" }, choose, stopBtn), commit.label),

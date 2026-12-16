@@ -14,11 +14,11 @@ export function ratio(a: string, b: string): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
-// tokens reads each #rrggbb custom property of the first :root block into { name: hex }.
-export function tokens(css: string): Record<string, string> {
+// tokens reads theme's side of each light-dark(#rrggbb, #rrggbb) custom property of the first :root block into { name: hex }.
+export function tokens(css: string, theme: "light" | "dark"): Record<string, string> {
   const body = css.match(/:root\s*\{([^}]*)\}/)?.[1] ?? "";
   const out: Record<string, string> = {};
-  for (const [, name, hex] of body.matchAll(/--([\w-]+)\s*:\s*(#[0-9a-fA-F]{6})\s*;/g)) out[name] = hex;
+  for (const [, name, light, dark] of body.matchAll(/--([\w-]+)\s*:\s*light-dark\((#[0-9a-fA-F]{6}), (#[0-9a-fA-F]{6})\);/g)) out[name] = theme === "light" ? light : dark;
   return out;
 }
 

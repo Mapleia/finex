@@ -114,6 +114,10 @@ export interface Runtime {
   EventsOn: On;
   // Paths go to Go's OnFileDrop handler; the page callback gets them too.
   OnFileDrop(callback: (x: number, y: number, paths: string[]) => void, useDropTarget: boolean): void;
+  // These colour the title bar only.
+  WindowSetSystemDefaultTheme(): void;
+  WindowSetLightTheme(): void;
+  WindowSetDarkTheme(): void;
 }
 
 declare global {

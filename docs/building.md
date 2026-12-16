@@ -55,7 +55,7 @@ The release workflow calls `ci.yml` first.
 
 A pushed `vA.B.C` tag builds a draft release (`.github/workflows/release.yml`):
 
-1. Push `main`.
+1. Write what's new for users in `docs/releases/vA.B.C.md`, by feature, then push `main`. The workflow stops without this file; GitHub's changelog link is added below it.
 2. `git tag v0.1.0 && git push origin v0.1.0`
 3. Wait for the workflow (Actions tab). It tests, builds the exe and the MSI, and creates a draft release with `finex.exe`, `finex-<version>.msi` and `checksums.txt`.
 4. Download the MSI from the draft release and install it.

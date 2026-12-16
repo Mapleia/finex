@@ -1,28 +1,28 @@
 /* Page shell and the shared visual system: the audited statement. White sheets
-   with black rules on a light ground. See DESIGN.md. Each screen has its own
+   with black rules on a light ground, and the reverse in dark. See DESIGN.md. Each screen has its own
    stylesheet, scoped to its section id. Colour pairs are checked by contrast.test.js. */
 :root {
-  --ground: #e9ebe8;
-  --sheet: #ffffff;
-  --ink: #111111;
-  --ink-hover: #333333;
-  --on-ink: #ffffff;
-  --muted: #575757;
-  --line: #cfcfcf;
-  --control: #767676;
-  --hover: #f1f2f0;
-  --selection: #d9dde3;
-  --mark: #f3e2a9;
-  --proof: #0b5d4b;
-  --error: #b00020;
-  --error-hover: #8a001a;
-  --warn: #7a4a00;
+  --ground: light-dark(#e9ebe8, #141615);
+  --sheet: light-dark(#ffffff, #1f2221);
+  --ink: light-dark(#111111, #ecedea);
+  --ink-hover: light-dark(#333333, #ffffff);
+  --on-ink: light-dark(#ffffff, #141615);
+  --muted: light-dark(#575757, #a9aeaa);
+  --line: light-dark(#cfcfcf, #3b403d);
+  --control: light-dark(#767676, #858b87);
+  --hover: light-dark(#f1f2f0, #292d2b);
+  --selection: light-dark(#d9dde3, #333e49);
+  --mark: light-dark(#f3e2a9, #4d3f10);
+  --proof: light-dark(#0b5d4b, #63c7ab);
+  --error: light-dark(#b00020, #ff8d92);
+  --error-hover: light-dark(#8a001a, #ffabae);
+  --warn: light-dark(#7a4a00, #e3b25e);
   --radius: 2px;
   --text-h1: 22px;
   --text-h2: 15px;
   --text-body: 14px;
   --text-sm: 12px;
-  --shadow: 0 4px 14px rgba(17, 17, 17, 0.18);
+  --shadow: 0 4px 14px light-dark(rgba(17, 17, 17, 0.18), rgba(0, 0, 0, 0.6));
   /* Spacing scale: inside a control group, between controls, between fields, the page
      unit, and between groups on a sheet. --measure caps every column of content. */
   --space-1: 4px;
@@ -35,8 +35,10 @@
   --rule: var(--rule-w) solid var(--ink);
   --head: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif;
   --body: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
-  color-scheme: light;
+  color-scheme: light dark; /* follows Windows; light-dark() picks each colour */
 }
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
@@ -197,7 +199,7 @@ button.primary { background: var(--ink); color: var(--on-ink); }
 button.primary:not(:disabled):hover { background: var(--ink-hover); }
 button.primary:not(:disabled):active { background: var(--ink); }
 
-:where(select, textarea, button, input, summary):focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+:where(:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
 
 .link-button, .row-button { min-height: 0; border: 0; background: none; text-align: left; }
 .link-button { padding: 0; text-decoration: underline; text-underline-offset: 2px; }

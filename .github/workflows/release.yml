@@ -1,5 +1,5 @@
 # Pushing a tag vA.B.C tests and builds finex, then creates a DRAFT release with the
-# exe, the MSI and checksums.txt. Download the MSI from the draft, test it, publish by hand.
+# exe, the MSI, checksums.txt and the notes in docs/releases/vA.B.C.md. Download the MSI from the draft, test it, publish by hand.
 name: release
 
 on:
@@ -32,6 +32,12 @@ jobs:
           "VER=$($env:TAG.Substring(1))" >> $env:GITHUB_ENV
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check the release notes
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $notes = "docs/releases/$env:TAG.md"
+          if (-not (Test-Path $notes) -or -not (Get-Content $notes -Raw).Trim()) { throw "$notes is missing or empty: write what's new, then tag again" }
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -93,4 +99,4 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          gh release create $env:TAG (Get-ChildItem dist -File).FullName --draft --verify-tag --title $env:TAG --generate-notes
+          gh release create $env:TAG (Get-ChildItem dist -File).FullName --draft --verify-tag --title $env:TAG --notes-file "docs/releases/$env:TAG.md" --generate-notes
